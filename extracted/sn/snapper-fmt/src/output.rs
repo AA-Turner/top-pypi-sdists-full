@@ -12,27 +12,75 @@ pub fn sarif_artifact_uri(path: &str, cwd: Option<&Path>) -> String {
     let given = Path::new(path);
     if let Some(cwd) = cwd {
         if let Ok(rel) = given.strip_prefix(cwd) {
-            return rel.to_string_lossy().replace('\\', "/");
+            return uri_path(rel);
         }
         if given.is_relative() {
-            return given.to_string_lossy().replace('\\', "/");
+            return uri_path(given);
         }
         if let (Ok(abs), Ok(cwd_abs)) = (given.canonicalize(), cwd.canonicalize())
             && let Ok(rel) = abs.strip_prefix(cwd_abs)
         {
-            return rel.to_string_lossy().replace('\\', "/");
+            return uri_path(rel);
         }
     }
     if given.is_relative() {
-        return given.to_string_lossy().replace('\\', "/");
+        return uri_path(given);
     }
     let abs = given.canonicalize().unwrap_or_else(|_| PathBuf::from(path));
-    format!("file://{}", abs.display())
+    absolute_file_uri(&abs.to_string_lossy())
 }
 
 fn file_uri(path: &Path) -> String {
     let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    format!("file://{}", abs.display())
+    absolute_file_uri(&abs.to_string_lossy())
+}
+
+/// `file:` URI for an absolute path, per RFC 8089.
+///
+/// A Windows drive path becomes `file:///C:/dir`, with the drive colon kept
+/// literal, and a UNC path `\\server\share` becomes `file://server/share`.
+/// `canonicalize` on Windows returns the verbatim `\\?\` form, which is
+/// stripped first.
+fn absolute_file_uri(abs: &str) -> String {
+    let plain = if let Some(rest) = abs.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        abs.strip_prefix(r"\\?\").unwrap_or(abs).to_string()
+    };
+    let slashed = plain.replace('\\', "/");
+    let bytes = slashed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return format!(
+            "file:///{}:{}",
+            &slashed[..1],
+            encode_uri_path(&slashed[2..])
+        );
+    }
+    if let Some(unc) = slashed.strip_prefix("//") {
+        return format!("file://{}", encode_uri_path(unc));
+    }
+    format!("file://{}", encode_uri_path(&slashed))
+}
+
+/// A path as a URI path. Spaces, `#`, `?`, `%`, and non-ASCII bytes would
+/// otherwise read as URI syntax or make the URI invalid.
+fn uri_path(path: &Path) -> String {
+    encode_uri_path(&path.to_string_lossy().replace('\\', "/"))
+}
+
+fn encode_uri_path(path: &str) -> String {
+    let mut out = String::new();
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            out.push('%');
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0xf) as usize] as char);
+        }
+    }
+    out
 }
 
 /// Summary of a file inspected by `--check`, including line diagnostics.
@@ -184,5 +232,34 @@ mod tests {
     #[test]
     fn stdin_uri_is_literal() {
         assert_eq!(sarif_artifact_uri("<stdin>", None), "stdin");
+    }
+
+    #[test]
+    fn windows_drive_and_unc_paths_are_rfc_8089_file_uris() {
+        assert_eq!(
+            absolute_file_uri(r"C:\Users\a b\notes.md"),
+            "file:///C:/Users/a%20b/notes.md"
+        );
+        assert_eq!(
+            absolute_file_uri(r"\\?\D:\work\x.md"),
+            "file:///D:/work/x.md"
+        );
+        assert_eq!(
+            absolute_file_uri(r"\\?\UNC\server\share\x.md"),
+            "file://server/share/x.md"
+        );
+        assert_eq!(
+            absolute_file_uri(r"\\server\share\x.md"),
+            "file://server/share/x.md"
+        );
+        assert_eq!(absolute_file_uri("/tmp/a b.md"), "file:///tmp/a%20b.md");
+    }
+
+    #[test]
+    fn space_in_a_relative_path_is_percent_encoded() {
+        assert_eq!(
+            sarif_artifact_uri("my file.md", Some(Path::new("/tmp/work"))),
+            "my%20file.md"
+        );
     }
 }

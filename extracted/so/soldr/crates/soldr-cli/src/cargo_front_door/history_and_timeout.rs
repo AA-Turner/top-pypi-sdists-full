@@ -1,3 +1,4 @@
+use crate::core::CommandEnvExt as _;
 fn append_cargo_abort_log(request: CargoAbortLogRequest<'_>) -> Result<PathBuf, SoldrError> {
     let CargoAbortLogRequest {
         paths,
@@ -96,12 +97,12 @@ fn retry_timed_out_cargo_without_cache(
     let mut command = std::process::Command::new(exe);
     command.arg("--no-cache").arg("cargo").args(args);
     if let Some(toolchain) = explicit_toolchain {
-        command.env("RUSTUP_TOOLCHAIN", toolchain);
+        command.env_key(crate::core::EnvKey::RustupToolchain, toolchain);
     }
-    command.env(CARGO_TIMEOUT_RETRY_DISABLE_ENV_VAR, "1");
+    command.env_key(crate::core::EnvKey::SoldrNoCargoTimeoutRetry, "1");
     // soldr#2739: same as the -Zthreads retry -- a fresh-pid soldr -> soldr
     // spawn needs the edge marker. Bounded by the disable flag above.
-    command.env(soldr_core::self_relocate::SELF_SPAWN_EDGE_ENV_VAR, "1");
+    command.env_key(crate::core::EnvKey::SoldrInternalSelfSpawnEdge, "1");
     nested_cargo_guard::forward_mode_to_front_door_retry(&mut command);
     suppress_windows_console_window(&mut command);
     let _signals = prepare_cargo_child(&mut command)?;
@@ -178,22 +179,14 @@ fn persist_build_log_history_inner(
     let archive_dir = build_log_history_dir(paths, build_session_id);
     crate::daemon::history_gc::mark_history_publishing(&archive_dir)
         .map_err(|e| SoldrError::Other(format!("mark build history publishing: {e}")))?;
-    let db_path = crate::cache_lib::data_db_path(paths);
+    let db_path = crate::cache_lib::builds_db_path(paths);
 
-    let archived_session_stats_path = copy_session_artifact(
-        &session.session_stats_path,
-        &archive_dir,
-        "last-session-stats.json",
-    );
-    // soldr#3540: only this session's stats may drive the journal-tail wait
-    // or enter the build's history — a file left by an earlier invocation
-    // (finalize no-op'd) would both wait on compiles that never ran and
-    // attach another build's hit/miss figures to this record.
-    let cache_summary = cache_states::read_build_cache_summary(
-        &session.session_stats_path,
-        &session.session_id,
-    )
-    .fresh();
+    // The global stats file can already belong to a concurrent invocation.
+    let archived_session_stats_path = session.final_stats.get().and_then(|raw| {
+        let dest = archive_dir.join("last-session-stats.json");
+        std::fs::write(&dest, raw).ok().map(|()| dest.display().to_string())
+    });
+    let cache_summary = cache_stats_file::session_summary(session).fresh();
     let expected_compile_journal_entries = cache_summary
         .as_ref()
         .and_then(|summary| (summary.compilations > 0).then_some(summary.compilations));
@@ -606,16 +599,6 @@ fn read_file_tail(path: &Path, start_offset: u64) -> Option<String> {
     }
 }
 
-fn copy_session_artifact(source: &Path, archive_dir: &Path, file_name: &str) -> Option<String> {
-    if !source.is_file() {
-        return None;
-    }
-    std::fs::create_dir_all(archive_dir).ok()?;
-    let dest = archive_dir.join(file_name);
-    std::fs::copy(source, &dest).ok()?;
-    Some(dest.display().to_string())
-}
-
 fn copy_session_artifact_tail(
     source: &Path,
     archive_dir: &Path,
@@ -725,7 +708,7 @@ fn sorted_miss_reasons(
 }
 
 fn cargo_wait_timeout() -> Result<Option<Duration>, SoldrError> {
-    let value = match std::env::var(CARGO_WAIT_TIMEOUT_ENV_VAR) {
+    let value = match crate::core::EnvKey::SoldrCargoWaitTimeoutSecs.var() {
         Ok(value) => value,
         Err(std::env::VarError::NotPresent) => return Ok(None),
         Err(std::env::VarError::NotUnicode(_)) => {
@@ -782,9 +765,16 @@ fn wait_for_cargo_child_guarded(
         if crate::platform::process::signal::forward_child_termination(child.id())
             .map_err(|err| SoldrError::Other(format!("forward termination to {context}: {err}")))?
         {
-            let _ = crate::platform::wait::try_wait_for(child, FORWARDED_SIGNAL_GRACE);
-            let detail = kill_cargo_process_tree(child);
-            let _ = crate::platform::wait::try_wait_for(child, Duration::from_secs(KILLED_CARGO_REAP_TIMEOUT_SECS));
+            if let Err(err) = crate::platform::wait::try_wait_for(child, FORWARDED_SIGNAL_GRACE) {
+                eprintln!("soldr: {context} wait during signal grace failed: {err}");
+            }
+            let detail = kill_cargo_after_forwarded_signal(child);
+            if let Err(err) = crate::platform::wait::try_wait_for(
+                child,
+                Duration::from_secs(KILLED_CARGO_REAP_TIMEOUT_SECS),
+            ) {
+                eprintln!("soldr: {context} reap after signal kill failed: {err}");
+            }
             return Err(SoldrError::Other(format!(
                 "{context} interrupted by termination signal; tree cleanup: {detail:?}"
             )));
@@ -881,6 +871,28 @@ fn cargo_timeout_error(
     SoldrError::Other(message)
 }
 
+/// Escalate straight to SIGKILL on Unix after `forward_child_termination` +
+/// `FORWARDED_SIGNAL_GRACE` already delivered a catchable signal and waited
+/// out the grace window (soldr#5007). Calling `terminate_tree` here would send
+/// a redundant second SIGTERM + 100 ms sleep before SIGKILL. Mirrors
+/// `debug_trace::terminate_observed_on_signal`; retains `kill_cargo_process_tree`
+/// for Windows and non-grouped children.
+fn kill_cargo_after_forwarded_signal(
+    child: &mut std::process::Child,
+) -> std::io::Result<&'static str> {
+    let grouped = crate::core::EnvKey::SoldrInternalInheritProcessGroup
+        .get_os()
+        .is_none();
+    if crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::Windows
+        && grouped
+    {
+        crate::platform::process::signal::kill_owned_process_group(child.id())?;
+        let _ = child.kill();
+        return Ok("killed owned process group");
+    }
+    kill_cargo_process_tree(child)
+}
+
 pub(crate) fn kill_cargo_process_tree(
     child: &mut std::process::Child,
 ) -> std::io::Result<&'static str> {
@@ -905,10 +917,10 @@ fn prepare_cargo_child(
 
 pub(crate) fn configure_cargo_child_for_timeout(command: &mut std::process::Command) {
     crate::platform::process::command::configure_parent_death(command);
-    if std::env::var_os(INHERIT_PARENT_PROCESS_GROUP_ENV).is_none() {
+    if crate::core::EnvKey::SoldrInternalInheritProcessGroup.get_os().is_none() {
         crate::platform::process::command::configure_process_group(command);
     } else {
-        command.env_remove(INHERIT_PARENT_PROCESS_GROUP_ENV);
+        command.env_remove_key(crate::core::EnvKey::SoldrInternalInheritProcessGroup);
     }
 }
 

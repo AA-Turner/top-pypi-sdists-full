@@ -333,8 +333,7 @@ impl<'plan> Scopes<'plan> {
                 length_limited,
                 ..
             } => {
-                // Block keys and compact flow-pair keys count the separation
-                // before ':' toward their 1024-character limit.
+                // Replacing just the key retains the separation before ':'.
                 let padding = length_limited.then(|| {
                     let suffix = &self.original.text[old.span.end()..];
                     suffix.len() - suffix.trim_start_matches([' ', '\t']).len()
@@ -393,7 +392,10 @@ impl<'plan> Scopes<'plan> {
         }
         let indent = self.indent(id, line, start);
         Start::Node(match slot.role {
-            Role::Key { length_limited, .. } if length_limited || slot.flow => {
+            // A plain key can end in ':' only when another non-space
+            // character immediately follows it. Padded keys and flow keys
+            // with omitted values must stand on their own.
+            Role::Key { .. } if self.original.text[slot.body.end()..].starts_with(':') => {
                 Context::key(indent, slot.flow)
             }
             Role::Document => Context::value(indent, slot.flow, 0),

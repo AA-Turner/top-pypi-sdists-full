@@ -497,58 +497,54 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
     {   'annotations': {'readOnlyHint': True},
         'description': "Safe, token-bounded symbol/text search replacing raw grep/find (-90% tokens). '|' or \\d in "
                        'query auto-enables regex when use_regex is omitted; false forces literal.',
-        'inputSchema': {   'properties': {   'case_sensitive': {   'description': 'Case-sensitive search (default '
-                                                                                  'false)',
+        'inputSchema': {   'properties': {   'case_sensitive': {   'description': 'Case-sensitive search',
                                                                    'type': 'boolean'},
-                                             'cwd': {   'description': 'Base directory for a relative path '
-                                                                       '(defaults to the active project)',
+                                             'cwd': {   'description': 'Base directory',
                                                         'type': 'string'},
-                                             'max_results': {   'description': 'Max matching lines (default 25, max '
-                                                                               '100)',
+                                             'max_results': {   'description': 'default 25, max 100',
                                                                 'type': 'integer'},
-                                             'path': {   'description': 'Directory to search (alias for project_path; '
-                                                                        'relative or absolute)',
+                                             'path': {   'description': 'Directory to search',
                                                          'type': 'string'},
-                                             'project_path': {   'description': 'Optional root directory (defaults to '
-                                                                                'current project)',
+                                             'project_path': {   'description': 'Root directory',
                                                                  'type': 'string'},
-                                             'query': {   'description': 'Text, identifier, or symbol name',
+                                             'query': {   'description': 'Text or identifier',
                                                           'type': 'string'},
+                                             'mode': {   'description': 'symbol: AST symbols table',
+                                                         'enum': ['auto', 'text', 'regex', 'glob', 'fuzzy', 'git', 'symbol'],
+                                                         'type': 'string'},
+                                             'kind': {   'description': 'symbol mode kind filter',
+                                                         'type': 'string'},
+                                             'graph_boost': {   'description': 're-rank hits by graph hub score (default true)',
+                                                                'type': 'boolean'},
                                              'pattern': {   'description': 'Alias for query',
                                                             'type': 'string'},
                                              'file_path': {   'description': 'Alias for path',
                                                               'type': 'string'},
-                                             'regex': {   'description': 'Alias for query; regex mode when use_regex is omitted',
+                                             'regex': {   'description': 'Alias for query',
                                                           'type': 'string'},
-                                             'queries': {   'description': 'Batch mode (same contract as batch_search): '
-                                                                           'up to 20 {query|pattern, type, path, glob, '
-                                                                           'max_results} items in ONE call',
+                                             'queries': {   'description': 'Batch: up to 20 query items',
                                                            'items': {   'properties': {   'case_sensitive': {'type': 'boolean'},
                                                                                           'glob': {'type': 'string'},
+                                                                                          'kind': {'type': 'string'},
+                                                                                          'graph_boost': {'type': 'boolean'},
                                                                                           'max_results': {'type': 'integer'},
                                                                                           'path': {'type': 'string'},
                                                                                           'pattern': {'type': 'string'},
                                                                                           'query': {'type': 'string'},
-                                                                                          'type': {'enum': ['text', 'regex', 'glob', 'fuzzy', 'git'],
+                                                                                          'type': {'enum': ['text', 'regex', 'glob', 'fuzzy', 'git', 'symbol'],
                                                                                                    'type': 'string'},
                                                                                           'use_regex': {'type': 'boolean'}},
                                                                         'type': 'object'},
                                                            'maxItems': 20,
                                                            'type': 'array'},
-                                             'scope': {   'description': "Which files to search: 'code', 'config' "
-                                                                         "or 'all' (default 'all'). A subdirectory "
-                                                                         "goes in `path`; an extension or glob in "
-                                                                         "`file_type`/`glob`.",
+                                             'scope': {   'description': 'code|config|all; subdir in path',
                                                           'enum': ['code', 'config', 'all'],
                                                           'type': 'string'},
-                                             'file_type': {   'description': "Only files of this type: an extension "
-                                                                             "('py', 'rs') or a language name "
-                                                                             "(python, rust, typescript)",
+                                             'file_type': {   'description': 'extension (py) or language (python)',
                                                               'type': 'string'},
-                                             'glob': {   'description': "Only files matching this glob ('*.tsx')",
+                                             'glob': {   'description': 'files matching glob (*.tsx)',
                                                           'type': 'string'},
-                                             'use_regex': {   'description': "Omit = auto-detect ('|', \\d → regex); "
-                                                                             'false = literal; true = regex',
+                                             'use_regex': {   'description': 'auto-detect regex when omitted',
                                                               'type': 'boolean'}},
                            'type': 'object'},
         'name': 'scoped_search'},
@@ -994,6 +990,25 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
 _LEAN_TOOL_NAMES = frozenset({"smart_read_file", "scoped_search", "apply_edits", "repo_map", "oumv", "session_context"})
 
 
+def _compress_schema(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {k: _compress_schema(v) for k, v in node.items() if k != "description"}
+    if isinstance(node, list):
+        return [_compress_schema(v) for v in node]
+    return node
+
+
+def _lean_tool(tool: Dict[str, Any]) -> Dict[str, Any]:
+    # Lean pays for parameter names/types only: property prose is dropped from the
+    # re-sent schema while the tool description keeps the usage rule. The server
+    # accepts the same parameters.
+    clone = dict(tool)
+    schema = tool.get("inputSchema")
+    if isinstance(schema, dict):
+        clone["inputSchema"] = _compress_schema(schema)
+    return clone
+
+
 def _tool_profile() -> str:
     """`""` (default), `lean` or `full`. TOKENSAFE_TOOL_PROFILE is an alias."""
     return (
@@ -1015,7 +1030,7 @@ TOOLS = [{'name': 'smart_read_file',
                                                            'body'},
                                  'start_line': {'type': 'integer'},
                                  'end_line': {'type': 'integer'},
-                                 'dep_mode': {'type': 'string', 'enum': ['signature', 'full']},
+                                 'dep_mode': {'type': 'string', 'enum': ['signature', 'full', 'none']},
                                  'include_deps': {'type': 'boolean'},
                                  'force_full': {'type': 'boolean'},
                                  'if_modified_since': {'type': 'string',
@@ -1026,6 +1041,12 @@ TOOLS = [{'name': 'smart_read_file',
                                                                'previous read; a changed file returns only the hunks'},
                                  'include_image': {'type': 'boolean',
                                                    'description': 'For image paths: attach a downscaled preview'},
+                                 'page': {'type': 'integer',
+                                          'description': 'PDF page (1-based) with include_image'},
+                                 'pages': {'type': 'string',
+                                           'description': "PDF pages, e.g. '1-3' or '1,4-6' (default all)"},
+                                 'region': {'type': 'string',
+                                            'description': 'Image crop x,y,w,h before downscale'},
                                  'max_edge': {'type': 'integer',
                                               'description': 'Image preview max edge (256-1024, default 1024)'},
                                  'targets': {'type': 'array',
@@ -1045,28 +1066,24 @@ TOOLS = [{'name': 'smart_read_file',
                  'include="skeleton" only when you will read that hit file next: otherwise it duplicates the payload you are about to fetch.',
   'inputSchema': {'type': 'object',
                   'properties': {'query': {'type': 'string'},
-                                 'pattern': {'type': 'string',
-                                             'description': 'Alias for query (the handler accepts it)'},
+                                 'pattern': {'type': 'string', 'description': 'Alias for query'},
                                  'file_path': {'type': 'string', 'description': 'Alias for path'},
-                                 'regex': {'type': 'string',
-                                           'description': "Alias for query; regex mode when mode/use_regex is omitted"},
+                                 'regex': {'type': 'string', 'description': 'Alias for query'},
                                  'mode': {'type': 'string',
-                                          'enum': ['auto', 'text', 'regex', 'glob', 'fuzzy', 'git'],
-                                          'description': 'auto|text|regex|glob|fuzzy|git'},
+                                          'enum': ['auto', 'text', 'regex', 'glob', 'fuzzy', 'git', 'symbol'],
+                                          'description': 'symbol: AST symbols table'},
+                                 'kind': {'type': 'string', 'description': 'symbol mode kind filter'},
+                                 'graph_boost': {'type': 'boolean',
+                                                 'description': 're-rank hits by graph hub score (default true)'},
                                  'scope': {'type': 'string',
                                            'enum': ['code', 'config', 'all'],
-                                           'description': 'Which files to search. A subdirectory goes in `path`; '
-                                                          'a file extension or glob goes in `file_type`/`glob`.'},
+                                           'description': 'code|config|all; subdir in path'},
                                  'file_type': {'type': 'string',
-                                               'description': "Only files of this type: an extension ('py', 'rs') "
-                                                              'or a language name (python, rust, typescript)'},
-                                 'glob': {'type': 'string',
-                                          'description': "Only files matching this glob ('*.tsx'): the open-ended "
-                                                         'form of scope'},
+                                               'description': 'extension (py) or language (python)'},
+                                 'glob': {'type': 'string', 'description': 'files matching glob (*.tsx)'},
                                  'path': {'type': 'string'},
                                  'cwd': {'type': 'string'},
-                                 'root': {'type': 'string',
-                                          'description': 'Workspace root for relative paths (default: session root)'},
+                                 'root': {'type': 'string', 'description': 'Workspace root'},
                                  'max_results': {'type': 'integer', 'description': 'default 25'},
                                  'per_file': {'type': 'integer'},
                                  'include': {'type': 'string',
@@ -1082,12 +1099,15 @@ TOOLS = [{'name': 'smart_read_file',
                                                        'properties': {
                                                            'pattern': {'type': 'string'},
                                                            'query': {'type': 'string'},
-                                                           'type': {'type': 'string'},
+                                                           'type': {'type': 'string',
+                                                                    'enum': ['text', 'regex', 'glob', 'fuzzy', 'git', 'symbol']},
+                                                           'kind': {'type': 'string'},
                                                            'path': {'type': 'string'},
                                                            'glob': {'type': 'string'},
                                                            'file_type': {'type': 'string'},
                                                            'scope': {'type': 'string'},
                                                            'case_sensitive': {'type': 'boolean'},
+                                                           'graph_boost': {'type': 'boolean'},
                                                            'max_results': {'type': 'integer'},
                                                            'output_mode': {'type': 'string'}
                                                        }}}}}},
@@ -2062,6 +2082,7 @@ def _canonical_tool_name(name: str) -> str:
 
 
 def _dispatch_tool_call(name: str, args: dict) -> dict:
+    raw_name = str(name or "")
     name = fget("_canonical_tool_name", _canonical_tool_name)(name)
     prep = _prepare_dispatch(name, args)
     if isinstance(prep, dict):
@@ -2076,6 +2097,20 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
     handler = _TOOL_DISPATCH_TABLE.get(name)
     if handler is not None:
         return handler(name, args, tracker, quota, is_quota_exceeded)
+    # `doctor` counts these: a steady stream of UNKNOWN_TOOL events means the
+    # host advertises a tool name the server does not recognise (wrong prefix
+    # or a renamed tool), not that the model invented one.
+    try:
+        if hasattr(tracker, "record_event"):
+            tracker.record_event(
+                session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                event_type="UNKNOWN_TOOL",
+                original_tokens=0,
+                optimized_tokens=0,
+                details={"name": raw_name, "resolved": name},
+            )
+    except Exception:
+        pass
     return fget("_fallback_error", _fallback_error)(name, f"unknown tool '{name}'")
 
 
@@ -2992,6 +3027,16 @@ def _drain_calls(grace: float) -> None:
                 c for c in fget("_LIVE_RUNNERS", _LIVE_RUNNERS).values() if c.write_pending() and now < fget("_write_await_deadline", _write_await_deadline)(c)
             ]
             others = [c for c in fget("_ACTIVE_CALLS", _ACTIVE_CALLS).values() if not c.write_pending()]
+            # A write whose bytes are on disk gets one grace window to hand its
+            # reply back (apply_edits marks the write phase done just before it
+            # returns): the drain used to sweep it the instant write_phase_done
+            # flipped, so a slow scheduler lost a response for work already done.
+            replying = [
+                c for c in others
+                if c.ctx.write_phase_done_at is not None and now < c.ctx.write_phase_done_at + max(0.0, grace)
+            ]
+            replying_ids = {id(c) for c in replying}
+            others = [c for c in others if id(c) not in replying_ids]
             if now >= read_deadline and others:
                 # Grace is over: late results of reads (and of a write that is
                 # past its write phase, e.g. in its verify) are dropped.
@@ -3006,7 +3051,7 @@ def _drain_calls(grace: float) -> None:
                     c.changed.set()
                 others = []
             answered = not fget("_ACTIVE_CALLS", _ACTIVE_CALLS)
-        if not writes_pending and (answered or (now >= read_deadline and not others)):
+        if not writes_pending and not replying and (answered or (now >= read_deadline and not others)):
             break
         fget("time", time).sleep(0.02)
 
@@ -3302,6 +3347,10 @@ def run_mcp_server():
     fget("_IN_PROCESS_DELIVERED", _IN_PROCESS_DELIVERED).clear()
     with fget("_ACTIVE_LOCK", _ACTIVE_LOCK):
         fget("_ACTIVE_CALLS", _ACTIVE_CALLS).clear()
+        # A new server process starts with no live runners; a zombie thread left
+        # by a previous in-process server must not be counted as this one's stuck
+        # or write-pending call.
+        fget("_LIVE_RUNNERS", _LIVE_RUNNERS).clear()
         gset("_SERVER_CLOSED", False)
     gset("_WORKER_SLOTS", fget("threading", threading).Semaphore(fget("_mcp_workers", _mcp_workers)()))
     initial_mtimes = fget("_get_watched_mtimes", _get_watched_mtimes)()
@@ -3341,6 +3390,11 @@ def run_mcp_server():
         while True:
             try:
                 line = fget("sys", sys).stdin.readline()
+            except KeyboardInterrupt:
+                # A host tearing the session down (SIGINT / pane kill) used to
+                # surface as an uncaught KeyboardInterrupt traceback in mcp.log
+                # on every normal shutdown. EOF and SIGINT both exit quietly.
+                break
             except Exception:
                 break
             if not line:
@@ -3402,7 +3456,7 @@ def run_mcp_server():
                     if profile == "full":
                         advertised = fget("FULL_TOOLS", FULL_TOOLS)
                     elif profile == "lean":
-                        advertised = [t for t in fget("TOOLS", TOOLS) if t["name"] in fget("_LEAN_TOOL_NAMES", _LEAN_TOOL_NAMES)]
+                        advertised = [fget("_lean_tool", _lean_tool)(t) for t in fget("TOOLS", TOOLS) if t["name"] in fget("_LEAN_TOOL_NAMES", _LEAN_TOOL_NAMES)]
                     else:
                         advertised = fget("TOOLS", TOOLS)
                     response["result"] = {"tools": advertised}
@@ -3507,5 +3561,8 @@ def _tee_stderr_to_log() -> None:
 def main():
     # Self-heal is spawned by run_mcp_server itself so `tokensafe mcp` (which
     # calls it directly) cannot bypass the post-upgrade repair.
-    fget("run_mcp_server", run_mcp_server)()
+    try:
+        fget("run_mcp_server", run_mcp_server)()
+    except KeyboardInterrupt:
+        pass
 

@@ -12,8 +12,8 @@ T = TypeVar("T", bound="CdnPassthroughReach")
 
 @_attrs_define
 class CdnPassthroughReach:
-    """Whether an edge the customer runs answers for the site's domain (P6e-054): one `GET https://<host>/` with `Host:
-    <domain>`, through the SSRF-fenced egress client.
+    """Whether an edge the customer runs answers for the site's domain: one `GET https://<host>/` with `Host: <domain>`,
+    through the SSRF-fenced egress client.
 
         Attributes:
             host (str): The edge hostname as validated (lower case, no scheme or path).

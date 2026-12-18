@@ -18,33 +18,33 @@ class PayOrderBody:
     Attributes:
         gateway (str | Unset): The rail to settle on (`stripe`, `paypal`, `nowpayments`). Omit to use the org's
             nominated payment method. `422` if it is not one of this order's `getOrderPaymentOptions`. Example: paypal.
-        payment_method_id (UUID | Unset): Which of the organisation's own saved cards to charge (s1014 row 1108#28).
-            After a decline ("insufficient funds") the fix is another card, and without a pick a retry charges the primary
-            mandate, which is the card that was just declined. Must be one of this organisation's chargeable mandates
+        payment_method_id (UUID | Unset): Which of the organisation's own saved cards to charge (row 1108#28). After a
+            decline ("insufficient funds") the fix is another card, and without a pick a retry charges the primary mandate,
+            which is the card that was just declined. Must be one of this organisation's chargeable mandates
             (`listPaymentMethods`, `status: active`) on the rail being charged; anything else is `422` with
             `details[0].field = payment_method_id` before anything is charged, never a fall back to the primary. A pick pins
             this charge only and never changes which card is primary. Omit to charge the primary, then backup. Example:
             3f6c1a52-8e0b-4d1e-9b7a-2c5d4e6f7a81.
         credit_only (bool | Unset): The customer was told account credit covers this order and pressed Pay without
-            choosing a card (CARDPAGE, DAY-0529). When `true` no card or other gateway is ever charged for this press: if
-            credit no longer covers the whole order the answer is `422` with `details[0].code = CREDIT_NO_LONGER_COVERS`,
-            nothing drawn and nothing charged, so the caller re-reads the order and lets the customer choose how to pay the
-            rest. A balance that falls after that check declines the remainder (`payment_failed`, credit returned) instead
-            of reaching the primary saved card. Omit, or send `false`, for the ordinary press. Anything that is not a JSON
-            boolean is `422`. Example: True.
-        use_balance (bool | Unset): Whether account credit pays first (BILLPARITY F1, owner 2026-11-22). Omit, or send
-            `true`, for the default: the balance pays first and only the rest reaches `gateway`. Send `false` when the
-            customer's balance covers the order but they chose to pay by card, PayPal or crypto instead: the balance is not
-            drawn and the chosen rail is charged for the whole order. An order placed with `use_credit: false` never draws
-            the balance, whatever is sent here. Anything that is not a JSON boolean is `422` with `details[0].field =
-            use_balance`; `false` together with `credit_only: true` is a contradiction and also `422` on `use_balance`.
-            Nothing is drawn or charged on either refusal. Example: False.
-        expected_usd_total_minor (int | Unset): Crypto is priced and invoiced in USD only (owner 2026-11-18). When
-            `gateway` is `nowpayments` and the unpaid order is in another currency, the exact USD total (minor units) the
-            customer confirmed from `getOrderPaymentOptions.crypto_usd.total_minor`. The order is converted to USD in place
-            only when this equals the engine's current quote; otherwise `422` with `details[0].code =
-            USD_CONFIRMATION_REQUIRED` and `details[0].message` = the current exact USD total, nothing charged and nothing
-            converted. Ignored for any other rail or a USD order. Example: 6000.
+            choosing a card. When `true` no card or other gateway is ever charged for this press: if credit no longer covers
+            the whole order the answer is `422` with `details[0].code = CREDIT_NO_LONGER_COVERS`, nothing drawn and nothing
+            charged, so the caller re-reads the order and lets the customer choose how to pay the rest. A balance that falls
+            after that check declines the remainder (`payment_failed`, credit returned) instead of reaching the primary
+            saved card. Omit, or send `false`, for the ordinary press. Anything that is not a JSON boolean is `422`.
+            Example: True.
+        use_balance (bool | Unset): Whether account credit pays first. Omit, or send `true`, for the default: the
+            balance pays first and only the rest reaches `gateway`. Send `false` when the customer's balance covers the
+            order but they chose to pay by card, PayPal or crypto instead: the balance is not drawn and the chosen rail is
+            charged for the whole order. An order placed with `use_credit: false` never draws the balance, whatever is sent
+            here. Anything that is not a JSON boolean is `422` with `details[0].field = use_balance`; `false` together with
+            `credit_only: true` is a contradiction and also `422` on `use_balance`. Nothing is drawn or charged on either
+            refusal. Example: False.
+        expected_usd_total_minor (int | Unset): Crypto is priced and invoiced in USD only. When `gateway` is
+            `nowpayments` and the unpaid order is in another currency, the exact USD total (minor units) the customer
+            confirmed from `getOrderPaymentOptions.crypto_usd.total_minor`. The order is converted to USD in place only when
+            this equals the engine's current quote; otherwise `422` with `details[0].code = USD_CONFIRMATION_REQUIRED` and
+            `details[0].message` = the current exact USD total, nothing charged and nothing converted. Ignored for any other
+            rail or a USD order. Example: 6000.
         renew_automatically (bool | Unset): Crypto's "renew automatically" choice (D4b, as V1). When `gateway` is
             `nowpayments`, `true` or omitted (the checkbox starts ticked) is stored on the crypto payment and, once it
             settles and fulfilment creates the subscription, crypto auto-renew is turned on for it (a NOWPayments link is

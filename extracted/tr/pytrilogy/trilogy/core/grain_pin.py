@@ -30,25 +30,24 @@ from trilogy.core.enums import (
     Granularity,
     Purpose,
 )
-from trilogy.core.having_normalization import _child_exprs
-from trilogy.core.models.author import (
+from trilogy.core.having_normalization.aggregates import _child_exprs
+from trilogy.core.models.author.concept import Concept, ConceptRef, UndefinedConcept
+from trilogy.core.models.author.conditions import (
+    Comparison,
+    Conditional,
+    Parenthetical,
+    WhereClause,
+)
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
     CaseElse,
     CaseSimpleWhen,
     CaseWhen,
-    Comparison,
-    Concept,
-    ConceptRef,
-    Conditional,
     FilterItem,
     Function,
-    Parenthetical,
-    RowsetItem,
-    SelectLineage,
-    UndefinedConcept,
-    WhereClause,
     WindowItem,
 )
+from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
 from trilogy.core.models.environment import Environment
 
 # What takes a value where its arguments are NULL; a CASE does so through
@@ -177,7 +176,7 @@ def _entity_keys(
     graph: DomainGraph,
 ) -> set[str]:
     """The entities `concept` is a function of, as the keyspace reads them
-    (`keyspace._entity_keys`): a key is its own entity unless derived (`c` of
+    (`keyspace_entities._entity_keys`): a key is its own entity unless derived (`c` of
     `customer_id as c`, or a key a merge computes), and a derived grouping
     value (`count(..) by status`) stands for the rows it is keyed on, never as
     an input another pinned value could be derived beside. A single-row value

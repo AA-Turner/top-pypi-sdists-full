@@ -48,9 +48,9 @@ SFT_EVAL_KEY_PREFIX = "sft-eval:"
 
 
 def is_sft_example(split: SampleSplit | None, key: str) -> bool:
-    """Is a generator part with this split and key an SFT example (a training one, or an eval one by its key)? An
-    SFT run's examples never make it an RL run: `app/runs/samples/writer.py::holds_rollouts` and the run-type
-    backfill read this one rule."""
+    """Is a generator part with this split and key an SFT example (a training one, or an eval one by its key)? The
+    run-type backfill reads it; the live writer marks a run `rl` on train rollouts only
+    (`app/runs/samples/writer.py::holds_rollouts`), so an SFT example never does."""
     return split is SampleSplit.SFT or (split is SampleSplit.EVAL and key.startswith(SFT_EVAL_KEY_PREFIX))
 
 

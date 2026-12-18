@@ -61,7 +61,10 @@ impl Store {
 
     /// `$SOLDR_VERDICT_DIR`, else `<soldr root>/verdicts`.
     pub fn default_location() -> Option<Self> {
-        if let Some(dir) = std::env::var_os(VERDICT_DIR_ENV).filter(|v| !v.is_empty()) {
+        if let Some(dir) = crate::core::EnvKey::SoldrVerdictDir
+            .get_os()
+            .filter(|v| !v.is_empty())
+        {
             return Some(Self::at(dir));
         }
         crate::core::SoldrPaths::new()
@@ -93,6 +96,15 @@ impl Store {
     pub fn lookup(&self, key: &str) -> Option<Record> {
         let text = std::fs::read_to_string(self.record_path(key)).ok()?;
         Record::parse_for(&text, key)
+    }
+
+    /// The newest stored record for `tool` that carries component digests, so
+    /// a miss can explain which input(s) changed (soldr#4952).
+    pub fn nearest_for_tool(&self, tool: &str) -> Option<Record> {
+        self.list()
+            .into_iter()
+            .map(|(_, record)| record)
+            .find(|record| record.tool == tool && !record.components.is_empty())
     }
 
     /// Store a record and spool it for upload. Atomic per file.

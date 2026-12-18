@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from .creditdimension_union import CreditDimensionUnion, CreditDimensionUnionTypedDict
-from .getplan_upsert_license_add_item_price_interval import (
+from .getplan_upsert_license_additional_currency import (
     GetPlanBillingControls,
     GetPlanBillingControlsTypedDict,
     GetPlanConfig,
@@ -18,20 +18,11 @@ from .getplan_upsert_license_add_item_price_interval import (
     GetPlanItemTypedDict,
     GetPlanPrice,
     GetPlanPriceTypedDict,
+    GetPlanPriceUpsertLicenseInterval,
     GetPlanProcessors,
     GetPlanProcessorsTypedDict,
-    GetPlanUpsertLicenseAddItemAdditionalCurrency,
-    GetPlanUpsertLicenseAddItemAdditionalCurrencyTypedDict,
-    GetPlanUpsertLicenseAddItemPriceInterval,
-    GetPlanUpsertLicenseBasePrice,
-    GetPlanUpsertLicenseBasePriceTypedDict,
-    GetPlanUpsertLicensePriceTier,
-    GetPlanUpsertLicensePriceTierTypedDict,
-    GetPlanUpsertLicenseReset,
-    GetPlanUpsertLicenseResetTypedDict,
-    GetPlanUpsertLicenseThresholdBilling,
-    GetPlanUpsertLicenseThresholdBillingTypedDict,
-    GetPlanUpsertLicenseTierBehavior,
+    GetPlanUpsertLicenseAdditionalCurrency,
+    GetPlanUpsertLicenseAdditionalCurrencyTypedDict,
     GetPlanVariantDetailsBasePrice,
     GetPlanVariantDetailsBasePriceTypedDict,
     GetPlanVariantDetailsBillingControls,
@@ -56,6 +47,235 @@ from pydantic import model_serializer
 from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+class GetPlanUpsertLicenseBasePriceTypedDict(TypedDict):
+    r"""Base price configuration for a plan."""
+
+    amount: float
+    r"""Base price amount for the plan, in major currency units (e.g. dollars)."""
+    interval: GetPlanPriceUpsertLicenseInterval
+    r"""Billing interval (e.g. 'month', 'year')."""
+    interval_count: NotRequired[float]
+    r"""Number of intervals per billing cycle. Defaults to 1."""
+    additional_currencies: NotRequired[
+        List[GetPlanUpsertLicenseAdditionalCurrencyTypedDict]
+    ]
+    r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
+
+
+class GetPlanUpsertLicenseBasePrice(BaseModel):
+    r"""Base price configuration for a plan."""
+
+    amount: float
+    r"""Base price amount for the plan, in major currency units (e.g. dollars)."""
+
+    interval: GetPlanPriceUpsertLicenseInterval
+    r"""Billing interval (e.g. 'month', 'year')."""
+
+    interval_count: Optional[float] = 1
+    r"""Number of intervals per billing cycle. Defaults to 1."""
+
+    additional_currencies: Optional[List[GetPlanUpsertLicenseAdditionalCurrency]] = None
+    r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["interval_count", "additional_currencies"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class GetPlanUpsertLicenseThresholdBillingTypedDict(TypedDict):
+    threshold: float
+
+
+class GetPlanUpsertLicenseThresholdBilling(BaseModel):
+    threshold: float
+
+
+GetPlanUpsertLicenseResetInterval = Union[
+    Literal[
+        "one_off",
+        "minute",
+        "hour",
+        "day",
+        "week",
+        "month",
+        "quarter",
+        "semi_annual",
+        "year",
+    ],
+    UnrecognizedStr,
+]
+r"""Interval at which balance resets (e.g. 'month', 'year'). For consumable features only."""
+
+
+class GetPlanUpsertLicenseResetTypedDict(TypedDict):
+    r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
+
+    interval: GetPlanUpsertLicenseResetInterval
+    r"""Interval at which balance resets (e.g. 'month', 'year'). For consumable features only."""
+    interval_count: NotRequired[float]
+    r"""Number of intervals between resets. Defaults to 1."""
+
+
+class GetPlanUpsertLicenseReset(BaseModel):
+    r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
+
+    interval: GetPlanUpsertLicenseResetInterval
+    r"""Interval at which balance resets (e.g. 'month', 'year'). For consumable features only."""
+
+    interval_count: Optional[float] = 1
+    r"""Number of intervals between resets. Defaults to 1."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["interval_count"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class GetPlanUpsertLicenseAddItemAdditionalCurrencyTypedDict(TypedDict):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+    amount: float
+    r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
+
+
+class GetPlanUpsertLicenseAddItemAdditionalCurrency(BaseModel):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+
+    amount: float
+    r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
+
+
+GetPlanUpsertLicensePriceToTypedDict = TypeAliasType(
+    "GetPlanUpsertLicensePriceToTypedDict", Union[float, str]
+)
+
+
+GetPlanUpsertLicensePriceTo = TypeAliasType(
+    "GetPlanUpsertLicensePriceTo", Union[float, str]
+)
+
+
+class GetPlanUpsertLicenseTierAdditionalCurrencyTypedDict(TypedDict):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+    amount: NotRequired[float]
+    r"""Per-unit amount for this tier in this currency."""
+    flat_amount: NotRequired[float]
+    r"""Flat amount for this tier in this currency, if the tier uses one."""
+
+
+class GetPlanUpsertLicenseTierAdditionalCurrency(BaseModel):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+
+    amount: Optional[float] = None
+    r"""Per-unit amount for this tier in this currency."""
+
+    flat_amount: Optional[float] = None
+    r"""Flat amount for this tier in this currency, if the tier uses one."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["amount", "flat_amount"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class GetPlanUpsertLicensePriceTierTypedDict(TypedDict):
+    to: GetPlanUpsertLicensePriceToTypedDict
+    amount: float
+    flat_amount: NotRequired[float]
+    additional_currencies: NotRequired[
+        List[GetPlanUpsertLicenseTierAdditionalCurrencyTypedDict]
+    ]
+
+
+class GetPlanUpsertLicensePriceTier(BaseModel):
+    to: GetPlanUpsertLicensePriceTo
+
+    amount: float
+
+    flat_amount: Optional[float] = None
+
+    additional_currencies: Optional[
+        List[GetPlanUpsertLicenseTierAdditionalCurrency]
+    ] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["flat_amount", "additional_currencies"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+GetPlanUpsertLicenseTierBehavior = Union[
+    Literal[
+        "graduated",
+        "volume",
+    ],
+    UnrecognizedStr,
+]
+r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
+
+
+GetPlanUpsertLicenseAddItemPriceInterval = Union[
+    Literal[
+        "one_off",
+        "week",
+        "month",
+        "quarter",
+        "semi_annual",
+        "year",
+    ],
+    UnrecognizedStr,
+]
+r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
 
 
 GetPlanUpsertLicenseAddItemBillingMethod = Union[
@@ -97,6 +317,99 @@ class GetPlanUpsertLicenseVolumeDiscount(BaseModel):
     tiers: List[GetPlanVolumeDiscountUpsertLicenseTier]
 
 
+GetPlanUpsertLicenseMeasure = Union[
+    Literal[
+        "spend",
+        "units",
+    ],
+    UnrecognizedStr,
+]
+
+
+class GetPlanUpsertLicenseBasedOnTypedDict(TypedDict):
+    feature_ids: NotRequired[List[str]]
+    measure: NotRequired[GetPlanUpsertLicenseMeasure]
+
+
+class GetPlanUpsertLicenseBasedOn(BaseModel):
+    feature_ids: Optional[List[str]] = None
+
+    measure: Optional[GetPlanUpsertLicenseMeasure] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids", "measure"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+GetPlanDiscountsUpsertLicenseToTypedDict = TypeAliasType(
+    "GetPlanDiscountsUpsertLicenseToTypedDict", Union[float, str]
+)
+
+
+GetPlanDiscountsUpsertLicenseTo = TypeAliasType(
+    "GetPlanDiscountsUpsertLicenseTo", Union[float, str]
+)
+
+
+class GetPlanDiscountsUpsertLicenseTierTypedDict(TypedDict):
+    to: GetPlanDiscountsUpsertLicenseToTypedDict
+    percent_off: float
+
+
+class GetPlanDiscountsUpsertLicenseTier(BaseModel):
+    to: GetPlanDiscountsUpsertLicenseTo
+
+    percent_off: float
+
+
+class GetPlanUpsertLicenseDiscountsTypedDict(TypedDict):
+    id: str
+    tiers: List[GetPlanDiscountsUpsertLicenseTierTypedDict]
+    name: NotRequired[str]
+    applies_to: NotRequired[List[str]]
+    based_on: NotRequired[GetPlanUpsertLicenseBasedOnTypedDict]
+
+
+class GetPlanUpsertLicenseDiscounts(BaseModel):
+    id: str
+
+    tiers: List[GetPlanDiscountsUpsertLicenseTier]
+
+    name: Optional[str] = None
+
+    applies_to: Optional[List[str]] = None
+
+    based_on: Optional[GetPlanUpsertLicenseBasedOn] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["name", "applies_to", "based_on"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 class GetPlanUpsertLicensePriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -124,6 +437,8 @@ class GetPlanUpsertLicensePriceTypedDict(TypedDict):
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
     volume_discount: NotRequired[Nullable[GetPlanUpsertLicenseVolumeDiscountTypedDict]]
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+    discounts: NotRequired[Nullable[List[GetPlanUpsertLicenseDiscountsTypedDict]]]
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
 
 
 class GetPlanUpsertLicensePrice(BaseModel):
@@ -169,6 +484,9 @@ class GetPlanUpsertLicensePrice(BaseModel):
     ] = UNSET
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
+    discounts: OptionalNullable[List[GetPlanUpsertLicenseDiscounts]] = UNSET
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -182,9 +500,12 @@ class GetPlanUpsertLicensePrice(BaseModel):
                 "max_purchase",
                 "group_by",
                 "volume_discount",
+                "discounts",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
+        nullable_fields = set(
+            ["max_purchase", "group_by", "volume_discount", "discounts"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1359,7 +1680,6 @@ class GetPlanLicensePriceTierTypedDict(TypedDict):
     additional_currencies: NotRequired[
         List[GetPlanLicenseTierAdditionalCurrencyTypedDict]
     ]
-    feature_amounts: NotRequired[Dict[str, float]]
 
 
 class GetPlanLicensePriceTier(BaseModel):
@@ -1371,13 +1691,9 @@ class GetPlanLicensePriceTier(BaseModel):
 
     additional_currencies: Optional[List[GetPlanLicenseTierAdditionalCurrency]] = None
 
-    feature_amounts: Optional[Dict[str, float]] = None
-
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(
-            ["flat_amount", "additional_currencies", "feature_amounts"]
-        )
+        optional_fields = set(["flat_amount", "additional_currencies"])
         serialized = handler(self)
         m = {}
 
@@ -1455,6 +1771,99 @@ class GetPlanLicenseVolumeDiscount(BaseModel):
     tiers: List[GetPlanVolumeDiscountLicenseTier]
 
 
+GetPlanLicenseMeasure = Union[
+    Literal[
+        "spend",
+        "units",
+    ],
+    UnrecognizedStr,
+]
+
+
+class GetPlanLicenseBasedOnTypedDict(TypedDict):
+    feature_ids: NotRequired[List[str]]
+    measure: NotRequired[GetPlanLicenseMeasure]
+
+
+class GetPlanLicenseBasedOn(BaseModel):
+    feature_ids: Optional[List[str]] = None
+
+    measure: Optional[GetPlanLicenseMeasure] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids", "measure"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+GetPlanDiscountsLicenseToTypedDict = TypeAliasType(
+    "GetPlanDiscountsLicenseToTypedDict", Union[float, str]
+)
+
+
+GetPlanDiscountsLicenseTo = TypeAliasType(
+    "GetPlanDiscountsLicenseTo", Union[float, str]
+)
+
+
+class GetPlanDiscountsLicenseTierTypedDict(TypedDict):
+    to: GetPlanDiscountsLicenseToTypedDict
+    percent_off: float
+
+
+class GetPlanDiscountsLicenseTier(BaseModel):
+    to: GetPlanDiscountsLicenseTo
+
+    percent_off: float
+
+
+class GetPlanLicenseDiscountsTypedDict(TypedDict):
+    id: str
+    tiers: List[GetPlanDiscountsLicenseTierTypedDict]
+    name: NotRequired[str]
+    applies_to: NotRequired[List[str]]
+    based_on: NotRequired[GetPlanLicenseBasedOnTypedDict]
+
+
+class GetPlanLicenseDiscounts(BaseModel):
+    id: str
+
+    tiers: List[GetPlanDiscountsLicenseTier]
+
+    name: Optional[str] = None
+
+    applies_to: Optional[List[str]] = None
+
+    based_on: Optional[GetPlanLicenseBasedOn] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["name", "applies_to", "based_on"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 class GetPlanLicensePriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -1482,6 +1891,8 @@ class GetPlanLicensePriceTypedDict(TypedDict):
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
     volume_discount: NotRequired[Nullable[GetPlanLicenseVolumeDiscountTypedDict]]
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+    discounts: NotRequired[Nullable[List[GetPlanLicenseDiscountsTypedDict]]]
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
 
 
 class GetPlanLicensePrice(BaseModel):
@@ -1527,6 +1938,9 @@ class GetPlanLicensePrice(BaseModel):
     ] = UNSET
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
+    discounts: OptionalNullable[List[GetPlanLicenseDiscounts]] = UNSET
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -1540,9 +1954,12 @@ class GetPlanLicensePrice(BaseModel):
                 "max_purchase",
                 "group_by",
                 "volume_discount",
+                "discounts",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
+        nullable_fields = set(
+            ["max_purchase", "group_by", "volume_discount", "discounts"]
+        )
         serialized = handler(self)
         m = {}
 

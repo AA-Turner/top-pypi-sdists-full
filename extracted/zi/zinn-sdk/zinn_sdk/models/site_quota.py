@@ -47,8 +47,8 @@ class SiteQuota:
             therefore how to read a gap between `disk_allowance_gb` and `disk_limit_mb`.
             `plan` — the plan's grant is authoritative, so a gap means the quota write has not landed: something is pending
             and the customer should expect it to resolve. `per_site` — the plan does not state this dimension for this site,
-            so a gap is **normal and permanent**, not a pending job. Owner ruling 2026-08-16: on our own fleet disk and
-            inodes are per-site resources set per site, regardless of how many site slots a plan carries.
+            so a gap is **normal and permanent**, not a pending job. On our own fleet disk and inodes are per-site resources
+            set per site, regardless of how many site slots a plan carries.
             ⛔ Without this field a surface cannot tell the two apart, and the Storage card told every customer the first
             story — offering a wait and then a support ticket for a system working exactly as ruled. Read live on production
             before this existed.
@@ -56,9 +56,9 @@ class SiteQuota:
             ceiling. See `disk_allowance_authority`; the two are answered by one predicate so the write path and this read
             path cannot drift.
         own_plugins_mb (int | None | Unset): MB held by our own WordPress plugins on this site, which do NOT count
-            toward the disk limit (owner ruling 2026-10-01). Only a plugin folder whose files are exactly a build we
-            published is counted here; a folder merely named like one of ours counts toward the limit as usual. The enforced
-            ceiling is raised by this amount so the room is real. Null when not measured.
+            toward the disk limit. Only a plugin folder whose files are exactly a build we published is counted here; a
+            folder merely named like one of ours counts toward the limit as usual. The enforced ceiling is raised by this
+            amount so the room is real. Null when not measured.
         own_plugins_inodes (int | None | Unset): Files and directories of our own WordPress plugins on this site, which
             do NOT count toward the file (inode) limit. Same verification as `own_plugins_mb`.
         own_plugins (list[str] | Unset): The plugin folders that were verified as ours and are not counted.

@@ -27,23 +27,14 @@ from dataclasses import dataclass, replace
 from typing import cast
 
 from trilogy.core.enums import JoinType, SetOperator, SourceType
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildConceptArgs,
-    BuildDatasource,
-)
-from trilogy.core.models.execute import (
-    CTE,
-    ConceptPair,
-    CTEJoin,
-    DatasourceCTE,
-    Join,
-    QueryDatasource,
-    SourceBinding,
-    UnionCTE,
-    UnnestJoin,
-)
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.execute.cte import CTE, CTEJoin, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
+from trilogy.core.models.execute.sources import SourceBinding, UnnestJoin
 from trilogy.core.optimizations.base_optimization import (
     MergedCTEMap,
     OptimizationRule,
@@ -59,12 +50,12 @@ from trilogy.core.optimizations.utils import (
     reaches,
     strip_condition_atom,
 )
-from trilogy.core.processing.condition_utility import (
-    decompose_condition,
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_null_proofs import (
     gather_non_null_proofs,
     gather_or_groups,
-    is_scalar_condition,
 )
+from trilogy.core.processing.condition_utility import is_scalar_condition
 from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
 from trilogy.utility import append_new, assume_unique, unique
 

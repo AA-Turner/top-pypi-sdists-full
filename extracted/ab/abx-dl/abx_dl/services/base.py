@@ -7,7 +7,15 @@ from collections.abc import Awaitable, Callable
 
 from abxbus import BaseEvent, EventBus
 
-from ..events import CrawlAbortEvent, CrawlPauseEvent, CrawlResumeAndRetryEvent, CrawlResumeAndSkipEvent, ProcessStartedEvent
+from ..events import (
+    CrawlAbortEvent,
+    CrawlPauseEvent,
+    CrawlResumeAndRetryEvent,
+    CrawlResumeAndSkipEvent,
+    ProcessCompletedEvent,
+    ProcessEvent,
+    ProcessStartedEvent,
+)
 
 
 class ProcessExitedBeforeReadyError(RuntimeError):
@@ -70,6 +78,30 @@ async def wait_for_crawl_resume(bus: EventBus) -> bool:
             # Destroying the bus releases find() waiters without a decision;
             # shutdown must stop scheduling rather than act like a resume.
             return True
+
+
+async def wait_for_process_start(bus: EventBus, command: ProcessEvent, timeout: float) -> ProcessStartedEvent | None:
+    # ProcessService emits exactly one direct child for startup. A failure
+    # before registration completes the command without a start. Normal
+    # completion belongs to the started event, even for an instant exit.
+    # Inspect this attempt's children before subscribing, without yielding:
+    # retries have their own command and unrelated output can fill history.
+    outcome = next(
+        (child for child in command.event_children if isinstance(child, (ProcessStartedEvent, ProcessCompletedEvent))),
+        None,
+    )
+    if outcome is None and timeout > 0:
+        outcome = await bus.find(
+            "*",
+            event_parent_id=command.event_id,
+            where=lambda child: isinstance(child, (ProcessStartedEvent, ProcessCompletedEvent)),
+            past=False,
+            future=timeout,
+        )
+    if isinstance(outcome, ProcessCompletedEvent) and timeout > 0:
+        # Let completion observers persist the spawn failure before cleanup.
+        await outcome.wait(timeout=timeout)
+    return outcome if isinstance(outcome, ProcessStartedEvent) else None
 
 
 async def wait_for_process_ready(
@@ -147,3 +179,11 @@ async def wait_for_process_ready(
         await asyncio.sleep(0.05)
 
     raise RuntimeError(f"{hook_kind} {started_event.hook_name} did not become ready")
+
+
+async def wait_for_process_completed(event: ProcessCompletedEvent | None, timeout: float | None) -> ProcessCompletedEvent | None:
+    if event is None:
+        return None
+    await event.wait(timeout=timeout)
+    await event.event_results_list()
+    return event

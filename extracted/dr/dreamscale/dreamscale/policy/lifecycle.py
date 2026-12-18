@@ -282,6 +282,7 @@ class PolicyConnection:
     # that follow its path.
     quic_upgrade: asyncio.Task[Any] | None = None
     transport_reports: ModalTransportReports | None = None
+    # Where the session's own background calls (rollout archival uploads) authenticate.
     control_plane_url: str | None = None
     api_key: str | None = field(default=None, repr=False)
 
@@ -735,12 +736,16 @@ class ModalTransportReports:
         return task
 
     async def _send(self, mode: str, detail: str | None) -> None:
-        reason = None if mode == "quic_punch" else modal_fallback_reason(detail)
+        # The live link is a punched QUIC path too; the control plane hears it as quic, marked
+        # live_link.
+        punched = mode in ("quic_punch", "livelink")
+        reason = None if punched else modal_fallback_reason(detail)
         async with self._lock:  # FIFO: the last report the control plane gets is the latest
             await _report_transport_best_effort(
                 self._report_fn,
                 self._session_id,
-                transport_protocol="quic" if mode == "quic_punch" else "wss_tunnel",
+                transport_protocol="quic" if punched else "wss_tunnel",
+                **({"live_link": True} if mode == "livelink" else {}),
                 fallback_used=reason is not None,
                 fallback_reason=reason,
                 primary_preflight_status=None,
@@ -832,11 +837,13 @@ async def _upgrade_modal_quic(
     if not session.modal_quic or not callable(upgrade):
         return None
     try:
+        options: dict[str, Any] = {"upload": session.modal_quic}
         profile = session_transport_profile(session)
-        if profile is None:
-            await upgrade(upload=session.modal_quic)
-        else:
-            await upgrade(upload=session.modal_quic, profile=profile)
+        if profile is not None:
+            options["profile"] = profile
+        if getattr(session, "live_link", None) is not None:  # transport 4.1, offered by the CP
+            options["live_link"] = True
+        await upgrade(**options)
     except PunchNotOffered:
         return None  # this session does not use punched QUIC: not a fallback
     except Exception as exc:  # noqa: BLE001 - never fail a session over QUIC

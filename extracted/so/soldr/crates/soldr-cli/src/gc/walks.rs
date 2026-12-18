@@ -178,6 +178,9 @@ pub(super) fn walk_cargo_registry_src(
                 owner_binary: None,
                 owner_toolchain: None,
                 last_used_source: Some(last_used_source),
+                eligible: None,
+                skip_reason: None,
+                reason: None,
             });
         }
     }
@@ -332,6 +335,9 @@ pub(super) fn walk_cargo_git_checkouts(
                 owner_binary: None,
                 owner_toolchain: None,
                 last_used_source: Some(last_used_source),
+                eligible: None,
+                skip_reason: None,
+                reason: None,
             });
         }
     }
@@ -372,8 +378,6 @@ pub(super) fn resolve_git_checkout_last_used(
 // Tracked target subtree walkers (#323 slice 4).
 // ---------------------------------------------------------------------------
 
-#[expect(clippy::cognitive_complexity, reason = "baseline, zackees/ci.yml#229")]
-#[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
 pub(super) fn walk_cargo_target_subtrees(
     rows: &[crate::cache_lib::target_registry::TargetRow],
     now: i64,
@@ -416,43 +420,7 @@ pub(super) fn walk_cargo_target_subtrees(
                 Some(GcListKindFilter::CargoTargetBuildScriptBinaries)
             )
         {
-            for profile in profile_dirs(&row.path) {
-                let build_dir = profile.join("build");
-                let read = match std::fs::read_dir(&build_dir) {
-                    Ok(it) => it,
-                    Err(_) => continue,
-                };
-                for unit in read.flatten() {
-                    if !unit.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
-                        continue;
-                    }
-                    let unit_read = match std::fs::read_dir(unit.path()) {
-                        Ok(it) => it,
-                        Err(_) => continue,
-                    };
-                    for child in unit_read.flatten() {
-                        let path = child.path();
-                        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                            continue;
-                        };
-                        if !is_build_script_binary(name) {
-                            continue;
-                        }
-                        if let Some(entry) = entry_output_for_path(
-                            &path,
-                            KIND_CARGO_TARGET_BUILD_SCRIPT_BINARIES,
-                            PURGE_SAFETY_DERIVED,
-                            now,
-                            EntryOwners {
-                                owner_workspace: Some(owner_workspace.clone()),
-                                ..EntryOwners::default()
-                            },
-                        ) {
-                            out.push(entry);
-                        }
-                    }
-                }
-            }
+            collect_gc_build_script_binaries(&row.path, &owner_workspace, now, &mut out);
         }
 
         if kind_filter.is_none() || matches!(kind_filter, Some(GcListKindFilter::CargoTargetDoc)) {
@@ -521,9 +489,62 @@ fn profile_dirs(target_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
+fn collect_gc_build_script_binaries(
+    target_dir: &std::path::Path,
+    owner_workspace: &str,
+    now: i64,
+    out: &mut Vec<GcListEntryOutput>,
+) {
+    let push_if_match = |path: &std::path::Path, out: &mut Vec<GcListEntryOutput>| {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            return;
+        };
+        if !is_build_script_binary(name) {
+            return;
+        }
+        if let Some(entry) = entry_output_for_path(
+            path,
+            KIND_CARGO_TARGET_BUILD_SCRIPT_BINARIES,
+            PURGE_SAFETY_DERIVED,
+            now,
+            EntryOwners {
+                owner_workspace: Some(owner_workspace.to_string()),
+                ..EntryOwners::default()
+            },
+        ) {
+            out.push(entry);
+        }
+    };
+    for profile in profile_dirs(target_dir) {
+        let Ok(read) = std::fs::read_dir(profile.join("build")) else {
+            continue;
+        };
+        for unit in read.flatten() {
+            if !unit.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let Ok(unit_read) = std::fs::read_dir(unit.path()) else {
+                continue;
+            };
+            for child in unit_read.flatten() {
+                let path = child.path();
+                let is_dir = child.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
+                if is_dir && path.file_name().and_then(|n| n.to_str()) != Some("out") {
+                    if let Ok(out_read) = std::fs::read_dir(path.join("out")) {
+                        for item in out_read.flatten() {
+                            push_if_match(&item.path(), out);
+                        }
+                    }
+                } else {
+                    push_if_match(&path, out);
+                }
+            }
+        }
+    }
+}
+
 fn is_build_script_binary(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name);
-    stem == "build-script-build" || stem.starts_with("build-script-build-")
+    crate::cache_lib::strip_target::is_build_script_binary(name)
 }
 
 // ---------------------------------------------------------------------------
@@ -704,6 +725,9 @@ fn entry_output_for_path(
         owner_binary: owners.owner_binary,
         owner_toolchain: owners.owner_toolchain,
         last_used_source: Some(LAST_USED_FROM_FS_MTIME),
+        eligible: None,
+        skip_reason: None,
+        reason: None,
     })
 }
 

@@ -48,7 +48,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[OAuthProtectedResourceMetadata]:
-    """The MCP server's protected-resource metadata at its path-qualified URL (RFC 9728 §3.1).
+    """The MCP server's protected-resource metadata at its path-qualified URL (RFC 9728).
 
      The same document as `/.well-known/oauth-protected-resource`, at the path-qualified URL a compliant
     client asks for first for the resource `…/v1/mcp`. Unauthenticated.
@@ -74,7 +74,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> OAuthProtectedResourceMetadata | None:
-    """The MCP server's protected-resource metadata at its path-qualified URL (RFC 9728 §3.1).
+    """The MCP server's protected-resource metadata at its path-qualified URL (RFC 9728).
 
      The same document as `/.well-known/oauth-protected-resource`, at the path-qualified URL a compliant
     client asks for first for the resource `…/v1/mcp`. Unauthenticated.
@@ -96,7 +96,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[OAuthProtectedResourceMetadata]:
-    """The MCP server's protected-resource metadata at its path-qualified URL (RFC 9728 §3.1).
+    """The MCP server's protected-resource metadata at its path-qualified URL (RFC 9728).
 
      The same document as `/.well-known/oauth-protected-resource`, at the path-qualified URL a compliant
     client asks for first for the resource `…/v1/mcp`. Unauthenticated.
@@ -120,7 +120,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> OAuthProtectedResourceMetadata | None:
-    """The MCP server's protected-resource metadata at its path-qualified URL (RFC 9728 §3.1).
+    """The MCP server's protected-resource metadata at its path-qualified URL (RFC 9728).
 
      The same document as `/.well-known/oauth-protected-resource`, at the path-qualified URL a compliant
     client asks for first for the resource `…/v1/mcp`. Unauthenticated.

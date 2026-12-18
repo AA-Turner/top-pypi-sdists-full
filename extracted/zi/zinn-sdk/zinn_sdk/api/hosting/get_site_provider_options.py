@@ -104,11 +104,11 @@ def sync_detailed(
     `source`. The vendors are answered from the provider-account pool serving this organization — its
     own (BYO) accounts when it has any, otherwise the platform pool — so the picker can never offer a
     vendor the site would then fail to provision on. The CDN answer is `managed: false` on every line
-    today, Footprint-Free included (owner ruling, 2026-09-09): the customer picks the **vendor** and the
-    platform picks the **account**, spreading their sites across the pool without disclosing which
-    account any of them landed on. `separates_sites` says whether a given vendor can deliver that spread
-    at all, and `dns.allowed_by_cdn` carries the whole CDN→DNS pairing rule so the picker can re-filter
-    without another request.
+    today, Footprint-Free included: the customer picks the **vendor** and the platform picks the
+    **account**, spreading their sites across the pool without disclosing which account any of them
+    landed on. `separates_sites` says whether a given vendor can deliver that spread at all, and
+    `dns.allowed_by_cdn` carries the whole CDN→DNS pairing rule so the picker can re-filter without
+    another request.
 
     `stacks` and `sources` answer the same question for the other two pickers — only what this
     deployment can actually build. Note there is deliberately **no** `runtime`: it is derived from the
@@ -164,11 +164,11 @@ def sync(
     `source`. The vendors are answered from the provider-account pool serving this organization — its
     own (BYO) accounts when it has any, otherwise the platform pool — so the picker can never offer a
     vendor the site would then fail to provision on. The CDN answer is `managed: false` on every line
-    today, Footprint-Free included (owner ruling, 2026-09-09): the customer picks the **vendor** and the
-    platform picks the **account**, spreading their sites across the pool without disclosing which
-    account any of them landed on. `separates_sites` says whether a given vendor can deliver that spread
-    at all, and `dns.allowed_by_cdn` carries the whole CDN→DNS pairing rule so the picker can re-filter
-    without another request.
+    today, Footprint-Free included: the customer picks the **vendor** and the platform picks the
+    **account**, spreading their sites across the pool without disclosing which account any of them
+    landed on. `separates_sites` says whether a given vendor can deliver that spread at all, and
+    `dns.allowed_by_cdn` carries the whole CDN→DNS pairing rule so the picker can re-filter without
+    another request.
 
     `stacks` and `sources` answer the same question for the other two pickers — only what this
     deployment can actually build. Note there is deliberately **no** `runtime`: it is derived from the
@@ -219,11 +219,11 @@ async def asyncio_detailed(
     `source`. The vendors are answered from the provider-account pool serving this organization — its
     own (BYO) accounts when it has any, otherwise the platform pool — so the picker can never offer a
     vendor the site would then fail to provision on. The CDN answer is `managed: false` on every line
-    today, Footprint-Free included (owner ruling, 2026-09-09): the customer picks the **vendor** and the
-    platform picks the **account**, spreading their sites across the pool without disclosing which
-    account any of them landed on. `separates_sites` says whether a given vendor can deliver that spread
-    at all, and `dns.allowed_by_cdn` carries the whole CDN→DNS pairing rule so the picker can re-filter
-    without another request.
+    today, Footprint-Free included: the customer picks the **vendor** and the platform picks the
+    **account**, spreading their sites across the pool without disclosing which account any of them
+    landed on. `separates_sites` says whether a given vendor can deliver that spread at all, and
+    `dns.allowed_by_cdn` carries the whole CDN→DNS pairing rule so the picker can re-filter without
+    another request.
 
     `stacks` and `sources` answer the same question for the other two pickers — only what this
     deployment can actually build. Note there is deliberately **no** `runtime`: it is derived from the
@@ -277,11 +277,11 @@ async def asyncio(
     `source`. The vendors are answered from the provider-account pool serving this organization — its
     own (BYO) accounts when it has any, otherwise the platform pool — so the picker can never offer a
     vendor the site would then fail to provision on. The CDN answer is `managed: false` on every line
-    today, Footprint-Free included (owner ruling, 2026-09-09): the customer picks the **vendor** and the
-    platform picks the **account**, spreading their sites across the pool without disclosing which
-    account any of them landed on. `separates_sites` says whether a given vendor can deliver that spread
-    at all, and `dns.allowed_by_cdn` carries the whole CDN→DNS pairing rule so the picker can re-filter
-    without another request.
+    today, Footprint-Free included: the customer picks the **vendor** and the platform picks the
+    **account**, spreading their sites across the pool without disclosing which account any of them
+    landed on. `separates_sites` says whether a given vendor can deliver that spread at all, and
+    `dns.allowed_by_cdn` carries the whole CDN→DNS pairing rule so the picker can re-filter without
+    another request.
 
     `stacks` and `sources` answer the same question for the other two pickers — only what this
     deployment can actually build. Note there is deliberately **no** `runtime`: it is derived from the

@@ -6,19 +6,16 @@ from collections.abc import Collection, Iterable, Iterator
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildFilterItem,
-    get_concept_row_arguments,
-    rowset_of,
-)
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept, get_concept_row_arguments
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFilterItem
+from trilogy.core.models.build.rowsets import rowset_of
 from trilogy.core.processing.functional_dependency import (
     build_fd_closure,
     strict_fd_closure,
 )
 
-from .concept_graph import _memberships
+from .concept_graph_relations import _memberships
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .join_plan_identity import _concept_or_origin, _group_parents, lineage_pinned_grain
 from .join_plan_model import JoinPlan, Pairing, PairingKind, _FinalSides

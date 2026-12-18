@@ -143,7 +143,7 @@ pub(crate) fn options(args: LoaderArgs) -> Result<PlanOptions, String> {
     })
 }
 
-/// `project` with its run's memory budget: `--memory-limit`, else its `memory_limit`, else the limit the OS sets, shared with its DuckDB and MotherDuck targets.
+/// `project` with its run's memory budget (`--memory-limit`, else its `memory_limit`, else the limit the OS sets, shared with its DuckDB and MotherDuck targets) and no Postgres server picked yet, so each load picks again.
 fn with_memory(project: &ProjectConfig, options: &PlanOptions) -> ProjectConfig {
     let set = match (options.memory_limit, project.memory_limit) {
         (Some(bytes), _) => Some((bytes, BudgetOrigin::Flag)),
@@ -166,6 +166,7 @@ fn with_memory(project: &ProjectConfig, options: &PlanOptions) -> ProjectConfig 
         .unwrap_or(DEFAULT_THREADS);
     ProjectConfig {
         memory: run_memory(set, duckdb, concurrency),
+        postgres_servers: Default::default(),
         ..project.clone()
     }
 }
@@ -682,7 +683,7 @@ async fn streamed_load(load: StreamedLoad<'_>) -> StreamedEnd {
     let writer = tokio::spawn(write_events(load.output, load.receiver));
     emit(None, EventKind::RunStarted { selected, to_load });
     let before = run_peak_bytes(&[]);
-    let outcomes = load_tables(load.run, load.plan, load.stop.as_ref(), None).await;
+    let outcomes = load_tables(load.run, load.plan, load.stop.as_ref(), (None, None)).await;
     let measured: Vec<Option<u64>> = std::iter::once(before)
         .chain(outcomes.iter().map(|outcome| outcome.peak_memory_bytes))
         .collect();

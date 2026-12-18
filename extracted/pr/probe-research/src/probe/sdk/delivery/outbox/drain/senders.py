@@ -190,7 +190,9 @@ class DrainSendersMixin:
         stamped_fp = None
         if isinstance(stamp, dict):
             stamped_fp = stamp.get("ingest_fingerprint") if ingest else stamp.get("fingerprint")
-        key = ((context or {}).get("name"), (context or {}).get("base_url"), stamped_fp, ingest)
+        # The key limit too: one machine key queues the CLI's writes and the daemon's (`X-Probe-Key-Limit`).
+        limit = stamp.get("key_limit") if isinstance(stamp, dict) else None
+        key = ((context or {}).get("name"), (context or {}).get("base_url"), stamped_fp, ingest, limit)
         # What a client_factory is told: the route, so it matches the right key.
         asked = {**context, "route": "ingest"} if (ingest and isinstance(context, dict)) else context
         with _use_bounded_credential_reads():

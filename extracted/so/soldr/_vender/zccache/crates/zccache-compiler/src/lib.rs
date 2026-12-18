@@ -40,6 +40,8 @@ mod parse_rustc;
 pub mod parse_rustfmt;
 #[cfg(feature = "native")]
 pub mod response_file;
+/// soldr#4774: thread-count flags excluded from cache keys.
+pub mod rustc_concurrency;
 mod rustc_explicit_output;
 mod rustc_path;
 pub use rustc_explicit_output::{record_rustc_emit_options, rustc_explicit_output_plan};
@@ -57,6 +59,8 @@ use std::sync::Arc;
 #[cfg(feature = "native")]
 use zccache_core::NormalizedPath;
 
+#[cfg(feature = "native")]
+pub use detect::is_source_file;
 pub use detect::{detect_family, dylint_inner_rustc_args, is_dylint_driver, is_msvc_cl};
 #[cfg(feature = "native")]
 pub use dylint::{

@@ -4,8 +4,11 @@ Reads by duck typing: upstream `radixark/miles@bb18e6ab7811` and the July fork b
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import importlib
 import json
+import logging
 import math
 import os
 import socket
@@ -23,6 +26,8 @@ from probe.sdk.run.samples.rollout import add_reply_usage, build_decoded_turns, 
 
 from ...task_label import TASK_ID_FIELD, get_task_label
 
+log = logging.getLogger(__name__)
+
 #: The generation phases a weight-version span stands for (`types.py:24-42`: `prefill_spans`, `spans`).
 PREFILL, DECODE = "prefill", "decode"
 #: Miles `Sample.Status` (`utils/types.py:236-245`) as a finish reason, and the error behind a broken one.
@@ -34,6 +39,9 @@ ERROR_REASONS = frozenset(
 )
 #: The step a train sample's group began under, stamped by its live try (`../live/`): its group and fully async step.
 SCHEDULED_STEP_KEY = "probe_scheduled_step"
+#: The task key its live try started under (`../live/`): a sample Miles aborted before its agent named the task (a copy
+#: of its input, `agentic_tool_call.py:124-131`) keeps it, not a prompt hash (12-16 run 3ec64418, episode 992:1).
+START_TASK_KEY = "probe_task_key"
 #: How the sample was sampled (`SamplingSettings`), stamped by its live try (`../live/`) or the Harbor agent function.
 SAMPLING_KEY = "probe_sampling"
 #: The checker's reason a Harbor trial failed (`verifier/reason.txt`), stamped by the Harbor agent function.
@@ -111,6 +119,8 @@ class MappingConfig:
     environment: Mapping[str, str] = field(default_factory=dict)
     #: The tools multi_turn offers every prompt (`--generate-tool-specs-path`, `generate_hub/multi_turn.py:39`).
     tool_specs: tuple = ()
+    #: The run's agent function (`--custom-agent-function-path`): a sample no live try named still keeps its task.
+    agent_path: str | None = None
 
     @classmethod
     def from_args(cls, args: Any, *, metric_paths: Mapping[str, str] | None = None, run_id: str | None = None):
@@ -127,6 +137,7 @@ class MappingConfig:
             checkpoint=_get_text(getattr(args, "hf_checkpoint", None)),
             environment=read_environment_labels(args),
             tool_specs=load_tool_specs(getattr(args, "generate_tool_specs_path", None)),
+            agent_path=read_agent_path(args),
         )
 
 
@@ -192,7 +203,10 @@ def build_generator_part(sample: Any, *, key: str, split: str, step: int, config
     counts that and moves on."""
     metadata = getattr(sample, "metadata", None)
     metadata = metadata if isinstance(metadata, Mapping) else {}
-    part: dict[str, Any] = {"key": key, "split": split, **build_task(sample, metadata)}
+    started = metadata.get(START_TASK_KEY)  # the task its live try started under
+    # None named it (Probe's live wrap off, or a generate function Miles loads per sample): its agent's task, as a start
+    agent_fields = {} if started else get_agent_task_fields(sample, metadata, config.agent_path)
+    part: dict[str, Any] = {"key": key, "split": split, **build_task(sample, {**metadata, **agent_fields}, started)}
     attempt_key = metadata.get("probe_attempt_key")  # the live try it came from (rl-next W36, `../live/`)
     if isinstance(attempt_key, str) and attempt_key:
         part["attempt_key"] = attempt_key[:512]
@@ -348,14 +362,67 @@ def read_generate_flag(args: Any, name: str, default: Any = None) -> Any:
     return value if value is not None else getattr(args, name, default)
 
 
-def build_task(sample: Any, metadata: Mapping) -> dict:
-    """The task fields: `metadata["task_id"]`, else a hash of the prompt, as the key;
-    `metadata["scenario"]` as the scenario; the prompt, Miles' `label` and the setup agent's name and description."""
+def read_agent_path(args: Any) -> str | None:
+    """The run's `--custom-agent-function-path` (a `CustomFunctionConfig` once Miles resolves it, else its path)."""
+    return _read_path(read_generate_flag(args, "custom_agent_function_path"))
+
+
+def _read_path(value: Any) -> str | None:
+    path = getattr(value, "path", value)
+    return path if isinstance(path, str) and path else None
+
+
+def get_agent_task_fields(sample: Any, metadata: Mapping[str, Any], agent_path: str | None) -> dict[str, Any]:
+    """The task fields Probe's Harbor agent will give this row (`local:<instance_id>`), when it is the agent the row
+    runs: Miles runs `sample.agent_function_path`, else the run's flag (``agent_path``, `agentic_tool_call.py:71`).
+    So the running row names the task its finished sample will. {} for any other agent; a Probe error warns once and
+    gives {}."""
+    try:  # a public door (tests/test_private_wheel.py): without the CLI package no row runs that agent
+        from probe.connectors.miles.harbor_agent import build_task_fields
+    except ImportError:
+        return {}
+    try:
+        path = _read_path(getattr(sample, "agent_function_path", None)) or agent_path
+        return build_task_fields(metadata) if path and is_harbor_agent(path) else {}
+    except Exception as exc:  # noqa: BLE001 -- fail open: the try keeps the row's own task
+        if not _WARNED_TASK:
+            _WARNED_TASK.append(True)
+            log.warning("Probe could not name a Miles agent try's task from its agent: %s", exc)
+        return {}
+
+
+@functools.lru_cache(maxsize=64)
+def is_harbor_agent(path: str) -> bool:
+    """`path` names Probe's Harbor agent, or a job's own function that calls it (12-16 run 3ec64418's
+    `agent_metrics.run`), loaded as Miles loads it: the rollout process loads it anyway to run the try
+    (`agentic_tool_call.py:66`). A load that raises is not cached: the next try asks again."""
+    from probe.connectors.miles.harbor_agent import AGENT_FUNCTION_PATH, is_agent_function
+
+    if path == AGENT_FUNCTION_PATH:
+        return True
+    try:
+        from miles.utils.function_registry import load_function
+    except ImportError:  # an older Miles: `load_function`'s own fallback, the module's attribute
+        module_path, _, name = path.rpartition(".")
+        return is_agent_function(getattr(importlib.import_module(module_path), name))
+    return is_agent_function(load_function(path))
+
+
+#: Set once this process warned that it could not name an agent try's task.
+_WARNED_TASK: list[bool] = []
+
+
+def build_task(sample: Any, metadata: Mapping, started_as: Any = None) -> dict:
+    """The task fields: `metadata["task_id"]`, else the key its live try started under (``started_as``), else a hash
+    of the prompt, as the key; `metadata["scenario"]` as the scenario; the prompt, Miles' `label` and the setup
+    agent's name and description."""
     prompt = getattr(sample, "prompt", "")
     text = prompt if isinstance(prompt, str) else json.dumps(prompt, sort_keys=True, default=str)
     task_id = metadata.get(TASK_ID_FIELD)
     if isinstance(task_id, (str, int)) and not isinstance(task_id, bool) and str(task_id):
         task_key = str(task_id)
+    elif isinstance(started_as, str) and started_as:
+        task_key = started_as
     else:
         task_key = "prompt:" + hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
     task: dict[str, Any] = {"task_key": task_key[:512], "prompt": text or None, **get_task_label(metadata)}

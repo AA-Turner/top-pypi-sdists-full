@@ -229,8 +229,11 @@ def compile_decode_and_cs(
             and verify_mma_keep_decision(plan_spec, block_m)[0]
         ):
             _mtp_fq = (True, False)
-        for mtp_tt, rw, rg, mtp_fq in itertools.product(
-            _tt_candidates, _rw_candidates, ring_builds(ring), _mtp_fq
+        from tkv.kernels.verify_shape import mixed_verify_oscar_outs
+
+        _mtp_oo = mixed_verify_oscar_outs(fuse_oscar_out, block_m, relbias=bool(relbias))
+        for mtp_tt, rw, rg, mtp_fq, mtp_oo in itertools.product(
+            _tt_candidates, _rw_candidates, ring_builds(ring), _mtp_fq, _mtp_oo
         ):
             # row_tile is a COMPILE key and is resolved from tile_tokens, so it
             # has to be resolved here too. Omitting it defaults the module to
@@ -259,9 +262,9 @@ def compile_decode_and_cs(
                 capabilities=(_bake_capability(),) if _bake_capability() else build_capabilities(),
                 logical_head_dim=logical if logical is not None else head_dim,
                 score_mod=bool(score_mod),
-                oscar_out=bool(fuse_oscar_out),
+                oscar_out=bool(mtp_oo),
             )
-            for rng, (sk, rt) in itertools.product(
+            for rng, (sk, sk_i8, rt) in itertools.product(
                 (_RANGE_FULL, _RANGE_SWA) if include_swa else (_RANGE_FULL,), builds
             ):
                 tasks.append(
@@ -277,13 +280,14 @@ def compile_decode_and_cs(
                         emit_aging_scores=False,
                         fuse_q_rot=mtp_fq,
                         fuse_oscar_q=fuse_oscar_q,
-                        fuse_oscar_out=fuse_oscar_out,
+                        fuse_oscar_out=mtp_oo,
                         reduce_nwarps=rw,
                         row_tile=rt,
                         vq_mode_k=vq_mode_k,
                         vq_mode_v=vq_mode_v,
                         ring=rg,
                         streamk=sk,
+                        streamk_int8=sk_i8,
                         **score_mod,
                         **shape_kw,
                     )

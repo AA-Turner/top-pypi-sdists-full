@@ -103,12 +103,11 @@ def sync_detailed(
 ) -> Response[Error | SiteWordPressPluginList]:
     """Install a recommended Zinn® plugin on a site in one click.
 
-     P5-071 (owner answer A277): the recommendation card's one click. Installs and activates a Zinn®
-    plugin named by a recommendation in `listSiteWordPressPlugins` or a footprint check. The zip comes
-    from **our own download server** (the current published release, SHA-256 verified before it leaves
-    the engine) until the WordPress.org directory lists the plugin, and from WordPress.org once it does.
-    The switch is read from the directory, never typed. A directory that cannot be reached takes our
-    server.
+     The recommendation card's one click. Installs and activates a Zinn® plugin named by a recommendation
+    in `listSiteWordPressPlugins` or a footprint check. The zip comes from **our own download server**
+    (the current published release, SHA-256 verified before it leaves the engine) until the
+    WordPress.org directory lists the plugin, and from WordPress.org once it does. The switch is read
+    from the directory, never typed. A directory that cannot be reached takes our server.
 
     `404` when our server has no verified current release of the plugin. Requires `sites.view` and
     `sites.panel_access`.
@@ -146,12 +145,11 @@ def sync(
 ) -> Error | SiteWordPressPluginList | None:
     """Install a recommended Zinn® plugin on a site in one click.
 
-     P5-071 (owner answer A277): the recommendation card's one click. Installs and activates a Zinn®
-    plugin named by a recommendation in `listSiteWordPressPlugins` or a footprint check. The zip comes
-    from **our own download server** (the current published release, SHA-256 verified before it leaves
-    the engine) until the WordPress.org directory lists the plugin, and from WordPress.org once it does.
-    The switch is read from the directory, never typed. A directory that cannot be reached takes our
-    server.
+     The recommendation card's one click. Installs and activates a Zinn® plugin named by a recommendation
+    in `listSiteWordPressPlugins` or a footprint check. The zip comes from **our own download server**
+    (the current published release, SHA-256 verified before it leaves the engine) until the
+    WordPress.org directory lists the plugin, and from WordPress.org once it does. The switch is read
+    from the directory, never typed. A directory that cannot be reached takes our server.
 
     `404` when our server has no verified current release of the plugin. Requires `sites.view` and
     `sites.panel_access`.
@@ -184,12 +182,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteWordPressPluginList]:
     """Install a recommended Zinn® plugin on a site in one click.
 
-     P5-071 (owner answer A277): the recommendation card's one click. Installs and activates a Zinn®
-    plugin named by a recommendation in `listSiteWordPressPlugins` or a footprint check. The zip comes
-    from **our own download server** (the current published release, SHA-256 verified before it leaves
-    the engine) until the WordPress.org directory lists the plugin, and from WordPress.org once it does.
-    The switch is read from the directory, never typed. A directory that cannot be reached takes our
-    server.
+     The recommendation card's one click. Installs and activates a Zinn® plugin named by a recommendation
+    in `listSiteWordPressPlugins` or a footprint check. The zip comes from **our own download server**
+    (the current published release, SHA-256 verified before it leaves the engine) until the
+    WordPress.org directory lists the plugin, and from WordPress.org once it does. The switch is read
+    from the directory, never typed. A directory that cannot be reached takes our server.
 
     `404` when our server has no verified current release of the plugin. Requires `sites.view` and
     `sites.panel_access`.
@@ -225,12 +222,11 @@ async def asyncio(
 ) -> Error | SiteWordPressPluginList | None:
     """Install a recommended Zinn® plugin on a site in one click.
 
-     P5-071 (owner answer A277): the recommendation card's one click. Installs and activates a Zinn®
-    plugin named by a recommendation in `listSiteWordPressPlugins` or a footprint check. The zip comes
-    from **our own download server** (the current published release, SHA-256 verified before it leaves
-    the engine) until the WordPress.org directory lists the plugin, and from WordPress.org once it does.
-    The switch is read from the directory, never typed. A directory that cannot be reached takes our
-    server.
+     The recommendation card's one click. Installs and activates a Zinn® plugin named by a recommendation
+    in `listSiteWordPressPlugins` or a footprint check. The zip comes from **our own download server**
+    (the current published release, SHA-256 verified before it leaves the engine) until the
+    WordPress.org directory lists the plugin, and from WordPress.org once it does. The switch is read
+    from the directory, never typed. A directory that cannot be reached takes our server.
 
     `404` when our server has no verified current release of the plugin. Requires `sites.view` and
     `sites.panel_access`.

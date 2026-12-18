@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: azure-containerapps-sandbox
-Version: 1.0.0b2
+Version: 1.0.0b3
 Summary: Azure Container Apps Sandbox data-plane SDK for Python. Community preview.
 Author-email: Microsoft <acasupport@microsoft.com>
 License: MIT
@@ -113,7 +113,7 @@ picks up `az login`, managed identity, environment variables, etc.
 ## Import container images
 
 Sync and async `create_disk_image` and `begin_create_disk_image` import registry
-images using `PUT /diskimages/v2`. Image references (including tags, digests and
+images using `POST /diskimages`. Image references (including tags, digests and
 registry ports) are sent unchanged. `create_disk_image` returns immediately;
 `begin_create_disk_image` polls the disk image with GET until it is ready.
 
@@ -127,22 +127,21 @@ private_image = client.begin_create_disk_image(
 ).result()
 identity_image = client.begin_create_disk_image(
     "example.azurecr.io/team/app:v1",
-    managed_identity_client_id="<user-assigned-identity-client-id>",
+    managed_identity_resource_id=(
+        "/subscriptions/<subscription>/resourceGroups/<resource-group>/providers/"
+        "Microsoft.ManagedIdentity/userAssignedIdentities/<identity>"
+    ),
 ).result()
 ```
 
-Omit both authentication options for anonymous pulls. Credentials require both a
+Omit all authentication options for anonymous pulls. Credentials require both a
 nonempty username and token and cannot be combined with managed identity.
 `managed_identity_client_id="system"` selects the sandbox group's
-system-assigned identity (case-insensitive). A user-assigned identity must be an
-identity client ID, not an ARM resource ID. Configure the identity on the group
-separately and grant it registry pull permissions. The SDK passes the supplied
-identity selector directly to the data plane and does not look up identities
-through ARM.
-
-**Breaking change:** replace `managed_identity_resource_id` with
-`managed_identity_client_id`; for user-assigned identities, supply the client ID
-rather than the resource ID.
+system-assigned identity (case-insensitive). For a user-assigned identity, set
+`managed_identity_resource_id` to the ARM resource ID of an identity attached to
+the sandbox group. Configure registry pull permissions separately. User-assigned
+identity client IDs are rejected because the `2026-09-01-preview` API requires
+the resource ID.
 
 **Breaking change:** disk-image create methods no longer accept `entrypoint` or
 `cmd`, including via `**kwargs`. Configure command overrides when creating the

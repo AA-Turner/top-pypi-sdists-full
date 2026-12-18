@@ -23,8 +23,8 @@ class AdsAnalyticsTruth:
     Attributes:
         tracked_accounts (int):
         untracked_accounts (int): Accounts that have never sent a first-party outcome; left out of the comparison (they
-            have no truth
-        untracked_active_accounts (int): Of those
+            have no truth, which is not zero).
+        untracked_active_accounts (int): Of those, the ones with figures in the period.
         network_conversions_milli (int): BIDDABLE: the tracked accounts' conversions on the goals that count for bidding
             (every primary action). A sale on any other goal is still RECORDED by the network and is not in this figure; the
             dashboard labels it 'what the networks' bidding can see'.

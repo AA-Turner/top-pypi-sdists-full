@@ -101,11 +101,12 @@ def sync_detailed(
 
      Signed exactly like `/v1/leadstore/share/outbound/cancel`. Read-only: nothing is stored, queued or
     refused, so it is not audited. Each row is judged with the push intake's rules (suppression and
-    legal desks, the zh_launch country rule, the CA/AU/NZ role rule) and then the feed's, in their
-    order: `duplicate_person` (already a lead of that pool, already queued or sent for this project, or
-    twice in this batch), `in_v2_outreach` (a lead of another V2 pool), `not_importable` (the import's
-    own offline verdicts, such as a refused country). `ok` means V2 would take it today; the push and
-    the feed still judge every row. At most 5000 rows.
+    legal desks, the zh_launch country rule) and then the feed's, in their order: `duplicate_person`
+    (already a lead of that pool, already queued or sent for this project, or twice in this batch),
+    `not_importable` (the import's own offline verdicts, such as a refused country). A lead of another
+    V2 pool is `ok`: the feed holds it until 7 days after that thread's last mail, then sends it as this
+    pool's own (never refused). `ok` means V2 would take it today; the push and the feed still judge
+    every row. At most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundCheckProject):
@@ -147,11 +148,12 @@ def sync(
 
      Signed exactly like `/v1/leadstore/share/outbound/cancel`. Read-only: nothing is stored, queued or
     refused, so it is not audited. Each row is judged with the push intake's rules (suppression and
-    legal desks, the zh_launch country rule, the CA/AU/NZ role rule) and then the feed's, in their
-    order: `duplicate_person` (already a lead of that pool, already queued or sent for this project, or
-    twice in this batch), `in_v2_outreach` (a lead of another V2 pool), `not_importable` (the import's
-    own offline verdicts, such as a refused country). `ok` means V2 would take it today; the push and
-    the feed still judge every row. At most 5000 rows.
+    legal desks, the zh_launch country rule) and then the feed's, in their order: `duplicate_person`
+    (already a lead of that pool, already queued or sent for this project, or twice in this batch),
+    `not_importable` (the import's own offline verdicts, such as a refused country). A lead of another
+    V2 pool is `ok`: the feed holds it until 7 days after that thread's last mail, then sends it as this
+    pool's own (never refused). `ok` means V2 would take it today; the push and the feed still judge
+    every row. At most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundCheckProject):
@@ -188,11 +190,12 @@ async def asyncio_detailed(
 
      Signed exactly like `/v1/leadstore/share/outbound/cancel`. Read-only: nothing is stored, queued or
     refused, so it is not audited. Each row is judged with the push intake's rules (suppression and
-    legal desks, the zh_launch country rule, the CA/AU/NZ role rule) and then the feed's, in their
-    order: `duplicate_person` (already a lead of that pool, already queued or sent for this project, or
-    twice in this batch), `in_v2_outreach` (a lead of another V2 pool), `not_importable` (the import's
-    own offline verdicts, such as a refused country). `ok` means V2 would take it today; the push and
-    the feed still judge every row. At most 5000 rows.
+    legal desks, the zh_launch country rule) and then the feed's, in their order: `duplicate_person`
+    (already a lead of that pool, already queued or sent for this project, or twice in this batch),
+    `not_importable` (the import's own offline verdicts, such as a refused country). A lead of another
+    V2 pool is `ok`: the feed holds it until 7 days after that thread's last mail, then sends it as this
+    pool's own (never refused). `ok` means V2 would take it today; the push and the feed still judge
+    every row. At most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundCheckProject):
@@ -232,11 +235,12 @@ async def asyncio(
 
      Signed exactly like `/v1/leadstore/share/outbound/cancel`. Read-only: nothing is stored, queued or
     refused, so it is not audited. Each row is judged with the push intake's rules (suppression and
-    legal desks, the zh_launch country rule, the CA/AU/NZ role rule) and then the feed's, in their
-    order: `duplicate_person` (already a lead of that pool, already queued or sent for this project, or
-    twice in this batch), `in_v2_outreach` (a lead of another V2 pool), `not_importable` (the import's
-    own offline verdicts, such as a refused country). `ok` means V2 would take it today; the push and
-    the feed still judge every row. At most 5000 rows.
+    legal desks, the zh_launch country rule) and then the feed's, in their order: `duplicate_person`
+    (already a lead of that pool, already queued or sent for this project, or twice in this batch),
+    `not_importable` (the import's own offline verdicts, such as a refused country). A lead of another
+    V2 pool is `ok`: the feed holds it until 7 days after that thread's last mail, then sends it as this
+    pool's own (never refused). `ok` means V2 would take it today; the push and the feed still judge
+    every row. At most 5000 rows.
 
     Args:
         project (PostLeadStoreShareOutboundCheckProject):

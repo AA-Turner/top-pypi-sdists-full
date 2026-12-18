@@ -3,9 +3,10 @@
 //! Notes / Simplifications (documented for future refinement):
 //! - XLOOKUP supports: lookup_value, lookup_array, return_array, [if_not_found], [match_mode], [search_mode]
 //!   * match_mode: 0 exact (default), -1 exact-or-next-smaller, 1 exact-or-next-larger, 2 wildcard (basic * ?)
-//!   * search_mode: 1 forward (default), -1 reverse; 2 / -2 use linear scans.
-//!     Approximate -2 scans in reverse; exact/wildcard ±2 retain forward fallback.
-//!     Approximate mode validates ascending input, or descending input for -2.
+//!   * search_mode: 1 forward (default), -1 reverse, 2 / -2 binary in match modes -1 / 1.
+//!     Match modes -1 and 1 search as Excel does (`next_match`): one order
+//!     across types, a linear scan in 1 / -1 and a binary search in 2 / -2,
+//!     with no order check. Exact/wildcard ±2 retain forward fallback.
 //!   * Wildcard mode (2) is case-insensitive and supports Excel-style escapes (~).
 //! - FILTER supports: array, include, [if_empty]; Shapes must be broadcast-compatible by rows (include is 1-D).
 //!   * include may be vertical column vector OR same sized 2D; we reduce any non-zero truthy cell to include row.
@@ -16,21 +17,20 @@
 //! - All functions return Array literal values (spills) – engine handles spill placement later.
 //!
 //! TODO(backlog):
-//! - Binary search for XLOOKUP approximate modes; currently linear scan.
-//! - Better type coercion parity with Excel (booleans/text vs numbers nuances).
-//! - Match unsorted detection for approximate modes (#N/A) and wildcard escaping.
+//! - Binary search for exact match with search mode ±2, as Excel does; currently linear scan.
+//! - Better type coercion parity with Excel in exact mode (booleans/text vs numbers nuances).
 //! - PERFORMANCE: streaming FILTER without full materialization; UNIQUE using smallvec for tiny sets.
 
 use super::super::utils::collapse_if_scalar;
-use super::lookup_utils::{
-    PreparedLookupMatcher, SortKey, cmp_for_lookup, reference_extent, value_to_f64_lenient,
-};
+use super::lookup_utils::{PreparedLookupMatcher, SortKey, reference_extent};
+use super::next_match::{Neighbour, SearchMode, find_next_match};
 use crate::args::{ArgSchema, CoercionPolicy, ShapeKind};
 use crate::engine::lookup_index_cache::LookupAxis;
-use crate::function::Function; // FnCaps imported via macro
+use crate::function::{Function, FunctionResolution, resolution_to_reference}; // FnCaps imported via macro
 use crate::traits::{ArgumentHandle, FunctionContext};
 use formualizer_common::{ArgKind, ExcelError, ExcelErrorKind, LiteralValue};
 use formualizer_macros::func_caps;
+use formualizer_parse::parser::ReferenceType;
 use std::collections::HashMap;
 
 // Generated-array allocation guard: shared with other materializing builtins;
@@ -55,16 +55,35 @@ fn declared_shape(handle: &ArgumentHandle<'_, '_>, view: (usize, usize)) -> (usi
 
 /* ───────────────────────── helpers ───────────────────────── */
 
+/// The lookup value of `XLOOKUP` or `XMATCH`. An omitted one is blank, as in
+/// Excel: `XMATCH(,A1:A4)` finds a blank cell, as a blank cell's reference
+/// does, where `value()` would read the omission as 0.
+fn lookup_value_arg(handle: &ArgumentHandle<'_, '_>) -> Result<LiteralValue, ExcelError> {
+    if handle.is_omitted() {
+        Ok(LiteralValue::Empty)
+    } else {
+        Ok(handle.value()?.into_literal())
+    }
+}
+
 pub fn super_wildcard_match(pattern: &str, text: &str) -> bool {
     super::lookup_utils::wildcard_pattern_match(pattern, text)
 }
 
+/// The position of the blank cell that an exact or wildcard search for a
+/// blank lookup value finds among the `len` cells of `view`. The cells past
+/// the view, up to `declared_len` (1,048,576 for a whole column), are blank,
+/// as in `find_next_match`: forward the first of them is `len`, in reverse
+/// the last is `declared_len - 1`, so they are never read.
 fn find_semantic_empty(
     view: &crate::engine::range_view::RangeView<'_>,
     len: usize,
+    declared_len: usize,
     vertical: bool,
     reverse: bool,
 ) -> Option<usize> {
+    let declared_len = declared_len.max(len);
+    let has_tail = declared_len > len;
     let is_empty = |i| {
         let value = if vertical {
             view.get_cell(i, 0)
@@ -75,9 +94,13 @@ fn find_semantic_empty(
     };
 
     if reverse {
-        (0..len).rev().find(|&i| is_empty(i))
+        if has_tail {
+            Some(declared_len - 1)
+        } else {
+            (0..len).rev().find(|&i| is_empty(i))
+        }
     } else {
-        (0..len).find(|&i| is_empty(i))
+        (0..len).find(|&i| is_empty(i)).or(has_tail.then_some(len))
     }
 }
 
@@ -92,12 +115,15 @@ pub struct XLookupFn;
 ///
 /// # Remarks
 /// - Defaults: `match_mode=0` (exact), `search_mode=1` (first-to-last).
-/// - In exact and wildcard modes, a blank lookup value selects only a blank candidate; numeric zero and empty text remain distinct.
+/// - A blank or omitted lookup value selects a blank candidate; numeric zero and empty text remain distinct.
 /// - `if_not_found` is optional; if omitted and no match exists, returns `#N/A`.
 /// - `match_mode`: `0` exact, `-1` exact-or-next-smaller, `1` exact-or-next-larger, `2` wildcard.
-/// - `search_mode`: `1` forward, `-1` reverse; approximate `2`/`-2` use linear forward/reverse fallback with ascending/descending sorted input.
-/// - Exact/wildcard `2`/`-2` retain forward fallback. Approximate ties follow scan direction.
-/// - Approximate modes otherwise retain the ascending-input requirement.
+/// - `search_mode`: `1` first-to-last, `-1` last-to-first, `2` binary search ascending, `-2` binary search descending (binary in match modes `-1` and `1` only).
+/// - Match modes `-1` and `1` compare across types in Excel's order: numbers and dates < text < `FALSE` < `TRUE` < errors < blank cells. Text uses Excel's collation and is never read as a number. A blank lookup value ranks above every value.
+/// - Search modes `1` and `-1` need no sorted data: the first equal cell wins, otherwise the closest value, the first one met among equals.
+/// - In match modes `-1` and `1`, search modes `2` and `-2` binary-search as Excel does: on data sorted in that direction they find the exact or next value. They do not reject data because it is unsorted, but on such data the result is the cell the search lands on, and the search can still find no match (`#N/A`).
+/// - The blank cells after the data of a whole column or row, or of a longer range, take part as blank cells.
+/// - Exact/wildcard `2`/`-2` retain forward fallback.
 /// - `lookup_array` must be 1D. Invalid shape returns `#VALUE!`.
 /// - If `return_array` is multi-column or multi-row, the matched row/column is returned as a spill.
 ///
@@ -135,7 +161,7 @@ pub struct XLookupFn;
 ///   - FILTER
 /// faq:
 ///   - q: "How do match_mode and search_mode interact?"
-///     a: "match_mode controls exact/approximate/wildcard behavior, while search_mode controls scan direction; reverse search (-1) returns the last matching position."
+///     a: "match_mode controls exact/approximate/wildcard behavior, while search_mode controls the direction, or, in match modes -1 and 1, a binary search with 2 or -2; reverse search (-1) returns the last matching position."
 ///   - q: "What happens when no match is found?"
 ///     a: "If if_not_found is provided, XLOOKUP returns that value; otherwise it returns #N/A."
 ///   - q: "Why do I get #VALUE! from XLOOKUP on valid ranges?"
@@ -149,10 +175,10 @@ pub struct XLookupFn;
 /// Variadic: true
 /// Signature: XLOOKUP(arg1: any@scalar, arg2: range@range, arg3: range@range, arg4?: any@scalar, arg5?: number@scalar, arg6?...: number@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}; arg2{kinds=range,required=true,shape=range,by_ref=false,coercion=None,max=None,repeating=None,default=false}; arg3{kinds=range,required=true,shape=range,by_ref=false,coercion=None,max=None,repeating=None,default=false}; arg4{kinds=any,required=false,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}; arg5{kinds=number,required=false,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=true}; arg6{kinds=number,required=false,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=true}
-/// Caps: PURE, LOOKUP
+/// Caps: PURE, LOOKUP, RETURNS_REFERENCE
 /// [formualizer-docgen:schema:end]
 impl Function for XLookupFn {
-    func_caps!(PURE, LOOKUP, MAY_SPILL);
+    func_caps!(PURE, LOOKUP, RETURNS_REFERENCE, MAY_SPILL);
     fn name(&self) -> &'static str {
         "XLOOKUP"
     }
@@ -236,6 +262,30 @@ impl Function for XLookupFn {
         });
         &SCHEMA
     }
+    fn eval_reference<'a, 'b, 'c>(
+        &self,
+        args: &'c [ArgumentHandle<'a, 'b>],
+        ctx: &dyn FunctionContext<'b>,
+    ) -> Option<Result<ReferenceType, ExcelError>> {
+        resolution_to_reference(resolve_xlookup_reference(args, ctx)?)
+    }
+    fn resolve_reference_or_value<'a, 'b, 'c>(
+        &self,
+        args: &'c [ArgumentHandle<'a, 'b>],
+        ctx: &dyn FunctionContext<'b>,
+        _value_fallback: &dyn Fn() -> Result<crate::traits::CalcValue<'b>, ExcelError>,
+    ) -> Result<FunctionResolution<'b>, ExcelError> {
+        match resolve_xlookup_reference(args, ctx) {
+            Some(resolution) => resolution,
+            // The value path runs over these same handles, which keep the
+            // lookup value and return array the probe already evaluated: the
+            // caller's fallback would evaluate every argument again.
+            None => self
+                .dispatch(args, ctx)
+                .map(crate::numeric_cmp::canonicalize_zero_result)
+                .map(FunctionResolution::Value),
+        }
+    }
     fn eval<'a, 'b, 'c>(
         &self,
         args: &'c [ArgumentHandle<'a, 'b>],
@@ -249,14 +299,14 @@ impl Function for XLookupFn {
         // An array (or multi-cell range) of lookup values lifts the call, as
         // in Excel: one lookup per element, each giving the first cell of its
         // return row or column (`XLOOKUP(D1:D6, H1:H3, I1:J3)` is a column).
-        match args[0].value()?.into_literal() {
+        match lookup_value_arg(&args[0])? {
             LiteralValue::Array(needles) => {
                 let cost = super::lookup_utils::lookup_cost(&args[1]);
                 super::lookup_utils::lift_lookup_values(ctx, needles, cost, |needle| {
-                    XLookupFn::lookup_one(args, ctx, needle)
+                    XLookupFn::lookup_one(args, ctx, needle, true)
                 })
             }
-            lookup_value => XLookupFn::lookup_one(args, ctx, lookup_value),
+            lookup_value => XLookupFn::lookup_one(args, ctx, lookup_value, false),
         }
     }
 }
@@ -265,21 +315,38 @@ impl XLookupFn {
     /// One `XLOOKUP` of a single lookup value (the arity is already checked).
     fn lookup_one<'b>(
         args: &[ArgumentHandle<'_, 'b>],
+        ctx: &dyn FunctionContext<'b>,
+        lookup_value: LiteralValue,
+        first_only: bool,
+    ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
+        match XLookupFn::locate(args, ctx, lookup_value)? {
+            Located::Done(value) => Ok(crate::traits::CalcValue::Scalar(value)),
+            Located::Found {
+                ret_view,
+                idx,
+                vertical,
+            } => project_match(ret_view, idx, vertical, first_only, ctx),
+            Located::NotFound => not_found_value(args),
+        }
+    }
+
+    /// Validates the arguments of one `XLOOKUP` and searches for
+    /// `lookup_value`, without projecting the match.
+    fn locate<'b>(
+        args: &[ArgumentHandle<'_, 'b>],
         _ctx: &dyn FunctionContext<'b>,
         lookup_value: LiteralValue,
-    ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
+    ) -> Result<Located<'b>, ExcelError> {
         if let LiteralValue::Error(ref e) = lookup_value {
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                e.clone(),
-            )));
+            return Ok(Located::Done(LiteralValue::Error(e.clone())));
         }
         let lookup_view = match args[1].range_view_or_scalar() {
             Ok(v) => v,
-            Err(e) => return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(e))),
+            Err(e) => return Ok(Located::Done(LiteralValue::Error(e))),
         };
         let ret_view = match args[2].range_view_or_scalar() {
             Ok(v) => v,
-            Err(e) => return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(e))),
+            Err(e) => return Ok(Located::Done(LiteralValue::Error(e))),
         };
 
         let (lookup_rows, lookup_cols) = lookup_view.dims();
@@ -300,34 +367,37 @@ impl XLookupFn {
             false
         };
         if length_mismatch {
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+            return Ok(Located::Done(LiteralValue::Error(
                 ExcelError::new(ExcelErrorKind::Value)
                     .with_message("XLOOKUP lookup_array and return_array differ in length"),
             )));
         }
 
         // XLOOKUP requires a 1-D lookup array (single row or single column).
+        // The declared shape gives the axis, so a whole row whose used region
+        // is one cell still searches across. A lookup array that declares
+        // nothing (an empty computed array) takes the return array's axis.
         // If the lookup range is completely empty (used-region trimmed to 0),
         // fall back to the return range's used-region length and treat missing lookup
         // cells as Empty.
-        let vertical = if lookup_cols == 1 {
+        let vertical = if declared_lookup_cols == 1 {
             true
-        } else if lookup_rows == 1 {
+        } else if declared_lookup_rows == 1 {
             false
-        } else if lookup_rows == 0 && lookup_cols == 0 {
-            if ret_cols == 1 {
+        } else if declared_lookup_rows == 0 && declared_lookup_cols == 0 {
+            if declared_ret_cols == 1 {
                 true
-            } else if ret_rows == 1 {
+            } else if declared_ret_rows == 1 {
                 false
             } else {
-                return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                    ExcelError::new(ExcelErrorKind::Value),
-                )));
+                return Ok(Located::Done(LiteralValue::Error(ExcelError::new(
+                    ExcelErrorKind::Value,
+                ))));
             }
         } else {
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                ExcelError::new(ExcelErrorKind::Value),
-            )));
+            return Ok(Located::Done(LiteralValue::Error(ExcelError::new(
+                ExcelErrorKind::Value,
+            ))));
         };
 
         let lookup_len = {
@@ -338,12 +408,11 @@ impl XLookupFn {
                 raw
             }
         };
-
-        if lookup_len == 0 {
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                ExcelError::new(ExcelErrorKind::Na),
-            )));
-        }
+        let declared_len = if vertical {
+            declared_lookup_rows
+        } else {
+            declared_lookup_cols
+        };
 
         let mode = |idx: usize, default: f64, allowed: &[f64]| -> Result<i64, ExcelError> {
             let number = if idx >= args.len() || args[idx].is_omitted() {
@@ -360,7 +429,6 @@ impl XLookupFn {
         };
         let match_mode = mode(4, 0.0, &[-1.0, 0.0, 1.0, 2.0])?;
         let search_mode = mode(5, 1.0, &[-2.0, -1.0, 1.0, 2.0])?;
-        let reverse = search_mode == -1 || search_mode == -2;
 
         let wildcard = match_mode == 2;
 
@@ -368,7 +436,17 @@ impl XLookupFn {
         let needle = lookup_value;
         if match_mode == 0 || wildcard {
             if matches!(needle, LiteralValue::Empty) {
-                found = find_semantic_empty(&lookup_view, lookup_len, vertical, search_mode == -1);
+                found = find_semantic_empty(
+                    &lookup_view,
+                    lookup_len,
+                    declared_len,
+                    vertical,
+                    search_mode == -1,
+                );
+            } else if lookup_len == 0 {
+                return Ok(Located::Done(LiteralValue::Error(ExcelError::new(
+                    ExcelErrorKind::Na,
+                ))));
             } else if match_mode == 0 && search_mode == 1 && lookup_rows > 0 && lookup_cols > 0 {
                 let axis = if vertical {
                     LookupAxis::ColumnInView(0)
@@ -393,19 +471,12 @@ impl XLookupFn {
                     _ctx.date_system(),
                 )?;
             } else if search_mode == -1 {
-                let prepared_matcher =
-                    PreparedLookupMatcher::new(&needle, wildcard, _ctx.date_system());
-                for i in (0..lookup_len).rev() {
-                    let cand = if vertical {
-                        lookup_view.get_cell(i, 0)
-                    } else {
-                        lookup_view.get_cell(0, i)
-                    };
-                    if prepared_matcher.matches(&cand) {
-                        found = Some(i);
-                        break;
-                    }
-                }
+                found = super::lookup_utils::find_last_exact_index_in_view(
+                    &lookup_view,
+                    &needle,
+                    wildcard,
+                    _ctx.date_system(),
+                )?;
             } else {
                 // Fallback linear scan (also used when the lookup view is empty and
                 // we are treating missing cells as Empty).
@@ -423,125 +494,224 @@ impl XLookupFn {
                     }
                 }
             }
-        } else if match_mode == -1 || match_mode == 1 {
-            let needle_num = value_to_f64_lenient(&needle, _ctx.date_system());
-            let mut best_idx: Option<usize> = None;
-            let mut best_val: f64 = if match_mode == -1 {
-                f64::NEG_INFINITY
-            } else {
-                f64::INFINITY
-            };
-
-            // Preserve the existing sorted-input requirement for approximate
-            // lookup, with descending order for -2. Validate in physical order
-            // separately from selection so reverse scans use the same contract.
-            let mut prev: Option<LiteralValue> = None;
-            for i in 0..lookup_len {
-                let cand = if vertical {
-                    lookup_view.get_cell(i, 0)
-                } else {
-                    lookup_view.get_cell(0, i)
-                };
-                if let Some(p) = prev.as_ref() {
-                    let sorted_ok = cmp_for_lookup(p, &cand, _ctx.date_system())
-                        .is_some_and(|o| if search_mode == -2 { o >= 0 } else { o <= 0 });
-                    if !sorted_ok {
-                        return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                            ExcelError::new(ExcelErrorKind::Na),
-                        )));
+        } else if let Some(neighbour) = Neighbour::from_match_mode(match_mode) {
+            // The cells past the view, up to the declared length, are blank.
+            found = find_next_match(
+                lookup_len,
+                declared_len,
+                |i| {
+                    if vertical {
+                        lookup_view.get_cell(i, 0)
+                    } else {
+                        lookup_view.get_cell(0, i)
                     }
-                }
-                prev = Some(cand);
-            }
-
-            // Linear selection deliberately retains the provider's directional
-            // duplicate policy; accepting ±2 does not imply a binary algorithm.
-            for offset in 0..lookup_len {
-                let i = if reverse {
-                    lookup_len - 1 - offset
-                } else {
-                    offset
-                };
-                let cand = if vertical {
-                    lookup_view.get_cell(i, 0)
-                } else {
-                    lookup_view.get_cell(0, i)
-                };
-
-                if cmp_for_lookup(&cand, &needle, _ctx.date_system()).is_some_and(|o| o == 0) {
-                    found = Some(i);
-                    break;
-                }
-
-                if let (Some(nn), Some(vv)) =
-                    (needle_num, value_to_f64_lenient(&cand, _ctx.date_system()))
-                {
-                    if match_mode == -1 {
-                        if vv <= nn && vv > best_val {
-                            best_val = vv;
-                            best_idx = Some(i);
-                        }
-                    } else if vv >= nn && vv < best_val {
-                        best_val = vv;
-                        best_idx = Some(i);
-                    }
-                }
-            }
-
-            if found.is_none() {
-                found = best_idx;
-            }
+                },
+                &needle,
+                neighbour,
+                SearchMode::from_code(search_mode),
+                _ctx.date_system(),
+            );
         } else {
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                ExcelError::new(ExcelErrorKind::Value),
-            )));
+            return Ok(Located::Done(LiteralValue::Error(ExcelError::new(
+                ExcelErrorKind::Value,
+            ))));
         }
 
-        if let Some(idx) = found {
-            let (ret_rows, ret_cols) = ret_view.dims();
-            if ret_rows == 0 || ret_cols == 0 {
-                return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Empty));
-            }
-
-            if vertical {
-                if ret_cols == 1 {
-                    return Ok(crate::traits::CalcValue::Scalar(ret_view.get_cell(idx, 0)));
-                }
-                let mut row_out: Vec<LiteralValue> = Vec::with_capacity(ret_cols);
-                for c in 0..ret_cols {
-                    row_out.push(ret_view.get_cell(idx, c));
-                }
-                return Ok(crate::traits::CalcValue::Range(
-                    crate::engine::range_view::RangeView::from_owned_rows(
-                        vec![row_out],
-                        _ctx.date_system(),
-                    ),
-                ));
-            }
-
-            // Horizontal orientation: treat idx as column.
-            if ret_rows == 1 {
-                return Ok(crate::traits::CalcValue::Scalar(ret_view.get_cell(0, idx)));
-            }
-
-            let mut col_out: Vec<Vec<LiteralValue>> = Vec::with_capacity(ret_rows);
-            for r in 0..ret_rows {
-                col_out.push(vec![ret_view.get_cell(r, idx)]);
-            }
-            return Ok(crate::traits::CalcValue::Range(
-                crate::engine::range_view::RangeView::from_owned_rows(col_out, _ctx.date_system()),
-            ));
-        }
-
-        // An omitted-in-place slot (`XLOOKUP(v,l,r,,mode)`) is not a supplied
-        // if_not_found; Excel returns #N/A, not the omitted slot's 0.
-        if args.len() >= 4 && !args[3].is_omitted() {
-            return args[3].value();
-        }
-        Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-            ExcelError::new(ExcelErrorKind::Na),
-        )))
+        Ok(match found {
+            Some(idx) => Located::Found {
+                ret_view,
+                idx,
+                vertical,
+            },
+            None => Located::NotFound,
+        })
     }
+}
+
+/// `XLOOKUP` as a reference: a match in a `return_array` that is a bounded
+/// sheet reference is the matched cell, row (vertical lookup) or column
+/// (horizontal lookup) of that reference, as in Excel, where
+/// `SUM(XLOOKUP(...))` skips a matched text cell like any referenced cell and
+/// `ROW(XLOOKUP(...))` or `A1:XLOOKUP(...)` work.
+///
+/// `None` hands the call to the value path: an array of
+/// lookup values (element-wise lifting), or a `return_array` that is not a
+/// bounded cell or range reference. Unmatched lookups and argument errors
+/// resolve to the values the value path returns.
+fn resolve_xlookup_reference<'b>(
+    args: &[ArgumentHandle<'_, 'b>],
+    ctx: &dyn FunctionContext<'b>,
+) -> Option<Result<FunctionResolution<'b>, ExcelError>> {
+    // Invalid calls must go through the same validation as bare XLOOKUP.
+    if !(XLookupFn.min_args()..=XLookupFn.arg_schema().len()).contains(&args.len()) {
+        return Some(XLookupFn.dispatch(args, ctx).map(FunctionResolution::Value));
+    }
+    let lookup_value = match lookup_value_arg(&args[0]) {
+        Ok(value) => value,
+        Err(error) => return Some(Err(error)),
+    };
+    if matches!(lookup_value, LiteralValue::Array(_)) {
+        return None;
+    }
+    let value = |value: LiteralValue| {
+        Some(Ok(FunctionResolution::Value(
+            crate::traits::CalcValue::Scalar(value),
+        )))
+    };
+    // Match locate's argument order before probing the return reference.
+    // The lookup argument is memoized by resolve_once, including for UDFs.
+    if matches!(lookup_value, LiteralValue::Error(_)) {
+        return value(lookup_value);
+    }
+    let argument_error = |error: ExcelError| {
+        if crate::builtins::logical_ext::is_live_fault(&error) {
+            Some(Err(error))
+        } else {
+            value(LiteralValue::Error(error))
+        }
+    };
+    if let Err(error) = args[1].range_view_or_scalar() {
+        return argument_error(error);
+    }
+    let base = match args[2].resolve_reference_or_value() {
+        Ok(FunctionResolution::Reference(reference)) => reference,
+        Ok(_) => return None,
+        Err(error) => return argument_error(error),
+    };
+    let (sheet, sr, sc, er, ec) = match base {
+        ReferenceType::Cell {
+            sheet, row, col, ..
+        } => (sheet, row, col, row, col),
+        ReferenceType::Range {
+            sheet,
+            start_row: Some(sr),
+            start_col: Some(sc),
+            end_row: Some(er),
+            end_col: Some(ec),
+            ..
+        } if sr <= er && sc <= ec => (sheet, sr, sc, er, ec),
+        _ => return None,
+    };
+    let (idx, vertical) = match XLookupFn::locate(args, ctx, lookup_value) {
+        Ok(Located::Found { idx, vertical, .. }) => (idx, vertical),
+        Ok(Located::Done(result)) => return value(result),
+        Ok(Located::NotFound) => {
+            return Some(not_found_value(args).map(FunctionResolution::Value));
+        }
+        Err(error) if crate::traits::is_spreadsheet_error(&error) => {
+            return value(LiteralValue::Error(error));
+        }
+        Err(error) => return Some(Err(error)),
+    };
+    let offset = u32::try_from(idx).ok()?;
+    let (sr, sc, er, ec) = if vertical {
+        let row = sr.checked_add(offset).filter(|row| *row <= er)?;
+        (row, sc, row, ec)
+    } else {
+        let col = sc.checked_add(offset).filter(|col| *col <= ec)?;
+        (sr, col, er, col)
+    };
+    let reference = if sr == er && sc == ec {
+        ReferenceType::cell(sheet, sr, sc)
+    } else {
+        ReferenceType::Range {
+            sheet,
+            start_row: Some(sr),
+            start_col: Some(sc),
+            end_row: Some(er),
+            end_col: Some(ec),
+            start_row_abs: false,
+            start_col_abs: false,
+            end_row_abs: false,
+            end_col_abs: false,
+        }
+    };
+    Some(Ok(FunctionResolution::Reference(reference)))
+}
+
+/// What one `XLOOKUP` search decided, before the match is projected.
+enum Located<'b> {
+    /// A result fixed before or instead of a search (an argument error, an
+    /// unsorted approximate lookup, ...).
+    Done(LiteralValue),
+    /// The match at `idx` along the lookup axis of `ret_view`.
+    Found {
+        ret_view: crate::engine::range_view::RangeView<'b>,
+        idx: usize,
+        vertical: bool,
+    },
+    /// No match: `if_not_found`, or `#N/A`.
+    NotFound,
+}
+
+/// The value of an unmatched `XLOOKUP`. An omitted-in-place slot
+/// (`XLOOKUP(v,l,r,,mode)`) is not a supplied if_not_found; Excel returns
+/// `#N/A`, not the omitted slot's 0.
+fn not_found_value<'b>(
+    args: &[ArgumentHandle<'_, 'b>],
+) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
+    if args.len() >= 4 && !args[3].is_omitted() {
+        return args[3].value();
+    }
+    Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+        ExcelError::new(ExcelErrorKind::Na),
+    )))
+}
+
+/// The cell (single row or column return array), row (vertical lookup) or
+/// column (horizontal lookup) of `ret_view` at the match `idx`.
+fn project_match<'b>(
+    ret_view: crate::engine::range_view::RangeView<'b>,
+    idx: usize,
+    vertical: bool,
+    first_only: bool,
+    ctx: &dyn FunctionContext<'b>,
+) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
+    let (ret_rows, ret_cols) = ret_view.dims();
+    if ret_rows == 0 || ret_cols == 0 {
+        return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Empty));
+    }
+    // Lifted lookups use only the first cell and meter the lifted output.
+    let width = if vertical { ret_cols } else { ret_rows };
+    let cell = |i| {
+        if vertical {
+            ret_view.get_cell(idx, i)
+        } else {
+            ret_view.get_cell(i, idx)
+        }
+    };
+    if first_only || width == 1 {
+        return Ok(crate::traits::CalcValue::Scalar(cell(0)));
+    }
+    let (rows, cols) = if vertical { (1, width) } else { (width, 1) };
+    if let Some(error) = crate::engine::resource_ledger::materialized_cells_exceed(
+        rows,
+        cols,
+        ctx.materialized_array_cells(),
+    ) {
+        return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(error)));
+    }
+    let mut text =
+        crate::engine::resource_ledger::ArrayTextMeter::new(ctx.materialized_array_text_bytes());
+    let mut out = Vec::with_capacity(rows);
+    if vertical {
+        out.push(Vec::with_capacity(cols));
+    }
+    for i in 0..width {
+        ret_view.poll_axis_cancelled(i)?;
+        let value = cell(i);
+        if let Err(error) = text.charge(&value) {
+            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(error)));
+        }
+        if vertical {
+            out[0].push(value);
+        } else {
+            out.push(vec![value]);
+        }
+    }
+    Ok(crate::traits::CalcValue::Range(
+        crate::engine::range_view::RangeView::from_owned_rows(out, ctx.date_system()),
+    ))
 }
 
 /* ───────────────────────── XMATCH() ───────────────────────── */
@@ -554,9 +724,14 @@ pub struct XMatchFn;
 ///
 /// # Remarks
 /// - Defaults: `match_mode=0` (exact), `search_mode=1` (first-to-last).
-/// - In exact and wildcard modes, a blank lookup value selects only a blank candidate; numeric zero and empty text remain distinct.
+/// - A blank or omitted lookup value selects a blank candidate; numeric zero and empty text remain distinct.
 /// - `match_mode`: `0` exact, `-1` exact-or-next-smaller, `1` exact-or-next-larger, `2` wildcard.
-/// - `search_mode`: `1` forward, `-1` reverse, `2` ascending binary intent, `-2` descending binary intent.
+/// - `search_mode`: `1` first-to-last, `-1` last-to-first, `2` binary search ascending, `-2` binary search descending (binary in match modes `-1` and `1` only).
+/// - Match modes `-1` and `1` compare across types in Excel's order: numbers and dates < text < `FALSE` < `TRUE` < errors < blank cells. Text uses Excel's collation and is never read as a number. A blank lookup value ranks above every value.
+/// - Search modes `1` and `-1` need no sorted data: the first equal cell wins, otherwise the closest value, the first one met among equals.
+/// - In match modes `-1` and `1`, search modes `2` and `-2` binary-search as Excel does: on data sorted in that direction they find the exact or next value. They do not reject data because it is unsorted, but on such data the result is the position the search lands on, and the search can still find no match (`#N/A`).
+/// - The blank cells after the data of a whole column or row, or of a longer range, take part as blank cells.
+/// - Exact and wildcard modes scan: `2` first-to-last, `-2` last-to-first.
 /// - `lookup_array` must be a single row or single column, otherwise returns `#VALUE!`.
 /// - Not found returns `#N/A`.
 ///
@@ -581,6 +756,12 @@ pub struct XMatchFn;
 /// expected: 3
 /// ```
 ///
+/// ```yaml,sandbox
+/// title: "Next smaller text"
+/// formula: '=XMATCH("Bz",{"Ana";"Bo";"Cy"},-1)'
+/// expected: 2
+/// ```
+///
 /// ```yaml,docs
 /// related:
 ///   - XLOOKUP
@@ -589,8 +770,8 @@ pub struct XMatchFn;
 /// faq:
 ///   - q: "How do search_mode values affect duplicate matches?"
 ///     a: "search_mode=1 returns the first qualifying match, while search_mode=-1 scans from the end and returns the last qualifying match."
-///   - q: "When do binary-intent search modes (2 or -2) return #N/A?"
-///     a: "For approximate modes they require sorted data in the expected direction; unsorted arrays are treated as no valid match and return #N/A."
+///   - q: "Do search modes 2 and -2 need sorted data?"
+///     a: "In match modes -1 and 1 they binary-search, as in Excel, and do not reject data because it is unsorted: on data sorted in the search direction the result is the exact or next value; on unsorted data it is the position the search lands on, and the search can still find no match (#N/A). Exact and wildcard modes scan instead. Search modes 1 and -1 need no order."
 /// ```
 /// [formualizer-docgen:schema:start]
 /// Name: XMATCH
@@ -678,7 +859,7 @@ impl Function for XMatchFn {
             )));
         }
         // An array of lookup values gives an array of positions, as in Excel.
-        match args[0].value()?.into_literal() {
+        match lookup_value_arg(&args[0])? {
             LiteralValue::Array(needles) => {
                 let cost = super::lookup_utils::lookup_cost(&args[1]);
                 super::lookup_utils::lift_lookup_values(ctx, needles, cost, |needle| {
@@ -708,13 +889,16 @@ impl XMatchFn {
         };
 
         let (lookup_rows, lookup_cols) = lookup_view.dims();
+        let (declared_rows, declared_cols) = declared_shape(&args[1], (lookup_rows, lookup_cols));
 
         // XMATCH requires a 1-D lookup array (single row or single column).
-        let vertical = if lookup_cols == 1 {
+        // The declared shape gives the axis, so a whole row whose used region
+        // is one cell still searches across.
+        let vertical = if declared_cols == 1 {
             true
-        } else if lookup_rows == 1 {
+        } else if declared_rows == 1 {
             false
-        } else if lookup_rows == 0 || lookup_cols == 0 {
+        } else if declared_rows == 0 || declared_cols == 0 {
             return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
                 ExcelError::new(ExcelErrorKind::Na),
             )));
@@ -725,12 +909,11 @@ impl XMatchFn {
         };
 
         let lookup_len = if vertical { lookup_rows } else { lookup_cols };
-
-        if lookup_len == 0 {
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                ExcelError::new(ExcelErrorKind::Na),
-            )));
-        }
+        let declared_len = if vertical {
+            declared_rows
+        } else {
+            declared_cols
+        };
 
         let match_mode = if args.len() >= 3 {
             // Defensive: value() currently materializes omission as Number(0), so this is redundant.
@@ -767,9 +950,14 @@ impl XMatchFn {
                 found = find_semantic_empty(
                     &lookup_view,
                     lookup_len,
+                    declared_len,
                     vertical,
                     search_mode == -1 || search_mode == -2,
                 );
+            } else if lookup_len == 0 {
+                return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+                    ExcelError::new(ExcelErrorKind::Na),
+                )));
             } else if search_mode == 1 || search_mode == 2 {
                 // Forward search (first to last) or binary ascending (treated as forward for exact)
                 if lookup_rows > 0 && lookup_cols > 0 {
@@ -782,19 +970,12 @@ impl XMatchFn {
                 }
             } else if search_mode == -1 || search_mode == -2 {
                 // Reverse search (last to first) or binary descending (treated as reverse for exact)
-                let prepared_matcher =
-                    PreparedLookupMatcher::new(&needle, wildcard, _ctx.date_system());
-                for i in (0..lookup_len).rev() {
-                    let cand = if vertical {
-                        lookup_view.get_cell(i, 0)
-                    } else {
-                        lookup_view.get_cell(0, i)
-                    };
-                    if prepared_matcher.matches(&cand) {
-                        found = Some(i);
-                        break;
-                    }
-                }
+                found = super::lookup_utils::find_last_exact_index_in_view(
+                    &lookup_view,
+                    &needle,
+                    wildcard,
+                    _ctx.date_system(),
+                )?;
             } else {
                 // Fallback linear scan
                 let prepared_matcher =
@@ -811,85 +992,23 @@ impl XMatchFn {
                     }
                 }
             }
-        } else if match_mode == -1 || match_mode == 1 {
-            // Approximate match: -1 = exact or next smaller, 1 = exact or next larger
-            let needle_num = value_to_f64_lenient(&needle, _ctx.date_system());
-            let mut best_idx: Option<usize> = None;
-            let mut best_val: f64 = if match_mode == -1 {
-                f64::NEG_INFINITY
-            } else {
-                f64::INFINITY
-            };
-
-            // Determine iteration direction based on search_mode
-            let use_reverse = search_mode == -1 || search_mode == -2;
-            let indices: Box<dyn Iterator<Item = usize>> = if use_reverse {
-                Box::new((0..lookup_len).rev())
-            } else {
-                Box::new(0..lookup_len)
-            };
-
-            // For binary search modes (2, -2), data should be sorted
-            // We verify sorting for approximate modes
-            if (search_mode == 2 || search_mode == -2) && match_mode != 0 {
-                let ascending = search_mode == 2;
-                let mut prev: Option<LiteralValue> = None;
-                for i in 0..lookup_len {
-                    let cand = if vertical {
+        } else if let Some(neighbour) = Neighbour::from_match_mode(match_mode) {
+            // The cells past the view, up to the declared length, are blank.
+            found = find_next_match(
+                lookup_len,
+                declared_len,
+                |i| {
+                    if vertical {
                         lookup_view.get_cell(i, 0)
                     } else {
                         lookup_view.get_cell(0, i)
-                    };
-                    if let Some(p) = prev.as_ref() {
-                        let sorted_ok = if ascending {
-                            cmp_for_lookup(p, &cand, _ctx.date_system()).is_some_and(|o| o <= 0)
-                        } else {
-                            cmp_for_lookup(p, &cand, _ctx.date_system()).is_some_and(|o| o >= 0)
-                        };
-                        if !sorted_ok {
-                            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                                ExcelError::new(ExcelErrorKind::Na),
-                            )));
-                        }
                     }
-                    prev = Some(cand);
-                }
-            }
-
-            for i in indices {
-                let cand = if vertical {
-                    lookup_view.get_cell(i, 0)
-                } else {
-                    lookup_view.get_cell(0, i)
-                };
-
-                if cmp_for_lookup(&cand, &needle, _ctx.date_system()).is_some_and(|o| o == 0) {
-                    found = Some(i);
-                    break;
-                }
-
-                if let (Some(nn), Some(vv)) =
-                    (needle_num, value_to_f64_lenient(&cand, _ctx.date_system()))
-                {
-                    if match_mode == -1 {
-                        // exact or next smaller
-                        if vv <= nn && vv > best_val {
-                            best_val = vv;
-                            best_idx = Some(i);
-                        }
-                    } else {
-                        // match_mode == 1: exact or next larger
-                        if vv >= nn && vv < best_val {
-                            best_val = vv;
-                            best_idx = Some(i);
-                        }
-                    }
-                }
-            }
-
-            if found.is_none() {
-                found = best_idx;
-            }
+                },
+                &needle,
+                neighbour,
+                SearchMode::from_code(search_mode),
+                _ctx.date_system(),
+            );
         } else {
             return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
                 ExcelError::new(ExcelErrorKind::Value),
@@ -919,6 +1038,7 @@ pub struct SortFn;
 /// - Defaults: `sort_index=1`, `sort_order=1` (ascending), `by_col=FALSE`.
 /// - `sort_index` is 1-based in the active sort axis.
 /// - `sort_order < 0` sorts descending; otherwise ascending.
+/// - Text values are ordered using an invariant approximation of Excel's text order (validated on Windows / en-GB), with punctuation and symbols before digits and letters, accent tie-breaks, and hyphen/apostrophe tie-breaks.
 /// - Invalid sort indexes return `#VALUE!`.
 /// - Empty input returns an empty spill.
 ///
@@ -3338,7 +3458,7 @@ impl Function for FilterFn {
                 let mut ib = crate::arrow_store::IngestBuilder::new(
                     "__tmp",
                     array_cols,
-                    32 * 1024,
+                    matched_core_rows.clamp(1, 32 * 1024),
                     _ctx.date_system(),
                 );
                 for row in result {
@@ -3393,6 +3513,9 @@ pub struct UniqueFn;
 /// - With `by_col=FALSE`, uniqueness is evaluated by full rows.
 /// - With `by_col=TRUE`, uniqueness is evaluated by full columns.
 /// - With `exactly_once=TRUE`, only entries with frequency 1 are returned.
+/// - Text compares case-insensitively (`"a"` and `"A"` are duplicates; the first spelling is
+///   kept), and numbers compare by value whatever their storage.
+/// - When nothing occurs exactly once, returns `#CALC!`.
 /// - Result spills as an array.
 ///
 /// # Examples
@@ -3518,20 +3641,39 @@ impl Function for UniqueFn {
             false
         };
 
-        if by_col {
-            #[derive(Hash, Eq, PartialEq)]
-            struct ColKey(Vec<LiteralValue>);
-
-            // The input materialization check above bounds both the keys and
-            // the output (which cannot have more columns than the input).
-            // Keep first-occurrence indices instead of a second copy of keys.
-            let mut counts: HashMap<ColKey, (usize, usize)> = HashMap::new();
-            for c in 0..cols {
-                let mut col_vals: Vec<LiteralValue> = Vec::with_capacity(rows);
-                for r in 0..rows {
-                    col_vals.push(view.get_cell(r, c));
+        let date_system = _ctx.date_system();
+        // Folding text can expand it. Bound each temporary key and charge
+        // each distinct key once for as long as the map holds it.
+        let limit = _ctx.materialized_array_text_bytes();
+        let mut retained = crate::engine::resource_ledger::ArrayTextMeter::new(limit);
+        let mut poll = super::super::utils::WorkPoll::new(_ctx.cancellation_token());
+        let mut key_part = |value: &LiteralValue, bytes: &mut u64| {
+            poll.advance(match value {
+                LiteralValue::Text(s) => (s.len() as u64).max(1),
+                _ => 1,
+            })?;
+            let key = UniqueKey::of(value, date_system);
+            if let UniqueKey::Text(s) | UniqueKey::Other(s) = &key {
+                *bytes = bytes.saturating_add(s.len() as u64);
+                if *bytes > limit {
+                    return Err(crate::engine::resource_ledger::materialization_budget_error());
                 }
-                let entry = counts.entry(ColKey(col_vals)).or_insert((0, c));
+            }
+            Ok(key)
+        };
+        if by_col {
+            // Keep first-occurrence indices instead of a second copy of keys.
+            let mut counts: HashMap<Vec<UniqueKey>, (usize, usize)> = HashMap::new();
+            for c in 0..cols {
+                let mut bytes = 0;
+                let mut col_key: Vec<UniqueKey> = Vec::with_capacity(rows);
+                for r in 0..rows {
+                    col_key.push(key_part(&view.get_cell(r, c), &mut bytes)?);
+                }
+                let entry = counts.entry(col_key).or_insert((0, c));
+                if entry.0 == 0 {
+                    retained.charge_bytes(bytes, 1)?;
+                }
                 entry.0 += 1;
             }
 
@@ -3543,7 +3685,10 @@ impl Function for UniqueFn {
                 .collect();
             selected.sort_unstable();
             if selected.is_empty() {
-                return Ok(collapse_if_scalar(vec![], _ctx.date_system()));
+                // Excel: nothing occurs exactly once.
+                return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+                    ExcelError::new(ExcelErrorKind::Calc),
+                )));
             }
 
             let mut out = Vec::with_capacity(rows);
@@ -3557,30 +3702,83 @@ impl Function for UniqueFn {
             return Ok(collapse_if_scalar(out, _ctx.date_system()));
         }
 
-        #[derive(Hash, Eq, PartialEq, Clone)]
-        struct RowKey(Vec<LiteralValue>);
-
-        let mut order: Vec<RowKey> = Vec::new();
-        let mut counts: HashMap<RowKey, usize> = HashMap::new();
+        // Excel identity key -> index into `order`; `order` keeps each
+        // distinct row's first spelling and its occurrence count.
+        let mut seen: HashMap<Vec<UniqueKey>, usize> = HashMap::new();
+        let mut order: Vec<(Vec<LiteralValue>, usize)> = Vec::new();
         for r in 0..rows {
-            let mut row_vals: Vec<LiteralValue> = Vec::with_capacity(cols);
+            let mut row_vals = Vec::with_capacity(cols);
+            let mut key = Vec::with_capacity(cols);
+            let mut bytes = 0;
             for c in 0..cols {
-                row_vals.push(view.get_cell(r, c));
+                let value = view.get_cell(r, c);
+                key.push(key_part(&value, &mut bytes)?);
+                row_vals.push(value);
             }
-            let key = RowKey(row_vals);
-            if !counts.contains_key(&key) {
-                order.push(key.clone());
+            match seen.entry(key) {
+                std::collections::hash_map::Entry::Occupied(slot) => order[*slot.get()].1 += 1,
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    retained.charge_bytes(bytes, 1)?;
+                    slot.insert(order.len());
+                    order.push((row_vals, 1));
+                }
             }
-            *counts.entry(key).or_insert(0) += 1;
         }
 
-        let mut out: Vec<Vec<LiteralValue>> = Vec::new();
-        for k in order {
-            if !exactly_once || counts.get(&k) == Some(&1) {
-                out.push(k.0);
-            }
+        let out: Vec<Vec<LiteralValue>> = order
+            .into_iter()
+            .filter(|(_, count)| !exactly_once || *count == 1)
+            .map(|(row, _)| row)
+            .collect();
+        if out.is_empty() {
+            // Excel: nothing occurs exactly once.
+            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+                ExcelError::new(ExcelErrorKind::Calc),
+            )));
         }
         Ok(collapse_if_scalar(out, _ctx.date_system()))
+    }
+}
+
+/// Excel's value identity for UNIQUE: text compares case-insensitively (the
+/// first spelling is kept), every numeric form (`Int`, `Number`, date/time
+/// serials) compares by value with `-0` folded onto `0`, and errors compare
+/// by kind.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum UniqueKey {
+    Number(u64),
+    EmptyText,
+    Text(String),
+    Bool(bool),
+    Error(ExcelErrorKind),
+    Empty,
+    /// Values with no Excel cell identity (nested arrays, pending).
+    Other(String),
+}
+
+impl UniqueKey {
+    fn of(v: &LiteralValue, date_system: crate::engine::DateSystem) -> Self {
+        let num = |n: f64| UniqueKey::Number(if n == 0.0 { 0f64 } else { n }.to_bits());
+        match v {
+            LiteralValue::Int(i) => num(*i as f64),
+            LiteralValue::Number(n) => num(*n),
+            LiteralValue::Date(_)
+            | LiteralValue::DateTime(_)
+            | LiteralValue::Time(_)
+            | LiteralValue::Duration(_) => match v.as_serial_number_for(date_system) {
+                Some(n) => num(n),
+                None => UniqueKey::Other(format!("{v:?}")),
+            },
+            // Empty text differs from nonempty text whose wide key is empty.
+            LiteralValue::Text(s) if s.is_empty() => UniqueKey::EmptyText,
+            // Excel's case-insensitive identity, as text criteria compare it:
+            // `Σ`, `σ` and final `ς` are one letter, which `to_lowercase` misses.
+            LiteralValue::Text(s) => UniqueKey::Text(crate::builtins::utils::text_equality_key(s)),
+            LiteralValue::Boolean(b) => UniqueKey::Bool(*b),
+            LiteralValue::Error(e) => UniqueKey::Error(e.kind),
+            LiteralValue::Empty => UniqueKey::Empty,
+            LiteralValue::Array(_) | LiteralValue::Pending => UniqueKey::Other(format!("{v:?}")),
+        }
     }
 }
 
@@ -4311,6 +4509,141 @@ mod tests {
         )
     }
 
+    /// `{10;20;30}`, counting its evaluations.
+    #[derive(Debug)]
+    struct CountingArrayFn(Arc<std::sync::atomic::AtomicUsize>);
+    impl Function for CountingArrayFn {
+        func_caps!(PURE);
+        fn name(&self) -> &'static str {
+            "COUNTINGARRAY"
+        }
+        fn min_args(&self) -> usize {
+            0
+        }
+        fn eval<'a, 'b, 'c>(
+            &self,
+            _args: &'c [ArgumentHandle<'a, 'b>],
+            _ctx: &dyn FunctionContext<'b>,
+        ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(crate::traits::CalcValue::Scalar(LiteralValue::Array(
+                [10.0, 20.0, 30.0]
+                    .map(|n| vec![LiteralValue::Number(n)])
+                    .to_vec(),
+            )))
+        }
+    }
+
+    #[test]
+    fn xlookup_return_errors_are_values_for_counting_functions() {
+        crate::builtins::load_builtins();
+        let mut engine =
+            crate::engine::Engine::new(TestWorkbook::new(), crate::engine::EvalConfig::default());
+        for (row, formula) in [
+            (1, "=COUNTA(XLOOKUP(1,A1:A3,Undefined()))"),
+            (2, "=COUNTBLANK(XLOOKUP(1,A1:A3,Undefined()))"),
+        ] {
+            engine
+                .set_cell_formula("Sheet1", row, 2, formualizer_parse::parse(formula).unwrap())
+                .unwrap();
+        }
+        engine.evaluate_all().unwrap();
+        for (row, expected) in [(1, 1.0), (2, 0.0)] {
+            assert_eq!(
+                engine.get_cell_value("Sheet1", row, 2),
+                Some(LiteralValue::Number(expected))
+            );
+        }
+    }
+
+    #[test]
+    fn xlookup_reference_preserves_earlier_argument_errors() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        crate::builtins::load_builtins();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let wb = TestWorkbook::new().with_function(Arc::new(CountingArrayFn(calls.clone())));
+        let mut engine = crate::engine::Engine::new(wb, crate::engine::EvalConfig::default());
+        for (i, formula) in [
+            "=SUM(XLOOKUP(1/0,A1:A3,Undefined()))",
+            "=SUM(XLOOKUP(1,1/0,Undefined()))",
+            "=SUM(XLOOKUP(1/0,A1:A3,COUNTINGARRAY()))",
+            "=SUM(XLOOKUP(1,1/0,COUNTINGARRAY()))",
+        ]
+        .iter()
+        .enumerate()
+        {
+            engine
+                .set_cell_formula(
+                    "Sheet1",
+                    i as u32 + 1,
+                    2,
+                    formualizer_parse::parser::parse(formula).unwrap(),
+                )
+                .unwrap();
+        }
+        engine.evaluate_all().unwrap();
+        for row in 1..=4 {
+            assert!(matches!(
+                engine.get_cell_value("Sheet1", row, 2),
+                Some(LiteralValue::Error(error)) if error.kind == ExcelErrorKind::Div
+            ));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn xlookup_in_a_reference_position_evaluates_its_arguments_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        crate::builtins::load_builtins();
+        for (formula, expected, stored) in [
+            (
+                "=SUM(XLOOKUP(2,{1;2;3},COUNTINGARRAY()))",
+                LiteralValue::Number(20.0),
+                20.,
+            ),
+            (
+                "=ROWS(XLOOKUP(2,{1;2;3},COUNTINGARRAY()))",
+                LiteralValue::Int(1),
+                1.,
+            ),
+            (
+                "=COLUMNS(XLOOKUP(2,{1;2;3},COUNTINGARRAY()))",
+                LiteralValue::Int(1),
+                1.,
+            ),
+        ] {
+            // The interpreter's AST path.
+            let calls = Arc::new(AtomicUsize::new(0));
+            let wb = TestWorkbook::new().with_function(Arc::new(CountingArrayFn(calls.clone())));
+            let ctx = wb.interpreter();
+            let result = ctx
+                .evaluate_ast(&formualizer_parse::parser::parse(formula).unwrap())
+                .unwrap()
+                .into_literal();
+            assert_eq!(result, expected);
+            assert_eq!(calls.load(Ordering::SeqCst), 1, "AST path");
+
+            // The engine's arena path.
+            let calls = Arc::new(AtomicUsize::new(0));
+            let wb = TestWorkbook::new().with_function(Arc::new(CountingArrayFn(calls.clone())));
+            let mut engine = crate::engine::Engine::new(wb, crate::engine::EvalConfig::default());
+            engine
+                .set_cell_formula(
+                    "Sheet1",
+                    1,
+                    1,
+                    formualizer_parse::parser::parse(formula).unwrap(),
+                )
+                .unwrap();
+            engine.evaluate_all().unwrap();
+            assert_eq!(
+                engine.get_cell_value("Sheet1", 1, 1),
+                Some(LiteralValue::Number(stored))
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 1, "arena path");
+        }
+    }
+
     #[test]
     fn xlookup_basic_exact_and_if_not_found() {
         let wb = TestWorkbook::new().with_function(Arc::new(XLookupFn));
@@ -4931,6 +5264,137 @@ mod tests {
             }
             other => panic!("expected array got {other:?}"),
         }
+    }
+
+    #[test]
+    fn unique_keeps_empty_text_distinct_from_ignorable_text_numbers_and_blanks() {
+        crate::builtins::load_builtins();
+        let t = |s: &str| LiteralValue::Text(s.into());
+        let wb = TestWorkbook::new()
+            .with_cell_a1("Sheet1", "A1", LiteralValue::Empty)
+            .with_cell_a1("Sheet1", "A2", t(""))
+            .with_cell_a1("Sheet1", "A3", t("\u{ad}"))
+            .with_cell_a1("Sheet1", "A4", t("\u{200b}"))
+            .with_cell_a1("Sheet1", "A5", LiteralValue::Int(0))
+            .with_cell_a1("Sheet1", "A6", LiteralValue::Number(0.0));
+        let ctx = wb.interpreter();
+        let eval = |formula: &str| {
+            ctx.evaluate_ast(&formualizer_parse::parser::parse(formula).unwrap())
+                .unwrap()
+                .into_literal()
+        };
+        for formula in [
+            "=UNIQUE(A1:A6)",
+            "=TRANSPOSE(UNIQUE(TRANSPOSE(A1:A6),TRUE))",
+        ] {
+            let LiteralValue::Array(rows) = eval(formula) else {
+                panic!("expected a four-row array: {formula}");
+            };
+            assert_eq!(rows.len(), 4, "{formula}: {rows:?}");
+            assert_eq!(
+                rows[..3],
+                [vec![LiteralValue::Empty], vec![t("")], vec![t("\u{ad}")]],
+                "{formula}"
+            );
+            assert_eq!(rows[3].len(), 1);
+            assert!(
+                matches!(rows[3][0], LiteralValue::Number(n) if n == 0.0)
+                    || matches!(rows[3][0], LiteralValue::Int(0)),
+                "{formula}: {:?}",
+                rows[3]
+            );
+        }
+        // The two ignorable strings share a key, as do Int and Number zero.
+        assert_eq!(
+            eval("=UNIQUE(A1:A6,FALSE,TRUE)"),
+            LiteralValue::Array(vec![vec![LiteralValue::Empty], vec![t("")]])
+        );
+    }
+
+    #[test]
+    fn unique_folds_unicode_case_equivalents() {
+        crate::builtins::load_builtins();
+        let t = |s: &str| LiteralValue::Text(s.into());
+        let wb = TestWorkbook::new()
+            .with_cell_a1("Sheet1", "A1", t("Σ"))
+            .with_cell_a1("Sheet1", "A2", t("σ"))
+            .with_cell_a1("Sheet1", "A3", t("ς"))
+            .with_cell_a1("Sheet1", "A4", t("ΟΔΟΣ"))
+            .with_cell_a1("Sheet1", "A5", t("οδος"))
+            .with_cell_a1("Sheet1", "A6", t("οδοσ"));
+        let ctx = wb.interpreter();
+        let eval = |formula: &str| {
+            ctx.evaluate_ast(&formualizer_parse::parser::parse(formula).unwrap())
+                .unwrap()
+                .into_literal()
+        };
+        // Capital, medial and final sigma are one letter; the first spelling
+        // of each word is kept.
+        assert_eq!(
+            eval("=UNIQUE(A1:A6)"),
+            LiteralValue::Array(vec![vec![t("Σ")], vec![t("ΟΔΟΣ")]])
+        );
+        match eval("=UNIQUE(A1:A6,FALSE,TRUE)") {
+            LiteralValue::Error(e) => assert_eq!(e.kind, ExcelErrorKind::Calc),
+            other => panic!("expected #CALC!, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unique_folds_text_case_and_keeps_the_first_spelling() {
+        crate::builtins::load_builtins();
+        let wb = TestWorkbook::new()
+            .with_cell_a1("Sheet1", "A1", LiteralValue::Text("x".into()))
+            .with_cell_a1("Sheet1", "A2", LiteralValue::Text("y".into()))
+            .with_cell_a1("Sheet1", "A3", LiteralValue::Text("Y".into()))
+            .with_cell_a1("Sheet1", "A4", LiteralValue::Text("X".into()))
+            .with_cell_a1("Sheet1", "A5", LiteralValue::Text("z".into()))
+            .with_cell_a1("Sheet1", "B1", LiteralValue::Int(1))
+            .with_cell_a1("Sheet1", "B2", LiteralValue::Number(2.0))
+            .with_cell_a1("Sheet1", "B3", LiteralValue::Number(2.0))
+            .with_cell_a1("Sheet1", "B4", LiteralValue::Number(1.0))
+            .with_cell_a1("Sheet1", "B5", LiteralValue::Number(3.0));
+        let ctx = wb.interpreter();
+        let eval = |formula: &str| {
+            ctx.evaluate_ast(&formualizer_parse::parser::parse(formula).unwrap())
+                .unwrap()
+                .into_literal()
+        };
+        let t = |s: &str| LiteralValue::Text(s.into());
+        // Excel: "x"/"X" and "y"/"Y" are duplicates; the first spelling wins.
+        assert_eq!(
+            eval("=UNIQUE(A1:A5)"),
+            LiteralValue::Array(vec![vec![t("x")], vec![t("y")], vec![t("z")]])
+        );
+        assert_eq!(eval("=UNIQUE(A1:A5,FALSE,TRUE)"), t("z"));
+        // Nothing occurs exactly once: #CALC!, by row and by column.
+        for formula in [
+            "=UNIQUE(A1:A4,FALSE,TRUE)",
+            "=UNIQUE(TRANSPOSE(A1:A4),TRUE,TRUE)",
+        ] {
+            match eval(formula) {
+                LiteralValue::Error(e) => assert_eq!(e.kind, ExcelErrorKind::Calc, "{formula}"),
+                other => panic!("{formula}: expected #CALC!, got {other:?}"),
+            }
+        }
+        // Rows compare field by field under the same identity; Int 1 and
+        // Number 1 are the same value.
+        match eval("=UNIQUE(A1:B5)") {
+            LiteralValue::Array(rows) => assert_eq!(rows.len(), 3, "{rows:?}"),
+            other => panic!("expected array got {other:?}"),
+        }
+        // By column: the columns {"x";"y"} and {"X";"Y"} are duplicates.
+        let wb = TestWorkbook::new()
+            .with_cell_a1("Sheet1", "A1", LiteralValue::Text("x".into()))
+            .with_cell_a1("Sheet1", "A2", LiteralValue::Text("y".into()))
+            .with_cell_a1("Sheet1", "B1", LiteralValue::Text("X".into()))
+            .with_cell_a1("Sheet1", "B2", LiteralValue::Text("Y".into()));
+        let ctx = wb.interpreter();
+        let v = ctx
+            .evaluate_ast(&formualizer_parse::parser::parse("=UNIQUE(A1:B2,TRUE)").unwrap())
+            .unwrap()
+            .into_literal();
+        assert_eq!(v, LiteralValue::Array(vec![vec![t("x")], vec![t("y")]]));
     }
 
     #[test]

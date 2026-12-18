@@ -28,10 +28,10 @@ class SeoConnectSignupResult:
         interval (int): Seconds between polls of `exchangeSeoConnect`.
         account (SeoConnectSignupResultAccount): `created` — check your e-mail to set a password; the site connects once
             you sign in. `exists` — sign in at `verification_uri_complete` and approve the site.
-        email_warning (EmailWarning | Unset): MAILQUOTA (owner ruling 2026-11-11): the address is a REAL mailbox that
-            cannot take mail right now, so messages we send it may bounce. Never a refusal: the buyer is told and carries on
-            or changes the address. `code` is `mailbox_full`; `provider` names the mailbox provider ("Gmail", "Outlook") or
-            is empty when it is not one we recognise.
+        email_warning (EmailWarning | Unset): The address is a REAL mailbox that cannot take mail right now, so messages
+            we send it may bounce. Never a refusal: the buyer is told and carries on or changes the address. `code` is
+            `mailbox_full`; `provider` names the mailbox provider ("Gmail", "Outlook") or is empty when it is not one we
+            recognise.
     """
 
     device_code: str

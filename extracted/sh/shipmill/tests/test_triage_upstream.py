@@ -5,6 +5,7 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -15,7 +16,8 @@ import pytest
 
 from shipmill.gate import Action, decide, parse_findings
 
-from .test_triage_state import comment, first_page, forward, open_issue
+from . import questions, threads, verdicts
+from .test_triage_state import comment, depends_read, first_page, forward, open_issue
 
 SKILLS = Path(__file__).resolve().parents[1] / "skills"
 TRIAGE = SKILLS / "github-issue-triage" / "scripts" / "triage_state.py"
@@ -23,7 +25,7 @@ WATCH = SKILLS / "github-ship-watch" / "scripts" / "watch_state.py"
 REPO = ("o", "r")
 HOME = "acme/product"
 BOT = "shipmill-app[bot]"
-QUESTION = "<!-- shipmill:needs-decision -->\n@amy which repo owns the index?"
+QUESTION = questions.question("which repo owns the index?", ("This repo owns it", "Another repo owns it"), to="amy")
 NO_HOME = "no coordinator: waits for the maintainer"
 
 
@@ -54,11 +56,12 @@ def said(body: str, who: str = "amy", association: str = "OWNER", bot: bool = Fa
 def report(
     *comments: dict[str, Any], labels: tuple[str, ...] = ("upstream",), author: str = "amy", association: str = "OWNER"
 ) -> dict[str, Any]:
-    """Issue #5, opened by ``author``, with ``labels``"""
+    """Issue #5, opened by ``author``, with ``labels``, each person's comment read as a session
+    reads it (threads.typed)"""
     item = open_issue(5, list(comments), labels=labels)
     item["author"] = {"__typename": "User", "login": author}
     item["authorAssociation"] = association
-    return item
+    return threads.read_typed(item, BOT, repo="o/r")
 
 
 def node(ref: str, state: str = "OPEN", reason: str | None = None) -> dict[str, Any]:
@@ -78,11 +81,11 @@ def state_of(ts: ModuleType, item: dict[str, Any], home: str | None = None, trus
     "item",
     [
         report(),  # untriaged: would read NEW
-        report(comment("Triage: implement")),  # would read NEEDS_PR
+        report(comment(verdicts.verdict("implement"))),  # would read NEEDS_PR
         report(said(QUESTION, BOT, "NONE", bot=True), labels=("upstream", "needs-decision")),  # NEEDS_DECISION
         report(said(QUESTION, BOT, "NONE", bot=True), said("acme/api"), labels=("upstream", "needs-decision")),
-        report(comment("Triage: implement"), labels=("upstream", "blocked")),  # BLOCKED
-        report(comment("Triage: implement"), labels=("upstream", "postponed")),  # POSTPONED
+        report(comment(verdicts.verdict("implement")), labels=("upstream", "blocked")),  # BLOCKED
+        report(comment(verdicts.verdict("implement")), labels=("upstream", "postponed")),  # POSTPONED
         report(labels=("upstream", "human")),  # NO_ASSIGNEE
     ],
 )
@@ -93,7 +96,7 @@ def test_s038_13_an_upstream_report_reads_upstream_whatever_else_it_would(ts: Mo
 
 
 def test_s038_13_holds_and_children_never_move_an_upstream_report(ts: ModuleType) -> None:
-    item = report(comment("Triage: implement"), comment("On hold: waits on #3"))
+    item = report(comment(verdicts.verdict("implement")), comment("On hold: waits on #3"))
     item["body"] = "Depends on #3\n"
     item["blockedBy"] = forward([node("o/r#3")])
     item["subIssues"] = forward([node("acme/api#9", "CLOSED", "COMPLETED")])
@@ -299,12 +302,14 @@ def test_s038_15_the_gate_starts_no_session_for_a_lone_upstream_report(ws: Modul
 
 
 def waiting(body: str, blocked_by: list[dict[str, Any]]) -> dict[str, Any]:
-    """Issue #7, triaged implement, holding on what its body and the forge name"""
-    item = open_issue(7, [comment("Triage: implement")])
+    """Issue #7, triaged implement, holding on what the forge names and what the App's reading
+    of its body's `Depends on` line names (spec 160: the line alone holds nothing)"""
+    item = open_issue(7, [comment(verdicts.verdict("implement"))])
     item["body"] = body
     item["blockedBy"] = forward(blocked_by)
     item["subIssues"] = forward([])
-    return item
+    named = re.findall(r"(?m)^Depends on (\S+)$", body)
+    return depends_read(item, *named) if named else item
 
 
 @pytest.mark.parametrize("home", [None, HOME])
@@ -350,7 +355,9 @@ def component_part(hold: str) -> dict[str, Any]:
     home's spec PR, by a hold sentence or a Depends on line"""
     if hold == "comment":
         item = waiting("", [])
-        item["comments"]["nodes"].append(said(f"On hold until {HOME}#11 merges."))
+        item["comments"]["nodes"].append(
+            said(threads.waits_on(f"{HOME}#11", "it merges", repo="o/r"), BOT, "NONE", True)
+        )
         return item
     return waiting(f"Depends on {HOME}#11\n", [])
 
@@ -389,7 +396,7 @@ def test_773_the_home_repo_itself_gets_no_coordinator_note(ts: ModuleType) -> No
 
 def test_773_the_script_prints_the_coordinator_note_with_home(tmp_path: Path) -> None:
     # the fake gh answers the hold's query with no node for it, as GitHub does for a repo it 404s
-    proc = run_triage(tmp_path, [component_part("comment")], "--home", HOME)
+    proc = run_triage(tmp_path, [component_part("comment")], "--home", HOME, "--bot-login", BOT)  # D-62: its hold's App
     assert proc.returncode == 0, proc.stderr  # BLOCKED is no action, as before
     rows = [json.loads(line) for line in proc.stdout.splitlines()]
     assert rows == [
@@ -411,7 +418,7 @@ def test_773_the_script_prints_the_coordinator_note_with_home(tmp_path: Path) ->
         }
     ]
     assert "needs-decision" not in proc.stdout
-    plain = run_triage(tmp_path, [component_part("comment")])
+    plain = run_triage(tmp_path, [component_part("comment")], "--bot-login", BOT)
     assert plain.returncode == 0, plain.stderr
     assert [json.loads(line)["note"] for line in plain.stdout.splitlines()] == [f"{HOME}#11:unknown"]
 

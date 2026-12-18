@@ -662,18 +662,23 @@ _VERIFY_STREAMK_INT8_CARDS: dict[str, frozenset[int]] = {
 _VERIFY_STREAMK_INT8: bool | None = None
 
 
-def verify_streamk_int8(vec_size: int, device=None) -> bool:
-    """Whether a stream-K GQA verify build takes the int8 arithmetic: the card has it timed for
-    the head dim (:data:`_VERIFY_STREAMK_INT8_CARDS`). Only at the int8 prefill route's head
-    dims, for builds on sm_80 and up."""
+def verify_streamk_int8_on(vec_size: int, device_name: str | None) -> bool:
+    """Whether a stream-K GQA verify build for the card ``device_name`` takes the int8 arithmetic:
+    the card has it timed for the head dim (:data:`_VERIFY_STREAMK_INT8_CARDS`). Only at the int8
+    prefill route's head dims, for builds on sm_80 and up."""
     head_dim = 32 * int(vec_size)
     caps = build_capabilities()
     if head_dim not in (128, 256) or not caps or min(caps) < (8, 0):
         return False
     if _VERIFY_STREAMK_INT8 is not None:
         return bool(_VERIFY_STREAMK_INT8)
+    return head_dim in _VERIFY_STREAMK_INT8_CARDS.get(device_name, ())
+
+
+def verify_streamk_int8(vec_size: int, device=None) -> bool:
+    """:func:`verify_streamk_int8_on` for ``device`` (default: the current CUDA device)."""
     card = device_card(device)
-    return card is not None and head_dim in _VERIFY_STREAMK_INT8_CARDS.get(card[1], ())
+    return verify_streamk_int8_on(vec_size, card[1] if card is not None else None)
 
 
 def verify_streamk_wins(
@@ -764,21 +769,26 @@ def timed_devices(capability: tuple[int, int] | None) -> tuple[str | None, ...]:
     return (*_VERIFY_STREAMK_K_BY_CARD.get((int(capability[0]), int(capability[1])), {}), None)
 
 
-def verify_streamk_builds(
+def verify_streamk_arith_builds(
     vec_size: int, block_m: int, *, gqa: int, ring: int, capability: tuple[int, int] | None
-) -> tuple[bool, ...]:
-    """Every stream-K choice (:func:`verify_streamk_on`) a card of this architecture makes for
-    the verify at any batch width, timed or not: what a bake for the architecture builds."""
+) -> tuple[tuple[bool, bool], ...]:
+    """Every ``(stream-K, int8 arithmetic)`` choice (:func:`verify_streamk_on`,
+    :func:`verify_streamk_int8_on`) a card of this architecture makes for the verify at any batch
+    width, timed or not: what a bake for the architecture builds. Each card's own arithmetic, so a
+    bake with no card names the build that card loads."""
     if _VERIFY_STREAMK_GQA is not None:
-        return (bool(_VERIFY_STREAMK_GQA),)
+        if not _VERIFY_STREAMK_GQA:
+            return ((False, False),)
+        names = timed_devices(capability) if capability is not None else (None,)
+        return tuple(sorted({(True, verify_streamk_int8_on(vec_size, n)) for n in names}))
     if capability is None or not _streamk_shape_ok(vec_size, block_m):
-        return (False,)
+        return ((False, False),)
     choices = set()
     for name in timed_devices(capability):
         on = verify_streamk_on(
             vec_size, block_m, gqa=gqa, ring=ring, capability=capability, device_name=name
         )
-        choices.add(on)
+        choices.add((on, on and verify_streamk_int8_on(vec_size, name)))
         # A win at some batch widths only: the other widths keep the split body.
         if (
             on
@@ -787,8 +797,25 @@ def verify_streamk_builds(
             )
             is not None
         ):
-            choices.add(False)
+            choices.add((False, False))
     return tuple(sorted(choices))
+
+
+def verify_streamk_builds(
+    vec_size: int, block_m: int, *, gqa: int, ring: int, capability: tuple[int, int] | None
+) -> tuple[bool, ...]:
+    """Every stream-K choice (:func:`verify_streamk_on`) a card of this architecture makes for
+    the verify at any batch width, timed or not (:func:`verify_streamk_arith_builds`)."""
+    return tuple(
+        sorted(
+            {
+                sk
+                for sk, _ in verify_streamk_arith_builds(
+                    vec_size, block_m, gqa=gqa, ring=ring, capability=capability
+                )
+            }
+        )
+    )
 
 
 def verify_streamk_spec(spec: LayerRouteSpec, block_m: int, num_seqs: int | None = None) -> bool:
@@ -1278,21 +1305,21 @@ def verify_bake_builds(
     logical_head_dim: int,
     score_mod: bool,
     oscar_out: bool,
-) -> list[tuple[bool, int]]:
-    """``(streamk, row_tile)`` of every codec verify build a card of the bake's
-    architectures launches for the shape (:func:`verify_streamk_builds`), the packed
+) -> list[tuple[bool, bool, int]]:
+    """``(streamk, streamk_int8, row_tile)`` of every codec verify build a card of the bake's
+    architectures launches for the shape (:func:`verify_streamk_arith_builds`), the packed
     body's whole block where :func:`tq_splitk_batch_mtp_decode` takes it."""
     choices = sorted(
         {
-            sk
+            arith
             for cap in capabilities or (None,)
-            for sk in verify_streamk_builds(
+            for arith in verify_streamk_arith_builds(
                 vec_size, block_m, gqa=gqa_ratio, ring=ring, capability=cap
             )
         }
     )
     builds = []
-    for streamk in choices:
+    for streamk, streamk_int8 in choices:
         rt = int(row_tile)
         if (
             streamk
@@ -1311,7 +1338,7 @@ def verify_bake_builds(
             )
         ):
             rt = int(block_m)
-        builds.append((streamk, rt))
+        builds.append((streamk, streamk_int8, rt))
     return builds
 
 
@@ -3110,11 +3137,14 @@ def _compile_unified_splitk_mtp(
     alibi: bool = False,
     relbias: int = 0,
     streamk: bool | None = None,
+    streamk_int8: bool | None = None,
     device_only: bool = False,
     in_process: bool = False,
 ):
     """Compile or retrieve a unified MTP split-K kernel variant. ``streamk`` is the
-    launch's :func:`verify_streamk_on` (None: the current device's)."""
+    launch's :func:`verify_streamk_on` and ``streamk_int8`` its card's
+    :func:`verify_streamk_int8_on` (None: the current device's); a bake with no card names both
+    for the card it builds for."""
     # Not a build axis: from meta ABI 5 every build carries each split-K reduce both with and
     # without the LSE write, and the launch takes the form the caller's lse_out asks for
     # (tq_host::reduce_role). One module serves both, so one name and one key.
@@ -3211,7 +3241,9 @@ def _compile_unified_splitk_mtp(
         and loader_kind == "codec"
         and mtp_row_tile == int(block_m)
     )
-    streamk_int8 = streamk and verify_streamk_int8(vec_size)
+    streamk_int8 = streamk and (
+        verify_streamk_int8(vec_size) if streamk_int8 is None else bool(streamk_int8)
+    )
     key = (
         gqa_ratio,
         vec_size,
@@ -3396,6 +3428,7 @@ def _get_unified_splitk_mtp_module(
     alibi: bool = False,
     relbias: int = 0,
     streamk: bool | None = None,
+    streamk_int8: bool | None = None,
 ):
     """MTP unified split-K module accessor — block_m in [2, mtp_block_m_ceiling()]."""
     return _compile_unified_splitk_mtp(
@@ -3424,6 +3457,7 @@ def _get_unified_splitk_mtp_module(
         alibi=alibi,
         relbias=relbias,
         streamk=streamk,
+        streamk_int8=streamk_int8,
     )
 
 

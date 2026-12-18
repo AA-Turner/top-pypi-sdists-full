@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[DiscardAdsPageFixResponse200 | Error]:
-    """Drop a fix never applied (za-210).
+    """Drop a fix never applied.
 
      Gated on `ads.manage`, audit-logged. Nothing was written to the site. 422 `pageFixState`.
 
@@ -118,7 +118,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> DiscardAdsPageFixResponse200 | Error | None:
-    """Drop a fix never applied (za-210).
+    """Drop a fix never applied.
 
      Gated on `ads.manage`, audit-logged. Nothing was written to the site. 422 `pageFixState`.
 
@@ -147,7 +147,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[DiscardAdsPageFixResponse200 | Error]:
-    """Drop a fix never applied (za-210).
+    """Drop a fix never applied.
 
      Gated on `ads.manage`, audit-logged. Nothing was written to the site. 422 `pageFixState`.
 
@@ -179,7 +179,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> DiscardAdsPageFixResponse200 | Error | None:
-    """Drop a fix never applied (za-210).
+    """Drop a fix never applied.
 
      Gated on `ads.manage`, audit-logged. Nothing was written to the site. 422 `pageFixState`.
 

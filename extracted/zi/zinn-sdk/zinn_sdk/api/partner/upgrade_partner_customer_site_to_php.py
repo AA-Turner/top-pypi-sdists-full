@@ -93,12 +93,12 @@ def sync_detailed(
     """Upgrade your customer's static HTML site to PHP hosting, in place.
 
      The partner door to `upgradeSiteToPhp`. A static HTML site becomes a PHP site IN PLACE, with no
-    downtime (owner brief, queue Q111). On our servers every site's web server already runs PHP, so
-    nothing is copied, re-placed or re-pointed: the site's stack becomes `php`, its PHP version the
-    plan's default (or `php_version`, when the plan offers it) and the PHP tuning follows in the next
-    maintenance pass. `422` with `details[].code` `SITE_NOT_STATIC` (already PHP, WordPress or another
-    stack), `SITE_NOT_ACTIVE` (still setting up), `STATIC_ON_EDGE_HOST` (published to an edge host that
-    cannot run PHP: move it onto our servers first) or `PHP_VERSION_NOT_OFFERED`. Audited as
+    downtime (queue Q111). On our servers every site's web server already runs PHP, so nothing is
+    copied, re-placed or re-pointed: the site's stack becomes `php`, its PHP version the plan's default
+    (or `php_version`, when the plan offers it) and the PHP tuning follows in the next maintenance pass.
+    `422` with `details[].code` `SITE_NOT_STATIC` (already PHP, WordPress or another stack),
+    `SITE_NOT_ACTIVE` (still setting up), `STATIC_ON_EDGE_HOST` (published to an edge host that cannot
+    run PHP: move it onto our servers first) or `PHP_VERSION_NOT_OFFERED`. Audited as
     `hosting.site.upgrade_to_php`. A site outside the customer's organization, or an unknown customer,
     is `404`. Requires `partner.domains`.
 
@@ -139,12 +139,12 @@ def sync(
     """Upgrade your customer's static HTML site to PHP hosting, in place.
 
      The partner door to `upgradeSiteToPhp`. A static HTML site becomes a PHP site IN PLACE, with no
-    downtime (owner brief, queue Q111). On our servers every site's web server already runs PHP, so
-    nothing is copied, re-placed or re-pointed: the site's stack becomes `php`, its PHP version the
-    plan's default (or `php_version`, when the plan offers it) and the PHP tuning follows in the next
-    maintenance pass. `422` with `details[].code` `SITE_NOT_STATIC` (already PHP, WordPress or another
-    stack), `SITE_NOT_ACTIVE` (still setting up), `STATIC_ON_EDGE_HOST` (published to an edge host that
-    cannot run PHP: move it onto our servers first) or `PHP_VERSION_NOT_OFFERED`. Audited as
+    downtime (queue Q111). On our servers every site's web server already runs PHP, so nothing is
+    copied, re-placed or re-pointed: the site's stack becomes `php`, its PHP version the plan's default
+    (or `php_version`, when the plan offers it) and the PHP tuning follows in the next maintenance pass.
+    `422` with `details[].code` `SITE_NOT_STATIC` (already PHP, WordPress or another stack),
+    `SITE_NOT_ACTIVE` (still setting up), `STATIC_ON_EDGE_HOST` (published to an edge host that cannot
+    run PHP: move it onto our servers first) or `PHP_VERSION_NOT_OFFERED`. Audited as
     `hosting.site.upgrade_to_php`. A site outside the customer's organization, or an unknown customer,
     is `404`. Requires `partner.domains`.
 
@@ -180,12 +180,12 @@ async def asyncio_detailed(
     """Upgrade your customer's static HTML site to PHP hosting, in place.
 
      The partner door to `upgradeSiteToPhp`. A static HTML site becomes a PHP site IN PLACE, with no
-    downtime (owner brief, queue Q111). On our servers every site's web server already runs PHP, so
-    nothing is copied, re-placed or re-pointed: the site's stack becomes `php`, its PHP version the
-    plan's default (or `php_version`, when the plan offers it) and the PHP tuning follows in the next
-    maintenance pass. `422` with `details[].code` `SITE_NOT_STATIC` (already PHP, WordPress or another
-    stack), `SITE_NOT_ACTIVE` (still setting up), `STATIC_ON_EDGE_HOST` (published to an edge host that
-    cannot run PHP: move it onto our servers first) or `PHP_VERSION_NOT_OFFERED`. Audited as
+    downtime (queue Q111). On our servers every site's web server already runs PHP, so nothing is
+    copied, re-placed or re-pointed: the site's stack becomes `php`, its PHP version the plan's default
+    (or `php_version`, when the plan offers it) and the PHP tuning follows in the next maintenance pass.
+    `422` with `details[].code` `SITE_NOT_STATIC` (already PHP, WordPress or another stack),
+    `SITE_NOT_ACTIVE` (still setting up), `STATIC_ON_EDGE_HOST` (published to an edge host that cannot
+    run PHP: move it onto our servers first) or `PHP_VERSION_NOT_OFFERED`. Audited as
     `hosting.site.upgrade_to_php`. A site outside the customer's organization, or an unknown customer,
     is `404`. Requires `partner.domains`.
 
@@ -224,12 +224,12 @@ async def asyncio(
     """Upgrade your customer's static HTML site to PHP hosting, in place.
 
      The partner door to `upgradeSiteToPhp`. A static HTML site becomes a PHP site IN PLACE, with no
-    downtime (owner brief, queue Q111). On our servers every site's web server already runs PHP, so
-    nothing is copied, re-placed or re-pointed: the site's stack becomes `php`, its PHP version the
-    plan's default (or `php_version`, when the plan offers it) and the PHP tuning follows in the next
-    maintenance pass. `422` with `details[].code` `SITE_NOT_STATIC` (already PHP, WordPress or another
-    stack), `SITE_NOT_ACTIVE` (still setting up), `STATIC_ON_EDGE_HOST` (published to an edge host that
-    cannot run PHP: move it onto our servers first) or `PHP_VERSION_NOT_OFFERED`. Audited as
+    downtime (queue Q111). On our servers every site's web server already runs PHP, so nothing is
+    copied, re-placed or re-pointed: the site's stack becomes `php`, its PHP version the plan's default
+    (or `php_version`, when the plan offers it) and the PHP tuning follows in the next maintenance pass.
+    `422` with `details[].code` `SITE_NOT_STATIC` (already PHP, WordPress or another stack),
+    `SITE_NOT_ACTIVE` (still setting up), `STATIC_ON_EDGE_HOST` (published to an edge host that cannot
+    run PHP: move it onto our servers first) or `PHP_VERSION_NOT_OFFERED`. Audited as
     `hosting.site.upgrade_to_php`. A site outside the customer's organization, or an unknown customer,
     is `404`. Requires `partner.domains`.
 

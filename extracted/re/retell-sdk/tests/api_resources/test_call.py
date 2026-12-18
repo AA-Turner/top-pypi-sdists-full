@@ -388,6 +388,7 @@ class TestCall:
                         "enable_read": True,
                         "enable_update": True,
                     },
+                    "custom_ambient_sound_asset_id": "asset_abc123def456",
                     "custom_stt_config": {
                         "endpointing_ms": 0,
                         "provider": "azure",
@@ -585,8 +586,20 @@ class TestCall:
                     "start_speaker": "agent",
                 },
                 "retell_llm": {
+                    "allow_begin_message_interruption": False,
                     "begin_after_user_silence_ms": 2000,
                     "begin_message": "Hey I am a virtual assistant calling from Retell Hospital.",
+                    "general_tools": [
+                        {
+                            "name": "end_call",
+                            "type": "end_call",
+                            "custom_sip_headers": {"foo": "string"},
+                            "description": "End the call with user.",
+                            "execution_message_description": "execution_message_description",
+                            "execution_message_type": "prompt",
+                            "speak_during_execution": True,
+                        }
+                    ],
                     "kb_config": {
                         "filter_score": 0.6,
                         "top_k": 3,
@@ -679,6 +692,7 @@ class TestCall:
                         "enable_read": True,
                         "enable_update": True,
                     },
+                    "custom_ambient_sound_asset_id": "asset_abc123def456",
                     "custom_stt_config": {
                         "endpointing_ms": 0,
                         "provider": "azure",
@@ -876,8 +890,20 @@ class TestCall:
                     "start_speaker": "agent",
                 },
                 "retell_llm": {
+                    "allow_begin_message_interruption": False,
                     "begin_after_user_silence_ms": 2000,
                     "begin_message": "Hey I am a virtual assistant calling from Retell Hospital.",
+                    "general_tools": [
+                        {
+                            "name": "end_call",
+                            "type": "end_call",
+                            "custom_sip_headers": {"foo": "string"},
+                            "description": "End the call with user.",
+                            "execution_message_description": "execution_message_description",
+                            "execution_message_type": "prompt",
+                            "speak_during_execution": True,
+                        }
+                    ],
                     "kb_config": {
                         "filter_score": 0.6,
                         "top_k": 3,
@@ -1007,6 +1033,7 @@ class TestCall:
                         "enable_read": True,
                         "enable_update": True,
                     },
+                    "custom_ambient_sound_asset_id": "asset_abc123def456",
                     "custom_stt_config": {
                         "endpointing_ms": 0,
                         "provider": "azure",
@@ -1204,8 +1231,20 @@ class TestCall:
                     "start_speaker": "agent",
                 },
                 "retell_llm": {
+                    "allow_begin_message_interruption": False,
                     "begin_after_user_silence_ms": 2000,
                     "begin_message": "Hey I am a virtual assistant calling from Retell Hospital.",
+                    "general_tools": [
+                        {
+                            "name": "end_call",
+                            "type": "end_call",
+                            "custom_sip_headers": {"foo": "string"},
+                            "description": "End the call with user.",
+                            "execution_message_description": "execution_message_description",
+                            "execution_message_type": "prompt",
+                            "speak_during_execution": True,
+                        }
+                    ],
                     "kb_config": {
                         "filter_score": 0.6,
                         "top_k": 3,
@@ -1823,6 +1862,7 @@ class TestAsyncCall:
                         "enable_read": True,
                         "enable_update": True,
                     },
+                    "custom_ambient_sound_asset_id": "asset_abc123def456",
                     "custom_stt_config": {
                         "endpointing_ms": 0,
                         "provider": "azure",
@@ -2020,8 +2060,20 @@ class TestAsyncCall:
                     "start_speaker": "agent",
                 },
                 "retell_llm": {
+                    "allow_begin_message_interruption": False,
                     "begin_after_user_silence_ms": 2000,
                     "begin_message": "Hey I am a virtual assistant calling from Retell Hospital.",
+                    "general_tools": [
+                        {
+                            "name": "end_call",
+                            "type": "end_call",
+                            "custom_sip_headers": {"foo": "string"},
+                            "description": "End the call with user.",
+                            "execution_message_description": "execution_message_description",
+                            "execution_message_type": "prompt",
+                            "speak_during_execution": True,
+                        }
+                    ],
                     "kb_config": {
                         "filter_score": 0.6,
                         "top_k": 3,
@@ -2114,6 +2166,7 @@ class TestAsyncCall:
                         "enable_read": True,
                         "enable_update": True,
                     },
+                    "custom_ambient_sound_asset_id": "asset_abc123def456",
                     "custom_stt_config": {
                         "endpointing_ms": 0,
                         "provider": "azure",
@@ -2311,8 +2364,20 @@ class TestAsyncCall:
                     "start_speaker": "agent",
                 },
                 "retell_llm": {
+                    "allow_begin_message_interruption": False,
                     "begin_after_user_silence_ms": 2000,
                     "begin_message": "Hey I am a virtual assistant calling from Retell Hospital.",
+                    "general_tools": [
+                        {
+                            "name": "end_call",
+                            "type": "end_call",
+                            "custom_sip_headers": {"foo": "string"},
+                            "description": "End the call with user.",
+                            "execution_message_description": "execution_message_description",
+                            "execution_message_type": "prompt",
+                            "speak_during_execution": True,
+                        }
+                    ],
                     "kb_config": {
                         "filter_score": 0.6,
                         "top_k": 3,
@@ -2442,6 +2507,7 @@ class TestAsyncCall:
                         "enable_read": True,
                         "enable_update": True,
                     },
+                    "custom_ambient_sound_asset_id": "asset_abc123def456",
                     "custom_stt_config": {
                         "endpointing_ms": 0,
                         "provider": "azure",
@@ -2639,8 +2705,20 @@ class TestAsyncCall:
                     "start_speaker": "agent",
                 },
                 "retell_llm": {
+                    "allow_begin_message_interruption": False,
                     "begin_after_user_silence_ms": 2000,
                     "begin_message": "Hey I am a virtual assistant calling from Retell Hospital.",
+                    "general_tools": [
+                        {
+                            "name": "end_call",
+                            "type": "end_call",
+                            "custom_sip_headers": {"foo": "string"},
+                            "description": "End the call with user.",
+                            "execution_message_description": "execution_message_description",
+                            "execution_message_type": "prompt",
+                            "speak_during_execution": True,
+                        }
+                    ],
                     "kb_config": {
                         "filter_score": 0.6,
                         "top_k": 3,

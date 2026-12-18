@@ -48,8 +48,9 @@ class RawVoiceCloningStreamingClient:
         **Auth:** send your key in the `api-subscription-key` header, or as a
         WebSocket subprotocol `api-subscription-key.<key>`.
 
-        **Streaming codecs:** `mp3` (default), `wav`, `linear16`, `mulaw`, `alaw`.
-        `flac`, `aac`, and `opus` are not supported.
+        **Streaming codecs:** `wav` (default), `mp3`, `linear16`, `mulaw`, `alaw`.
+        `flac`, `aac`, and `opus` are not supported. When `speech_sample_rate` is
+        omitted, audio is returned at **22050 Hz**.
 
         Quality checks (QC/VAD) and duration bounds are not accepted on this path.
 
@@ -135,8 +136,9 @@ class AsyncRawVoiceCloningStreamingClient:
         **Auth:** send your key in the `api-subscription-key` header, or as a
         WebSocket subprotocol `api-subscription-key.<key>`.
 
-        **Streaming codecs:** `mp3` (default), `wav`, `linear16`, `mulaw`, `alaw`.
-        `flac`, `aac`, and `opus` are not supported.
+        **Streaming codecs:** `wav` (default), `mp3`, `linear16`, `mulaw`, `alaw`.
+        `flac`, `aac`, and `opus` are not supported. When `speech_sample_rate` is
+        omitted, audio is returned at **22050 Hz**.
 
         Quality checks (QC/VAD) and duration bounds are not accepted on this path.
 

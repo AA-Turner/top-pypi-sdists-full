@@ -68,8 +68,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: OneClickUnsubscribeAdsSavedViewBody | Unset = UNSET,
 ) -> Response[Any | Error]:
-    """RFC 8058 one-click unsubscribe from one saved-view e-mail (the List-Unsubscribe URL on each copy,
-    za-286).
+    """RFC 8058 one-click unsubscribe from one saved-view e-mail (the List-Unsubscribe URL on each copy).
 
      RFC 8058 one-click (`List-Unsubscribe=One-Click` from a mail client) answers `200` with no body; the
     confirm page's button (`confirm=1`) answers `303` to the site's unsubscribed page in the visitor's
@@ -108,8 +107,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: OneClickUnsubscribeAdsSavedViewBody | Unset = UNSET,
 ) -> Any | Error | None:
-    """RFC 8058 one-click unsubscribe from one saved-view e-mail (the List-Unsubscribe URL on each copy,
-    za-286).
+    """RFC 8058 one-click unsubscribe from one saved-view e-mail (the List-Unsubscribe URL on each copy).
 
      RFC 8058 one-click (`List-Unsubscribe=One-Click` from a mail client) answers `200` with no body; the
     confirm page's button (`confirm=1`) answers `303` to the site's unsubscribed page in the visitor's
@@ -143,8 +141,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: OneClickUnsubscribeAdsSavedViewBody | Unset = UNSET,
 ) -> Response[Any | Error]:
-    """RFC 8058 one-click unsubscribe from one saved-view e-mail (the List-Unsubscribe URL on each copy,
-    za-286).
+    """RFC 8058 one-click unsubscribe from one saved-view e-mail (the List-Unsubscribe URL on each copy).
 
      RFC 8058 one-click (`List-Unsubscribe=One-Click` from a mail client) answers `200` with no body; the
     confirm page's button (`confirm=1`) answers `303` to the site's unsubscribed page in the visitor's
@@ -181,8 +178,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: OneClickUnsubscribeAdsSavedViewBody | Unset = UNSET,
 ) -> Any | Error | None:
-    """RFC 8058 one-click unsubscribe from one saved-view e-mail (the List-Unsubscribe URL on each copy,
-    za-286).
+    """RFC 8058 one-click unsubscribe from one saved-view e-mail (the List-Unsubscribe URL on each copy).
 
      RFC 8058 one-click (`List-Unsubscribe=One-Click` from a mail client) answers `200` with no body; the
     confirm page's button (`confirm=1`) answers `303` to the site's unsubscribed page in the visitor's

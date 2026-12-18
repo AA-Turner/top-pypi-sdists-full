@@ -88,9 +88,9 @@ def sync_detailed(
     """Collect a named handful of sites in the background.
 
      Starts collecting up to 25 sites' WordPress posture from their platforms and answers **202** at once
-    with the `job_id`. ⛔ The collection runs in the background (P3-080: it used to run inside the
-    request, ~10 s a site, and three sites were a 503): every site of the job is collected in parallel,
-    bounded per box, and each site's row in `listWordPressSites` updates (`snapshot.collected_at`,
+    with the `job_id`. ⛔ The collection runs in the background (: it used to run inside the request, ~10
+    s a site, and three sites were a 503): every site of the job is collected in parallel, bounded per
+    box, and each site's row in `listWordPressSites` updates (`snapshot.collected_at`,
     `snapshot.collect_error_code`) as its collection finishes, so a client polls the list. A second call
     for the same set while the job is still running joins it rather than starting another. Capped at one
     page so one press cannot turn a screen into a rate-limit incident.
@@ -131,9 +131,9 @@ def sync(
     """Collect a named handful of sites in the background.
 
      Starts collecting up to 25 sites' WordPress posture from their platforms and answers **202** at once
-    with the `job_id`. ⛔ The collection runs in the background (P3-080: it used to run inside the
-    request, ~10 s a site, and three sites were a 503): every site of the job is collected in parallel,
-    bounded per box, and each site's row in `listWordPressSites` updates (`snapshot.collected_at`,
+    with the `job_id`. ⛔ The collection runs in the background (: it used to run inside the request, ~10
+    s a site, and three sites were a 503): every site of the job is collected in parallel, bounded per
+    box, and each site's row in `listWordPressSites` updates (`snapshot.collected_at`,
     `snapshot.collect_error_code`) as its collection finishes, so a client polls the list. A second call
     for the same set while the job is still running joins it rather than starting another. Capped at one
     page so one press cannot turn a screen into a rate-limit incident.
@@ -169,9 +169,9 @@ async def asyncio_detailed(
     """Collect a named handful of sites in the background.
 
      Starts collecting up to 25 sites' WordPress posture from their platforms and answers **202** at once
-    with the `job_id`. ⛔ The collection runs in the background (P3-080: it used to run inside the
-    request, ~10 s a site, and three sites were a 503): every site of the job is collected in parallel,
-    bounded per box, and each site's row in `listWordPressSites` updates (`snapshot.collected_at`,
+    with the `job_id`. ⛔ The collection runs in the background (: it used to run inside the request, ~10
+    s a site, and three sites were a 503): every site of the job is collected in parallel, bounded per
+    box, and each site's row in `listWordPressSites` updates (`snapshot.collected_at`,
     `snapshot.collect_error_code`) as its collection finishes, so a client polls the list. A second call
     for the same set while the job is still running joins it rather than starting another. Capped at one
     page so one press cannot turn a screen into a rate-limit incident.
@@ -210,9 +210,9 @@ async def asyncio(
     """Collect a named handful of sites in the background.
 
      Starts collecting up to 25 sites' WordPress posture from their platforms and answers **202** at once
-    with the `job_id`. ⛔ The collection runs in the background (P3-080: it used to run inside the
-    request, ~10 s a site, and three sites were a 503): every site of the job is collected in parallel,
-    bounded per box, and each site's row in `listWordPressSites` updates (`snapshot.collected_at`,
+    with the `job_id`. ⛔ The collection runs in the background (: it used to run inside the request, ~10
+    s a site, and three sites were a 503): every site of the job is collected in parallel, bounded per
+    box, and each site's row in `listWordPressSites` updates (`snapshot.collected_at`,
     `snapshot.collect_error_code`) as its collection finishes, so a client polls the list. A second call
     for the same set while the job is still running joins it rather than starting another. Capped at one
     page so one press cannot turn a screen into a rate-limit incident.

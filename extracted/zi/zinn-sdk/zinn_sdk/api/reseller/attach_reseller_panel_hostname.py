@@ -106,7 +106,7 @@ def sync_detailed(
     """Claim your own address for your clients' panel.
 
      Records a CLAIM on the hostname and returns the TXT record that proves you control it. Nothing
-    reaches the edge and no certificate is requested yet (za-24). Requires `reseller.manage`.
+    reaches the edge and no certificate is requested yet. Requires `reseller.manage`.
 
     Your clients sign in at your address instead of ours — the address bar is what they look at on every
     single login, and it is the largest remaining piece of white-label.
@@ -154,7 +154,7 @@ def sync(
     """Claim your own address for your clients' panel.
 
      Records a CLAIM on the hostname and returns the TXT record that proves you control it. Nothing
-    reaches the edge and no certificate is requested yet (za-24). Requires `reseller.manage`.
+    reaches the edge and no certificate is requested yet. Requires `reseller.manage`.
 
     Your clients sign in at your address instead of ours — the address bar is what they look at on every
     single login, and it is the largest remaining piece of white-label.
@@ -197,7 +197,7 @@ async def asyncio_detailed(
     """Claim your own address for your clients' panel.
 
      Records a CLAIM on the hostname and returns the TXT record that proves you control it. Nothing
-    reaches the edge and no certificate is requested yet (za-24). Requires `reseller.manage`.
+    reaches the edge and no certificate is requested yet. Requires `reseller.manage`.
 
     Your clients sign in at your address instead of ours — the address bar is what they look at on every
     single login, and it is the largest remaining piece of white-label.
@@ -243,7 +243,7 @@ async def asyncio(
     """Claim your own address for your clients' panel.
 
      Records a CLAIM on the hostname and returns the TXT record that proves you control it. Nothing
-    reaches the edge and no certificate is requested yet (za-24). Requires `reseller.manage`.
+    reaches the edge and no certificate is requested yet. Requires `reseller.manage`.
 
     Your clients sign in at your address instead of ours — the address bar is what they look at on every
     single login, and it is the largest remaining piece of white-label.

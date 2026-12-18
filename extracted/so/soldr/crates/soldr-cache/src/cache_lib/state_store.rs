@@ -61,20 +61,36 @@
 //! matching the precedent of the #580/#603 row-format migrations.
 
 use super::sqlite_open;
-pub use super::sqlite_open::{describe_sqlite_error, is_busy};
+pub use super::sqlite_open::{
+    describe_sqlite_error, idle_wal_checkpoint_passive_in, is_busy, retry_write_txn,
+};
 use kernal_api::log::tracing;
 use rusqlite::{Connection, TransactionBehavior};
 use std::ops::Deref;
 use std::path::Path;
 use std::time::Duration;
 
-pub use crate::cache_lib::state_store_exclusive::{
-    idle_wal_checkpoint_passive_in, DaemonExclusiveGuard, DAEMON_MMAP_SIZE_BYTES,
-};
+/// Default mmap size for high-throughput daemon event/build WAL handles (256 MiB).
+pub const DAEMON_MMAP_SIZE_BYTES: i64 = 268_435_456;
+
+/// Namespaced per-domain bitmask stored in `PRAGMA user_version` (soldr#5096).
+///
+/// The high marker bit (`0x100`) prevents colliding with the legacy flat
+/// integer versions (`101..105` / `0x65..0x69`) written by #5088: pre-#5096
+/// databases upgrade cleanly once on open, and multi-domain opens against a
+/// shared path OR their domain bits together without DDL ping-pong.
+const SCHEMA_BITMASK_MARKER: i32 = 0x100;
+const BUILDS_SCHEMA_BIT: i32 = 1 << 0;
+const EVENTS_SCHEMA_BIT: i32 = 1 << 1;
+const TARGETS_SCHEMA_BIT: i32 = 1 << 2;
+const COOK_SCHEMA_BIT: i32 = 1 << 3;
+const CLI_STATE_SCHEMA_BIT: i32 = 1 << 4;
 pub use crate::cache_lib::state_store_retention::{
     reclaim_state_db_pages, reclaim_state_db_pages_in, reclaim_state_db_pages_with_limits,
     validate_table_retention, PageReclaimReport, TableRetentionKind, TableRetentionSpec,
-    INCREMENTAL_VACUUM_PAGES, LEGACY_VACUUM_THRESHOLD_BYTES, TABLE_RETENTION_SPECS,
+    BUILDS_RETENTION_SPECS, CLI_STATE_RETENTION_SPECS, COOK_RETENTION_SPECS,
+    EVENTS_RETENTION_SPECS, INCREMENTAL_VACUUM_PAGES, LEGACY_VACUUM_THRESHOLD_BYTES,
+    TABLE_RETENTION_SPECS, TARGETS_RETENTION_SPECS,
 };
 
 /// Busy timeout for correctness-critical openers: a writer waits up to
@@ -101,34 +117,17 @@ pub fn state_db_open_count() -> u64 {
     OPEN_COUNT.with(|count| count.get())
 }
 
-enum StateDbInner {
-    Owned(Connection),
-    Exclusive(crate::cache_lib::state_store_exclusive::ExclusiveLease),
-}
-
-/// Owns one SQLite connection (or a leased handle to the daemon's single
-/// `locking_mode=EXCLUSIVE` connection, soldr#4704). Derefs to [`Connection`]
-/// so call sites read as plain rusqlite code.
+/// Owns one SQLite connection (`BEGIN IMMEDIATE`, `locking_mode=NORMAL`, WAL).
+/// Derefs to [`Connection`] without `DerefMut` so call sites read as plain
+/// rusqlite code and cannot flip transaction behavior back to deferred.
 pub struct StateDbHandle {
-    inner: StateDbInner,
-}
-
-impl StateDbHandle {
-    /// True when this handle is leased from the process's active
-    /// [`DaemonExclusiveGuard`] rather than an independent connection.
-    #[must_use]
-    pub fn is_daemon_exclusive(&self) -> bool {
-        matches!(self.inner, StateDbInner::Exclusive(_))
-    }
+    conn: Connection,
 }
 
 impl Deref for StateDbHandle {
     type Target = Connection;
     fn deref(&self) -> &Connection {
-        match &self.inner {
-            StateDbInner::Owned(conn) => conn,
-            StateDbInner::Exclusive(lease) => lease,
-        }
+        &self.conn
     }
 }
 
@@ -139,149 +138,279 @@ fn sqlite_io(error: rusqlite::Error) -> std::io::Error {
 pub(crate) fn sqlite_io_pub(error: rusqlite::Error) -> std::io::Error {
     sqlite_io(error)
 }
-/// Open the shared state store with the correctness-critical busy budget.
-/// Parent directories are created; the full schema is ensured.
+const BUILDS_MMAP_SIZE_BYTES: i64 = 64 * 1024 * 1024;
+const EVENTS_MMAP_SIZE_BYTES: i64 = DAEMON_MMAP_SIZE_BYTES;
+
+/// Open the concurrent WAL build-record store (`builds.sqlite3`: `daemon_builds`).
+/// Readers and writers overlap via SQLite WAL without `locking_mode=EXCLUSIVE`
+/// and never contend with `events.sqlite3`, `targets.sqlite3`, or `cook.sqlite3`.
+pub fn open_builds_db(path: &Path) -> std::io::Result<StateDbHandle> {
+    open_domain(
+        path,
+        REQUIRED_BUSY_TIMEOUT,
+        BUILDS_SCHEMA_BIT,
+        Some(BUILDS_MMAP_SIZE_BYTES),
+        ensure_builds_schema,
+        Some(migrate_legacy_builds_from_state_db),
+    )
+}
+
+/// Open the concurrent WAL build-record store (`builds.sqlite3`) with
+/// [`BEST_EFFORT_BUSY_TIMEOUT`].
+pub fn open_builds_db_best_effort(path: &Path) -> std::io::Result<StateDbHandle> {
+    open_domain(
+        path,
+        BEST_EFFORT_BUSY_TIMEOUT,
+        BUILDS_SCHEMA_BIT,
+        Some(BUILDS_MMAP_SIZE_BYTES),
+        ensure_builds_schema,
+        Some(migrate_legacy_builds_from_state_db),
+    )
+}
+
+/// In-memory build-record store (`daemon_builds`) — for tests.
+pub fn open_builds_db_in_memory() -> std::io::Result<StateDbHandle> {
+    open_in_memory_with(ensure_builds_schema)
+}
+
+/// Open the concurrent WAL compile-event store (`events.sqlite3`:
+/// `daemon_events`, `daemon_meta`). Uses WAL + `mmap_size=256MiB` so the
+/// persistent `EventBatcher` writer runs concurrently alongside WAL readers
+/// (`BuildLogInputs`, `logs show`, `BuildSessionEnd`) with zero exclusive lock.
+pub fn open_events_db(path: &Path) -> std::io::Result<StateDbHandle> {
+    open_domain(
+        path,
+        REQUIRED_BUSY_TIMEOUT,
+        EVENTS_SCHEMA_BIT,
+        Some(EVENTS_MMAP_SIZE_BYTES),
+        ensure_events_schema,
+        None,
+    )
+}
+
+/// Open the concurrent WAL compile-event store (`events.sqlite3`) with
+/// [`BEST_EFFORT_BUSY_TIMEOUT`].
+pub fn open_events_db_best_effort(path: &Path) -> std::io::Result<StateDbHandle> {
+    open_domain(
+        path,
+        BEST_EFFORT_BUSY_TIMEOUT,
+        EVENTS_SCHEMA_BIT,
+        Some(EVENTS_MMAP_SIZE_BYTES),
+        ensure_events_schema,
+        None,
+    )
+}
+
+/// In-memory compile-event store (`daemon_events`, `daemon_meta`) — for tests.
+pub fn open_events_db_in_memory() -> std::io::Result<StateDbHandle> {
+    open_in_memory_with(ensure_events_schema)
+}
+
+/// Open the shared WAL target-tracking store (`targets.sqlite3`). Never takes
+/// `locking_mode=EXCLUSIVE` and never contends with builds or events.
+pub fn open_targets_db(path: &Path) -> std::io::Result<StateDbHandle> {
+    open_domain(
+        path,
+        REQUIRED_BUSY_TIMEOUT,
+        TARGETS_SCHEMA_BIT,
+        None,
+        ensure_targets_schema,
+        Some(migrate_legacy_targets_from_state_db),
+    )
+}
+
+/// Open the shared WAL target-tracking store (`targets.sqlite3`) with
+/// [`BEST_EFFORT_BUSY_TIMEOUT`].
+pub fn open_targets_db_best_effort(path: &Path) -> std::io::Result<StateDbHandle> {
+    open_domain(
+        path,
+        BEST_EFFORT_BUSY_TIMEOUT,
+        TARGETS_SCHEMA_BIT,
+        None,
+        ensure_targets_schema,
+        Some(migrate_legacy_targets_from_state_db),
+    )
+}
+
+/// In-memory target-tracking store (`target_registry_targets`,
+/// `target_inventory`, `private_soldr_roots`) — for tests.
+pub fn open_targets_db_in_memory() -> std::io::Result<StateDbHandle> {
+    open_in_memory_with(ensure_targets_schema)
+}
+
+/// Open the shared WAL cook-artifact index store (`cook.sqlite3`). Never takes
+/// `locking_mode=EXCLUSIVE` and never contends with builds or events.
+pub fn open_cook_db(path: &Path) -> std::io::Result<StateDbHandle> {
+    open_domain(
+        path,
+        REQUIRED_BUSY_TIMEOUT,
+        COOK_SCHEMA_BIT,
+        None,
+        ensure_cook_schema,
+        Some(migrate_legacy_cook_from_state_db),
+    )
+}
+
+/// In-memory cook-artifact index store (`cook_index_v2`) — for tests.
+pub fn open_cook_db_in_memory() -> std::io::Result<StateDbHandle> {
+    open_in_memory_with(ensure_cook_schema)
+}
+
+/// Open the shared WAL CLI state store (`state.sqlite3`:
+/// `cargo_debug_default_warning_repos`, `meta`). Never takes
+/// `locking_mode=EXCLUSIVE`.
+pub fn open_cli_state_db(path: &Path) -> std::io::Result<StateDbHandle> {
+    open_domain(
+        path,
+        REQUIRED_BUSY_TIMEOUT,
+        CLI_STATE_SCHEMA_BIT,
+        None,
+        ensure_cli_state_schema,
+        None,
+    )
+}
+
+/// In-memory CLI state store (`cargo_debug_default_warning_repos`, `meta`).
+pub fn open_cli_state_db_in_memory() -> std::io::Result<StateDbHandle> {
+    open_in_memory_with(ensure_cli_state_schema)
+}
+
+/// Open the shared CLI state store (`state.sqlite3`) with the
+/// correctness-critical busy budget.
 pub fn open_state_db(path: &Path) -> std::io::Result<StateDbHandle> {
-    open_with(path, REQUIRED_BUSY_TIMEOUT)
+    open_cli_state_db(path)
 }
 
-/// Open for a latency-critical, losable write (issue #1814): identical to
-/// [`open_state_db`] but a contended write waits at most
-/// [`BEST_EFFORT_BUSY_TIMEOUT`] before erroring, so the caller can skip
-/// its bookkeeping instead of stalling a rustc invocation.
+/// Open the shared CLI state store (`state.sqlite3`) with
+/// [`BEST_EFFORT_BUSY_TIMEOUT`].
 pub fn open_state_db_best_effort(path: &Path) -> std::io::Result<StateDbHandle> {
-    open_with(path, BEST_EFFORT_BUSY_TIMEOUT)
+    open_domain(
+        path,
+        BEST_EFFORT_BUSY_TIMEOUT,
+        CLI_STATE_SCHEMA_BIT,
+        None,
+        ensure_cli_state_schema,
+        None,
+    )
 }
 
-/// In-memory store with the full schema — for tests and callers that want
-/// registry semantics without touching disk.
+/// In-memory CLI state store (`cargo_debug_default_warning_repos`, `meta`).
 pub fn open_state_db_in_memory() -> std::io::Result<StateDbHandle> {
+    open_cli_state_db_in_memory()
+}
+
+fn open_in_memory_with(
+    ensure: fn(&Connection) -> rusqlite::Result<()>,
+) -> std::io::Result<StateDbHandle> {
     let mut conn = Connection::open_in_memory().map_err(sqlite_io)?;
     conn.set_transaction_behavior(TransactionBehavior::Immediate);
     conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")
         .map_err(sqlite_io)?;
-    ensure_schema(&conn).map_err(sqlite_io)?;
-    Ok(StateDbHandle {
-        inner: StateDbInner::Owned(conn),
-    })
+    ensure(&conn).map_err(sqlite_io)?;
+    Ok(StateDbHandle { conn })
 }
 
-/// Retry a SQLite setup operation while it returns `SQLITE_BUSY` /
-/// `SQLITE_LOCKED` within `busy` (soldr#4684).
-///
-/// On a brand-new database still in rollback-journal mode, concurrent openers
-/// running `PRAGMA journal_mode=WAL` or `CREATE TABLE IF NOT EXISTS` can both
-/// hold `SHARED` and attempt to upgrade to `RESERVED`/`EXCLUSIVE`; SQLite
-/// returns `SQLITE_BUSY` (extended code 5) *immediately* without invoking the
-/// busy handler on a lock-upgrade deadlock. Retrying with a short backoff lets
-/// one opener complete WAL transition and schema creation while peers succeed
-/// immediately after.
-fn retry_on_busy<T>(
-    busy: Duration,
-    mut op: impl FnMut() -> rusqlite::Result<T>,
-) -> rusqlite::Result<T> {
-    let started = std::time::Instant::now();
-    let mut backoff = Duration::from_millis(1);
-    loop {
-        match op() {
-            Ok(value) => return Ok(value),
-            Err(error) if is_busy(&error) && started.elapsed() < busy => {
-                std::thread::sleep(backoff);
-                backoff = (backoff * 2).min(Duration::from_millis(25));
-            }
-            Err(error) => return Err(error),
-        }
+type LegacyMigrator = fn(&Connection, &Path);
+
+fn apply_connection_local_pragmas(
+    conn: &Connection,
+    mmap_size_bytes: Option<i64>,
+) -> rusqlite::Result<()> {
+    use soldr_platform::durability::DurabilityMode;
+    if DurabilityMode::current() == DurabilityMode::Strict {
+        conn.execute_batch("PRAGMA synchronous=NORMAL;")?;
+    } else {
+        conn.execute_batch("PRAGMA synchronous=OFF; PRAGMA wal_autocheckpoint=0;")?;
+        conn.set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        )?;
     }
-}
-
-pub(crate) fn retry_on_busy_pub<T>(
-    busy: Duration,
-    op: impl FnMut() -> rusqlite::Result<T>,
-) -> rusqlite::Result<T> {
-    retry_on_busy(busy, op)
-}
-
-fn open_with(path: &Path, busy: Duration) -> std::io::Result<StateDbHandle> {
-    if let Some(leased) = crate::cache_lib::state_store_exclusive::try_lease_exclusive(path, busy) {
-        let lease = leased?;
-        OPEN_COUNT.with(|count| count.set(count.get().saturating_add(1)));
-        return Ok(StateDbHandle {
-            inner: StateDbInner::Exclusive(lease),
-        });
+    if let Some(mmap_bytes) = mmap_size_bytes {
+        let _ = conn.execute_batch(&format!("PRAGMA mmap_size={mmap_bytes};"));
     }
+    Ok(())
+}
+
+fn open_domain(
+    path: &Path,
+    busy: Duration,
+    schema_bit: i32,
+    mmap_size_bytes: Option<i64>,
+    ensure: fn(&Connection) -> rusqlite::Result<()>,
+    legacy_migrator: Option<LegacyMigrator>,
+) -> std::io::Result<StateDbHandle> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     remove_legacy_redb_sibling(path);
-    // BEGIN IMMEDIATE + busy_timeout + retried WAL/pragma/schema setup live in
-    // `sqlite_open::open_with_setup` (soldr#3288/#3290/#4684/#4694).
-    // `StateDbHandle` has no `DerefMut`, so nothing downstream can flip
-    // transaction behavior back to deferred.
-    let conn = sqlite_open::open_with_setup(path, busy, |conn| {
-        // soldr#4703: enable incremental auto-vacuum on brand-new databases before
-        // the first page is written so idle ticks can reclaim freed pages via
-        // `PRAGMA incremental_vacuum(256)` without a blocking full `VACUUM`.
+    let mut was_empty = false;
+    // BEGIN IMMEDIATE + busy_timeout + retried WAL/pragma/schema setup +
+    // corruption quarantine-and-recreate live in `sqlite_open`
+    // (soldr#3288/#3290/#4684/#4694/#5081/#5084/#5096).
+    let conn = sqlite_open::open_with_setup_or_recover(path, busy, |conn| {
+        apply_connection_local_pragmas(conn, mmap_size_bytes)?;
+        // Read-only fast path (soldr#5081, soldr#5096): when the DB is already
+        // in WAL mode and its namespaced `user_version` bitmask includes this
+        // domain's bit, skip DDL completely so parallel openers never contend
+        // on schema write locks.
+        let current_version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let journal_mode: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        let has_marker = (current_version & SCHEMA_BITMASK_MARKER) != 0;
+        if has_marker
+            && (current_version & schema_bit) != 0
+            && journal_mode.eq_ignore_ascii_case("wal")
+        {
+            return Ok(());
+        }
+        // soldr#4703: enable incremental auto-vacuum on brand-new databases
+        // before the first page is written so idle ticks can reclaim freed
+        // pages via `PRAGMA incremental_vacuum(256)` without a full `VACUUM`.
         let page_count: i64 = conn.query_row("PRAGMA page_count", [], |row| row.get(0))?;
         if page_count == 0 {
+            was_empty = true;
             conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
         }
-        // WAL lets readers and writers overlap. Defer disk barriers and
-        // checkpoints to the daemon’s explicit persistence boundaries.
-        let _mode: String = conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
-        use soldr_platform::durability::DurabilityMode;
-        if DurabilityMode::current() == DurabilityMode::Strict {
-            conn.execute_batch("PRAGMA synchronous=NORMAL;")?;
-        } else {
-            conn.execute_batch("PRAGMA synchronous=OFF; PRAGMA wal_autocheckpoint=0;")?;
-            conn.set_db_config(
-                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
-                true,
-            )?;
+        if !journal_mode.eq_ignore_ascii_case("wal") {
+            let _mode: String = conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
         }
-        ensure_schema(conn)
+        ensure(conn)?;
+        let existing_bits = if has_marker { current_version } else { 0 };
+        let next_version = existing_bits | SCHEMA_BITMASK_MARKER | schema_bit;
+        conn.execute_batch(&format!("PRAGMA user_version = {next_version};"))?;
+        Ok(())
     })
     .map_err(sqlite_io)?;
+    if was_empty {
+        if let Some(migrate) = legacy_migrator {
+            migrate(&conn, path);
+        }
+    }
     OPEN_COUNT.with(|count| count.set(count.get().saturating_add(1)));
-    Ok(StateDbHandle {
-        inner: StateDbInner::Owned(conn),
-    })
+    Ok(StateDbHandle { conn })
 }
 
-pub(crate) fn ensure_schema_pub(conn: &Connection) -> rusqlite::Result<()> {
-    ensure_schema(conn)
-}
-
-pub(crate) fn remove_legacy_redb_sibling_pub(path: &Path) {
-    remove_legacy_redb_sibling(path);
-}
-
-/// Every table in the shared store, created idempotently at open. One
-/// schema site instead of per-module init transactions; a `CREATE TABLE
-/// IF NOT EXISTS` on an existing table is a catalog lookup, not a write.
-///
-/// `u64` keys/counters from the redb era are stored bit-cast as SQLite
-/// `INTEGER` (i64). Only equality is ever used on those keys, which the
-/// bit-cast preserves.
-fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
+/// Schema for the concurrent WAL build-record store (`builds.sqlite3`).
+fn ensure_builds_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS target_registry_targets (
-             key   TEXT PRIMARY KEY,
-             value INTEGER NOT NULL
-         ) WITHOUT ROWID;
-         CREATE TABLE IF NOT EXISTS cargo_debug_default_warning_repos (
-             key   TEXT PRIMARY KEY,
-             value INTEGER NOT NULL
-         ) WITHOUT ROWID;
-         CREATE TABLE IF NOT EXISTS meta (
-             key   TEXT PRIMARY KEY,
-             value INTEGER NOT NULL
-         ) WITHOUT ROWID;
-         CREATE TABLE IF NOT EXISTS daemon_builds (
+        "CREATE TABLE IF NOT EXISTS daemon_builds (
              key           INTEGER PRIMARY KEY,
              value         BLOB NOT NULL,
              started_at_ms INTEGER
-         );
-         CREATE TABLE IF NOT EXISTS daemon_events (
+         );",
+    )?;
+    ensure_indexed_column(
+        conn,
+        "daemon_builds",
+        "started_at_ms",
+        "daemon_builds_by_started",
+    )
+}
+
+/// Schema for the concurrent WAL compile-event store (`events.sqlite3`).
+fn ensure_events_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS daemon_events (
              key        INTEGER PRIMARY KEY,
              value      BLOB NOT NULL,
              session_id INTEGER
@@ -289,15 +418,6 @@ fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS daemon_meta (
              key   TEXT PRIMARY KEY,
              value INTEGER NOT NULL
-         ) WITHOUT ROWID;
-         CREATE TABLE IF NOT EXISTS cook_index_v2 (
-             key   BLOB PRIMARY KEY,
-             value BLOB NOT NULL
-         ) WITHOUT ROWID;
-         CREATE TABLE IF NOT EXISTS unit_memory_history (
-             key        TEXT PRIMARY KEY,
-             value      BLOB NOT NULL,
-             updated_ms INTEGER
          ) WITHOUT ROWID;",
     )?;
     ensure_indexed_column(
@@ -305,19 +425,233 @@ fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
         "daemon_events",
         "session_id",
         "daemon_events_by_session",
-    )?;
-    ensure_indexed_column(
-        conn,
-        "daemon_builds",
-        "started_at_ms",
-        "daemon_builds_by_started",
-    )?;
-    ensure_indexed_column(
-        conn,
-        "unit_memory_history",
-        "updated_ms",
-        "unit_memory_history_by_updated",
     )
+}
+
+/// Schema for the shared WAL target-tracking store (`targets.sqlite3`).
+fn ensure_targets_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS target_registry_targets (
+             key   TEXT PRIMARY KEY,
+             value INTEGER NOT NULL
+         ) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS target_inventory (
+             path               TEXT PRIMARY KEY,
+             volume_key         TEXT NOT NULL,
+             last_build_unix    INTEGER NOT NULL,
+             allocated_bytes    INTEGER NOT NULL,
+             is_linked_worktree INTEGER NOT NULL DEFAULT 0,
+             merge_verified     INTEGER NOT NULL DEFAULT 0,
+             source_commit      TEXT,
+             updated_at_unix    INTEGER NOT NULL
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS target_inventory_by_volume_rank
+             ON target_inventory(
+                 volume_key,
+                 merge_verified DESC,
+                 is_linked_worktree DESC,
+                 last_build_unix ASC,
+                 allocated_bytes DESC
+             );
+         CREATE INDEX IF NOT EXISTS target_inventory_by_last_build
+             ON target_inventory(last_build_unix ASC);
+         CREATE TABLE IF NOT EXISTS private_soldr_roots (
+             root_path       TEXT PRIMARY KEY,
+             last_used_unix  INTEGER NOT NULL,
+             allocated_bytes INTEGER NOT NULL DEFAULT 0,
+             updated_at_unix INTEGER NOT NULL
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS private_soldr_roots_by_last_used
+             ON private_soldr_roots(last_used_unix ASC);",
+    )
+}
+
+/// Schema for the shared WAL cook-artifact index store (`cook.sqlite3`).
+fn ensure_cook_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS cook_index_v2 (
+             key   BLOB PRIMARY KEY,
+             value BLOB NOT NULL
+         ) WITHOUT ROWID;",
+    )
+}
+
+/// Schema for the shared WAL CLI state store (`state.sqlite3`).
+fn ensure_cli_state_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS cargo_debug_default_warning_repos (
+             key   TEXT PRIMARY KEY,
+             value INTEGER NOT NULL
+         ) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS meta (
+             key   TEXT PRIMARY KEY,
+             value INTEGER NOT NULL
+         ) WITHOUT ROWID;",
+    )
+}
+
+fn legacy_state_sibling(path: &Path) -> Option<std::path::PathBuf> {
+    if path.file_name().and_then(|n| n.to_str()) == Some("state.sqlite3") {
+        return None;
+    }
+    let legacy = path.with_file_name("state.sqlite3");
+    legacy.is_file().then_some(legacy)
+}
+
+fn table_exists(conn: &Connection, table: &str) -> bool {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        rusqlite::params![table],
+        |row| row.get::<_, i64>(0).map(|v| v != 0),
+    )
+    .unwrap_or(false)
+}
+
+/// Best-effort one-time copy of legacy target-tracking rows from a sibling
+/// monolithic `state.sqlite3` into a freshly created `targets.sqlite3`.
+fn migrate_legacy_targets_from_state_db(dest: &Connection, dest_path: &Path) {
+    let Some(legacy_path) = legacy_state_sibling(dest_path) else {
+        return;
+    };
+    let Ok(src) = sqlite_open::open_read_only(&legacy_path, Duration::from_millis(200)) else {
+        return;
+    };
+    let Ok(tx) = dest.unchecked_transaction() else {
+        return;
+    };
+    if table_exists(&src, "target_registry_targets") {
+        if let Ok(mut stmt) = src.prepare("SELECT key, value FROM target_registry_targets") {
+            if let Ok(rows) = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            }) {
+                for row in rows.flatten() {
+                    let _ = tx.execute(
+                        "INSERT OR IGNORE INTO target_registry_targets(key, value) VALUES(?1, ?2)",
+                        rusqlite::params![row.0, row.1],
+                    );
+                }
+            }
+        }
+    }
+    if table_exists(&src, "target_inventory") {
+        if let Ok(mut stmt) = src.prepare(
+            "SELECT path, volume_key, last_build_unix, allocated_bytes,
+                    is_linked_worktree, merge_verified, source_commit, updated_at_unix
+             FROM target_inventory",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, i64>(7)?,
+                ))
+            }) {
+                for r in rows.flatten() {
+                    let _ = tx.execute(
+                        "INSERT OR IGNORE INTO target_inventory(
+                             path, volume_key, last_build_unix, allocated_bytes,
+                             is_linked_worktree, merge_verified, source_commit, updated_at_unix
+                         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        rusqlite::params![r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7],
+                    );
+                }
+            }
+        }
+    }
+    if table_exists(&src, "private_soldr_roots") {
+        if let Ok(mut stmt) = src.prepare(
+            "SELECT root_path, last_used_unix, allocated_bytes, updated_at_unix
+             FROM private_soldr_roots",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            }) {
+                for r in rows.flatten() {
+                    let _ = tx.execute(
+                        "INSERT OR IGNORE INTO private_soldr_roots(
+                             root_path, last_used_unix, allocated_bytes, updated_at_unix
+                         ) VALUES(?1, ?2, ?3, ?4)",
+                        rusqlite::params![r.0, r.1, r.2, r.3],
+                    );
+                }
+            }
+        }
+    }
+    let _ = tx.commit();
+}
+
+/// Best-effort one-time copy of legacy `daemon_builds` rows from a sibling
+/// monolithic `state.sqlite3` into a freshly created `builds.sqlite3`.
+fn migrate_legacy_builds_from_state_db(dest: &Connection, dest_path: &Path) {
+    let Some(legacy_path) = legacy_state_sibling(dest_path) else {
+        return;
+    };
+    let Ok(src) = sqlite_open::open_read_only(&legacy_path, Duration::from_millis(200)) else {
+        return;
+    };
+    if !table_exists(&src, "daemon_builds") {
+        return;
+    }
+    let Ok(tx) = dest.unchecked_transaction() else {
+        return;
+    };
+    if let Ok(mut stmt) = src.prepare("SELECT key, value, started_at_ms FROM daemon_builds") {
+        if let Ok(rows) = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+            ))
+        }) {
+            for (k, v, started) in rows.flatten() {
+                let _ = tx.execute(
+                    "INSERT OR IGNORE INTO daemon_builds(key, value, started_at_ms) VALUES(?1, ?2, ?3)",
+                    rusqlite::params![k, v, started],
+                );
+            }
+        }
+    }
+    let _ = tx.commit();
+}
+
+/// Best-effort one-time copy of legacy `cook_index_v2` rows from a sibling
+/// monolithic `state.sqlite3` into a freshly created `cook.sqlite3`.
+fn migrate_legacy_cook_from_state_db(dest: &Connection, dest_path: &Path) {
+    let Some(legacy_path) = legacy_state_sibling(dest_path) else {
+        return;
+    };
+    let Ok(src) = sqlite_open::open_read_only(&legacy_path, Duration::from_millis(200)) else {
+        return;
+    };
+    if !table_exists(&src, "cook_index_v2") {
+        return;
+    }
+    let Ok(tx) = dest.unchecked_transaction() else {
+        return;
+    };
+    if let Ok(mut stmt) = src.prepare("SELECT key, value FROM cook_index_v2") {
+        if let Ok(rows) = stmt.query_map([], |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+        }) {
+            for (k, v) in rows.flatten() {
+                let _ = tx.execute(
+                    "INSERT OR IGNORE INTO cook_index_v2(key, value) VALUES(?1, ?2)",
+                    rusqlite::params![k, v],
+                );
+            }
+        }
+    }
+    let _ = tx.commit();
 }
 
 /// Idempotently add an indexed `INTEGER` column to an existing table
@@ -369,263 +703,8 @@ fn remove_legacy_redb_sibling(path: &Path) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn open_creates_schema_and_counts() {
-        let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-        let db_path = dir.path().join("nested").join("state.sqlite3");
-        let before = state_db_open_count();
-        let handle = open_state_db(&db_path).expect("open");
-        assert_eq!(state_db_open_count(), before + 1);
-        // Every table exists without any module-level init.
-        for table in [
-            "target_registry_targets",
-            "cargo_debug_default_warning_repos",
-            "meta",
-            "daemon_builds",
-            "daemon_events",
-            "daemon_meta",
-            "cook_index_v2",
-        ] {
-            let count: i64 = handle
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                    row.get(0)
-                })
-                .expect(table);
-            assert_eq!(count, 0, "{table} should exist and be empty");
-        }
-    }
-
-    #[test]
-    fn concurrent_reader_and_writer_handles_coexist() {
-        // The property redb could not give us: two live handles on one
-        // file, reads served while another handle writes.
-        let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-        let db_path = dir.path().join("state.sqlite3");
-        let writer = open_state_db(&db_path).expect("writer");
-        let reader = open_state_db(&db_path).expect("reader");
-        writer
-            .execute(
-                "INSERT INTO target_registry_targets(key, value) VALUES(?1, ?2)",
-                rusqlite::params!["/some/target", 42_i64],
-            )
-            .expect("write");
-        let value: i64 = reader
-            .query_row(
-                "SELECT value FROM target_registry_targets WHERE key = ?1",
-                ["/some/target"],
-                |row| row.get(0),
-            )
-            .expect("read while writer handle is live");
-        assert_eq!(value, 42);
-    }
-
-    #[test]
-    fn legacy_redb_sibling_is_removed_once() {
-        let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-        let legacy = dir.path().join("state.redb");
-        std::fs::write(&legacy, b"old redb bytes").expect("seed legacy");
-        let db_path = dir.path().join("state.sqlite3");
-        let _handle = open_state_db(&db_path).expect("open");
-        assert!(
-            !legacy.exists(),
-            "legacy redb store must be deleted on first sqlite open"
-        );
-    }
-
-    #[test]
-    fn is_busy_matches_database_busy_and_locked_only() {
-        let busy = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code: rusqlite::ErrorCode::DatabaseBusy,
-                extended_code: 517,
-            },
-            None,
-        );
-        let locked = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code: rusqlite::ErrorCode::DatabaseLocked,
-                extended_code: 6,
-            },
-            None,
-        );
-        let other = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code: rusqlite::ErrorCode::PermissionDenied,
-                extended_code: 3,
-            },
-            None,
-        );
-        assert!(is_busy(&busy));
-        assert!(is_busy(&locked));
-        assert!(!is_busy(&other));
-        assert!(!is_busy(&rusqlite::Error::QueryReturnedNoRows));
-    }
-
-    #[test]
-    fn describe_sqlite_error_names_busy_snapshot() {
-        // soldr#3288: 517 (SQLITE_BUSY | 2<<8) is the instant, unwaitable
-        // WAL-upgrade conflict; discarding it made this take a source
-        // dive instead of a two-minute log read.
-        let error = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code: rusqlite::ErrorCode::DatabaseBusy,
-                extended_code: 517,
-            },
-            None,
-        );
-        let text = describe_sqlite_error(&error);
-        assert!(text.contains("517"), "{text}");
-        assert!(text.contains("SQLITE_BUSY_SNAPSHOT"), "{text}");
-
-        // Plain SQLITE_BUSY (5) must not be misnamed as the snapshot variant.
-        let plain_busy = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code: rusqlite::ErrorCode::DatabaseBusy,
-                extended_code: 5,
-            },
-            None,
-        );
-        let plain_text = describe_sqlite_error(&plain_busy);
-        assert!(plain_text.contains("SQLITE_BUSY"), "{plain_text}");
-        assert!(!plain_text.contains("SQLITE_BUSY_SNAPSHOT"), "{plain_text}");
-    }
-
-    /// RED -> GREEN for soldr#3288/#3290: deterministically reproduces the
-    /// WAL-upgrade conflict rather than relying on volume or timing races.
-    ///
-    /// `a` opens a transaction and reads (the shape every real read-then-write
-    /// site on this store has). While `a`'s transaction is still open, `b`
-    /// tries an autocommit write on a second handle to the same file.
-    ///
-    /// * Under the old `BEGIN DEFERRED` default, `a`'s `BEGIN` takes no
-    ///   lock, so `b`'s write proceeds and commits immediately — the
-    ///   `recv_timeout` below returns `Ok` right away, and `a`'s later
-    ///   write, which has to upgrade a now-stale read snapshot, fails with
-    ///   `SQLITE_BUSY_SNAPSHOT` (rendered by rusqlite as "database is
-    ///   locked", indistinguishable from a real timeout).
-    /// * Under `BEGIN IMMEDIATE` (this module's fix), `a`'s `BEGIN` takes
-    ///   the write lock up front, so `b`'s write blocks behind it —
-    ///   `recv_timeout` below times out — and `a`'s write and commit
-    ///   succeed without contention. `b` then unblocks and succeeds too,
-    ///   comfortably inside its own 5 s busy timeout.
-    #[test]
-    fn immediate_transaction_avoids_snapshot_busy_on_upgrade() {
-        use std::sync::mpsc;
-        use std::time::Duration;
-
-        let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-        let db_path = dir.path().join("state.sqlite3");
-
-        let a = open_state_db(&db_path).expect("open a");
-        let b = open_state_db(&db_path).expect("open b");
-
-        let tx = a.unchecked_transaction().expect("begin a's transaction");
-        let _seen: i64 = tx
-            .query_row("SELECT COUNT(*) FROM daemon_meta", [], |row| row.get(0))
-            .expect("a's read, pinning a snapshot under the deferred-era shape");
-
-        let (done_tx, done_rx) = mpsc::channel();
-        let writer_b = std::thread::spawn(move || {
-            b.execute(
-                "INSERT INTO daemon_meta(key, value) VALUES(?1, ?2)",
-                rusqlite::params!["from-b", 2_i64],
-            )
-            .expect("b's autocommit write must eventually succeed");
-            let _ = done_tx.send(());
-        });
-
-        // Give `b` ample time to commit if it can. Under BEGIN DEFERRED it can
-        // (a holds no lock), so this returns early; under BEGIN IMMEDIATE b
-        // is blocked behind a's write lock and this times out.
-        let b_finished_early = done_rx.recv_timeout(Duration::from_millis(400)).is_ok();
-
-        // Attempt a's write *before* asserting on `b`, so that a regression
-        // fails with the real production symptom — the exact error soldr#3288
-        // hit in CI, extended code included — rather than a proxy assertion.
-        if let Err(error) = tx.execute(
-            "INSERT INTO daemon_meta(key, value) VALUES(?1, ?2)",
-            rusqlite::params!["from-a", 1_i64],
-        ) {
-            panic!(
-                "a's read-then-write upgrade failed: {} — this is soldr#3288's \
-                 `database is locked` (b committed while a's transaction was open, \
-                 the BEGIN DEFERRED shape)",
-                describe_sqlite_error(&error)
-            );
-        }
-        tx.commit().expect("a commits");
-        assert!(
-            !b_finished_early,
-            "b's write must block behind a's still-open transaction under BEGIN IMMEDIATE"
-        );
-
-        writer_b.join().expect("b's thread must not panic");
-
-        let count: i64 = a
-            .query_row("SELECT COUNT(*) FROM daemon_meta", [], |row| row.get(0))
-            .expect("count rows");
-        assert_eq!(count, 2, "both a's and b's rows must be present");
-    }
-
-    #[test]
-    fn fresh_state_db_enables_incremental_auto_vacuum() {
-        let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-        let db_path = dir.path().join("state.sqlite3");
-        let handle = open_state_db(&db_path).expect("open");
-        let mode: i64 = handle
-            .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
-            .expect("pragma auto_vacuum");
-        assert_eq!(
-            mode, 2,
-            "fresh state.sqlite3 must enable PRAGMA auto_vacuum = INCREMENTAL (2)"
-        );
-    }
-
-    /// RED -> GREEN for soldr#4684: concurrent cold opens on a brand-new
-    /// `state.sqlite3` (e.g. daemon startup racing `TargetRegistry::open`
-    /// against `UnitMemoryHistory::load_stored` or `EventBatcher`) must never
-    /// fail with `SQLITE_BUSY` while transitioning journal_mode=WAL and
-    /// creating the initial schema.
-    #[test]
-    fn concurrent_cold_opens_on_fresh_store_never_fail_with_sqlite_busy() {
-        use std::sync::Arc;
-
-        const ROUNDS: usize = 8;
-        const THREADS: usize = 12;
-
-        for round in 0..ROUNDS {
-            let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-            let db_path = dir.path().join("state.sqlite3");
-            let barrier = Arc::new(crate::platform::wait::Barrier::new(THREADS));
-            let mut handles = Vec::with_capacity(THREADS);
-            for thread_idx in 0..THREADS {
-                let db_path = db_path.clone();
-                let barrier = Arc::clone(&barrier);
-                handles.push(std::thread::spawn(move || {
-                    barrier
-                        .wait_for(crate::platform::wait::HELPER_JOIN)
-                        .expect("barrier wait");
-                    open_state_db(&db_path).map_err(|error| (round, thread_idx, error))
-                }));
-            }
-            for handle in handles {
-                match crate::platform::wait::join_for(handle, crate::platform::wait::HELPER_JOIN)
-                    .expect("opener thread must join within budget")
-                {
-                    Ok(_db) => {}
-                    Err((round, thread_idx, error)) => {
-                        panic!(
-                            "concurrent cold open failed (round {round}, thread {thread_idx}): {error}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
+#[path = "state_store_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "state_store_retention_tests.rs"]

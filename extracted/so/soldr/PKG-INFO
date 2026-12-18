@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: soldr
-Version: 0.9.67
+Version: 0.9.68
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: 3
@@ -41,7 +41,7 @@ Project-URL: Repository, https://github.com/zackees/soldr
 
 *[performance details](https://zackees.github.io/soldr/)*
 
-Cold builds are a wash; clean-target reconstruction from a warm compiler cache and cross-worktree sharing are where soldr's wrapper architecture pays off. The README chart's clean-target row intentionally deletes `target/`; it does not claim Cargo's intact-target freshness fast path. Full historical trend + interactive view: [zackees.github.io/soldr](https://zackees.github.io/soldr/). For the swatinem/rust-cache comparison (GHA target-dir caching, a different layer) see [PERF.md](PERF.md#readme-comparison-bars-issue-785). Running many agent worktrees? See [docs/FILESYSTEMS.md](docs/FILESYSTEMS.md) for which filesystem gives cache hits as free clones and how to keep btrfs/ZFS from slowing builds down.
+Cold builds are a wash; clean-target reconstruction from a warm compiler cache and cross-worktree sharing are where soldr's wrapper architecture pays off. The worktree/parent-child share bar is a sibling checkout with an external target dir. Published runs before soldr#4919 recompiled 4 of 35 Rust units (5 of 43 with C) because generated `OUT_DIR` sources were not remapped ([forge-ci/zccache#2359](https://github.com/forge-ci/zccache/issues/2359)); since then the cell is gated to hit every unit. See [PERF.md](PERF.md#scenarios). The README chart's clean-target row intentionally deletes `target/`; it does not claim Cargo's intact-target freshness fast path. Full historical trend + interactive view: [zackees.github.io/soldr](https://zackees.github.io/soldr/). For the swatinem/rust-cache comparison (GHA target-dir caching, a different layer) see [PERF.md](PERF.md#readme-comparison-bars-issue-785). Running many agent worktrees? See [docs/FILESYSTEMS.md](docs/FILESYSTEMS.md) for which filesystem gives cache hits as free clones and how to keep btrfs/ZFS from slowing builds down.
 
 **Instant tools. Instant builds. One command.**
 
@@ -69,6 +69,8 @@ Current release line:
 - practical integration examples for local builds and GitHub Actions live in [INTEGRATION.md](./INTEGRATION.md)
 
 ## Quick start
+
+[Contributor mode](docs/contributor-mode.md) covers local builds without Forge CI credentials, optional services, and remote-only gates.
 
 ```bash
 # 1. Install or upgrade (same command)
@@ -578,6 +580,11 @@ soldr maturin build --release
   +-- maturin cached?  --> run instantly
   +-- not cached?      --> download pre-built binary (2s) --> run
 ```
+
+## Rust code generation
+
+Set `SOLDR_CODEGEN_BACKEND` to `auto`, `forge` or `llvm`. See the
+[compiler matrix and cache behavior](docs/CODEGEN.md).
 
 ## Linker speed (the other half of fast CI)
 

@@ -17,17 +17,22 @@ from ....errors import CapabilityUnavailable
 PINS_FEATURE = "pins"
 #: What a server without them is told (a 404 on the route reads like an unknown project).
 _PREDATES_PINS = "This Probe server doesn't support pins yet."
+#: The features a server declares once it takes run and experiment pins.
+RUN_PINS_FEATURE = "project_run_pins"
+EXPERIMENT_PINS_FEATURE = "project_experiment_pins"
 
 
 @dataclass(frozen=True)
 class PinScope:
     """Where a view lives, as the caller named it: its project (which holds the pin) and the anchor,
-    the project itself, one of its experiments or one of its runs (whose own page shows its pins)."""
+    the project itself, one of its experiments or one of its runs (whose own page shows its pins), and the
+    experiment it is in (an experiment's own id, a run's experiment; None for a project or a run in none)."""
 
     name: str
     project_id: str
     anchor_kind: PinAnchorKind
     anchor_id: str
+    experiment_id: str | None = None
 
     def to_anchor(self) -> dict[str, str]:
         """The ref's `anchor`: `{kind, id}`."""
@@ -44,6 +49,10 @@ class PinnedView:
     def build_ref(self, client: Any, scope: PinScope) -> dict[str, Any]:
         """The ref `POST .../pins` takes for this view on `scope`."""
         raise NotImplementedError
+
+    def get_item(self) -> tuple[PinAnchorKind, str] | None:
+        """``(kind, id)`` of the run or experiment this view pins itself, else None (a view of a scope)."""
+        return None
 
 
 @dataclass(frozen=True)
@@ -102,23 +111,86 @@ class ParallelView(PinnedView):
 
 @dataclass(frozen=True)
 class RunPinView(PinnedView):
-    """A run linked from its owning project's Pinned area."""
+    """A run, pinned on its project for the whole team. Its scope is the project, the run's experiment or the run
+    itself."""
 
     run_id: str
 
     def __post_init__(self) -> None:
-        try:
-            run_id = str(UUID(str(self.run_id).strip().removeprefix("id:")))
-        except ValueError:
-            raise ValueError("--run needs a run UUID (id:<uuid> also works)") from None
-        object.__setattr__(self, "run_id", run_id)
+        object.__setattr__(self, "run_id", _to_item_id(self.run_id, "--run needs a run UUID (id:<uuid> also works)"))
 
     def build_ref(self, client: Any, scope: PinScope) -> dict[str, Any]:
-        if scope.anchor_kind is PinAnchorKind.RUN:
-            raise errors.ValidationError("a run pin goes on its project; use the project as the destination")
-        if not client.supports_feature("project_run_pins"):
-            raise CapabilityUnavailable("project_run_pins", "This Probe server does not accept project run pins yet.")
+        _refuse_other_item(client, scope, self)
+        if not client.supports_feature(RUN_PINS_FEATURE):
+            raise CapabilityUnavailable(RUN_PINS_FEATURE, "This Probe server does not accept project run pins yet.")
+        return self.to_ref()
+
+    def get_item(self) -> tuple[PinAnchorKind, str]:
+        return PinAnchorKind.RUN, self.run_id
+
+    def to_ref(self) -> dict[str, Any]:
+        """The run pin's ref, as the server keeps it."""
         return {"kind": PinKind.RUN.value, "run_id": self.run_id}
+
+
+@dataclass(frozen=True)
+class ExperimentPinView(PinnedView):
+    """An experiment, pinned on its project for the whole team. Its scope is the project, the experiment itself or
+    one of its runs."""
+
+    experiment_id: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "experiment_id", _to_item_id(
+            self.experiment_id, "--experiment needs an experiment UUID (id:<uuid> also works)"))
+
+    def build_ref(self, client: Any, scope: PinScope) -> dict[str, Any]:
+        _refuse_other_item(client, scope, self)
+        if not client.supports_feature(EXPERIMENT_PINS_FEATURE):
+            raise CapabilityUnavailable(EXPERIMENT_PINS_FEATURE, "This Probe server doesn't support experiment pins yet.")
+        return self.to_ref()
+
+    def get_item(self) -> tuple[PinAnchorKind, str]:
+        return PinAnchorKind.EXPERIMENT, self.experiment_id
+
+    def to_ref(self) -> dict[str, Any]:
+        """The experiment pin's ref, as the server keeps it."""
+        return {"kind": PinKind.EXPERIMENT.value, "experiment_id": self.experiment_id}
+
+
+def _to_item_id(value: str, refusal: str) -> str:
+    """A run's or experiment's id as the server spells it (lowercase, hyphenated); `id:` taken off."""
+    try:
+        return str(UUID(str(value).strip().removeprefix("id:")))
+    except ValueError:
+        raise ValueError(refusal) from None
+
+
+def _refuse_other_item(client: Any, scope: PinScope, view: PinnedView) -> None:
+    """A run or experiment pin goes on its project. Its scope may name that project, the item itself, a run's own
+    experiment or one of an experiment's runs; never another run or experiment, nor an experiment the run is not in
+    (`probe pin add <experiment> --run R` worked before the item shortcuts, D1)."""
+    kind, item_id = view.get_item()
+    if scope.anchor_kind is PinAnchorKind.PROJECT or (scope.anchor_kind is kind and scope.anchor_id == item_id):
+        return
+    if kind is PinAnchorKind.EXPERIMENT and scope.anchor_kind is PinAnchorKind.RUN:
+        if scope.experiment_id == item_id:
+            return
+        raise errors.ValidationError(
+            f"run {scope.name!r} is not in experiment {item_id}: pin the experiment on its project, or name the "
+            "experiment itself or one of its runs"
+        )
+    if kind is PinAnchorKind.RUN and scope.anchor_kind is PinAnchorKind.EXPERIMENT:
+        if client._resolve_item_scope(view).experiment_id == scope.anchor_id:
+            return
+        raise errors.ValidationError(
+            f"run {item_id} is not in experiment {scope.name!r}: pin the run on its project or its own experiment, "
+            "or name the run itself"
+        )
+    raise errors.ValidationError(
+        f"{scope.name!r} names another {scope.anchor_kind.value}: pin the {kind.value} on its project, or name the "
+        f"{kind.value} itself"
+    )
 
 
 @dataclass(frozen=True)
@@ -178,18 +250,21 @@ class PinsMixin:
     # (`id:<uuid>` too). Pin rarely, never from a script: pins sit at the top of
     # the page for everyone.
 
-    def add_pin(self, scope: str, view: PinnedView, *, can_queue: bool = False) -> Pin | None:
-        """``POST /v1/projects/{P}/pins``: pin ``view`` (a ``PaneView``, ``ChartView``,
-        ``KeyMetricsView``, ``ParallelView`` or ``RunPinView``) of ``scope`` to its project. Pinning a view again
+    def add_pin(self, scope: str | None, view: PinnedView, *, can_queue: bool = False) -> Pin | None:
+        """``POST /v1/projects/{P}/pins``: pin ``view`` (a ``PaneView``, ``ChartView``, ``KeyMetricsView``,
+        ``ParallelView``, ``RunPinView`` or ``ExperimentPinView``) of ``scope`` to its project. ``scope`` None: a run's
+        or experiment's own (``NotFoundError`` "not in Probe yet" before it is filed). Pinning a view again
         returns its existing pin. ``ValidationError``: 422 ``pins_full`` at the cap (24),
         ``unknown_metric`` for a chart no run there draws; ``NotFoundError`` for a pane, project or
         experiment that isn't there. ``can_queue``: a pin Probe does not answer is queued (`Client.write`; pinning
         twice answers the one pin) and None returned (outbox T9.14); so is one whose features read Probe did not
-        answer, and one named by ``id:<uuid>`` whose scope it did not look up: the drain places that one."""
+        answer, and one named by ``id:<uuid>`` whose scope it did not look up: the drain places that one. A run or
+        experiment pin is never queued: an unpin could not cancel it, so it would come back (pin DESIGN.md, D15)."""
         if not isinstance(view, PinnedView):
-            raise TypeError("pin a PaneView, ChartView, KeyMetricsView, ParallelView or RunPinView")
+            raise TypeError("pin a PaneView, ChartView, KeyMetricsView, ParallelView, RunPinView or ExperimentPinView")
+        can_queue = can_queue and view.get_item() is None
         self._require_pins(can_queue=can_queue)
-        found = self._resolve_pin_scope(scope, can_queue=can_queue)
+        found = self._resolve_item_scope(view) if scope is None else self._resolve_pin_scope(scope, can_queue=can_queue)
         ref = view.build_ref(self, found)
         if can_queue:
             from ....delivery.sender.sender import as_command_writes
@@ -221,6 +296,24 @@ class PinsMixin:
         project_id = self._resolve_pin_scope(project).project_id
         self.transport.delete(f"/v1/projects/{project_id}/pins/{quote(bare, safe='')}")
 
+    def remove_item_pin(self, view: PinnedView) -> Pin:
+        """Unpin a run or experiment (``view``: its ``RunPinView`` or ``ExperimentPinView``) from its project: read
+        the project's pins, ``DELETE`` the one of that item. ``NotFoundError``: not in Probe yet, or not pinned."""
+        self._require_pins()
+        found = self._resolve_item_scope(view)
+        ref = view.build_ref(self, found)  # an experiment's: only on a server that takes experiment pins (D17)
+        answer = self.transport.get(f"/v1/projects/{found.project_id}/pins")
+        pins = [Pin.from_answer(row) for row in (answer or {}).get("pins") or []]
+        pinned = [pin for pin in pins if dict(pin.ref) == ref]
+        if not pinned:
+            kind, item_id = view.get_item()
+            raise errors.NotFoundError(f"{kind.value} {item_id} is not pinned")
+        try:
+            self.transport.delete(f"/v1/projects/{found.project_id}/pins/{quote(pinned[0].id, safe='')}")
+        except errors.NotFoundError:
+            pass  # gone already: a retried DELETE whose first answer was lost, or an unpin at the same moment
+        return pinned[0]
+
     def _require_pins(self, *, can_queue: bool = False) -> None:
         """Ask the server first: a 404 on the pins route can't be told from an unknown project. ``can_queue``: a
         read Probe does not answer is skipped, as the pin is queued (a server without pins refuses it when sent)."""
@@ -234,6 +327,20 @@ class PinsMixin:
             raise
         if not is_on:
             raise CapabilityUnavailable(PINS_FEATURE, _PREDATES_PINS)
+
+    def _resolve_item_scope(self, view: PinnedView) -> PinScope:
+        """The scope of the run or experiment ``view`` pins: the item itself, by its id (``GET /v1/scopes/{id}``)."""
+        item = view.get_item()
+        if item is None:
+            raise errors.ValidationError("name the scope: only a run or an experiment pins without one")
+        kind, item_id = item
+        try:
+            found = self._resolve_pin_scope(f"id:{item_id}")
+        except errors.NotFoundError:
+            raise errors.NotFoundError(f"{kind.value} {item_id} is not in Probe yet") from None
+        if found.anchor_kind is not kind:
+            raise errors.ValidationError(f"{item_id} is not a {kind.value}: its kind in Probe is {found.anchor_kind.value}")
+        return found
 
     def _resolve_pin_scope(self, scope: str, *, can_queue: bool = False) -> PinScope:
         """The project that holds a scope's pins and the anchor its views live on: one
@@ -266,8 +373,9 @@ class PinsMixin:
             raise errors.ValidationError(
                 f"{name!r} is a {found.get('kind')}: name a project, an experiment or a run"
             ) from None
+        experiment_id = found.get("experiment_id")
         return PinScope(name=name, project_id=str(found["project_id"]), anchor_kind=anchor_kind,
-                        anchor_id=str(found["id"]))
+                        anchor_id=str(found["id"]), experiment_id=None if experiment_id is None else str(experiment_id))
 
 
 from probe.sdk.routes import UNPLACED_PROJECT  # noqa: E402 -- pieces need each other; the front door loads this one first

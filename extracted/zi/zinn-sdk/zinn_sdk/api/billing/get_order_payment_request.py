@@ -88,9 +88,9 @@ def sync_detailed(
 ) -> Response[Error]:
     """Download an unpaid order's payment request as a PDF.
 
-     P6c-027: an unpaid order is a payment request, never an invoice. The tax invoice is issued only once
-    the order is paid (then it is under `/v1/invoices`); until then this is the document a customer can
-    send to whoever pays. Titled and worded as a payment request, says it is not a tax invoice, and is
+     An unpaid order is a payment request, never an invoice. The tax invoice is issued only once the
+    order is paid (then it is under `/v1/invoices`); until then this is the document a customer can send
+    to whoever pays. Titled and worded as a payment request, says it is not a tax invoice, and is
     numbered by the order reference, never an invoice number. Issuer, buyer, lines, tax and totals are
     built by the same snapshot rules the invoice will use. Rendered on request and never stored, in the
     requested or the account's language (bounded by the provider's languages, as the invoice PDF is).
@@ -128,9 +128,9 @@ def sync(
 ) -> Error | None:
     """Download an unpaid order's payment request as a PDF.
 
-     P6c-027: an unpaid order is a payment request, never an invoice. The tax invoice is issued only once
-    the order is paid (then it is under `/v1/invoices`); until then this is the document a customer can
-    send to whoever pays. Titled and worded as a payment request, says it is not a tax invoice, and is
+     An unpaid order is a payment request, never an invoice. The tax invoice is issued only once the
+    order is paid (then it is under `/v1/invoices`); until then this is the document a customer can send
+    to whoever pays. Titled and worded as a payment request, says it is not a tax invoice, and is
     numbered by the order reference, never an invoice number. Issuer, buyer, lines, tax and totals are
     built by the same snapshot rules the invoice will use. Rendered on request and never stored, in the
     requested or the account's language (bounded by the provider's languages, as the invoice PDF is).
@@ -163,9 +163,9 @@ async def asyncio_detailed(
 ) -> Response[Error]:
     """Download an unpaid order's payment request as a PDF.
 
-     P6c-027: an unpaid order is a payment request, never an invoice. The tax invoice is issued only once
-    the order is paid (then it is under `/v1/invoices`); until then this is the document a customer can
-    send to whoever pays. Titled and worded as a payment request, says it is not a tax invoice, and is
+     An unpaid order is a payment request, never an invoice. The tax invoice is issued only once the
+    order is paid (then it is under `/v1/invoices`); until then this is the document a customer can send
+    to whoever pays. Titled and worded as a payment request, says it is not a tax invoice, and is
     numbered by the order reference, never an invoice number. Issuer, buyer, lines, tax and totals are
     built by the same snapshot rules the invoice will use. Rendered on request and never stored, in the
     requested or the account's language (bounded by the provider's languages, as the invoice PDF is).
@@ -201,9 +201,9 @@ async def asyncio(
 ) -> Error | None:
     """Download an unpaid order's payment request as a PDF.
 
-     P6c-027: an unpaid order is a payment request, never an invoice. The tax invoice is issued only once
-    the order is paid (then it is under `/v1/invoices`); until then this is the document a customer can
-    send to whoever pays. Titled and worded as a payment request, says it is not a tax invoice, and is
+     An unpaid order is a payment request, never an invoice. The tax invoice is issued only once the
+    order is paid (then it is under `/v1/invoices`); until then this is the document a customer can send
+    to whoever pays. Titled and worded as a payment request, says it is not a tax invoice, and is
     numbered by the order reference, never an invoice number. Issuer, buyer, lines, tax and totals are
     built by the same snapshot rules the invoice will use. Rendered on request and never stored, in the
     requested or the account's language (bounded by the provider's languages, as the invoice PDF is).

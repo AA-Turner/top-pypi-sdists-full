@@ -14,6 +14,7 @@ from ... import errors, routes
 from ...settings.hosted import HOSTED_API_URLS, get_non_api_name, is_hosted_api
 from .team_key import explain_key_refusal
 from ...settings.key_refusal import record_ended_login
+from ...settings.sign_in_here import read_other_machine_key, save_refused_key
 
 
 #: Answers a gateway gives IN PLACE of the app's: the request may have been
@@ -238,6 +239,7 @@ class ErrorMappingMixin:
     """Part of Transport: its methods run with `self` the Transport; fold_parts() copies them into Transport."""
 
     def _to_error(self, resp: httpx.Response) -> errors.RosError:
+        body: object = None
         try:
             body = resp.json()
             detail = body.get("detail")
@@ -280,8 +282,13 @@ class ErrorMappingMixin:
         if resp.status_code == 403:  # only a refusal names its route; a bare test Response has no request
             error = explain_key_refusal(error, resp.request.method, resp.request.url.path)
         if resp.status_code == 401:
-            # This machine's login ended for good: the service stops and stays down until a sign-in (T6).
-            record_ended_login(*_get_sent_bearer(resp), message)
+            bearer, base_url = _get_sent_bearer(resp)
+            # This machine's login ended for good: the service stops and stays down until a sign-in (T6). A key
+            # refused as another computer's never did (`wrong_machine` is no ended reason, F1 D19).
+            record_ended_login(bearer, base_url, message)
+            error.other_machine_key = read_other_machine_key(resp.status_code, body, bearer)
+            if error.other_machine_key is not None:
+                save_refused_key(error.other_machine_key)
         _add_refusal_cause(error, resp)
         return _with_retry_after(error, resp)
 

@@ -5654,12 +5654,20 @@ def show_api_key_introspection(ctx, email, api_key, include_suborgs=False, **kwa
 @click.option(
     "--search-direction", type=click.Choice(search_direction_values), default=None
 )
+@click.option(
+    "--compact/--no-compact",
+    default=True,
+    help="show one line per connector instance",
+)
 @click.pass_context
-def list_connectors(ctx, **kwargs):
-    results = connectors.query(ctx, **kwargs)
-    table = connectors.format_connectors_as_text(
-        ctx, results, skip_sub_table=False, **kwargs
-    )
+def list_connectors(ctx, compact=True, **kwargs):
+    results = connectors.query(ctx, compact=compact, **kwargs)
+    if compact:
+        table = connectors.format_connectors_compact(ctx, results, **kwargs)
+    else:
+        table = connectors.format_connectors_as_text(
+            ctx, results, skip_sub_table=False, **kwargs
+        )
     print(table)
 
 

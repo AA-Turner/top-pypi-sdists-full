@@ -4,13 +4,14 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .realtime_transcript_final_words_item import RealtimeTranscriptFinalWordsItem
 
 
 class RealtimeTranscriptFinal(UniversalBaseModel):
     """
     Emitted once per utterance when finalization completes by the
-    non-streaming finalizer. No `confidence` and no `words` array are emitted
-    by this endpoint, even with `return_timestamps=true`.
+    non-streaming finalizer. No `confidence` is emitted. Per-word times are
+    included only with `timestamp_granularity=word`.
     """
 
     event: typing.Literal["transcript.final"] = "transcript.final"
@@ -46,6 +47,16 @@ class RealtimeTranscriptFinal(UniversalBaseModel):
     """
     Segment end (seconds since stream start). Present only when
     `return_timestamps=true`.
+    """
+
+    words: typing.Optional[typing.List[RealtimeTranscriptFinalWordsItem]] = pydantic.Field(default=None)
+    """
+    Word-level timestamps, one entry per word of `text`, in the same
+    order. Present only when `timestamp_granularity=word`.
+    
+    With `with_diarization=true`, `words` holds the diarized list
+    instead (`word`, `start_s`, `end_s`, `speaker`, ...), and this
+    `{text, start, end}` list isn't added on top.
     """
 
     if IS_PYDANTIC_V2:

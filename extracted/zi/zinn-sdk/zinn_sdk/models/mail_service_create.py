@@ -26,9 +26,8 @@ class MailServiceCreate:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         domain_id (None | Unset | UUID):
         provider (MailProvider | Unset): Which provider serves a domain's mail. `custom` is **the reseller's own
-            provider** (W40-MAIL, owner ruling 2026-09-06): a white-label reseller sells mail they buy elsewhere, declares
-            its MX / SPF / DKIM / autodiscover / client hostnames in `MailProviderConfig`, and we publish exactly that.
-            Nothing is defaulted for it.
+            provider**: a white-label reseller sells mail they buy elsewhere, declares its MX / SPF / DKIM / autodiscover /
+            client hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for it.
         provider_config (MailProviderConfig | None | Unset): The `custom` provider's values. Required in effect for
             `custom`; ignored otherwise.
     """

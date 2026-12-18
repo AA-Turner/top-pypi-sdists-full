@@ -96,16 +96,15 @@ def sync_detailed(
     google_connection_id: UUID,
     max_cpc_micros: int | Unset = UNSET,
 ) -> Response[Error | PreviewAdsMicrosoftImportGoogleResponse200]:
-    """What importing the org's Google Ads Search campaigns into this Microsoft account would queue
-    (za-39).
+    """What importing the org's Google Ads Search campaigns into this Microsoft account would queue.
 
      Gated on `ads.view`. `connection_id` is a Microsoft Advertising connection, `google_connection_id` a
-    Google Ads connection of the same org (else `422` `refusal.adsconnect.importNotOnNetwork`; different
-    currencies `importCurrency`; an account whose currency is unknown `importCurrencyUnknown`; a failed
+    Google Ads connection of the same org (else `422` `refusal.adsconnect.importNotOnNetwork`, different
+    currencies `importCurrency`, an account whose currency is unknown `importCurrencyUnknown`, a failed
     read `importReadFailed`, whose `error.failure` is the classified `VendorFailure` of the network that
-    failed: an outage, the customer's own credential, or ours, §2.57). Reads both networks, writes
-    nothing. Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot
-    be copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
+    failed: an outage, the customer's own credential, or ours). Reads both networks, writes nothing.
+    Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot be
+    copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
     live in Microsoft or already imported is `alreadyThere`; a campaign with no daily budget (a Google
     total budget) is `noDailyBudget`, never `ready`.
 
@@ -142,16 +141,15 @@ def sync(
     google_connection_id: UUID,
     max_cpc_micros: int | Unset = UNSET,
 ) -> Error | PreviewAdsMicrosoftImportGoogleResponse200 | None:
-    """What importing the org's Google Ads Search campaigns into this Microsoft account would queue
-    (za-39).
+    """What importing the org's Google Ads Search campaigns into this Microsoft account would queue.
 
      Gated on `ads.view`. `connection_id` is a Microsoft Advertising connection, `google_connection_id` a
-    Google Ads connection of the same org (else `422` `refusal.adsconnect.importNotOnNetwork`; different
-    currencies `importCurrency`; an account whose currency is unknown `importCurrencyUnknown`; a failed
+    Google Ads connection of the same org (else `422` `refusal.adsconnect.importNotOnNetwork`, different
+    currencies `importCurrency`, an account whose currency is unknown `importCurrencyUnknown`, a failed
     read `importReadFailed`, whose `error.failure` is the classified `VendorFailure` of the network that
-    failed: an outage, the customer's own credential, or ours, §2.57). Reads both networks, writes
-    nothing. Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot
-    be copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
+    failed: an outage, the customer's own credential, or ours). Reads both networks, writes nothing.
+    Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot be
+    copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
     live in Microsoft or already imported is `alreadyThere`; a campaign with no daily budget (a Google
     total budget) is `noDailyBudget`, never `ready`.
 
@@ -183,16 +181,15 @@ async def asyncio_detailed(
     google_connection_id: UUID,
     max_cpc_micros: int | Unset = UNSET,
 ) -> Response[Error | PreviewAdsMicrosoftImportGoogleResponse200]:
-    """What importing the org's Google Ads Search campaigns into this Microsoft account would queue
-    (za-39).
+    """What importing the org's Google Ads Search campaigns into this Microsoft account would queue.
 
      Gated on `ads.view`. `connection_id` is a Microsoft Advertising connection, `google_connection_id` a
-    Google Ads connection of the same org (else `422` `refusal.adsconnect.importNotOnNetwork`; different
-    currencies `importCurrency`; an account whose currency is unknown `importCurrencyUnknown`; a failed
+    Google Ads connection of the same org (else `422` `refusal.adsconnect.importNotOnNetwork`, different
+    currencies `importCurrency`, an account whose currency is unknown `importCurrencyUnknown`, a failed
     read `importReadFailed`, whose `error.failure` is the classified `VendorFailure` of the network that
-    failed: an outage, the customer's own credential, or ours, §2.57). Reads both networks, writes
-    nothing. Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot
-    be copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
+    failed: an outage, the customer's own credential, or ours). Reads both networks, writes nothing.
+    Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot be
+    copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
     live in Microsoft or already imported is `alreadyThere`; a campaign with no daily budget (a Google
     total budget) is `noDailyBudget`, never `ready`.
 
@@ -227,16 +224,15 @@ async def asyncio(
     google_connection_id: UUID,
     max_cpc_micros: int | Unset = UNSET,
 ) -> Error | PreviewAdsMicrosoftImportGoogleResponse200 | None:
-    """What importing the org's Google Ads Search campaigns into this Microsoft account would queue
-    (za-39).
+    """What importing the org's Google Ads Search campaigns into this Microsoft account would queue.
 
      Gated on `ads.view`. `connection_id` is a Microsoft Advertising connection, `google_connection_id` a
-    Google Ads connection of the same org (else `422` `refusal.adsconnect.importNotOnNetwork`; different
-    currencies `importCurrency`; an account whose currency is unknown `importCurrencyUnknown`; a failed
+    Google Ads connection of the same org (else `422` `refusal.adsconnect.importNotOnNetwork`, different
+    currencies `importCurrency`, an account whose currency is unknown `importCurrencyUnknown`, a failed
     read `importReadFailed`, whose `error.failure` is the classified `VendorFailure` of the network that
-    failed: an outage, the customer's own credential, or ours, §2.57). Reads both networks, writes
-    nothing. Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot
-    be copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
+    failed: an outage, the customer's own credential, or ours). Reads both networks, writes nothing.
+    Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot be
+    copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
     live in Microsoft or already imported is `alreadyThere`; a campaign with no daily budget (a Google
     total budget) is `noDailyBudget`, never `ready`.
 

@@ -66,10 +66,10 @@ def sync_detailed(
 ) -> Response[AiMoveEligibility | Error]:
     """May this organisation have a free AI Move, and if not, why not.
 
-     AI Move is free and unlimited on paid plans (owner ruling 2026-10-21). A trial gets self-service
-    plus an upgrade prompt: `reason` is `trial`. Other reasons: `not_offered` (not launched to this
-    account yet), `no_plan`, `not_in_good_standing`. Name the organisation with `X-Zinn-Org` when you
-    belong to more than one. Requires `sites.view`.
+     AI Move is free and unlimited on paid plans. A trial gets self-service plus an upgrade prompt:
+    `reason` is `trial`. Other reasons: `not_offered` (not launched to this account yet), `no_plan`,
+    `not_in_good_standing`. Name the organisation with `X-Zinn-Org` when you belong to more than one.
+    Requires `sites.view`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -94,10 +94,10 @@ def sync(
 ) -> AiMoveEligibility | Error | None:
     """May this organisation have a free AI Move, and if not, why not.
 
-     AI Move is free and unlimited on paid plans (owner ruling 2026-10-21). A trial gets self-service
-    plus an upgrade prompt: `reason` is `trial`. Other reasons: `not_offered` (not launched to this
-    account yet), `no_plan`, `not_in_good_standing`. Name the organisation with `X-Zinn-Org` when you
-    belong to more than one. Requires `sites.view`.
+     AI Move is free and unlimited on paid plans. A trial gets self-service plus an upgrade prompt:
+    `reason` is `trial`. Other reasons: `not_offered` (not launched to this account yet), `no_plan`,
+    `not_in_good_standing`. Name the organisation with `X-Zinn-Org` when you belong to more than one.
+    Requires `sites.view`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -118,10 +118,10 @@ async def asyncio_detailed(
 ) -> Response[AiMoveEligibility | Error]:
     """May this organisation have a free AI Move, and if not, why not.
 
-     AI Move is free and unlimited on paid plans (owner ruling 2026-10-21). A trial gets self-service
-    plus an upgrade prompt: `reason` is `trial`. Other reasons: `not_offered` (not launched to this
-    account yet), `no_plan`, `not_in_good_standing`. Name the organisation with `X-Zinn-Org` when you
-    belong to more than one. Requires `sites.view`.
+     AI Move is free and unlimited on paid plans. A trial gets self-service plus an upgrade prompt:
+    `reason` is `trial`. Other reasons: `not_offered` (not launched to this account yet), `no_plan`,
+    `not_in_good_standing`. Name the organisation with `X-Zinn-Org` when you belong to more than one.
+    Requires `sites.view`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -144,10 +144,10 @@ async def asyncio(
 ) -> AiMoveEligibility | Error | None:
     """May this organisation have a free AI Move, and if not, why not.
 
-     AI Move is free and unlimited on paid plans (owner ruling 2026-10-21). A trial gets self-service
-    plus an upgrade prompt: `reason` is `trial`. Other reasons: `not_offered` (not launched to this
-    account yet), `no_plan`, `not_in_good_standing`. Name the organisation with `X-Zinn-Org` when you
-    belong to more than one. Requires `sites.view`.
+     AI Move is free and unlimited on paid plans. A trial gets self-service plus an upgrade prompt:
+    `reason` is `trial`. Other reasons: `not_offered` (not launched to this account yet), `no_plan`,
+    `not_in_good_standing`. Name the organisation with `X-Zinn-Org` when you belong to more than one.
+    Requires `sites.view`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

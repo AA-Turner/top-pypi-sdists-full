@@ -134,6 +134,28 @@ def clean_outputs(outputs: Any, _instance: Any, dspy: Any, max_field_size: int) 
     return truncate_field(serialized, max_field_size)
 
 
+# The request fields a Responses API reply copies back. The LM call's inputs
+# already hold the request, so the stored reply drops them. The reply's other
+# settings stay: they report what the provider applied, such as a reasoning
+# summary it changed from the one requested.
+RESPONSES_REQUEST_ECHO = ("instructions", "tools")
+
+
+def without_request_echo(outputs: Any) -> Any:
+    """``outputs`` serialized, without the request a Responses reply copies back.
+
+    Returns new containers, so the reply DSPy hands the program keeps its echo.
+    """
+    safe = models._safe_serialize(outputs)
+    if not isinstance(safe, dict):
+        return safe
+    provider_data = safe.get("provider_data")
+    if not isinstance(provider_data, dict) or provider_data.get("object") != "response":
+        return safe
+    kept = {key: value for key, value in provider_data.items() if key not in RESPONSES_REQUEST_ECHO}
+    return {**safe, "provider_data": kept}
+
+
 def truncate_outputs(outputs: Any, max_field_size: int) -> Any:
     """Truncate outputs if too large (uses per-field truncation)."""
     try:

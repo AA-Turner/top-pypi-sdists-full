@@ -103,11 +103,11 @@ def sync_detailed(
 ) -> Response[Error | SiteWordPressUpdatePolicy]:
     """Switch one plugin's or theme's auto-update, as an exception to the site switch.
 
-     P3-065. `on` or `off` stores an exception for this one plugin or theme; `default` removes it, so it
-    follows the site-wide `plugins`/`themes` switch again. The whole policy is then applied to the site
-    and the site re-read, like `setSiteWordPressUpdatePolicy`: the response is a fresh read, never an
-    echo. ⛔ A later change of the site-wide policy keeps every exception. At most 500 exceptions per
-    kind per site.
+     `On` or `off` stores an exception for this one plugin or theme; `default` removes it, so it follows
+    the site-wide `plugins`/`themes` switch again. The whole policy is then applied to the site and the
+    site re-read, like `setSiteWordPressUpdatePolicy`: the response is a fresh read, never an echo. ⛔ A
+    later change of the site-wide policy keeps every exception. At most 500 exceptions per kind per
+    site.
 
     ⛔ **Fleet only** — refused where `wp_update_policy` is `false`. Requires `sites.view` and
     `sites.panel_access`.
@@ -145,11 +145,11 @@ def sync(
 ) -> Error | SiteWordPressUpdatePolicy | None:
     """Switch one plugin's or theme's auto-update, as an exception to the site switch.
 
-     P3-065. `on` or `off` stores an exception for this one plugin or theme; `default` removes it, so it
-    follows the site-wide `plugins`/`themes` switch again. The whole policy is then applied to the site
-    and the site re-read, like `setSiteWordPressUpdatePolicy`: the response is a fresh read, never an
-    echo. ⛔ A later change of the site-wide policy keeps every exception. At most 500 exceptions per
-    kind per site.
+     `On` or `off` stores an exception for this one plugin or theme; `default` removes it, so it follows
+    the site-wide `plugins`/`themes` switch again. The whole policy is then applied to the site and the
+    site re-read, like `setSiteWordPressUpdatePolicy`: the response is a fresh read, never an echo. ⛔ A
+    later change of the site-wide policy keeps every exception. At most 500 exceptions per kind per
+    site.
 
     ⛔ **Fleet only** — refused where `wp_update_policy` is `false`. Requires `sites.view` and
     `sites.panel_access`.
@@ -182,11 +182,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteWordPressUpdatePolicy]:
     """Switch one plugin's or theme's auto-update, as an exception to the site switch.
 
-     P3-065. `on` or `off` stores an exception for this one plugin or theme; `default` removes it, so it
-    follows the site-wide `plugins`/`themes` switch again. The whole policy is then applied to the site
-    and the site re-read, like `setSiteWordPressUpdatePolicy`: the response is a fresh read, never an
-    echo. ⛔ A later change of the site-wide policy keeps every exception. At most 500 exceptions per
-    kind per site.
+     `On` or `off` stores an exception for this one plugin or theme; `default` removes it, so it follows
+    the site-wide `plugins`/`themes` switch again. The whole policy is then applied to the site and the
+    site re-read, like `setSiteWordPressUpdatePolicy`: the response is a fresh read, never an echo. ⛔ A
+    later change of the site-wide policy keeps every exception. At most 500 exceptions per kind per
+    site.
 
     ⛔ **Fleet only** — refused where `wp_update_policy` is `false`. Requires `sites.view` and
     `sites.panel_access`.
@@ -222,11 +222,11 @@ async def asyncio(
 ) -> Error | SiteWordPressUpdatePolicy | None:
     """Switch one plugin's or theme's auto-update, as an exception to the site switch.
 
-     P3-065. `on` or `off` stores an exception for this one plugin or theme; `default` removes it, so it
-    follows the site-wide `plugins`/`themes` switch again. The whole policy is then applied to the site
-    and the site re-read, like `setSiteWordPressUpdatePolicy`: the response is a fresh read, never an
-    echo. ⛔ A later change of the site-wide policy keeps every exception. At most 500 exceptions per
-    kind per site.
+     `On` or `off` stores an exception for this one plugin or theme; `default` removes it, so it follows
+    the site-wide `plugins`/`themes` switch again. The whole policy is then applied to the site and the
+    site re-read, like `setSiteWordPressUpdatePolicy`: the response is a fresh read, never an echo. ⛔ A
+    later change of the site-wide policy keeps every exception. At most 500 exceptions per kind per
+    site.
 
     ⛔ **Fleet only** — refused where `wp_update_policy` is `false`. Requires `sites.view` and
     `sites.panel_access`.

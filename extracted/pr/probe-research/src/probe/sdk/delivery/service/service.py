@@ -43,6 +43,8 @@ from . import callers
 from .connection import Connection
 from .fds import close_fds, need_fd_count, receive_fds
 from .methods import SdkMethods
+from .own_thread import read_late, start_on_own_thread
+from .tracebacks import log_loop_exception
 
 #: No keep-alive client this long (an SDK holds one while its process lives): the service exits.
 GRACE_S = 5.0
@@ -51,6 +53,8 @@ DISCOVERY_S = 10.0
 #: It looks this often for a machine install to hand over to (M1), and hands over only once no
 #: request came for as long.
 HANDOVER_CHECK_S = 30.0
+#: That look (a small read in the home), at most: past it the home is not answering, and the service stays.
+HANDOVER_LOOK_S = 5.0
 #: Signalled while its clients hold it (a Slurm job's SIGTERM reaches every process of the job at
 #: once, H2), it serves their closes at most this long (Slurm's KillWait default).
 SIGNAL_GRACE_S = 30.0
@@ -132,6 +136,9 @@ class DeliveryService:
         self._grace_handle: asyncio.TimerHandle | None = None
         self._signal_handle: asyncio.TimerHandle | None = None
         self._discovering_until = 0.0
+        #: The install's look under way or last done (`_has_install`).
+        self._install_look: asyncio.Future | None = None
+        self._handover_task: asyncio.Task | None = None
         self._handlers = {
             Method.HELLO: self._answer_hello, Method.STATUS: self._answer_status, Method.STOP: self._answer_stop,
             **self.sdk.get_handlers(),
@@ -142,6 +149,8 @@ class DeliveryService:
     async def run(self, listen, *, on_ready=None) -> str:
         """Serve on the bound socket `listen` until idle, stopped or signalled; why it stopped."""
         self._loop = asyncio.get_running_loop()
+        # Never asyncio's default: it formats a traceback with its source lines, on this loop (G1d).
+        self._loop.set_exception_handler(lambda loop, context: log_loop_exception(log, context))
         self._done = self._loop.create_future()
         self._discovering_until = time.monotonic() + self.discovery_s
         self._server = await asyncio.start_unix_server(self._handle, sock=listen, limit=MAX_LINE_BYTES + 1)
@@ -242,11 +251,31 @@ class DeliveryService:
         so the next `ensure` starts or activates the machine service there."""
         if self.stop_reason is not None or self._loop is None:
             return
-        if self._is_quiet() and _has_cli_install():
+        self._handover_task = self._loop.create_task(self._look_for_handover())  # held: asyncio keeps a weak one
+
+    async def _look_for_handover(self) -> None:
+        """`_check_handover`'s look (`_has_install`); unanswered, it looks again at the next check."""
+        if self._is_quiet() and await self._has_install() and self._is_quiet() and self.stop_reason is None:
             log("a machine install is here: this delivery service hands over to its service")
             self.stop(StopReason.IDLE)
             return
-        self._loop.call_later(HANDOVER_CHECK_S, self._check_handover)
+        if self.stop_reason is None:
+            self._loop.call_later(HANDOVER_CHECK_S, self._check_handover)
+
+    async def _has_install(self) -> bool:
+        """`_has_cli_install` on a thread of its own, one look at a time, by HANDOVER_LOOK_S: the install's interpreter
+        is in the home, and one that stopped answering (S6) holds neither the loop nor a request. Unanswered: no."""
+        look = self._install_look
+        if look is None or look.done():
+            look = start_on_own_thread(_has_cli_install, name="probe-handover-look")
+            if look is None:
+                return False
+            look.add_done_callback(read_late)
+            self._install_look = look
+        try:
+            return await asyncio.wait_for(asyncio.shield(look), HANDOVER_LOOK_S) is True
+        except Exception:  # noqa: BLE001 -- past its time, or a look that failed: no install seen
+            return False
 
     def _is_quiet(self) -> bool:
         """No request lately, nothing in flight, no telemetry queued."""
@@ -297,7 +326,7 @@ class DeliveryService:
         connection.request_id = id_
         handler = self._handlers.get(method)
         if (handler is None or (method == Method.HELLO and parameters.get("client") != Client.SDK)) \
-                and await asyncio.to_thread(_has_cli_install):
+                and await self._has_install():
             # H-3: a CLI or a hook asks, and this machine has a CLI install: the machine
             # service is theirs. This one steps aside at once (its work taken finishes first).
             log(f"{method} from a {parameters.get('client') or 'client'} where a CLI is installed: "

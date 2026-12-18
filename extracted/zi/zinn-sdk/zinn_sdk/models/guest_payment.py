@@ -23,7 +23,7 @@ T = TypeVar("T", bound="GuestPayment")
 
 @_attrs_define
 class GuestPayment:
-    """P1-040. The guest checkout pay step's summary (the partner page's shape plus the card offer).
+    """The guest checkout pay step's summary (the partner page's shape plus the card offer).
 
     Attributes:
         order (str): The order's human reference.
@@ -48,12 +48,12 @@ class GuestPayment:
         paypal_currency (str | Unset): PAYPALCARDS r4. The currency PayPal CHARGES this order in (ISO 4217, upper case):
             the order's own currency when PayPal takes it, USD when it does not (e.g. an AED order). The page asks PayPal's
             eligibility (PayPal button, card through PayPal) in this currency. Empty when PayPal is not offered.
-        paypal_subscription (bool | Unset): DAY-0919. Whether "Renew automatically" + PayPal can be ONE PayPal
-            subscription for this order (PayPal offered, the market lets PayPal renew, exactly one plain recurring line).
-            When true, `POST /v1/public/checkout/pay` with `{rail: "paypal", renew_automatically: true}` answers a
-            `redirect_url` to PayPal's approval page (`action_kind: paypal_subscription`) and the signed activation webhook
-            settles the order; otherwise PayPal is a one-time payment renewed by hand. `{rail: "paypal_card"}` (M08) opens
-            PayPal's card form order, always one-time.
+        paypal_subscription (bool | Unset): Whether "Renew automatically" + PayPal can be ONE PayPal subscription for
+            this order (PayPal offered, the market lets PayPal renew, exactly one plain recurring line). When true, `POST
+            /v1/public/checkout/pay` with `{rail: "paypal", renew_automatically: true}` answers a `redirect_url` to PayPal's
+            approval page (`action_kind: paypal_subscription`) and the signed activation webhook settles the order;
+            otherwise PayPal is a one-time payment renewed by hand. `{rail: "paypal_card"}` (M08) opens PayPal's card form
+            order, always one-time.
         local_methods (list[GuestPaymentLocalMethodsItem] | Unset): PAYPALCARDS r13. The bank methods PayPal can pay
             this order with (iDEAL, Bancontact, EPS for a EUR order; BLIK, Przelewy24 for a PLN order; none for any other
             currency or when PayPal is not offered). `POST /v1/public/checkout/pay` with `{rail: "paypal", local_method:

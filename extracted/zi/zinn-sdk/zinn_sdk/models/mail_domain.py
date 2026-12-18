@@ -22,7 +22,7 @@ T = TypeVar("T", bound="MailDomain")
 class MailDomain:
     """
     Attributes:
-        fqdn (str): The hostname
+        fqdn (str): The hostname, lowercased.
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         sources (list[MailDomainSourcesItem]): Why this hostname is listed: `domain` (registered with us, connected or
             transferring in), `site` (a live site's primary domain), `mail` (it has an email service and neither of the

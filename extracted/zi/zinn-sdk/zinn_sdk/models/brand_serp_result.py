@@ -28,7 +28,7 @@ class BrandSerpResult:
         domain (str | Unset):
         title (str | Unset):
         snippet (str | Unset):
-        reason (str | Unset): The reader's one-line reason
+        reason (str | Unset): The reader's one-line reason, in English.
         first_seen_at (datetime.datetime | None | Unset):
         last_seen_at (datetime.datetime | None | Unset):
     """

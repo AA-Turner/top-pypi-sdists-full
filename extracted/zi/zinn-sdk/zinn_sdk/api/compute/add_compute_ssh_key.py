@@ -104,7 +104,13 @@ def sync_detailed(
 
     ⛔ The **public** half only. A private key is refused `422` with a sentence telling the customer to
     treat it as compromised and rotate it, rather than quietly stripped: somebody who has just pasted a
-    private key needs to know they exposed it.
+    private key needs to know they exposed it. A whole PuTTY `.ppk` (it carries `Private-Lines`) counts
+    as a private key.
+
+    ⭐ Accepted formats: the OpenSSH one-line key, an RFC 4716 `---- BEGIN SSH2 PUBLIC KEY ----` block
+    (PuTTYgen "Save public key", `ssh-keygen -e`), the public part of a `.ppk`, a bare base64 body, and
+    a type a phone keyboard capitalised. Each is converted to the OpenSSH line server-side and that line
+    is what is stored and installed; the algorithm is read from inside the key.
 
     ⛔ A key already registered on the account is `422`. Key names and fingerprints are unique account-
     wide at the provider, which our tenancy cannot change, so this is a collision the screen has to
@@ -149,7 +155,13 @@ def sync(
 
     ⛔ The **public** half only. A private key is refused `422` with a sentence telling the customer to
     treat it as compromised and rotate it, rather than quietly stripped: somebody who has just pasted a
-    private key needs to know they exposed it.
+    private key needs to know they exposed it. A whole PuTTY `.ppk` (it carries `Private-Lines`) counts
+    as a private key.
+
+    ⭐ Accepted formats: the OpenSSH one-line key, an RFC 4716 `---- BEGIN SSH2 PUBLIC KEY ----` block
+    (PuTTYgen "Save public key", `ssh-keygen -e`), the public part of a `.ppk`, a bare base64 body, and
+    a type a phone keyboard capitalised. Each is converted to the OpenSSH line server-side and that line
+    is what is stored and installed; the algorithm is read from inside the key.
 
     ⛔ A key already registered on the account is `422`. Key names and fingerprints are unique account-
     wide at the provider, which our tenancy cannot change, so this is a collision the screen has to
@@ -189,7 +201,13 @@ async def asyncio_detailed(
 
     ⛔ The **public** half only. A private key is refused `422` with a sentence telling the customer to
     treat it as compromised and rotate it, rather than quietly stripped: somebody who has just pasted a
-    private key needs to know they exposed it.
+    private key needs to know they exposed it. A whole PuTTY `.ppk` (it carries `Private-Lines`) counts
+    as a private key.
+
+    ⭐ Accepted formats: the OpenSSH one-line key, an RFC 4716 `---- BEGIN SSH2 PUBLIC KEY ----` block
+    (PuTTYgen "Save public key", `ssh-keygen -e`), the public part of a `.ppk`, a bare base64 body, and
+    a type a phone keyboard capitalised. Each is converted to the OpenSSH line server-side and that line
+    is what is stored and installed; the algorithm is read from inside the key.
 
     ⛔ A key already registered on the account is `422`. Key names and fingerprints are unique account-
     wide at the provider, which our tenancy cannot change, so this is a collision the screen has to
@@ -232,7 +250,13 @@ async def asyncio(
 
     ⛔ The **public** half only. A private key is refused `422` with a sentence telling the customer to
     treat it as compromised and rotate it, rather than quietly stripped: somebody who has just pasted a
-    private key needs to know they exposed it.
+    private key needs to know they exposed it. A whole PuTTY `.ppk` (it carries `Private-Lines`) counts
+    as a private key.
+
+    ⭐ Accepted formats: the OpenSSH one-line key, an RFC 4716 `---- BEGIN SSH2 PUBLIC KEY ----` block
+    (PuTTYgen "Save public key", `ssh-keygen -e`), the public part of a `.ppk`, a bare base64 body, and
+    a type a phone keyboard capitalised. Each is converted to the OpenSSH line server-side and that line
+    is what is stored and installed; the algorithm is read from inside the key.
 
     ⛔ A key already registered on the account is `422`. Key names and fingerprints are unique account-
     wide at the provider, which our tenancy cannot change, so this is a collision the screen has to

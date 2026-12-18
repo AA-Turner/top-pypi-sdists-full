@@ -26,7 +26,7 @@ T = TypeVar("T", bound="SiteAppAutoUpdate")
 
 @_attrs_define
 class SiteAppAutoUpdate:
-    """The paid automatic app updates add-on for one site (s1014 row 41): the code that applies (`wordpress_auto_updates`,
+    """The paid automatic app updates add-on for one site: the code that applies (`wordpress_auto_updates`,
     `woocommerce_auto_updates`, `joomla_auto_updates`, `nextcloud_auto_updates`, `drupal_auto_updates`,
     `mediawiki_auto_updates`, `phpbb_auto_updates`, `owncloud_auto_updates`, `matomo_auto_updates`,
     `typo3_auto_updates`, `concretecms_auto_updates`, `prestashop_auto_updates`, `magento_auto_updates`,
@@ -59,8 +59,8 @@ class SiteAppAutoUpdate:
             last_detail (None | str): What the last run changed, or why it was rolled back.
             update_now (SiteAppAutoUpdateUpdateNow): The FREE manual update (`runSiteAppUpdateNow`), offered whether or not
                 the paid add-on is bought. Not offered for WordPress or WooCommerce.
-            version (SiteAppAutoUpdateVersion | Unset): P3-111: the app's installed release and whether a newer one is out,
-                from the last `checkSiteAppVersion` run on the site's own server.
+            version (SiteAppAutoUpdateVersion | Unset): The app's installed release and whether a newer one is out, from the
+                last `checkSiteAppVersion` run on the site's own server.
     """
 
     site_id: UUID

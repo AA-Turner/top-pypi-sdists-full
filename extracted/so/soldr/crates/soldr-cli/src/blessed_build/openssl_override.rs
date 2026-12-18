@@ -40,11 +40,23 @@ const OPENSSL_SYS_CRATE: &str = "openssl-sys";
 const OPENSSL_LINKS: &str = "openssl";
 
 /// `openssl-sys` inputs that mean the caller already chose an OpenSSL.
-const CALLER_OWNED_SUFFIXES: [&str; 4] = [
-    "OPENSSL_DIR",
-    "OPENSSL_LIB_DIR",
-    "OPENSSL_INCLUDE_DIR",
-    "OPENSSL_NO_VENDOR",
+const CALLER_OWNED_SUFFIXES: [(crate::core::EnvFamily, crate::core::EnvKey); 4] = [
+    (
+        crate::core::EnvFamily::OpensslDir,
+        crate::core::EnvKey::OpensslDir,
+    ),
+    (
+        crate::core::EnvFamily::OpensslLibDir,
+        crate::core::EnvKey::OpensslLibDir,
+    ),
+    (
+        crate::core::EnvFamily::OpensslIncludeDir,
+        crate::core::EnvKey::OpensslIncludeDir,
+    ),
+    (
+        crate::core::EnvFamily::OpensslNoVendor,
+        crate::core::EnvKey::OpensslNoVendor,
+    ),
 ];
 
 pub(super) async fn inject(
@@ -86,7 +98,7 @@ pub(crate) async fn inject_native_host_overrides(
         return;
     }
     inject(paths, host_triple, prep, feature_args).await;
-    keep_caller_pkg_config_path(prep, host_triple, |name| std::env::var(name).ok());
+    keep_caller_pkg_config_path(prep, host_triple, |name| name.var().ok());
 }
 
 /// soldr#4407: pkg-config-rs reads the first of `PKG_CONFIG_PATH_<triple>`,
@@ -100,17 +112,18 @@ pub(crate) async fn inject_native_host_overrides(
 fn keep_caller_pkg_config_path(
     prep: &mut BlessedPrep,
     host_triple: &str,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&crate::core::EnvName) -> Option<String>,
 ) {
-    let scoped = format!("PKG_CONFIG_PATH_{host_triple}");
-    let Some(entry) = prep.env.iter_mut().find(|(name, _)| name == &scoped) else {
+    use crate::core::{EnvFamily, EnvKey, EnvName};
+    let scoped = EnvFamily::PkgConfigPath.target(host_triple);
+    let Some(entry) = prep.env.iter_mut().find(|(name, _)| name == scoped.name()) else {
         return;
     };
     let caller = [
-        scoped.clone(),
-        format!("PKG_CONFIG_PATH_{}", host_triple.replace('-', "_")),
-        "HOST_PKG_CONFIG_PATH".to_string(),
-        "PKG_CONFIG_PATH".to_string(),
+        EnvName::Target(scoped),
+        EnvName::Target(EnvFamily::PkgConfigPath.target_underscored(host_triple)),
+        EnvName::Key(EnvKey::HostPkgConfigPath),
+        EnvName::Key(EnvKey::PkgConfigPath),
     ]
     .iter()
     .find_map(|name| lookup(name).filter(|value| !value.is_empty()));
@@ -179,11 +192,17 @@ fn provider_is_openssl_sys(target_triple: &str, provider: &LinksProvider) -> boo
 /// target-scoped key soldr would write would otherwise shadow an unscoped
 /// one the caller set.
 fn caller_owned_openssl_key(target_triple: &str) -> Option<String> {
-    let prefix = openssl_env_prefix(target_triple);
+    use crate::core::EnvName;
     CALLER_OWNED_SUFFIXES
-        .iter()
-        .flat_map(|suffix| [format!("{prefix}_{suffix}"), (*suffix).to_string()])
-        .find(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
+        .into_iter()
+        .flat_map(|(family, key)| {
+            [
+                EnvName::Target(family.target(target_triple)),
+                EnvName::Key(key),
+            ]
+        })
+        .find(|key| key.get_os().is_some_and(|value| !value.is_empty()))
+        .map(|key| key.name().to_owned())
 }
 
 /// The prefix `openssl-sys` puts in front of every env input for
@@ -220,7 +239,7 @@ mod tests {
         prep.env
             .push((var.to_string(), "/managed/lib/pkgconfig".to_string()));
         keep_caller_pkg_config_path(&mut prep, "x86_64-unknown-linux-gnu", |name| {
-            (name == "PKG_CONFIG_PATH").then(|| {
+            (name.name() == "PKG_CONFIG_PATH").then(|| {
                 format!(
                     "/a{}/b",
                     crate::platform::host::facts::path_list_separator()
@@ -266,10 +285,12 @@ mod tests {
         let var = "PKG_CONFIG_PATH_x86_64-unknown-linux-gnu";
         prep.env
             .push((var.to_string(), "/managed/lib/pkgconfig".to_string()));
-        keep_caller_pkg_config_path(&mut prep, "x86_64-unknown-linux-gnu", |name| match name {
-            "PKG_CONFIG_PATH_x86_64_unknown_linux_gnu" => Some("/scoped".to_string()),
-            "PKG_CONFIG_PATH" => Some("/a".to_string()),
-            _ => None,
+        keep_caller_pkg_config_path(&mut prep, "x86_64-unknown-linux-gnu", |name| {
+            match name.name() {
+                "PKG_CONFIG_PATH_x86_64_unknown_linux_gnu" => Some("/scoped".to_string()),
+                "PKG_CONFIG_PATH" => Some("/a".to_string()),
+                _ => None,
+            }
         });
         let value = &prep
             .env
@@ -319,8 +340,10 @@ mod tests {
     fn clear_openssl_inputs(prefixed: [&'static str; 4]) -> Vec<EnvVarGuard> {
         prefixed
             .into_iter()
-            .chain(CALLER_OWNED_SUFFIXES)
-            .map(EnvVarGuard::remove)
+            .chain(CALLER_OWNED_SUFFIXES.map(|(_, key)| key.name()))
+            .map(|name| {
+                EnvVarGuard::remove(crate::core::EnvName::parse(name).expect("openssl-sys input"))
+            })
             .collect()
     }
 
@@ -396,7 +419,7 @@ mod tests {
         let _lock = TEST_PROCESS_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _no_network = EnvVarGuard::set("SOLDR_TEST_NO_NETWORK", "1");
+        let _no_network = EnvVarGuard::set(crate::core::EnvKey::SoldrTestNoNetwork, "1");
         let _inputs = clear_openssl_inputs(MSVC_INPUTS);
         let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tmpdir");
         let paths = SoldrPaths::with_root(tmp.path().to_path_buf());
@@ -463,7 +486,7 @@ mod tests {
         let _lock = TEST_PROCESS_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _no_network = EnvVarGuard::set("SOLDR_TEST_NO_NETWORK", "1");
+        let _no_network = EnvVarGuard::set(crate::core::EnvKey::SoldrTestNoNetwork, "1");
         let _inputs = clear_openssl_inputs([
             "AARCH64_PC_WINDOWS_MSVC_OPENSSL_DIR",
             "AARCH64_PC_WINDOWS_MSVC_OPENSSL_LIB_DIR",
@@ -500,7 +523,7 @@ mod tests {
         let _lock = TEST_PROCESS_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _no_network = EnvVarGuard::set("SOLDR_TEST_NO_NETWORK", "1");
+        let _no_network = EnvVarGuard::set(crate::core::EnvKey::SoldrTestNoNetwork, "1");
         let _inputs = clear_openssl_inputs(MSVC_INPUTS);
         let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tmpdir");
         let paths = SoldrPaths::with_root(tmp.path().to_path_buf());
@@ -509,7 +532,10 @@ mod tests {
         let runtime = kernal_api::rt::tokio::runtime::Runtime::new().expect("runtime");
 
         for key in ["OPENSSL_DIR", "X86_64_PC_WINDOWS_MSVC_OPENSSL_NO_VENDOR"] {
-            let _caller = EnvVarGuard::set(key, "/opt/caller-openssl");
+            let _caller = EnvVarGuard::set(
+                crate::core::EnvName::parse(key).expect("openssl-sys input"),
+                "/opt/caller-openssl",
+            );
             let mut prep = BlessedPrep::default();
             runtime.block_on(inject_for_provider(&paths, MSVC, &provider, &mut prep));
             assert!(prep.env.is_empty(), "{key} must suppress: {:?}", prep.env);
@@ -522,8 +548,8 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let triple = "x86_64-unknown-linux-gnu";
-        let _no_network = EnvVarGuard::set("SOLDR_TEST_NO_NETWORK", "1");
-        let _cmake = EnvVarGuard::set(super::super::USE_SYSTEM_CMAKE_ENV_VAR, "1");
+        let _no_network = EnvVarGuard::set(crate::core::EnvKey::SoldrTestNoNetwork, "1");
+        let _cmake = EnvVarGuard::set(crate::core::EnvKey::SoldrUseSystemCmake, "1");
         let _inputs = clear_openssl_inputs([
             "X86_64_UNKNOWN_LINUX_GNU_OPENSSL_DIR",
             "X86_64_UNKNOWN_LINUX_GNU_OPENSSL_LIB_DIR",
@@ -545,7 +571,7 @@ mod tests {
         let runtime = kernal_api::rt::tokio::runtime::Runtime::new().expect("runtime");
 
         let prep = {
-            let _opt_out = EnvVarGuard::remove(super::super::USE_LEGACY_VENDORED_SYS_ENV_VAR);
+            let _opt_out = EnvVarGuard::remove(crate::core::EnvKey::SoldrUseLegacyVendoredSys);
             runtime
                 .block_on(super::super::prepare(&paths, triple, &[]))
                 .expect("prepare")
@@ -575,7 +601,7 @@ mod tests {
         );
 
         let opted_out = {
-            let _opt_out = EnvVarGuard::set(super::super::USE_LEGACY_VENDORED_SYS_ENV_VAR, "1");
+            let _opt_out = EnvVarGuard::set(crate::core::EnvKey::SoldrUseLegacyVendoredSys, "1");
             runtime
                 .block_on(super::super::prepare(&paths, triple, &[]))
                 .expect("prepare")

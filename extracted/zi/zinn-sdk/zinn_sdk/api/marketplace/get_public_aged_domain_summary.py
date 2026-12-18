@@ -50,12 +50,11 @@ def sync_detailed(
 ) -> Response[AgedDomainPublicSummary]:
     """The aged domains on sale, counted, with a masked sample (public).
 
-     AGED1 (owner 2026-10-20) — what zinndigital.com/aged-domains renders: how many aged domains are on
-    sale now, the lowest price, DR bands, the top TLDs and languages, and the ten highest-DR domains
-    priced at or under USD 1,000. ⛔ No domain is NAMED — each sample row carries `masked_domain` (first
-    and last letter, extension) — because the full list is signed-in only (`listAgedDomains`). Prices
-    are the supplier list price with no markup (owner D55), integer USD minor units. Cached 15 minutes;
-    no authentication.
+     What zinndigital.com/aged-domains renders: how many aged domains are on sale now, the lowest price,
+    DR bands, the top TLDs and languages, and the ten highest-DR domains priced at or under USD 1,000. ⛔
+    No domain is NAMED — each sample row carries `masked_domain` (first and last letter, extension) —
+    because the full list is signed-in only (`listAgedDomains`). Prices are the supplier list price with
+    no markup, integer USD minor units. Cached 15 minutes; no authentication.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -80,12 +79,11 @@ def sync(
 ) -> AgedDomainPublicSummary | None:
     """The aged domains on sale, counted, with a masked sample (public).
 
-     AGED1 (owner 2026-10-20) — what zinndigital.com/aged-domains renders: how many aged domains are on
-    sale now, the lowest price, DR bands, the top TLDs and languages, and the ten highest-DR domains
-    priced at or under USD 1,000. ⛔ No domain is NAMED — each sample row carries `masked_domain` (first
-    and last letter, extension) — because the full list is signed-in only (`listAgedDomains`). Prices
-    are the supplier list price with no markup (owner D55), integer USD minor units. Cached 15 minutes;
-    no authentication.
+     What zinndigital.com/aged-domains renders: how many aged domains are on sale now, the lowest price,
+    DR bands, the top TLDs and languages, and the ten highest-DR domains priced at or under USD 1,000. ⛔
+    No domain is NAMED — each sample row carries `masked_domain` (first and last letter, extension) —
+    because the full list is signed-in only (`listAgedDomains`). Prices are the supplier list price with
+    no markup, integer USD minor units. Cached 15 minutes; no authentication.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -106,12 +104,11 @@ async def asyncio_detailed(
 ) -> Response[AgedDomainPublicSummary]:
     """The aged domains on sale, counted, with a masked sample (public).
 
-     AGED1 (owner 2026-10-20) — what zinndigital.com/aged-domains renders: how many aged domains are on
-    sale now, the lowest price, DR bands, the top TLDs and languages, and the ten highest-DR domains
-    priced at or under USD 1,000. ⛔ No domain is NAMED — each sample row carries `masked_domain` (first
-    and last letter, extension) — because the full list is signed-in only (`listAgedDomains`). Prices
-    are the supplier list price with no markup (owner D55), integer USD minor units. Cached 15 minutes;
-    no authentication.
+     What zinndigital.com/aged-domains renders: how many aged domains are on sale now, the lowest price,
+    DR bands, the top TLDs and languages, and the ten highest-DR domains priced at or under USD 1,000. ⛔
+    No domain is NAMED — each sample row carries `masked_domain` (first and last letter, extension) —
+    because the full list is signed-in only (`listAgedDomains`). Prices are the supplier list price with
+    no markup, integer USD minor units. Cached 15 minutes; no authentication.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,12 +131,11 @@ async def asyncio(
 ) -> AgedDomainPublicSummary | None:
     """The aged domains on sale, counted, with a masked sample (public).
 
-     AGED1 (owner 2026-10-20) — what zinndigital.com/aged-domains renders: how many aged domains are on
-    sale now, the lowest price, DR bands, the top TLDs and languages, and the ten highest-DR domains
-    priced at or under USD 1,000. ⛔ No domain is NAMED — each sample row carries `masked_domain` (first
-    and last letter, extension) — because the full list is signed-in only (`listAgedDomains`). Prices
-    are the supplier list price with no markup (owner D55), integer USD minor units. Cached 15 minutes;
-    no authentication.
+     What zinndigital.com/aged-domains renders: how many aged domains are on sale now, the lowest price,
+    DR bands, the top TLDs and languages, and the ten highest-DR domains priced at or under USD 1,000. ⛔
+    No domain is NAMED — each sample row carries `masked_domain` (first and last letter, extension) —
+    because the full list is signed-in only (`listAgedDomains`). Prices are the supplier list price with
+    no markup, integer USD minor units. Cached 15 minutes; no authentication.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -29,9 +29,9 @@ class SyndicationPlan:
         post_id (None | UUID):
         recipe_id (None | UUID):
         enabled (bool):
-        write_mode (SyndicationPlanWriteMode): ⚖️ Owner ruling 2026-08-20 — the AI writes per channel by default,
-            because an X post and a LinkedIn update are not the same piece of writing.
-        approval_mode (SyndicationPlanApprovalMode): ⚖️ Owner ruling 2026-08-20 — hold for approval by default.
+        write_mode (SyndicationPlanWriteMode): The AI writes per channel by default, because an X post and a LinkedIn
+            update are not the same piece of writing.
+        approval_mode (SyndicationPlanApprovalMode): Hold for approval by default.
         channels (list[SyndicationPlanChannel]):
         created_at (datetime.datetime):
     """

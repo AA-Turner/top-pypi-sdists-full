@@ -19,7 +19,7 @@ class UpdateAdsControlsBody:
         org_id (UUID | Unset):
         killed (bool | Unset):
         daily_email (bool | Unset):
-        report_email (bool | Unset): The weekly return-on-ad-spend e-mail and the monthly growth review (za-08).
+        report_email (bool | Unset): The weekly return-on-ad-spend e-mail and the monthly growth review.
     """
 
     org_id: UUID | Unset = UNSET

@@ -32,6 +32,7 @@ from .command import (
 )
 from .edit import (
     EDIT_OP_ARGS,
+    DisplayText,
     EditActorKind,
     EditCounts,
     EditOp,
@@ -45,6 +46,7 @@ from .edit import (
     RunEdit,
     ScaleArgs,
     SetConfigArgs,
+    SetDisplayArgs,
     SetPassMarkArgs,
     ShiftStepArgs,
     ShiftTimeArgs,
@@ -94,6 +96,7 @@ __all__ = [
     "CommandWriter",
     "ConfigArgs",
     "CustomArgs",
+    "DisplayText",
     "EditActorKind",
     "EditCounts",
     "EditOp",
@@ -126,6 +129,7 @@ __all__ = [
     "RunType",
     "ScaleArgs",
     "SetConfigArgs",
+    "SetDisplayArgs",
     "SetPassMarkArgs",
     "ShiftStepArgs",
     "ShiftTimeArgs",

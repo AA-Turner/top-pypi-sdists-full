@@ -80,7 +80,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CreateAdsClientApprovalLinkBody,
 ) -> Response[AdsClientApprovalLink | Error]:
-    """Make an approval link for a client org (za-104).
+    """Make an approval link for a client org.
 
      Gated on `ads.manage` on `org_id` (the CLIENT org); another org answers `404`. `days` 1-30 (default
     14, else `badDays`); `label` is the agency's own note (plain text, else `badText`). The `201`
@@ -114,7 +114,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CreateAdsClientApprovalLinkBody,
 ) -> AdsClientApprovalLink | Error | None:
-    """Make an approval link for a client org (za-104).
+    """Make an approval link for a client org.
 
      Gated on `ads.manage` on `org_id` (the CLIENT org); another org answers `404`. `days` 1-30 (default
     14, else `badDays`); `label` is the agency's own note (plain text, else `badText`). The `201`
@@ -143,7 +143,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CreateAdsClientApprovalLinkBody,
 ) -> Response[AdsClientApprovalLink | Error]:
-    """Make an approval link for a client org (za-104).
+    """Make an approval link for a client org.
 
      Gated on `ads.manage` on `org_id` (the CLIENT org); another org answers `404`. `days` 1-30 (default
     14, else `badDays`); `label` is the agency's own note (plain text, else `badText`). The `201`
@@ -175,7 +175,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CreateAdsClientApprovalLinkBody,
 ) -> AdsClientApprovalLink | Error | None:
-    """Make an approval link for a client org (za-104).
+    """Make an approval link for a client org.
 
      Gated on `ads.manage` on `org_id` (the CLIENT org); another org answers `404`. `days` 1-30 (default
     14, else `badDays`); `label` is the agency's own note (plain text, else `badText`). The `201`

@@ -42,7 +42,7 @@ class MigrationDiscoveryResult:
             host gave them. When true, `source` is deliberately empty rather than a guess.
         refused (str): A customer-readable reason the hostname could not be checked, or what to do when nothing answered
             — a typo, an e-mail address, a private address, a name that does not exist, or a website address with no panel
-            behind it (P4-040). `""` otherwise.
+            behind it. `""` otherwise.
         agent_used (bool): Whether a language model was asked to read the sign-in page. It is asked only when the
             deterministic table produced no confident panel.
         agent_unavailable (str): Machine code when the model was asked and could not answer (`ai_unavailable`,

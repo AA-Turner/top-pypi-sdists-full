@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.push_device import PushDevice
 
@@ -18,9 +20,12 @@ class ListPushDevicesResponse200:
     """
     Attributes:
         devices (list[PushDevice]):
+        web_push_key (str | Unset): The VAPID public key (base64url) a browser subscribes with to register itself as
+            `platform=web`; empty when web app alerts are not offered.
     """
 
     devices: list[PushDevice]
+    web_push_key: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -29,6 +34,8 @@ class ListPushDevicesResponse200:
             devices_item = devices_item_data.to_dict()
             devices.append(devices_item)
 
+        web_push_key = self.web_push_key
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -36,6 +43,8 @@ class ListPushDevicesResponse200:
                 "devices": devices,
             }
         )
+        if web_push_key is not UNSET:
+            field_dict["web_push_key"] = web_push_key
 
         return field_dict
 
@@ -51,8 +60,11 @@ class ListPushDevicesResponse200:
 
             devices.append(devices_item)
 
+        web_push_key = d.pop("web_push_key", UNSET)
+
         list_push_devices_response_200 = cls(
             devices=devices,
+            web_push_key=web_push_key,
         )
 
         list_push_devices_response_200.additional_properties = d

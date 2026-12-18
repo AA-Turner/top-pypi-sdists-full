@@ -46,35 +46,7 @@ pub(crate) fn should_self_relocate_for_invocation(raw_args: &[String]) -> bool {
     false
 }
 
-/// Target options in argv order, excluding arguments forwarded after `--`.
-pub(crate) fn cargo_target_options(
-    args: &[String],
-) -> impl Iterator<Item = (std::ops::Range<usize>, &str)> {
-    let mut args = args
-        .iter()
-        .enumerate()
-        .take_while(|(_, arg)| *arg != "--")
-        .peekable();
-    std::iter::from_fn(move || {
-        while let Some((index, arg)) = args.next() {
-            if let Some(value) = arg
-                .strip_prefix("--target=")
-                .filter(|value| !value.is_empty())
-            {
-                return Some((index..index + 1, value));
-            }
-            if arg == "--target"
-                && args
-                    .peek()
-                    .is_some_and(|(_, value)| !value.is_empty() && !value.starts_with('-'))
-            {
-                let (_, value) = args.next().expect("peeked target value");
-                return Some((index..index + 2, value.as_str()));
-            }
-        }
-        None
-    })
-}
+pub(crate) use soldr_core::cargo_args::cargo_target_options;
 
 pub(crate) fn extract_target_from_args(args: &[String]) -> Option<String> {
     cargo_target_options(args)
@@ -216,7 +188,7 @@ pub(crate) fn prepend_path_dirs_to_env(dirs: &[std::path::PathBuf]) {
     if dirs.is_empty() {
         return;
     }
-    let current = std::env::var_os("PATH").unwrap_or_default();
+    let current = crate::core::EnvKey::Path.get_os().unwrap_or_default();
     let mut existing: Vec<std::path::PathBuf> = std::env::split_paths(&current).collect();
     if existing.starts_with(dirs) {
         return;
@@ -225,7 +197,7 @@ pub(crate) fn prepend_path_dirs_to_env(dirs: &[std::path::PathBuf]) {
     combined.extend_from_slice(dirs);
     combined.append(&mut existing);
     if let Ok(joined) = std::env::join_paths(combined) {
-        std::env::set_var("PATH", joined);
+        crate::core::EnvKey::Path.set_var(joined);
     }
 }
 

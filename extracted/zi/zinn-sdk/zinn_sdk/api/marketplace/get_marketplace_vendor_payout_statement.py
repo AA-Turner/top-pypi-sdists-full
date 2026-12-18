@@ -68,7 +68,7 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePayoutStatement]:
     """One paid payout's statement — also the self-billed invoice.
 
-     4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
+     4 +. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
     provider fee, what reached the seller, the method and the provider's reference. Under self-billing
     it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A payout that is
     not paid has no statement (404), and another seller's payout is a 404, never a 403.
@@ -103,7 +103,7 @@ def sync(
 ) -> Error | MarketplacePayoutStatement | None:
     """One paid payout's statement — also the self-billed invoice.
 
-     4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
+     4 +. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
     provider fee, what reached the seller, the method and the provider's reference. Under self-billing
     it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A payout that is
     not paid has no statement (404), and another seller's payout is a 404, never a 403.
@@ -133,7 +133,7 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePayoutStatement]:
     """One paid payout's statement — also the self-billed invoice.
 
-     4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
+     4 +. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
     provider fee, what reached the seller, the method and the provider's reference. Under self-billing
     it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A payout that is
     not paid has no statement (404), and another seller's payout is a 404, never a 403.
@@ -166,7 +166,7 @@ async def asyncio(
 ) -> Error | MarketplacePayoutStatement | None:
     """One paid payout's statement — also the self-billed invoice.
 
-     4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
+     4 +. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
     provider fee, what reached the seller, the method and the provider's reference. Under self-billing
     it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A payout that is
     not paid has no statement (404), and another seller's payout is a 404, never a 403.

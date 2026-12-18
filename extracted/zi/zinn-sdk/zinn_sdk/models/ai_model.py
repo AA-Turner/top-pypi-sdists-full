@@ -18,11 +18,11 @@ T = TypeVar("T", bound="AiModel")
 @_attrs_define
 class AiModel:
     """One model, as read from the provider's own catalogue and proven against our prompts. ⛔ Model ids are **data, never a
-    hardcoded list** (§2.2) — this table is refreshed daily from each vendor.
+    hardcoded list** — this table is refreshed daily from each vendor.
 
         Attributes:
-            provider (AiProviderCode): An LLM vendor a customer may bring their own key for. `xai` was added by W24-G on the
-                owner's 2026-08-20 instruction naming Grok alongside Claude and ChatGPT.
+            provider (AiProviderCode): An LLM vendor a customer may bring their own key for. `xai` was added by W24-G on our
+                decision naming Grok alongside Claude and ChatGPT.
             model_id (str): Exactly as the provider reports it.
             modality (AiModelModality):
             status (AiModelStatus): `verified` is the only offerable state. `discovered` means the provider lists it and we
@@ -34,7 +34,7 @@ class AiModel:
                 stops appearing is marked `withdrawn`; a provider we could not *reach* changes nothing.
             display_name (str | Unset):
             family (str | Unset): The generation family — what a recipe set to "latest" follows. A recipe naming a specific
-                `model_id` is never moved by the catalogue (owner ruling 2026-08-20).
+                `model_id` is never moved by the catalogue.
             context_window (int | Unset): 0 means the provider did not tell us.
             verified_at (datetime.datetime | None | Unset): When OUR verification last succeeded. ⛔ Not a release date and
                 not an ordering key: the nightly job walks the provider's newest-first list in order, so this column ascends

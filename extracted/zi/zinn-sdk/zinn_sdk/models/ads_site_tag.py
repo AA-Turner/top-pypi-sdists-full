@@ -41,8 +41,8 @@ class AdsSiteTag:
         version (int):
         updated_at (datetime.datetime | None):
         install (AdsSiteTagInstall):
-        served (AdsSiteTagServed | Unset): za-126: the ids this site actually serves — its own, else the organisation's
-            tracking hub's.
+        served (AdsSiteTagServed | Unset): The ids this site actually serves — its own, else the organisation's tracking
+            hub's.
         shield (AdsSiteTagShield | Unset): What the click shield has seen through this tag: when the last paid-click
             landing beacon arrived and the clicks scored from it in 30 days. Set on the list and the single read; the tag
             protects a site we do not host as soon as it is installed and the organisation has the shield.

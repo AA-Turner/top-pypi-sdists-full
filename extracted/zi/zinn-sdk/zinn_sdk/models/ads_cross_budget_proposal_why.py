@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AdsCrossBudgetProposalWhy")
 
 @_attrs_define
 class AdsCrossBudgetProposalWhy:
-    """za-208 — per connection id, why it gets what it gets (absent on a proposal made before the brief existed)."""
+    """Per connection id, why it gets what it gets (absent on a proposal made before the brief existed)."""
 
     additional_properties: dict[str, AdsBriefWhy] = _attrs_field(init=False, factory=dict)
 

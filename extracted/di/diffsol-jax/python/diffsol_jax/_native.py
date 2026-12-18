@@ -13,6 +13,9 @@ from ._types import F32, F64, DiffsolJaxError
 _ERR_LEN = 4096
 _lib = None
 
+# Bump together with `diffsol_jax_c_abi_version` in `cpp/c_api.cc`.
+ABI_VERSION = 2
+
 # The field of `DiffsolJaxApi` (`cpp/c_api.cc`) that holds each XLA FFI custom-call handler's
 # address.
 FFI_TARGETS = {
@@ -40,7 +43,7 @@ class _Api(c.Structure):
         (
             "model_new",
             c.CFUNCTYPE(
-                c.c_int64, *([c.c_size_t] * 3 + [c.c_int32] * 4 + [c.c_size_t] + _ERR)
+                c.c_int64, *([c.c_size_t] * 4 + [c.c_int32] * 4 + [c.c_size_t] + _ERR)
             ),
         ),
         ("model_free", c.CFUNCTYPE(None, c.c_int64)),
@@ -124,6 +127,18 @@ def lib() -> _Api:
     if os.environ.get("TF_CPP_MIN_LOG_LEVEL") in (None, "1"):
         os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
     so = c.CDLL(path)
+    try:
+        so.diffsol_jax_abi_version.restype = c.c_uint32
+        version = so.diffsol_jax_abi_version()
+    except AttributeError:
+        version = 1
+    if version != ABI_VERSION:
+        raise DiffsolJaxError(
+            f"the native library {path} has ABI version {version} but this diffsol_jax "
+            f"expects {ABI_VERSION}. The library is from a different build of the "
+            "package: rebuild it with `cargo build --release` (an editable install "
+            "loads it from target/release and does not rebuild it)"
+        )
     so.diffsol_jax_get_api.restype = c.POINTER(_Api)
     api = so.diffsol_jax_get_api().contents
 
@@ -160,12 +175,14 @@ class Model:
         self, eq: Equations, *, solver, linear_solver, matrix_type, max_checkpoints
     ):
         self.eq = eq
+        self.sparse = matrix_type == "faer_sparse"
         api = lib()
         self.id = call(
             api.model_new,
             eq.nstates,
             eq.nparams,
             eq.nout,
+            eq.nroots,
             DTYPE_CODES[eq.dtype],
             one_of("matrix_type", matrix_type, MATRIX_TYPES),
             one_of("linear_solver", linear_solver, LINEAR_SOLVERS),
@@ -193,14 +210,21 @@ class Model:
         )
 
     def ensure_callbacks(self, kind, nbatch, ndirections=1):
-        available = self.eq.available()
+        available = self.eq.callbacks()
         for cb in available:
             self._add(cb, nbatch, 1)
-        multi_p = ()
+        multi_p = []
+        if self.sparse:
+            width = {
+                "nstates": self.eq.nstates,
+                "nparams": self.eq.nparams,
+                "nout": self.eq.nout,
+            }
+            multi_p += [(cb, width[w]) for cb, w in _lower.SPARSITY_PROBE_MULTI_P]
         if kind == "fwd_sens" and self.eq.nparams > 1:
-            multi_p = [(cb, self.eq.nparams) for cb in _lower.FWD_SENS_MULTI_P]
+            multi_p += [(cb, self.eq.nparams) for cb in _lower.FWD_SENS_MULTI_P]
         elif kind == "vjp_bkwd" and ndirections > 1:
-            multi_p = [(cb, ndirections) for cb in _lower.VJP_BKWD_MULTI_P]
+            multi_p += [(cb, ndirections) for cb in _lower.VJP_BKWD_MULTI_P]
         for cb, p in multi_p:
             if cb in available:
                 self._add(cb, nbatch, p)

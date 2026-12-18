@@ -14,7 +14,6 @@ use kernal_api::hash::Sha256Hasher;
 use serde::Serialize;
 
 use super::profile_debug::CargoProfileDebugDefault;
-use super::subcommand::cargo_args_targets;
 
 pub(crate) fn cargo_profile(args: &[String]) -> &str {
     let mut iter = args.iter();
@@ -35,16 +34,7 @@ pub(crate) fn cargo_profile(args: &[String]) -> &str {
     "debug"
 }
 
-pub(crate) fn cargo_target_triple(args: &[String], host: &str) -> String {
-    let mut targets = cargo_args_targets(args);
-    match (targets.next(), targets.next()) {
-        (Some(target), None) => target.to_owned(),
-        (None, _) => std::env::var("CARGO_BUILD_TARGET").unwrap_or_else(|_| host.to_owned()),
-        // Completion telemetry has a single-target field. Leave it unset
-        // for batches instead of attributing the work to the host.
-        (Some(_), Some(_)) => String::new(),
-    }
-}
+pub(crate) use soldr_core::cargo_args::cargo_target_triple;
 
 pub(crate) fn cargo_feature_inputs(args: &[String]) -> Vec<String> {
     selected_cargo_args(
@@ -131,8 +121,11 @@ pub(crate) fn build_env_inputs(
             || name.starts_with("CARGO_CFG_")
     });
     if let Some(default) = cargo_profile_debug_default {
-        if !vars.iter().any(|(name, _)| name == default.env_var) {
-            vars.push((default.env_var.to_string(), default.value.to_string()));
+        if !vars.iter().any(|(name, _)| name == default.env_var.name()) {
+            vars.push((
+                default.env_var.name().to_string(),
+                default.value.to_string(),
+            ));
         }
         vars.sort_by(|a, b| a.0.cmp(&b.0));
     }
@@ -143,7 +136,7 @@ pub(super) fn sorted_env_vars<F>(include: F) -> Vec<(String, String)>
 where
     F: Fn(&str) -> bool,
 {
-    let mut vars = std::env::vars()
+    let mut vars = crate::core::snapshot_vars()
         .filter(|(name, _)| include(name))
         .collect::<Vec<_>>();
     vars.sort_by(|a, b| a.0.cmp(&b.0));

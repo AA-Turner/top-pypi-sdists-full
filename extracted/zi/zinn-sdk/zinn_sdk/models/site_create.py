@@ -107,13 +107,13 @@ class SiteCreate:
             own the site; anything else is a `422` (never a `404`, so it cannot be used to probe which subscription ids
             exist elsewhere).
 
-            **Required when the organization holds more than one plan with room on `product_line`** (DAY-0030): omitted
-            then, the create is refused `422` `PACKAGE_CHOICE_REQUIRED` (`refusal.hosting.packageChoiceRequired`) and the
-            message lists every choice with its id. With exactly one, it defaults to that one. A named plan with no free
-            slot of its own is `422` `PACKAGE_FULL` even when a sibling plan has room; one of an organization not in good
-            standing is `422` `NOT_IN_GOOD_STANDING`. `GET /v1/sites/deployable-plans` lists the packages, one entry each.
-        trial_id (None | Unset | UUID): The trial to create this site on, when the package chosen is a trial (DAY-0030;
-            `DeployablePlan.trial_id`). It must be the organization's own, live, and for `product_line`
+            **Required when the organization holds more than one plan with room on `product_line`**: omitted then, the
+            create is refused `422` `PACKAGE_CHOICE_REQUIRED` (`refusal.hosting.packageChoiceRequired`) and the message
+            lists every choice with its id. With exactly one, it defaults to that one. A named plan with no free slot of its
+            own is `422` `PACKAGE_FULL` even when a sibling plan has room; one of an organization not in good standing is
+            `422` `NOT_IN_GOOD_STANDING`. `GET /v1/sites/deployable-plans` lists the packages, one entry each.
+        trial_id (None | Unset | UUID): The trial to create this site on, when the package chosen is a trial
+            (`DeployablePlan.trial_id`). It must be the organization's own, live, and for `product_line`
             (`refusal.hosting.trialNotForLine`), and no paid plan may already cover that line
             (`refusal.hosting.trialCoveredByPlan`). Send at most one of `subscription_id` and `trial_id`.
         region (str | Unset): Pin placement to a data-residency region; any region when omitted. Validated on write
@@ -138,8 +138,8 @@ class SiteCreate:
             served by two providers at once. Example: bunny_dns.
         use_own_dns (bool | Unset): Serve this site's DNS from **your own connected DNS account** rather than Zinn®'s
             pool (W20-G). Checked before anything is provisioned: when `true`, the read-only pre-flight (`preflightOwnDns`)
-            must pass or the create is refused with 422 naming the fix. A managed or vector database line has no DNS at all
-            (owner 2026-11-25), so `true` there is refused with 422 `DNS_NOT_ON_THIS_LINE`.
+            must pass or the create is refused with 422 naming the fix. A managed or vector database line has no DNS at all,
+            so `true` there is refused with 422 `DNS_NOT_ON_THIS_LINE`.
 
             ⛔ This is a different question from `dns_vendor`, and the two must not be confused: `dns_vendor` picks **which
             provider** inside our pool, this picks **whose account**. An organization can legitimately want Bunny from our
@@ -157,9 +157,9 @@ class SiteCreate:
 
             ⛔ A managed (Footprint-Free) line accepts only its own tier (`premium`), as a no-op, and refuses every other
             value with `FOOTPRINT_MANAGED`, **including `byo`** (and `premium` with a `cdn_account_id`). Moving such a site
-            to your own account is allowed (owner ruling G-3) but only from the site's CDN tab, where the shared-footprint
-            warning and its confirmation live — accepting it here would take a footprint decision the customer was never
-            shown. Example: byo.
+            to your own account is allowed but only from the site's CDN tab, where the shared-footprint warning and its
+            confirmation live — accepting it here would take a footprint decision the customer was never shown. Example:
+            byo.
         cdn_account_id (str | Unset): **Which** of your own CDN accounts the site is created on — the half `cdn_tier`
             cannot express. List them with `listCdnTargetsForCreate`.
 
@@ -208,16 +208,16 @@ class SiteCreate:
             same theme. Refused (`422`) on any other product line, on a stack without WordPress, and alongside `theme`;
             `503` when the theme directory cannot be reached, because there is no honest fallback theme. `GET
             /v1/sites/provider-options` says which lines offer it (`wordpress_theme.modes`).
-        wordpress_set_id (None | Unset | UUID): P3-061: build the site from one of the customer's saved plugin/theme
-            sets (`/v1/wordpress/sets`). **Omitted means the org's default set** (`is_default`), if it has one; `null` means
-            no set. The set's plugins are installed first and `plugins` are added on top; `theme` or `random_theme` wins
-            over the set's theme. A set outside the site's org and the caller's readable orgs is a `422`
+        wordpress_set_id (None | Unset | UUID): Build the site from one of the customer's saved plugin/theme sets
+            (`/v1/wordpress/sets`). **Omitted means the org's default set** (`is_default`), if it has one; `null` means no
+            set. The set's plugins are installed first and `plugins` are added on top; `theme` or `random_theme` wins over
+            the set's theme. A set outside the site's org and the caller's readable orgs is a `422`
             `refusal.wpSets.notFound`; a plugin on the blocklist (from the set or from `plugins`) is a `422`
             `refusal.pluginGuard.blocked` naming it, before any site exists. WordPress stacks only: naming a set on another
             stack is a `422`; a default set is simply not applied there.
-        wp_locale (str | Unset): WordPress install option (P3-060). The language WordPress is installed in, as a
-            WordPress locale (`de_DE`); one of `GET /v1/sites/provider-options` `wordpress_install.locales`. Omitted means
-            the customer's own app language, as before. WordPress stacks only; any other stack is a `422`. Example: de_DE.
+        wp_locale (str | Unset): WordPress install option. The language WordPress is installed in, as a WordPress locale
+            (`de_DE`); one of `GET /v1/sites/provider-options` `wordpress_install.locales`. Omitted means the customer's own
+            app language, as before. WordPress stacks only; any other stack is a `422`. Example: de_DE.
         wp_admin_username (str | Unset): WordPress install option. The first administrator's username. Omitted means a
             random per-site one. Common guessable names (`admin`, `administrator`, `root`, ...) are refused. WordPress
             stacks only.

@@ -33,9 +33,9 @@ AGENT = "kimi_code"
 def handle(event: str, payload: dict) -> dict:
     session_id = str(payload.get("session_id") or "") or f"hook_{AGENT}"
 
-    if event in ("PreCompact", "PostCompact"):
+    if event in ("PreCompact", "PostCompact", "SubagentStart"):
         # Kimi speaks the Claude Code hook contract; reuse the shared handler so
-        # compaction survival stays single-sourced.
+        # compaction survival (and subagent orientation) stays single-sourced.
         from hooks.claude_code_hook import handle as _cc_handle
         return _cc_handle(event, payload, agent=AGENT)
 
@@ -138,6 +138,17 @@ def handle(event: str, payload: dict) -> dict:
             digest = consume_digest(session_id, _tp, AGENT)
             if digest:
                 extra = f"{extra}\n\n{digest}"
+        except Exception:
+            pass
+        try:
+            from tokensafe.session_handoff import resume_card_for_session
+            _card = resume_card_for_session(
+                session_id,
+                str(payload.get("cwd") or os.getcwd()),
+                source=str(payload.get("source") or ""),
+            )
+            if _card:
+                extra = f"{_card}\n\n{extra}"
         except Exception:
             pass
         return {
@@ -310,6 +321,14 @@ def handle(event: str, payload: dict) -> dict:
                                 cwd=str(payload.get("cwd") or ""),
                                 tool_input=ti,
                             )
+        except Exception:
+            pass
+        # A delegated task returned: fold the child's rollout into a digest for the
+        # next turn instead of letting the orchestrator re-read its files.
+        try:
+            from tokensafe.delegation import is_agent_tool, record_from_hook
+            if is_agent_tool(tool):
+                record_from_hook(payload, agent=AGENT)
         except Exception:
             pass
         return {}

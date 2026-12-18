@@ -378,6 +378,15 @@ async def _relay(ws, sid: str, url: str):
                         if sid not in FILLING and (t := _TAB.fullmatch(m.strip())): await asyncio.to_thread(switch_tab, sid, t.group(1))
                         continue
                     # ...an ack is not input: the page's ack of the frame it drew just before the fill still goes, or the stream stalls on it
+                    # The helper stream accepts key presses but silently ignores input_text.
+                    # Await insertion before forwarding key-up. Never replay a paste on reconnect.
+                    if 'input_text' in m:
+                        try: item = json.loads(m)
+                        except ValueError: continue
+                        if isinstance(item, dict) and item.get('type') == 'input_text':
+                            if not await asyncio.to_thread(_paste, sid, item):
+                                await ws.send_text('{"type":"paste_unconfirmed"}')
+                            continue
                     if up and (sid not in FILLING or _ACK.search(m)): await up.send(m)
             # ...the window follower rides beside the view and never ends it: it returns at once where another view follows the session,
             # or where its Chrome does not answer - and taken as one of the view's own ends, that closed the stream as it opened (CI, 2026-11-19)
@@ -444,6 +453,21 @@ def to_cdp(m: dict) -> tuple | None:
     if isinstance(m, dict) and m.get('type') == 'input_text': return ('Input.insertText', {'text': str(m.get('text') or '')}) if m.get('text') else None
     if not isinstance(m, dict) or m.get('type') not in INPUT: return None
     return INPUT[m['type']], {**{k: v for k, v in m.items() if k not in ('type', 'eventType')}, 'type': m.get('eventType')}
+
+
+def _paste(sid: str, item: dict) -> bool:
+    """Insert once on the active tab. Never log clipboard data or fall back to another tab."""
+    from . import signin
+    try:
+        tab = active_tab(sid)
+        if not tab or sid in FILLING or not (command := to_cdp(item)): return False
+        c = signin.Cdp(devtools_url(sid), tab, exact=True)
+        try:
+            if sid in FILLING or shown_tab(sid) != tab: return False
+            c.call(*command, timeout=3)
+            return True
+        finally: c.close()
+    except Exception: return False
 
 
 def went_to(r: dict, tab: str) -> str:
@@ -1207,6 +1231,13 @@ def last_page(tid) -> str:
 # there this week. --restore is agent-browser's own auto-save/restore of cookies and storage.
 RESTORE_KEY = 'taskuary'
 WANTS = 'needs:browser'
+NO_BROWSER = 'browser:off'
+OFF_MESSAGE = 'Browser access is off for this task.'
+
+
+def disabled(task: dict | None) -> bool:
+    return NO_BROWSER in str((task or {}).get('Tags') or '').replace(',', ' ').split()
+
 
 
 def _kept_state() -> list:
@@ -1244,10 +1275,11 @@ def _hat(store, sid: str) -> str:
     tid = getattr(hub_term.get(sid), 'task_id', None)
     return workstreams.of_task(store, int(tid)) if tid and store is not None else ''
 
-def _restorable_cookie(cookie: dict, now: float) -> bool:
-    """A session cookie lives with its browser. Older state files sometimes lack expiry metadata."""
-    if not isinstance(cookie, dict) or cookie.get('session'): return False
+def _restorable_cookie(cookie: dict, now: float, session: bool = False) -> bool:
+    """An unexpired cookie - and a session cookie only where `session`. Older state files sometimes lack expiry metadata."""
+    if not isinstance(cookie, dict): return False
     expiry = cookie.get('expires')
+    if cookie.get('session') or expiry == -1: return session
     return expiry is None or (isinstance(expiry, (int, float)) and expiry > now)
 
 
@@ -1271,7 +1303,7 @@ def seed(sid: str, store=None) -> int:
         with _KEEP_LOCK:
             saved = json.loads(own.read_text(encoding='utf-8'))
             cookies = saved.get('cookies') or []
-            kept_cookies = [c for c in cookies if _restorable_cookie(c, now)]
+            kept_cookies = [c for c in cookies if _restorable_cookie(c, now, session=True)]      # ...its own sign-in, session or not
             if len(kept_cookies) != len(cookies):
                 saved['cookies'] = kept_cookies
                 tmp = own.with_suffix('.json.tmp')
@@ -1280,10 +1312,13 @@ def seed(sid: str, store=None) -> int:
         return 0
     jar = {}
     key = lambda c: (c.get('name'), c.get('domain'), c.get('path'))
-    for p in sorted(_kept_state(), key=lambda p: p.stat().st_mtime):          # the newest kept wins
-        if not ours(kept.get(p.stem[len(RESTORE_KEY) + 1:])): continue
+    # ...A SIGN-IN THAT LIVES IN A SESSION COOKIE COMES TOO, from the newest browser of its profile alone (the owner, 2026-12-17: an agent signed
+    # in to a portal, his question in another chat was asked to sign in again - the portal's login is a session cookie, and every closed
+    # browser's were dropped). Only the newest one's: every closed browser's together was a pile of half-finished logins on one site
+    states = [p for p in sorted(_kept_state(), key=lambda p: p.stat().st_mtime) if ours(kept.get(p.stem[len(RESTORE_KEY) + 1:]))]
+    for p in states:                                                          # the newest kept wins
         try: jar.update({key(c): c for c in (json.loads(p.read_text(encoding='utf-8')) or {}).get('cookies') or []
-                         if _restorable_cookie(c, now)})
+                         if _restorable_cookie(c, now, session=p == states[-1])})
         except (OSError, ValueError, AttributeError): continue
     for other in [x for x in _listed() if x != str(sid)]:
         if ours(_hat(store, other)) and state(other, fresh=True).get('open'): jar.update({key(c): c for c in _live_cookies(other)})
@@ -1327,6 +1362,12 @@ def _safe_keep(sid: str) -> int:
     try: return keep(sid)
     except Exception as e: logger.debug(f'the sign-ins of {sid} were not kept: {e}'); return 0
 
+def _keep_sign_ins(sid: str) -> None:
+    "A sign-in that gets through on this browser is kept in the vault too (signin.keep_any), while it is open."
+    from . import signin, terminal as hub_term, server
+    tid = getattr(hub_term.get(sid), 'task_id', None)
+    if tid: threading.Thread(target=lambda: signin.keep_any(server.store, int(tid), sid), daemon=True, name=f'keep-signin-{sid}').start()
+
 def clock(sid: str) -> None:
     "Keep this browser's cookies every KEEP_EVERY seconds while it is open; one clock per session, stopped by close() or the browser going."
     with _KEEP_LOCK:
@@ -1368,7 +1409,7 @@ def forget_site(site: str) -> int:
 def wanted(task: dict | None) -> bool:
     """Did the owner say this task needs a browser? (the tag the New task dialog writes)"""
     import re as _re
-    return bool(_re.search(rf'(^|[\s,]){_re.escape(WANTS)}([\s,]|$)', str((task or {}).get('Tags') or '')))
+    return not disabled(task) and bool(_re.search(rf'(^|[\s,]){_re.escape(WANTS)}([\s,]|$)', str((task or {}).get('Tags') or '')))
 
 
 def _page(url) -> bool: u = str(url or '').strip(); return bool(u) and not u.lower().startswith('about:')
@@ -1646,7 +1687,7 @@ def start(sid: str, url: str = 'about:blank') -> bool:
         # ...attached to the Chrome that answers, or said: a helper that quit with an error is a failure at once, never a wait
         quit_ = lambda: rc if isinstance(rc := getattr(p, 'poll', lambda: None)(), int) and rc != 0 else None
         if (up := _until(LAUNCH_WAIT * ATTACH, lambda: state(sid, fresh=True)['open'], quit_)) is True:
-            FAILED.pop(str(sid), None); listed(sid, True, [_daemon_pid(sid)]); clock(sid); watch_windows(sid); return True
+            FAILED.pop(str(sid), None); listed(sid, True, [_daemon_pid(sid)]); clock(sid); watch_windows(sid); _keep_sign_ins(sid); return True
         _failed(sid, f'the browser stopped as it opened the page (exit code {up})' if up is not False else
                      f'the browser did not attach to Chrome within {LAUNCH_WAIT * ATTACH:.0f} s')
         return False

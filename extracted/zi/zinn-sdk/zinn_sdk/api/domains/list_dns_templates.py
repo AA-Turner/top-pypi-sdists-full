@@ -56,8 +56,8 @@ def sync_detailed(
 ) -> Response[DnsTemplateList | Error]:
     """List your saved DNS templates.
 
-     P4-063. The templates of every organisation you may manage DNS for (`domains.dns.manage`), RLS-
-    scoped, by name.
+     The templates of every organisation you may manage DNS for (`domains.dns.manage`), RLS-scoped, by
+    name.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -82,8 +82,8 @@ def sync(
 ) -> DnsTemplateList | Error | None:
     """List your saved DNS templates.
 
-     P4-063. The templates of every organisation you may manage DNS for (`domains.dns.manage`), RLS-
-    scoped, by name.
+     The templates of every organisation you may manage DNS for (`domains.dns.manage`), RLS-scoped, by
+    name.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -104,8 +104,8 @@ async def asyncio_detailed(
 ) -> Response[DnsTemplateList | Error]:
     """List your saved DNS templates.
 
-     P4-063. The templates of every organisation you may manage DNS for (`domains.dns.manage`), RLS-
-    scoped, by name.
+     The templates of every organisation you may manage DNS for (`domains.dns.manage`), RLS-scoped, by
+    name.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -128,8 +128,8 @@ async def asyncio(
 ) -> DnsTemplateList | Error | None:
     """List your saved DNS templates.
 
-     P4-063. The templates of every organisation you may manage DNS for (`domains.dns.manage`), RLS-
-    scoped, by name.
+     The templates of every organisation you may manage DNS for (`domains.dns.manage`), RLS-scoped, by
+    name.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

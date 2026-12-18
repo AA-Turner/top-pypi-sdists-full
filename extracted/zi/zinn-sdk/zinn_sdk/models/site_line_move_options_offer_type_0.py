@@ -12,8 +12,8 @@ T = TypeVar("T", bound="SiteLineMoveOptionsOfferType0")
 
 @_attrs_define
 class SiteLineMoveOptionsOfferType0:
-    """P1-135: we suggested moving this Footprint-Free site to Mainstream because it passed `threshold` human page views
-    over 30 days. `null` when never offered or dismissed.
+    """We suggested moving this Footprint-Free site to Mainstream because it passed `threshold` human page views over 30
+    days. `null` when never offered or dismissed.
 
         Attributes:
             page_views_30d (int):

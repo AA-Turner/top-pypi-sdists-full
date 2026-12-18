@@ -86,10 +86,10 @@ def sync_detailed(
 ) -> Response[ComputeEligibility | Error]:
     """Whether this organisation may buy a machine on our own cloud.
 
-     What stands between this organisation and a server on our own cloud (W43-50, owner ruling
-    2026-09-11): a **verified email** on an owner and a **verified card** before the first server; an
-    **ID check only when a fraud signal fires** (or staff ask for one); and **limits** on what a new
-    account may run — servers, vCPUs and committed monthly spend.
+     What stands between this organisation and a server on our own cloud: a **verified email** on an
+    owner and a **verified card** before the first server; an **ID check only when a fraud signal
+    fires** (or staff ask for one); and **limits** on what a new account may run — servers, vCPUs and
+    committed monthly spend.
 
     `blockers` lists what is missing in the order the customer can act on it and `may_order` is true
     exactly when it is empty. ⛔ The signals that raised an ID check are deliberately absent: telling an
@@ -126,10 +126,10 @@ def sync(
 ) -> ComputeEligibility | Error | None:
     """Whether this organisation may buy a machine on our own cloud.
 
-     What stands between this organisation and a server on our own cloud (W43-50, owner ruling
-    2026-09-11): a **verified email** on an owner and a **verified card** before the first server; an
-    **ID check only when a fraud signal fires** (or staff ask for one); and **limits** on what a new
-    account may run — servers, vCPUs and committed monthly spend.
+     What stands between this organisation and a server on our own cloud: a **verified email** on an
+    owner and a **verified card** before the first server; an **ID check only when a fraud signal
+    fires** (or staff ask for one); and **limits** on what a new account may run — servers, vCPUs and
+    committed monthly spend.
 
     `blockers` lists what is missing in the order the customer can act on it and `may_order` is true
     exactly when it is empty. ⛔ The signals that raised an ID check are deliberately absent: telling an
@@ -161,10 +161,10 @@ async def asyncio_detailed(
 ) -> Response[ComputeEligibility | Error]:
     """Whether this organisation may buy a machine on our own cloud.
 
-     What stands between this organisation and a server on our own cloud (W43-50, owner ruling
-    2026-09-11): a **verified email** on an owner and a **verified card** before the first server; an
-    **ID check only when a fraud signal fires** (or staff ask for one); and **limits** on what a new
-    account may run — servers, vCPUs and committed monthly spend.
+     What stands between this organisation and a server on our own cloud: a **verified email** on an
+    owner and a **verified card** before the first server; an **ID check only when a fraud signal
+    fires** (or staff ask for one); and **limits** on what a new account may run — servers, vCPUs and
+    committed monthly spend.
 
     `blockers` lists what is missing in the order the customer can act on it and `may_order` is true
     exactly when it is empty. ⛔ The signals that raised an ID check are deliberately absent: telling an
@@ -199,10 +199,10 @@ async def asyncio(
 ) -> ComputeEligibility | Error | None:
     """Whether this organisation may buy a machine on our own cloud.
 
-     What stands between this organisation and a server on our own cloud (W43-50, owner ruling
-    2026-09-11): a **verified email** on an owner and a **verified card** before the first server; an
-    **ID check only when a fraud signal fires** (or staff ask for one); and **limits** on what a new
-    account may run — servers, vCPUs and committed monthly spend.
+     What stands between this organisation and a server on our own cloud: a **verified email** on an
+    owner and a **verified card** before the first server; an **ID check only when a fraud signal
+    fires** (or staff ask for one); and **limits** on what a new account may run — servers, vCPUs and
+    committed monthly spend.
 
     `blockers` lists what is missing in the order the customer can act on it and `may_order` is true
     exactly when it is empty. ⛔ The signals that raised an ID check are deliberately absent: telling an

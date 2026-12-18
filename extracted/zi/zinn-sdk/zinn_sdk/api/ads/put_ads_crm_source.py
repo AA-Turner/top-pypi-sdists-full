@@ -95,7 +95,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsCrmSourceIn,
 ) -> Response[Error | PutAdsCrmSourceResponse200]:
-    """Connect or update one CRM / sheet / call-log source and its stage mapping (za-160).
+    """Connect or update one CRM / sheet / call-log source and its stage mapping.
 
      Gated on `ads.manage`; audit action `ads.crm_source_saved` (the credential is never in its
     metadata). A credential (`token` for HubSpot / Pipedrive, `client_id` + `client_secret` of the
@@ -137,7 +137,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsCrmSourceIn,
 ) -> Error | PutAdsCrmSourceResponse200 | None:
-    """Connect or update one CRM / sheet / call-log source and its stage mapping (za-160).
+    """Connect or update one CRM / sheet / call-log source and its stage mapping.
 
      Gated on `ads.manage`; audit action `ads.crm_source_saved` (the credential is never in its
     metadata). A credential (`token` for HubSpot / Pipedrive, `client_id` + `client_secret` of the
@@ -174,7 +174,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsCrmSourceIn,
 ) -> Response[Error | PutAdsCrmSourceResponse200]:
-    """Connect or update one CRM / sheet / call-log source and its stage mapping (za-160).
+    """Connect or update one CRM / sheet / call-log source and its stage mapping.
 
      Gated on `ads.manage`; audit action `ads.crm_source_saved` (the credential is never in its
     metadata). A credential (`token` for HubSpot / Pipedrive, `client_id` + `client_secret` of the
@@ -214,7 +214,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsCrmSourceIn,
 ) -> Error | PutAdsCrmSourceResponse200 | None:
-    """Connect or update one CRM / sheet / call-log source and its stage mapping (za-160).
+    """Connect or update one CRM / sheet / call-log source and its stage mapping.
 
      Gated on `ads.manage`; audit action `ads.crm_source_saved` (the credential is never in its
     metadata). A credential (`token` for HubSpot / Pipedrive, `client_id` + `client_secret` of the

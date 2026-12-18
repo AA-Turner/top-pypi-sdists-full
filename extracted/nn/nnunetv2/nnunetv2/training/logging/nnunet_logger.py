@@ -1,9 +1,4 @@
-import matplotlib
 from batchgenerators.utilities.file_and_folder_operations import join
-
-matplotlib.use('agg')
-import seaborn as sns
-import matplotlib.pyplot as plt
 from typing import Any
 from pathlib import Path
 import shutil
@@ -31,19 +26,21 @@ class MetaLogger(object):
     plotting progress, and checkpointing.
     """
 
-    def __init__(self, output_folder, resume, verbose: bool = False):
+    def __init__(self, output_folder, resume, verbose: bool = False, external_loggers: bool = True):
         """Initialize the meta logger.
 
         Args:
             output_folder: The output folder.
             resume: Whether to resume training if possible.
             verbose: Whether to enable verbose logging in the local logger.
+            external_loggers: Whether to create the enabled external loggers (W&B). In DDP training only global rank
+                0 should, so that there is one run and one process writing `<fold>/wandb`.
         """
         self.output_folder = output_folder
         self.resume = resume
         self.loggers = []
         self.local_logger = LocalLogger(verbose)
-        if self._is_logger_enabled("nnUNet_wandb_enabled"):
+        if self._is_logger_enabled("nnUNet_wandb_enabled") and external_loggers:
             self.loggers.append(WandbLogger(output_folder, resume))
 
     def update_config(self, config: dict):
@@ -184,6 +181,12 @@ class LocalLogger:
     def plot_progress_png(self, output_folder):
         # we infer the epoch form our internal logging
         epoch = min([len(i) for i in self.my_fantastic_logging.values()]) - 1  # lists of epoch 0 have len 1
+        # plotting imports live here: seaborn + pyplot cost ~0.6 s per process, and every inference process imports
+        # this module through nnUNetTrainer without ever plotting
+        import matplotlib
+        matplotlib.use('agg')
+        import seaborn as sns
+        import matplotlib.pyplot as plt
         sns.set(font_scale=2.5)
         fig, ax_all = plt.subplots(3, 1, figsize=(30, 54))
         # regular progress.png as we are used to from previous nnU-Net versions

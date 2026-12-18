@@ -18,13 +18,13 @@ T = TypeVar("T", bound="AdsAuditRunSummaryPlacements")
 
 @_attrs_define
 class AdsAuditRunSummaryPlacements:
-    """za-331: the placement review on a network that serves ads on placements outside its own surface — the LinkedIn
-    Audience Network per campaign, X Audience Platform per line item, every Meta placement per ad set. A placement that
-    spent, recorded no conversion and has had the clicks or the spend the account's maturity says should have bought one
-    is a finding; below that it is `learning`; one whose conversions the network could not report is `unread`, never
-    judged. Judged per (campaign, placement), summed across the campaign's groups; a group's only spending placement is
-    left to the audience rule. ⛔ Nothing is sent: every finding is a person's call in the network's own screen.
-    `status`: `checked`; `unavailable` with `reason` (`notRead`: no reader for this network yet; `noConversionTag` (X) /
+    """The placement review on a network that serves ads on placements outside its own surface — the LinkedIn Audience
+    Network per campaign, X Audience Platform per line item, every Meta placement per ad set. A placement that spent,
+    recorded no conversion and has had the clicks or the spend the account's maturity says should have bought one is a
+    finding; below that it is `learning`; one whose conversions the network could not report is `unread`, never judged.
+    Judged per (campaign, placement), summed across the campaign's groups; a group's only spending placement is left to
+    the audience rule. ⛔ Nothing is sent: every finding is a person's call in the network's own screen. `status`:
+    `checked`; `unavailable` with `reason` (`notRead`: no reader for this network yet; `noConversionTag` (X) /
     `noConversionTracking` (Meta): the network counts no conversion, so no placement can be judged) — "could not see",
     never a 0; `guard`: the placement guard reviews them (`reason: placement_guard`, Microsoft); `error`: the read was
     refused, the rest of the audit stands. Absent on a network with no placements. Zero counts are omitted.

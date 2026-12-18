@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: nnunetv2
-Version: 2.8.1
+Version: 2.9.0
 Summary: nnU-Net is a framework for out-of-the box image segmentation.
 Author: Helmholtz Imaging Applied Computer Vision Lab
 Author-email: Fabian Isensee <f.isensee@dkfz-heidelberg.de>
@@ -218,15 +218,15 @@ Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Classifier: Topic :: Scientific/Engineering :: Image Recognition
 Classifier: Topic :: Scientific/Engineering :: Medical Science Apps.
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: torch!=2.9.*,>=2.1.2
-Requires-Dist: acvl-utils<0.3,>=0.2.6
+Requires-Dist: acvl-utils<0.3,>=0.2.8
 Requires-Dist: dynamic-network-architectures<0.5,>=0.4.4
 Requires-Dist: tqdm
 Requires-Dist: scipy
-Requires-Dist: batchgenerators>=0.25.1
+Requires-Dist: batchgenerators>=0.25.6
 Requires-Dist: numpy>=1.24
 Requires-Dist: scikit-learn
 Requires-Dist: scikit-image>=0.19.3
@@ -240,14 +240,18 @@ Requires-Dist: matplotlib
 Requires-Dist: seaborn
 Requires-Dist: imagecodecs
 Requires-Dist: yacs
-Requires-Dist: batchgeneratorsv2>=0.3.2
+Requires-Dist: batchgeneratorsv2>=0.3.10
 Requires-Dist: einops
-Requires-Dist: blosc2>=3.3.2
+Requires-Dist: blosc2>=4.15.0
+Requires-Dist: safetensors>=0.7.0
+Requires-Dist: huggingface_hub>=0.34
+Requires-Dist: pyyaml
+Requires-Dist: timm>=1.0
 Provides-Extra: dev
 Requires-Dist: pre-commit; extra == "dev"
 Provides-Extra: intel-macos
-Requires-Dist: torch<2.3; extra == "intel-macos"
-Requires-Dist: numpy<2; extra == "intel-macos"
+Requires-Dist: torch<2.3; platform_system == "Darwin" and extra == "intel-macos"
+Requires-Dist: numpy<2; platform_system == "Darwin" and extra == "intel-macos"
 Dynamic: license-file
 
 # nnU-Net
@@ -288,7 +292,10 @@ Useful entry points:
 - Dataset preparation: [Prepare a dataset](documentation/how-to/prepare-a-dataset.md)
 - Training workflow: [Train models](documentation/how-to/train-models.md)
 - Inference workflow: [Run inference](documentation/how-to/run-inference.md)
+- Pretrained models: [Use the model hub](documentation/how-to/use-the-model-hub.md)
+- Many classes or very large images: [Memory-efficient (streaming) inference](documentation/how-to/run-inference-streaming.md)
 - Recommended residual encoder presets: [Residual Encoder Presets in nnU-Net](documentation/resenc_presets.md)
+- Finetuning from nnssl self-supervised checkpoints: [Finetune from nnssl checkpoints](documentation/finetuning_from_nnssl_checkpoints.md)
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Scope
@@ -313,11 +320,20 @@ Additional recent work on residual encoder presets and benchmarking:
 
 - [nnU-Net Revisited: A Call for Rigorous Validation in 3D Medical Image Segmentation](https://arxiv.org/pdf/2404.09556.pdf)
 
+If you use [streaming inference](documentation/how-to/run-inference-streaming.md) (`nnUNetv2_predict_streaming`,
+`nnUNetPredictorStreaming` or the streaming validation of the `_SV` trainers), please also cite:
+
+```text
+Isensee, F., Wasserthal, J., Shiyam Sundar, L. K., Rokuss, M., Langenberg, M., Ulrich Harsy, C., Happold, S. M., &
+Maier-Hein, K. H. (2026). Segment Everything, Materialize Nothing: Exact Streaming Inference for Many-Class 3D
+Segmentation. arXiv:2611.27630.
+```
+
 ## Project Notes
 
 - nnU-Net v2 is a complete reimplementation of the original nnU-Net with improved code structure and extensibility.
 - Not every dataset creates every configuration. For example, the cascade is only generated when the dataset characteristics justify it.
-- Detailed historical changes are summarized in [What is different in v2?](documentation/changelog.md).
+- The release history is in [CHANGELOG.md](CHANGELOG.md). Changes that affect custom trainers are described in [Changes for custom trainers](documentation/changes-for-custom-trainers.md), which also summarizes [what is different in v2](documentation/changes-for-custom-trainers.md#what-is-different-in-v2).
 
 # Acknowledgements
 <img src="documentation/assets/HI_Logo.png" height="100px" />

@@ -25,8 +25,7 @@ class SubscriptionArrears:
 
         Attributes:
             state (SubscriptionArrearsState): `behind`: billing periods are unpaid — services pause (or are paused) until
-                every one is paid. `owing` (GAP-9): paid up and online, but a recorded debt is open; the next payment pays it
-                first.
+                every one is paid. `owing`: paid up and online, but a recorded debt is open; the next payment pays it first.
             debt (None | SubscriptionDebt): A recorded debt still open: service the customer already had, brought back by
                 staff while owed. Every order for this subscription's time carries it and pays it first. `null` when none.
             periods_owed (int):

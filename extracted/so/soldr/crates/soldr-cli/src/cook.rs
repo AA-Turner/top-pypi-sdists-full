@@ -77,6 +77,9 @@ pub(crate) struct CookArgs {
     /// the pack (100-240 s for a ~120 MiB target) can never be reused. Also
     /// set by `SOLDR_COOK_INDEX=0`.
     pub no_index: bool,
+    /// Seed registry/git units directly from a sibling worktree or `target/`
+    /// directory (`--from <sibling>`, forge-ci/soldr#4636).
+    pub from_sibling: Option<PathBuf>,
 }
 
 /// `SOLDR_COOK_INDEX` — an off value (`0`/`false`/`off`/`no`) skips the
@@ -147,6 +150,15 @@ pub(crate) fn parse_cook_args(args: &[String]) -> Result<CookArgs, SoldrError> {
             }
             v if v.starts_with("--recipe-path=") => {
                 out.recipe_path = Some(PathBuf::from(v.trim_start_matches("--recipe-path=")));
+            }
+            "--from" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| SoldrError::Other("--from requires a sibling path".into()))?;
+                out.from_sibling = Some(PathBuf::from(value));
+            }
+            v if v.starts_with("--from=") => {
+                out.from_sibling = Some(PathBuf::from(v.trim_start_matches("--from=")));
             }
             "-p" | "--package" => {
                 let value = iter
@@ -282,6 +294,27 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
     // reads (and hashes) the manifests.
     crate::cook_source_journal::recover_stale_cook_journals(&ctx.manifest_dir)?;
 
+    if let Some(from_sibling) = parsed.from_sibling.as_deref() {
+        let profile = resolve_profile_name(&parsed);
+        let report = cargo_front_door::cook_sibling_seed::run_cook_from_sibling(
+            &ctx.manifest_dir,
+            from_sibling,
+            parsed.target.as_deref(),
+            profile,
+        )?;
+        eprintln!(
+            "soldr cook --from: seeded {} unit(s) ({} files: {} reflinked, {} copied; skipped {} first-party, {} path-leak) in {}ms",
+            report.units_seeded,
+            report.files_materialized,
+            report.files_reflinked,
+            report.files_copied,
+            report.units_skipped_first_party,
+            report.units_skipped_path_leak,
+            report.elapsed_ms,
+        );
+        return Ok(0);
+    }
+
     // soldr#3043: publish this cook's target scope to the cargo front door
     // before ANY phase runs. Phase 1 below is `cargo chef prepare`, whose argv
     // cannot carry `--target` (cargo-chef's `prepare` takes no such flag), yet
@@ -297,10 +330,7 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
         &parsed,
     ));
     if let Some(triple) = parsed.target.as_deref() {
-        std::env::set_var(
-            crate::cargo_front_door::cook_hydrate::SOLDR_COOK_HYDRATE_TARGET_ENV,
-            triple,
-        );
+        crate::core::EnvKey::SoldrCookHydrateTarget.set_var(triple);
     }
 
     // Same environment `soldr build --target` applies, before any phase runs,
@@ -513,7 +543,7 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
     // `~/.soldr/cache/cook/` (issue #577, meta #579). Best-effort;
     // any failure here surfaces as a warning but never fails the
     // user's cook command — the local `target/` is still valid.
-    let index_env = std::env::var(COOK_INDEX_ENV_VAR).ok();
+    let index_env = crate::core::EnvKey::SoldrCookIndex.var().ok();
     if !cook_index_wanted(parsed.no_index, index_env.as_deref()) {
         eprintln!(
             "soldr cook: cook-index pack skipped (--no-index / {COOK_INDEX_ENV_VAR}=0, soldr#3499)"

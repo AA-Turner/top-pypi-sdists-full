@@ -16,7 +16,7 @@ class ContainerLogsPodsItem:
         pod (str):
         ready (bool):
         restarts (int):
-        text (str): The pod's output
+        text (str): The pod's output, one timestamped line each.
     """
 
     pod: str

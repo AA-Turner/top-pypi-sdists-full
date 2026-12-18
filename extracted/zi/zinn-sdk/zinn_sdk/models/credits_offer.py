@@ -11,8 +11,8 @@ T = TypeVar("T", bound="CreditsOffer")
 
 @_attrs_define
 class CreditsOffer:
-    """The priced offer to run ONE paused AI action on Zinn® credits instead of the customer's broken own key (owner ruling
-    P4-090: pause, explain, offer with the cost shown; never spend without a yes).
+    """The priced offer to run ONE paused AI action on Zinn® credits instead of the customer's broken own key (pause,
+    explain, offer with the cost shown; never spend without a yes).
 
         Attributes:
             provider (str): The provider the run would use on our key.

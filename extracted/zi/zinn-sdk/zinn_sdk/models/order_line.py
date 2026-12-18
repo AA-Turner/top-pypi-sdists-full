@@ -25,8 +25,8 @@ class OrderLine:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (LineKind): What a cart/order line buys.
         description (str): What the line bought, as snapshotted at capture. On a `hosting_plan` line the leading plan
-            name is served in the caller's stored interface language (DAY-0860); the rest of the text, the stored row and
-            every amount are unchanged.
+            name is served in the caller's stored interface language; the rest of the text, the stored row and every amount
+            are unchanged.
         unit_amount_minor (int):
         currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         tax_amount_minor (int | Unset):
@@ -38,8 +38,8 @@ class OrderLine:
             receipt: it is the cadence the customer agreed to be charged on, and an invoice that omits it is ambiguous.
         result_kind (None | str | Unset): The kind of resource this line produced once fulfilled — one of
             `subscription`, `domain`, `marketplace_sale`, `compute_server`, `managed_database`, `extra_purchase`, `trial`,
-            `aged_domain` (an aged-domain order, s1014) or `none`. (This list previously contradicted itself across two
-            sentences, naming `marketplace_sale` in one and `compute_server` in the other and omitting both from the other.)
+            `aged_domain` (an aged-domain order) or `none`. (This list previously contradicted itself across two sentences,
+            naming `marketplace_sale` in one and `compute_server` in the other and omitting both from the other.)
 
             A `compute_server` line produces a Subscription **and** a machine, and `result_id` points at the **machine**: it
             is what the customer bought, what support is asked about, and the half that can fail to build. The subscription
@@ -52,8 +52,8 @@ class OrderLine:
             subscription is what conversion later produces. `result_id` points at the Trial, so a staff surface can see that
             the line is on a clock rather than on a plan.
         result_id (None | Unset | UUID):
-        hold (None | OrderLineHold | Unset): DAY-0006: why a held line is held, with the registrar's exact refusal;
-            `null` when the line is not held. `accepts_new_code` offers `sendOrderLineTransferAuthCode`.
+        hold (None | OrderLineHold | Unset): Why a held line is held, with the registrar's exact refusal; `null` when
+            the line is not held. `accepts_new_code` offers `sendOrderLineTransferAuthCode`.
         metadata (OrderLineMetadata | Unset):
     """
 

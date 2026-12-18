@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AppRelease")
 class AppRelease:
     """
     Attributes:
-        name (str): The release directory
+        name (str): The release directory, named after its commit.
         live (bool): Whether production serves this release.
         preview_id (str): The branch preview this release serves, or empty for none.
         preview_branch (str): The branch that preview was deployed from, or empty.

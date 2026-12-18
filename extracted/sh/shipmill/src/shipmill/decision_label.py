@@ -7,7 +7,7 @@ or an OWNER, MEMBER, or COLLABORATOR is newer than every comment that answers or
 person's reply, a relay by the App, counted or not, or a withdrawn marker by the App or a trusted
 author (#1331), so after a relay that isn't counted the label goes back on only after the re-ask
 (D-93). Removing it is refused unless, after the newest such question, there is a person's reply,
-a relay `parse_relay` counts (D-93), or a withdrawn marker by the App or a trusted author.
+a relay its marker counts (D-93, no refused=), or a withdrawn marker by the App or a trusted author.
 `triage_state.py`'s logic, `shipmill.state.triage` (spec 148), is the one reading: its
 `question`, `replies`, `relayed_after`, `relay_refused_to`, `marked`, and `trusted`, the code the
 scripts trust; nothing here parses a
@@ -16,29 +16,29 @@ one asked after the App, not after the one `relayed` would find (#1340).
 
 #1484: on a pull request the label goes on only under a question naming its current head.
 
-Spec 150: the question itself, its zone line (D-130) and head line, and an allowing verdict's
-`Files:` line (D-177) are `asking.py`'s to compose and check; `shipmill gh` writes none of them by
-hand. `known_zones` and `question_zone` stay here, read by the operations and spec 117.
+Spec 150: the question itself, its needs-decision marker with its zone (D-130) and head, and an
+allowing verdict's `Files:` line (D-177) are `asking.py`'s to compose and check; `shipmill gh`
+writes none of them by hand. `known_zones` and `question_zone` stay here, read by the operations
+and spec 117.
 """
 
 import json
-import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
 
-from shipmill import cli_command
+from shipmill import cli_command, question_family
 from shipmill.app_gh import DECISION_LABEL, GhCapture, LabelEdit
 from shipmill.decide import ReleaseZone, zones
 from shipmill.errors import ReleaseError
 from shipmill.pr_plan import _gate as _pr_gate
 from shipmill.state import triage
 
-QUESTION_MARKER = "<!-- shipmill:needs-decision -->"  # triage_state.py's DECISION_MARKER
-WITHDRAWN_MARKER = "<!-- shipmill:withdrawn -->"  # the first line of a comment taking a question back
-# every page of an item's comments, one JSON line each: (login, author association, body)
-COMMENTS_JQ = '.[] | [(.user.login // "ghost"), (.author_association // "NONE"), (.body // "")] | @json'
-Comment = tuple[str, str, str]  # (login, author association, body), as triage_state.py reads a comment
+# a comment taking a question back opens with the withdrawn pair (D-182, spec 160)
+WITHDRAWN = question_family.pair(question_family.WITHDRAWN_KIND)
+# every page of an item's comments, one JSON line each, as triage_state.py's rest_comments reads them
+COMMENTS_JQ = triage.REST_COMMENT
+Comment = triage.Comment  # as triage_state.py reads a comment, with the reading bound to it (spec 160)
 
 
 def _triage() -> ModuleType:
@@ -47,7 +47,7 @@ def _triage() -> ModuleType:
 
 
 def read_comments(
-    capture: GhCapture, binary: Path, env: Mapping[str, str], repo: str, edit: LabelEdit
+    capture: GhCapture, binary: Path, env: Mapping[str, str], repo: str, edit: LabelEdit, bot_login: str
 ) -> list[Comment]:
     """The item's comments, oldest first, as triage_state.py reads them, through gh with env:
     every page of `repos/<repo>/issues/<n>/comments`, which holds a pull request's too. A deleted
@@ -64,25 +64,15 @@ def read_comments(
     if code != 0:
         raise refused(f"gh api {path} exited {code}")
     try:
-        return comment_rows(out)
+        return comment_rows(out, bot_login)
     except ValueError as exc:
         raise refused(str(exc)) from None
 
 
-def comment_rows(out: str) -> list[Comment]:
-    """COMMENTS_JQ's lines as comments, oldest first; a line that is none raises ValueError"""
-    comments: list[Comment] = []
-    for line in out.splitlines():
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            raise ValueError("gh's answer isn't JSON") from None
-        if not isinstance(row, list) or len(row) != 3 or not all(isinstance(part, str) for part in row):
-            raise ValueError(f"gh printed {line[:80]!r}, not a comment")
-        comments.append((row[0], row[1], row[2]))
-    return comments
+def comment_rows(out: str, bot_login: str | None) -> list[Comment]:
+    """COMMENTS_JQ's lines as comments, oldest first, each with the reading bound to it for the
+    --bot-login (triage_state.py's rest_comments); a line that is none raises ValueError"""
+    return _triage().rest_comments(out, bot_login)  # type: ignore[no-any-return]
 
 
 def _asked(comments: list[Comment], bot_login: str) -> int | None:
@@ -111,7 +101,7 @@ def live_indexes(comments: list[Comment], bot_login: str | None) -> list[int]:
             "body": body,
             "index": i,
         }
-        for i, (login, association, body) in enumerate(comments)
+        for i, (login, association, body, _, _) in enumerate(comments)
     ]
     return [int(node["index"]) for node in rt.live(nodes, bots)]
 
@@ -125,10 +115,7 @@ def _settled_by(comments: list[Comment], bot_login: str, asked: int) -> str | No
         return "a person's reply"
     if ts.relayed_after(comments, bot_login, asked) is not None:
         return "a relay"
-    if any(
-        ts.marked(body, WITHDRAWN_MARKER) and ts.trusted(author, association, bot_login)
-        for author, association, body in after
-    ):
+    if any(question_family.withdrawn(c.body) and ts.trusted(c.login, c.association, bot_login) for c in after):
         return "a withdrawn marker"
     return None
 
@@ -155,8 +142,8 @@ def adding_refusal(comments: list[Comment], bot_login: str, edit: LabelEdit, rep
     return (
         f"{head}: after {item}'s newest needs-decision question, {found} came, so the label would park it on a "
         "question already answered or taken back (D-21). Post a new question first, after a relay that isn't "
-        "counted with its `<!-- shipmill:relay-refused <reason> -->` and `Relay not counted` lines under the zone "
-        f"line (needs-decision.md, The relay grammar, D-93), {ask}"
+        "counted with `--relay-refused <reason>`, which writes its relay-refused marker and `Relay not counted` line "
+        f"(needs-decision.md, The relay marker, D-93), {ask}"
     )
 
 
@@ -177,10 +164,7 @@ def removing_refusal(comments: list[Comment], bot_login: str, edit: LabelEdit, r
     after = comments[asked + 1 :]
     if any(ts.replies(comment, bot_login) for comment in after):
         return None
-    if any(
-        ts.marked(body, WITHDRAWN_MARKER) and ts.trusted(author, association, bot_login)
-        for author, association, body in after
-    ):
+    if any(question_family.withdrawn(c.body) and ts.trusted(c.login, c.association, bot_login) for c in after):
         return None
     relay: tuple[int, str] | None = ts.relayed_after(comments, bot_login, asked)
     reason: str | None = None
@@ -195,9 +179,8 @@ def removing_refusal(comments: list[Comment], bot_login: str, edit: LabelEdit, r
         f"{head}: after {item}'s newest needs-decision question, {found}. The label comes off after one of: a reply "
         "by an OWNER, MEMBER, or COLLABORATOR without the agent marker; the relay of an answer given in the session, "
         f"recorded with `{cli_command()} decision answer <n> <option> --by <login>` (or `--own <text>`), which writes "
-        "it in the relay grammar (spec 143), never by hand; or, to take the question back, a comment whose first "
-        f"line is `{WITHDRAWN_MARKER}`, "
-        "by the App, saying why"
+        "its relay marker (spec 143), never by hand; or, to take the question back, a comment by the App "
+        f"that opens with the withdrawn pair, `{WITHDRAWN.replace(chr(10), ' / ')}`, saying why"
     )
 
 
@@ -224,12 +207,12 @@ def hold_label(
             f"{edit.what} {edit.number} with {DECISION_LABEL} is refused: the App's bot login, which tells its "
             f"questions and relays, can't be read: {exc}"
         ) from None
-    comments = read_comments(capture, binary, env, repo, edit)
+    comments = read_comments(capture, binary, env, repo, edit, login)
     adding = adding_refusal(comments, login, edit, repo) if edit.adds else None
     asked = _asked(comments, login) if edit.adds and adding is None else None
     if asked is not None:  # #1484: the question waits; on a pull request it names the current head
         head = read_head(capture, binary, env, repo, edit)
-        adding = None if head is None else head_refusal(comments[asked][2], head, edit, repo)
+        adding = None if head is None else head_refusal(comments[asked].body, head, edit, repo)
     refusals = [
         refusal
         for refusal in (adding, removing_refusal(comments, login, edit, repo) if edit.removes else None)
@@ -246,8 +229,6 @@ _HEAD_QUERY = (
     "issueOrPullRequest(number: $number) { __typename ... on PullRequest { headRefOid } } } }"
 )
 _HEAD_JQ = '.data.repository.issueOrPullRequest | [.__typename, (.headRefOid // "")] | @json'
-# the line a pull request's question names its head on, as pr_gate.py's ASKED_AT reads it
-HEAD_LINE = "<!-- shipmill:head <sha> -->"
 
 
 def read_head(capture: GhCapture, binary: Path, env: Mapping[str, str], repo: str, edit: LabelEdit) -> str | None:
@@ -287,8 +268,8 @@ def read_head(capture: GhCapture, binary: Path, env: Mapping[str, str], repo: st
 
 def head_refusal(question: str, head: str, edit: LabelEdit, repo: str) -> str | None:
     """#1484: why adding the label to a pull request is refused, or None: its newest question,
-    question, names head in full on its `shipmill:head` line, read by pr_gate.py's asked_at,
-    or pr_gate.py discards the answer (S-055-5)"""
+    question, names head in full in its needs-decision marker's `head` key, read by pr_gate.py's
+    asked_at, or pr_gate.py discards the answer (S-055-5)"""
     named: str | None = _pr_gate().asked_at(question)
     if named == head:
         return None
@@ -296,17 +277,12 @@ def head_refusal(question: str, head: str, edit: LabelEdit, repo: str) -> str | 
     return (
         f"{edit.what} {edit.number} --add-label {DECISION_LABEL} is refused: {repo}#{edit.number} is a pull request, "
         f"and its newest needs-decision question {found}, so pr_gate.py would discard the answer (S-055-5). Ask "
-        f"again with `{cli_command()} decision ask {edit.number} ...`, which writes `<!-- shipmill:head {head} -->` "
-        "under its `CI on` line and adds the label (spec 150)"
+        f"again with `{cli_command()} decision ask {edit.number} ...`, which names {head} in its needs-decision "
+        "marker's `head` key and adds the label (spec 150)"
     )
 
 
 # -- #1922, D-130, spec 117: the zone a needs-decision question names --------------------------------
-
-# a marker line, such as `<!-- shipmill:zone scope -->` or `<!-- shipmill-direction -->`
-_MARKER_LINE = re.compile(r"<!-- shipmill[:-].*-->")
-_ZONE_LINE = re.compile(r"<!-- shipmill:zone (\S+)(?: .*)? -->")
-ZONE_LINE = "<!-- shipmill:zone <id> -->"
 
 
 def known_zones() -> frozenset[str]:
@@ -315,26 +291,13 @@ def known_zones() -> frozenset[str]:
     return frozenset(zone.value for zone in zones()) | frozenset(zone.value for zone in ReleaseZone)
 
 
-def marker_lines(body: str) -> list[str]:
-    """The marker lines at the top of body, past any leading blank lines: its first line and
-    each line right after it that is a `<!-- shipmill... -->` marker, stripped"""
-    lines = body.lstrip().split("\n")
-    top = [lines[0].strip()]
-    for line in lines[1:]:
-        if _MARKER_LINE.fullmatch(line.strip()) is None:
-            break
-        top.append(line.strip())
-    return top
-
-
 def question_zone(comments: list[Comment], bot_login: str | None, known: frozenset[str]) -> str | None:
-    """Spec 117 (S-117-5): the zone an item's open question names: the first known zone id on a
-    zone line among the marker lines of its newest needs-decision question by the App or an
-    OWNER, MEMBER, or COLLABORATOR, found as the label's guard finds it (`_asked`). None with
-    no such question, no zone line, or no known id; bot_login None: no App, a person's question"""
+    """Spec 117 (S-117-5): the zone an item's open question names: the needs-decision marker's
+    zone of its newest needs-decision question by the App or an OWNER, MEMBER, or COLLABORATOR,
+    found as the label's guard finds it (`_asked`), when it is a known zone id. None with no such
+    question, no zone, or an unknown id; bot_login None: no App, a person's question"""
     asked = _triage().question(comments, None) if bot_login is None else _asked(comments, bot_login)
     if asked is None:
         return None
-    top = marker_lines(comments[asked][2])
-    named = [found.group(1) for found in map(_ZONE_LINE.fullmatch, top[1:]) if found is not None]
-    return next((zone for zone in named if zone in known), None)
+    zone = question_family.zone(comments[asked].body)
+    return zone if zone in known else None

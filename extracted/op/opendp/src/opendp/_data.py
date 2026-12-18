@@ -11,58 +11,107 @@ from opendp.typing import *
 from opendp.typing import _substitute # noqa: F401
 
 __all__ = [
-    "arrow_array_free",
+    "_onceframe_take_lazy",
+    "_series_exports_free",
+    "_shuffle_dataframe",
     "bool_free",
     "erfc",
     "extrinsic_object_free",
     "ffislice_of_anyobjectptrs",
     "fill_bytes",
-    "new_arrow_array",
     "object_as_slice",
     "object_free",
     "object_type",
-    "onceframe_collect",
     "onceframe_lazy",
     "privacy_profile_delta",
     "privacy_profile_epsilon",
+    "sanitize_polars_plan",
     "slice_as_object",
     "slice_free",
     "str_free"
 ]
 
 
-def arrow_array_free(
-    this
+def _onceframe_take_lazy(
+    onceframe
 ):
-    r"""Internal function. Free the memory associated with `this`, a slice containing an Arrow array, schema, and name.
+    r"""Internal plan extraction that exhausts a OnceFrame, without executing it.
+
+    Does not require honest-but-curious. Callers must follow the privacy
+    requirements documented on `onceframe_lazy`.
 
     .. end-markdown
 
-    :param this: 
+    :param onceframe: The queryable holding a LazyFrame.
     :raises TypeError: if an argument's type differs from the expected type
     :raises UnknownTypeException: if a type argument fails to parse
     :raises OpenDPException: packaged error from the core OpenDP library
     """
     # No type arguments to standardize.
     # Convert arguments to c types.
-    c_this = this
+    c_onceframe = py_to_c(onceframe, c_type=AnyObjectPtr, type_name="AnyQueryable")
 
     # Call library function.
-    lib_function = lib.opendp_data__arrow_array_free
-    lib_function.argtypes = [ctypes.c_void_p]
+    lib_function = lib.opendp_data___onceframe_take_lazy
+    lib_function.argtypes = [AnyObjectPtr]
     lib_function.restype = FfiResult
 
-    output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'arrow_array_free',
-            '__module__': 'data',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
+    output = c_to_py(unwrap(lib_function(c_onceframe), AnyObjectPtr))
+    return output
+
+
+def _series_exports_free(
+    exports,
+    len: int
+):
+    r"""Free descriptor storage after Polars imports a Series or DataFrame.
+    Partial-import failures retain Polars' native ownership/leak behavior.
+
+    .. end-markdown
+
+    :param exports: 
+    :param len: 
+    :type len: int
+    :raises TypeError: if an argument's type differs from the expected type
+    :raises UnknownTypeException: if a type argument fails to parse
+    :raises OpenDPException: packaged error from the core OpenDP library
+    """
+    # No type arguments to standardize.
+    # Convert arguments to c types.
+    c_exports = exports
+    c_len = py_to_c(len, c_type=ctypes.c_size_t, type_name="usize")
+
+    # Call library function.
+    lib_function = lib.opendp_data___series_exports_free
+    lib_function.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    lib_function.restype = FfiResult
+
+    output = c_to_py(unwrap(lib_function(c_exports, c_len), ctypes.c_void_p))
+    return output
+
+
+def _shuffle_dataframe(
+    dataframe
+):
+    r"""Shuffle a collected Polars DataFrame using OpenDP's Shuffle trait.
+
+    .. end-markdown
+
+    :param dataframe: 
+    :raises TypeError: if an argument's type differs from the expected type
+    :raises UnknownTypeException: if a type argument fails to parse
+    :raises OpenDPException: packaged error from the core OpenDP library
+    """
+    # No type arguments to standardize.
+    # Convert arguments to c types.
+    c_dataframe = py_to_c(dataframe, c_type=AnyObjectPtr, type_name="DataFrame")
+
+    # Call library function.
+    lib_function = lib.opendp_data___shuffle_dataframe
+    lib_function.argtypes = [AnyObjectPtr]
+    lib_function.restype = FfiResult
+
+    output = c_to_py(unwrap(lib_function(c_dataframe), AnyObjectPtr))
     return output
 
 
@@ -89,16 +138,6 @@ def bool_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'bool_free',
-            '__module__': 'data',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -126,16 +165,6 @@ def erfc(
     lib_function.restype = ctypes.c_double
 
     output = c_to_py(lib_function(c_value))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'erfc',
-            '__module__': 'data',
-            '__kwargs__': {
-                'value': value
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -162,16 +191,6 @@ def extrinsic_object_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'extrinsic_object_free',
-            '__module__': 'data',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -197,16 +216,6 @@ def ffislice_of_anyobjectptrs(
     lib_function.restype = FfiResult
 
     output = unwrap(lib_function(c_raw), FfiSlicePtr)
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'ffislice_of_anyobjectptrs',
-            '__module__': 'data',
-            '__kwargs__': {
-                'raw': raw
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -236,53 +245,6 @@ def fill_bytes(
     lib_function.restype = ctypes.c_bool
 
     output = c_to_py(lib_function(c_ptr, c_len))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'fill_bytes',
-            '__module__': 'data',
-            '__kwargs__': {
-                'ptr': ptr, 'len': len
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
-    return output
-
-
-def new_arrow_array(
-    name: str
-):
-    r"""Allocate an empty ArrowArray and ArrowSchema that Rust owns the memory for.
-    The ArrowArray and ArrowSchema are initialized empty, and are populated by the bindings language.
-
-    .. end-markdown
-
-    :param name: The name of the ArrowArray. A clone of this string owned by Rust will be returned in the slice.
-    :type name: str
-    :raises TypeError: if an argument's type differs from the expected type
-    :raises UnknownTypeException: if a type argument fails to parse
-    :raises OpenDPException: packaged error from the core OpenDP library
-    """
-    # No type arguments to standardize.
-    # Convert arguments to c types.
-    c_name = py_to_c(name, c_type=ctypes.c_char_p, type_name=None)
-
-    # Call library function.
-    lib_function = lib.opendp_data__new_arrow_array
-    lib_function.argtypes = [ctypes.c_char_p]
-    lib_function.restype = FfiResult
-
-    output = c_to_py(unwrap(lib_function(c_name), FfiSlicePtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'new_arrow_array',
-            '__module__': 'data',
-            '__kwargs__': {
-                'name': name
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -309,16 +271,6 @@ def object_as_slice(
     lib_function.restype = FfiResult
 
     output = unwrap(lib_function(c_obj), FfiSlicePtr)
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'object_as_slice',
-            '__module__': 'data',
-            '__kwargs__': {
-                'obj': obj
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -344,16 +296,6 @@ def object_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'object_free',
-            '__module__': 'data',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -379,51 +321,6 @@ def object_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'object_type',
-            '__module__': 'data',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
-    return output
-
-
-def onceframe_collect(
-    onceframe
-):
-    r"""Internal function. Collects a DataFrame from a OnceFrame, exhausting the OnceFrame.
-
-    .. end-markdown
-
-    :param onceframe: The queryable holding a LazyFrame.
-    :raises TypeError: if an argument's type differs from the expected type
-    :raises UnknownTypeException: if a type argument fails to parse
-    :raises OpenDPException: packaged error from the core OpenDP library
-    """
-    # No type arguments to standardize.
-    # Convert arguments to c types.
-    c_onceframe = py_to_c(onceframe, c_type=AnyObjectPtr, type_name="AnyQueryable")
-
-    # Call library function.
-    lib_function = lib.opendp_data__onceframe_collect
-    lib_function.argtypes = [AnyObjectPtr]
-    lib_function.restype = FfiResult
-
-    output = c_to_py(unwrap(lib_function(c_onceframe), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'onceframe_collect',
-            '__module__': 'data',
-            '__kwargs__': {
-                'onceframe': onceframe
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -445,7 +342,7 @@ def onceframe_lazy(
 
     1. The LazyFrame (compute plan) is only ever executed once.
     2. The analyst does not observe ordering of rows in the output.
-       
+
     To ensure that row ordering is not observed:
 
     1. Do not extend the compute plan with order-sensitive computations.
@@ -470,16 +367,6 @@ def onceframe_lazy(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_onceframe), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'onceframe_lazy',
-            '__module__': 'data',
-            '__kwargs__': {
-                'onceframe': onceframe
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -510,16 +397,6 @@ def privacy_profile_delta(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_curve, c_epsilon), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'privacy_profile_delta',
-            '__module__': 'data',
-            '__kwargs__': {
-                'curve': curve, 'epsilon': epsilon
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -550,16 +427,40 @@ def privacy_profile_epsilon(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_profile, c_delta), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'privacy_profile_epsilon',
-            '__module__': 'data',
-            '__kwargs__': {
-                'profile': profile, 'delta': delta
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
+    return output
+
+
+def sanitize_polars_plan(
+    serialized_plan: bytes,
+    trusted_lib: str,
+    trusted: bool
+) -> bytes:
+    r"""Rebind OpenDP plugins and validate untrusted serialized plans.
+
+    .. end-markdown
+
+    :param serialized_plan: 
+    :type serialized_plan: bytes
+    :param trusted_lib: 
+    :type trusted_lib: str
+    :param trusted: 
+    :type trusted: bool
+    :raises TypeError: if an argument's type differs from the expected type
+    :raises UnknownTypeException: if a type argument fails to parse
+    :raises OpenDPException: packaged error from the core OpenDP library
+    """
+    # No type arguments to standardize.
+    # Convert arguments to c types.
+    c_serialized_plan = py_to_c(serialized_plan, c_type=FfiSlicePtr, type_name="BitVector")
+    c_trusted_lib = py_to_c(trusted_lib, c_type=ctypes.c_char_p, type_name="String")
+    c_trusted = py_to_c(trusted, c_type=ctypes.c_bool, type_name="bool")
+
+    # Call library function.
+    lib_function = lib.opendp_data__sanitize_polars_plan
+    lib_function.argtypes = [FfiSlicePtr, ctypes.c_char_p, ctypes.c_bool]
+    lib_function.restype = FfiResult
+
+    output = c_to_py(unwrap(lib_function(c_serialized_plan, c_trusted_lib, c_trusted), AnyObjectPtr))
     return output
 
 
@@ -593,16 +494,6 @@ def slice_as_object(
     lib_function.restype = FfiResult
 
     output = unwrap(lib_function(c_raw, c_T), AnyObjectPtr)
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'slice_as_object',
-            '__module__': 'data',
-            '__kwargs__': {
-                'raw': raw, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -630,16 +521,6 @@ def slice_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'slice_free',
-            '__module__': 'data',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -667,14 +548,4 @@ def str_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'str_free',
-            '__module__': 'data',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output

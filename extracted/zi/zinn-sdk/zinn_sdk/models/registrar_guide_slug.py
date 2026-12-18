@@ -12,6 +12,7 @@ class RegistrarGuideSlug(StrEnum):
     NAMECHEAP = "namecheap"
     NAMECOM = "namecom"
     NAMESILO = "namesilo"
+    OURS = "ours"
     OVH = "ovh"
     PORKBUN = "porkbun"
     SPACESHIP = "spaceship"

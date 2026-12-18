@@ -4,8 +4,9 @@ Contains classes for handling bounding boxes, categories, masks, and annotations
 """
 
 import copy
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -22,7 +23,7 @@ try:
 
     ImaneticsAnnotationType = imantics.annotation.Annotation
 except ImportError:
-    ImaneticsAnnotationType = object  # type: ignore[misc, assignment]
+    ImaneticsAnnotationType = object
 
 
 @dataclass(frozen=True)
@@ -97,7 +98,7 @@ class BoundingBox:
         """Get an expanded bounding box by increasing its size by a given ratio.
 
         The expansion is applied equally in all directions. Optionally, the expanded box can be
-        clipped to maximum x and y boundaries.
+        clipped to maximum x and y boundaries. The original shift is preserved.
 
         Args:
             ratio (float, optional): The proportion by which to expand the box size.
@@ -119,7 +120,7 @@ class BoundingBox:
         maxy = min(max_y, self.maxy + y_mar) if max_y else self.maxy + y_mar
         miny = max(0, self.miny - y_mar)
         box: list[float] = [minx, miny, maxx, maxy]
-        return BoundingBox(box)
+        return BoundingBox(box, shift_amount=self.shift_amount)
 
     def to_xywh(self) -> list[float]:
         """Convert to [xmin, ymin, width, height] format.
@@ -153,19 +154,22 @@ class BoundingBox:
         """
         return self.to_xyxy()
 
+    def to_shifted_xyxy(self) -> list[float]:
+        """Return shifted [xmin, ymin, xmax, ymax] coordinates without allocating a new BoundingBox."""
+        x1, y1, x2, y2 = self.box
+        sx, sy = self.shift_amount
+        shifted = [x1 + sx, y1 + sy, x2 + sx, y2 + sy]
+        if (sx < 0 or sy < 0) and any(coord < 0 for coord in shifted):
+            raise ValueError("box must be 4 non-negative floats: [minx, miny, maxx, maxy]")
+        return shifted
+
     def get_shifted_box(self) -> "BoundingBox":
         """Get shifted BoundingBox.
 
         Returns:
             BoundingBox: A new BoundingBox instance representing the shifted box.
         """
-        box = [
-            self.minx + self.shift_x,
-            self.miny + self.shift_y,
-            self.maxx + self.shift_x,
-            self.maxy + self.shift_y,
-        ]
-        return BoundingBox(box)
+        return BoundingBox(self.to_shifted_xyxy())
 
     def __repr__(self) -> str:
         """Return string representation of bounding box."""
@@ -218,7 +222,7 @@ class Mask:
 
     def __init__(
         self,
-        segmentation: list[list[float]] | np.ndarray,
+        segmentation: Sequence[Sequence[float]] | np.ndarray,
         full_shape: list[int] | list[int | float] | None,
         shift_amount: list[int] | list[int | float] = [0, 0],
     ) -> None:
@@ -234,7 +238,7 @@ class Mask:
         if isinstance(segmentation, np.ndarray):
             self.segmentation: list[list[float]] = segmentation.tolist()
         else:
-            self.segmentation = segmentation
+            self.segmentation = cast(list[list[float]], segmentation)
 
     @classmethod
     def from_float_mask(
@@ -338,8 +342,8 @@ class ObjectAnnotation:
 
     def __init__(
         self,
-        bbox: list[float] | None = None,
-        segmentation: np.ndarray | list[list[float]] | None = None,
+        bbox: Sequence[float] | np.ndarray | None = None,
+        segmentation: np.ndarray | list[list[float]] | list[list[int]] | None = None,
         category_id: int | None = None,
         category_name: str | None = None,
         shift_amount: list[int] | list[int | float] | None = None,
@@ -384,7 +388,7 @@ class ObjectAnnotation:
             )
             # Convert to list if ndarray for get_bbox_from_coco_segmentation
             seg_for_bbox = segmentation if not isinstance(segmentation, np.ndarray) else segmentation.tolist()
-            bbox_from_segmentation = get_bbox_from_coco_segmentation(seg_for_bbox)  # type: ignore[arg-type]
+            bbox_from_segmentation = get_bbox_from_coco_segmentation(seg_for_bbox)
             # https://github.com/obss/sahi/issues/235
             if bbox_from_segmentation is not None:
                 bbox = bbox_from_segmentation
@@ -451,7 +455,7 @@ class ObjectAnnotation:
         segmentation = get_coco_segmentation_from_bool_mask(bool_mask)
         return cls(
             category_id=category_id,
-            segmentation=segmentation,  # type: ignore[arg-type]
+            segmentation=segmentation,
             category_name=category_name,
             shift_amount=shift_amount,
             full_shape=full_shape,
@@ -494,7 +498,7 @@ class ObjectAnnotation:
         """
         return cls(
             category_id=category_id,
-            segmentation=segmentation,  # type: ignore[arg-type]
+            segmentation=segmentation,
             category_name=category_name,
             shift_amount=shift_amount,
             full_shape=full_shape,
@@ -603,7 +607,7 @@ class ObjectAnnotation:
         """
         return cls(
             category_id=category_id,
-            segmentation=annotation.to_coco_segmentation(),  # type: ignore[arg-type]
+            segmentation=annotation.to_coco_segmentation(),
             category_name=category_name,
             shift_amount=shift_amount,
             full_shape=full_shape,
@@ -640,13 +644,13 @@ class ObjectAnnotation:
         """Convert to sahi.utils.coco.CocoAnnotation representation."""
         if self.mask:
             coco_annotation = CocoAnnotation.from_coco_segmentation(
-                segmentation=self.mask.segmentation,  # type: ignore[arg-type]
+                segmentation=self.mask.segmentation,
                 category_id=self.category.id,
                 category_name=self.category.name,
             )
         else:
             coco_annotation = CocoAnnotation.from_coco_bbox(
-                bbox=self.bbox.to_xywh(),  # type: ignore[arg-type]
+                bbox=self.bbox.to_xywh(),
                 category_id=self.category.id,
                 category_name=self.category.name,
             )
@@ -656,14 +660,14 @@ class ObjectAnnotation:
         """Convert to sahi.utils.coco.CocoPrediction representation."""
         if self.mask:
             coco_prediction = CocoPrediction.from_coco_segmentation(
-                segmentation=self.mask.segmentation,  # type: ignore[arg-type]
+                segmentation=self.mask.segmentation,
                 category_id=self.category.id,
                 category_name=self.category.name,
                 score=1,
             )
         else:
             coco_prediction = CocoPrediction.from_coco_bbox(
-                bbox=self.bbox.to_xywh(),  # type: ignore[arg-type]
+                bbox=self.bbox.to_xywh(),
                 category_id=self.category.id,
                 category_name=self.category.name,
                 score=1,
@@ -674,11 +678,11 @@ class ObjectAnnotation:
         """Convert to sahi.utils.shapely.ShapelyAnnotation representation."""
         if self.mask:
             shapely_annotation = ShapelyAnnotation.from_coco_segmentation(
-                segmentation=self.mask.segmentation,  # type: ignore[arg-type]
+                segmentation=self.mask.segmentation,
             )
         else:
             shapely_annotation = ShapelyAnnotation.from_coco_bbox(
-                bbox=self.bbox.to_xywh(),  # type: ignore[arg-type]
+                bbox=self.bbox.to_xywh(),
             )
         return shapely_annotation
 

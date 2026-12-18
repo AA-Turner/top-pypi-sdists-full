@@ -82,8 +82,8 @@ def sync_detailed(
 
      Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
     (bearer token); such a response is Cache-Control private. Anonymous and SINGLE-VARIANT. No user-
-    agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule is that Googlebot must see exactly
-    what an anonymous visitor sees.
+    agent branch, no `Vary: Cookie`, no signed-in mode — rule is that Googlebot must see exactly what an
+    anonymous visitor sees.
 
     A `domain` renders as `site****.com`; a `url` or `file` does not render at all. The full value is
     not in the tables this reads.
@@ -95,10 +95,10 @@ def sync_detailed(
     ⛔ A listing whose stamped schema version has no history row is a **404**, not a render against the
     type's current head. Quietly showing different facts is worse than showing nothing.
 
-    A listing that MOVED vertical (s1014 J40: the V1 import moved V1's guest posts from Link building to
-    Guest posts) is still answered at its OLD address, with its new `marketplace_key`; a caller that
-    sees a key other than the vertical it asked for should treat the old URL as permanently moved (the
-    public site 301s).
+    A listing that MOVED vertical (: the V1 import moved V1's guest posts from Link building to Guest
+    posts) is still answered at its OLD address, with its new `marketplace_key`; a caller that sees a
+    key other than the vertical it asked for should treat the old URL as permanently moved (the public
+    site 301s).
 
     Args:
         vertical (str):
@@ -137,8 +137,8 @@ def sync(
 
      Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
     (bearer token); such a response is Cache-Control private. Anonymous and SINGLE-VARIANT. No user-
-    agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule is that Googlebot must see exactly
-    what an anonymous visitor sees.
+    agent branch, no `Vary: Cookie`, no signed-in mode — rule is that Googlebot must see exactly what an
+    anonymous visitor sees.
 
     A `domain` renders as `site****.com`; a `url` or `file` does not render at all. The full value is
     not in the tables this reads.
@@ -150,10 +150,10 @@ def sync(
     ⛔ A listing whose stamped schema version has no history row is a **404**, not a render against the
     type's current head. Quietly showing different facts is worse than showing nothing.
 
-    A listing that MOVED vertical (s1014 J40: the V1 import moved V1's guest posts from Link building to
-    Guest posts) is still answered at its OLD address, with its new `marketplace_key`; a caller that
-    sees a key other than the vertical it asked for should treat the old URL as permanently moved (the
-    public site 301s).
+    A listing that MOVED vertical (: the V1 import moved V1's guest posts from Link building to Guest
+    posts) is still answered at its OLD address, with its new `marketplace_key`; a caller that sees a
+    key other than the vertical it asked for should treat the old URL as permanently moved (the public
+    site 301s).
 
     Args:
         vertical (str):
@@ -187,8 +187,8 @@ async def asyncio_detailed(
 
      Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
     (bearer token); such a response is Cache-Control private. Anonymous and SINGLE-VARIANT. No user-
-    agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule is that Googlebot must see exactly
-    what an anonymous visitor sees.
+    agent branch, no `Vary: Cookie`, no signed-in mode — rule is that Googlebot must see exactly what an
+    anonymous visitor sees.
 
     A `domain` renders as `site****.com`; a `url` or `file` does not render at all. The full value is
     not in the tables this reads.
@@ -200,10 +200,10 @@ async def asyncio_detailed(
     ⛔ A listing whose stamped schema version has no history row is a **404**, not a render against the
     type's current head. Quietly showing different facts is worse than showing nothing.
 
-    A listing that MOVED vertical (s1014 J40: the V1 import moved V1's guest posts from Link building to
-    Guest posts) is still answered at its OLD address, with its new `marketplace_key`; a caller that
-    sees a key other than the vertical it asked for should treat the old URL as permanently moved (the
-    public site 301s).
+    A listing that MOVED vertical (: the V1 import moved V1's guest posts from Link building to Guest
+    posts) is still answered at its OLD address, with its new `marketplace_key`; a caller that sees a
+    key other than the vertical it asked for should treat the old URL as permanently moved (the public
+    site 301s).
 
     Args:
         vertical (str):
@@ -240,8 +240,8 @@ async def asyncio(
 
      Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
     (bearer token); such a response is Cache-Control private. Anonymous and SINGLE-VARIANT. No user-
-    agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule is that Googlebot must see exactly
-    what an anonymous visitor sees.
+    agent branch, no `Vary: Cookie`, no signed-in mode — rule is that Googlebot must see exactly what an
+    anonymous visitor sees.
 
     A `domain` renders as `site****.com`; a `url` or `file` does not render at all. The full value is
     not in the tables this reads.
@@ -253,10 +253,10 @@ async def asyncio(
     ⛔ A listing whose stamped schema version has no history row is a **404**, not a render against the
     type's current head. Quietly showing different facts is worse than showing nothing.
 
-    A listing that MOVED vertical (s1014 J40: the V1 import moved V1's guest posts from Link building to
-    Guest posts) is still answered at its OLD address, with its new `marketplace_key`; a caller that
-    sees a key other than the vertical it asked for should treat the old URL as permanently moved (the
-    public site 301s).
+    A listing that MOVED vertical (: the V1 import moved V1's guest posts from Link building to Guest
+    posts) is still answered at its OLD address, with its new `marketplace_key`; a caller that sees a
+    key other than the vertical it asked for should treat the old URL as permanently moved (the public
+    site 301s).
 
     Args:
         vertical (str):

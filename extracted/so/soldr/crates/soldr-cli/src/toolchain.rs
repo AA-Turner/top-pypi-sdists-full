@@ -2,6 +2,7 @@
 //! `soldr rustup` front door, and `soldr toolchain install` / `prepare`.
 //! Extracted from `main.rs` as part of issue #339.
 
+use crate::core::CommandEnvExt as _;
 use crate::core::{
     suppress_windows_console_window, InstallerWatchdogConfig, SoldrError, SoldrPaths,
 };
@@ -26,7 +27,7 @@ pub const ALLOW_UNPINNED_ENV_VAR: &str = "SOLDR_ALLOW_UNPINNED";
 
 /// rustup's own explicit-toolchain selector. Honoured as a pin by
 /// [`require_toolchain_pin`] (soldr#1917 follow-up).
-pub const RUSTUP_TOOLCHAIN_ENV_VAR: &str = "RUSTUP_TOOLCHAIN";
+pub use crate::core::toolchain_homes::RUSTUP_TOOLCHAIN_ENV_VAR;
 
 pub const TOOLCHAIN_COMMAND_TIMEOUT_ENV_VAR: &str = "SOLDR_TOOLCHAIN_COMMAND_TIMEOUT_SECS";
 const CARGO_PREPARE_MEMO_SCHEMA_VERSION: u32 = 1;
@@ -113,7 +114,7 @@ pub(crate) fn run_rustfmt(args: &[String], cache_enabled: bool) -> Result<i32, S
 
     let rustfmt = resolve_dylint_scoped_binary("rustfmt")?;
     let cache_root = if let Some(path) =
-        crate::binaries::non_empty_env_path(crate::cache_lib::ZCCACHE_CACHE_DIR_ENV_VAR)
+        crate::binaries::non_empty_env_path(crate::core::EnvKey::ZccacheCacheDir)
     {
         crate::zccache::normalize_path_for_compare(&path)?
     } else {
@@ -177,8 +178,8 @@ pub(crate) fn run_rust_analyzer(args: &[String], cache_enabled: bool) -> Result<
     let mut command = std::process::Command::new(&binary);
     command.args(args);
     crate::binaries::apply_resolved_toolchain_homes(&mut command, &binary);
-    command.env(
-        crate::cache_lib::CACHE_ENABLED_ENV_VAR,
+    command.env_key(
+        crate::core::EnvKey::SoldrCacheEnabled,
         crate::cache_lib::cache_enabled_env_value(cache_enabled),
     );
 
@@ -195,18 +196,15 @@ pub(crate) fn run_rust_analyzer(args: &[String], cache_enabled: bool) -> Result<
 }
 
 fn apply_zccache_child_env(command: &mut std::process::Command) -> Result<(), SoldrError> {
-    if std::env::var_os(crate::cache_lib::ZCCACHE_CACHE_DIR_ENV_VAR).is_none() {
+    if crate::core::EnvKey::ZccacheCacheDir.get_os().is_none() {
         let paths = SoldrPaths::new()?;
         let cache_dir = crate::zccache::managed_zccache_cache_dir(&paths)?;
         std::fs::create_dir_all(&cache_dir)?;
-        command.env(crate::cache_lib::ZCCACHE_CACHE_DIR_ENV_VAR, &cache_dir);
-        command.env(
-            crate::cache_lib::MANAGED_ZCCACHE_CACHE_DIR_ENV_VAR,
-            &cache_dir,
-        );
+        command.env_key(crate::core::EnvKey::ZccacheCacheDir, &cache_dir);
+        command.env_key(crate::core::EnvKey::SoldrManagedZccacheCacheDir, &cache_dir);
     }
-    command.env(
-        crate::cache_lib::CACHE_ENABLED_ENV_VAR,
+    command.env_key(
+        crate::core::EnvKey::SoldrCacheEnabled,
         crate::cache_lib::cache_enabled_env_value(true),
     );
     crate::zccache::ZccacheChildEnv::from_current_process(&[])?.apply_to_command(command);
@@ -302,14 +300,38 @@ pub(crate) fn run_rustup_passthrough(args: &[String]) -> Result<i32, SoldrError>
     }
     let mut command = std::process::Command::new(rustup_binary());
     if let Some(channel) = dylint_channel {
-        command.env("RUSTUP_TOOLCHAIN", channel);
+        command.env_key(crate::core::EnvKey::RustupToolchain, channel);
     }
     command.args(&final_args);
     apply_implicit_toolchain_homes(&mut command);
     crate::toolchain_run::prepare_path(&mut command, &final_args)?;
     suppress_windows_console_window(&mut command);
-    let status = run_toolchain_command(&mut command, "rustup passthrough")?;
+    // soldr#4836: a verb that changes the home runs under its lock; read-only
+    // verbs and `rustup run` never wait on it.
+    let status = if rustup_args_mutate_home(&final_args) {
+        crate::toolchain_funnel::run_mutation(&mut command, "rustup passthrough")?
+    } else {
+        run_toolchain_command(&mut command, "rustup passthrough")?
+    };
     Ok(status.code().unwrap_or(1))
+}
+
+/// Whether a `soldr rustup` passthrough changes the rustup home: everything
+/// [`rustup_args_would_download`] covers, plus the removing and
+/// settings-writing verbs. `run`, `which`, `show`, `list` and the like do not.
+pub(crate) fn rustup_args_mutate_home(args: &[String]) -> bool {
+    let mut positionals = args
+        .iter()
+        .map(String::as_str)
+        .filter(|arg| !arg.starts_with('-') && !arg.starts_with('+'));
+    rustup_args_would_download(args)
+        || matches!(
+            (positionals.next(), positionals.next()),
+            (Some("toolchain"), Some("uninstall" | "remove" | "link"))
+                | (Some("component" | "target"), Some("remove"))
+                | (Some("override"), Some("set" | "unset" | "add" | "remove"))
+                | (Some("set" | "self" | "uninstall"), _)
+        )
 }
 
 /// Whether a `soldr rustup` passthrough could download a toolchain,
@@ -368,7 +390,8 @@ fn dylint_scoped_channel() -> Option<String> {
 
 fn scope_rustup_args_to_pin(args: &[String]) -> Result<Vec<String>, SoldrError> {
     let start_dir = std::env::current_dir().map_err(SoldrError::from)?;
-    let rustup_toolchain = std::env::var_os(RUSTUP_TOOLCHAIN_ENV_VAR);
+    let rustup_toolchain =
+        crate::core::toolchain_homes::ToolchainEnv::from_process().rustup_toolchain;
     scope_rustup_args_to_pin_in(args, &start_dir, rustup_toolchain.as_deref())
 }
 
@@ -727,7 +750,9 @@ fn write_cargo_prepare_memo(paths: &SoldrPaths, key: CargoPrepareMemoKey, toolch
 /// `SOLDR_ALLOW_UNPINNED` (`0`/`false`/`no`/`off`) restores the soldr#1766
 /// guard; absent, empty and unrecognised values allow an unpinned build.
 pub fn unpinned_allowed() -> bool {
-    !std::env::var(ALLOW_UNPINNED_ENV_VAR).is_ok_and(|value| crate::core::is_off_value(&value))
+    !crate::core::EnvKey::SoldrAllowUnpinned
+        .var()
+        .is_ok_and(|value| crate::core::is_off_value(&value))
 }
 
 /// True when `RUSTUP_TOOLCHAIN` names an explicit toolchain.
@@ -743,7 +768,11 @@ pub fn unpinned_allowed() -> bool {
 /// opposite of that. Note `probe_direct_toolchain_binary` already defers to
 /// rustup when this is set, so the resolution path agrees.
 fn rustup_toolchain_pinned() -> bool {
-    rustup_toolchain_value_set(std::env::var_os(RUSTUP_TOOLCHAIN_ENV_VAR).as_deref())
+    rustup_toolchain_value_set(
+        crate::core::toolchain_homes::ToolchainEnv::from_process()
+            .rustup_toolchain
+            .as_deref(),
+    )
 }
 
 /// Pure predicate behind [`rustup_toolchain_pinned`]: set and non-blank.
@@ -779,11 +808,7 @@ pub fn require_toolchain_pin(workspace_root: &Path) -> Result<(), SoldrError> {
 pub(crate) fn ensure_cargo_toolchain(explicit_channel: Option<&str>) -> Result<(), SoldrError> {
     if let Some(dir) = crate::toolchain_dir_name::absolute_toolchain_path(explicit_channel) {
         let rustc = crate::toolchain_dir_name::path_toolchain_binary(&dir, "rustc")?;
-        let mut probe = std::process::Command::new(&rustc);
-        probe.arg("-vV");
-        suppress_windows_console_window(&mut probe);
-        crate::core::tool_output::run_small_tool(&mut probe, &format!("{} -vV", rustc.display()))?;
-        return Ok(());
+        return crate::probe_cache::verify_rustc_binary(&rustc);
     }
 
     crate::musl_host::warn_when_missing_prerequisites();
@@ -811,6 +836,9 @@ pub(crate) fn ensure_cargo_toolchain(explicit_channel: Option<&str>) -> Result<(
     let paths = SoldrPaths::new()?;
     let memo_key = cargo_prepare_memo_key(channel, explicit_channel, &manifest);
     let store = crate::toolchain_store::note_use(&paths, channel);
+    if let Some(home) = effective_rustup_home() {
+        crate::toolchain_store::record_home_use(&home, channel);
+    }
     if memo_key
         .as_ref()
         .and_then(|key| memoized_toolchain_dir(&paths, key))
@@ -819,68 +847,13 @@ pub(crate) fn ensure_cargo_toolchain(explicit_channel: Option<&str>) -> Result<(
         return Ok(());
     }
 
-    let mut list = std::process::Command::new(rustup_binary());
-    list.args(["toolchain", "list"]);
-    apply_implicit_toolchain_homes(&mut list);
-    let installed_name = crate::core::command_output_with_timeout(&mut list, "toolchain list")
-        .ok()
-        .and_then(|output| installed_toolchain_name(&output.stdout, channel));
-    let installed_name = crate::toolchain_readiness::discard_partial_listed(installed_name)?;
-    if installed_name.is_none() {
-        crate::system_toolchain_pin::with_mismatch_note(channel, || {
-            match rustup_toolchain_install_with_profile(channel, manifest.profile.as_deref())? {
-                0 => Ok(()),
-                code => Err(SoldrError::Other(format!(
-                    "toolchain install {channel} exited with code {code}"
-                ))),
-            }
-        })?;
-    }
-    if let Some(components) = manifest.components.as_deref() {
-        for component in components {
-            let code = rustup_component_add(channel, component)?;
-            if code != 0 {
-                return Err(SoldrError::Other(format!(
-                    "component add {component} exited with code {code}"
-                )));
-            }
-        }
-    }
-    if let Some(targets) = manifest.targets.as_deref() {
-        if !targets.is_empty() {
-            let code = crate::toolchain_lower::rustup_targets_add(channel, targets)?;
-            if code != 0 {
-                return Err(SoldrError::Other(format!(
-                    "target add {} exited with code {code}",
-                    targets.join(" ")
-                )));
-            }
-        }
-    }
-    if let Some(key) = memo_key {
-        let toolchain_dirs = discover_toolchain_dirs(&key, None);
-        if toolchain_dirs.len() == 1 {
-            // soldr#3376: rustup's component list is a claim; check the files.
-            let mut repaired = false;
-            crate::toolchain_std_libs::repair_missing_std_libs(
-                channel,
-                &toolchain_dirs[0],
-                toolchain_host(&toolchain_dirs[0]).as_deref(),
-                &key.targets,
-                std::env::var_os(crate::core::RUSTUP_HOME_ENV_VAR)
-                    .is_some_and(|home| !home.is_empty()),
-                &mut |triple| {
-                    repaired = true;
-                    crate::toolchain_std_libs::reinstall_rust_std(channel, triple)
-                },
-            )?;
-            let link = should_link_toolchain(installed_name.is_none(), &manifest, repaired);
-            crate::toolchain_store::link_fresh(&store, link, &toolchain_dirs[0]);
-            write_cargo_prepare_memo(&paths, key, &toolchain_dirs[0]);
-        }
-    }
-    Ok(())
+    // soldr#4835: every mutation below runs under the per-home lock, and the
+    // memo is re-read under it so only the first of N processes installs.
+    provision::provision_locked(&paths, channel, &manifest, memo_key, &store)
 }
+
+#[path = "toolchain_provision.rs"]
+mod provision;
 
 pub(crate) use crate::toolchain_prepare::{run_prepare_inner, LinkerSummary, PrepareSummary};
 
@@ -937,8 +910,8 @@ pub(crate) fn cargo_install_plugin(
     crate::binaries::apply_resolved_toolchain_homes(&mut command, &cargo);
     crate::binaries::apply_managed_cargo_home_if_available(&mut command);
     command
-        .env_remove("RUSTC_WRAPPER")
-        .env_remove("RUSTC_WORKSPACE_WRAPPER");
+        .env_remove_key(crate::core::EnvKey::RustcWrapper)
+        .env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper);
     suppress_windows_console_window(&mut command);
     let status = run_toolchain_command(&mut command, &format!("cargo install {name}"))?;
     Ok(status.code().unwrap_or(1))
@@ -971,8 +944,10 @@ pub(crate) fn rustup_toolchain_install_with_profile(
     ]);
     apply_implicit_toolchain_homes(&mut command);
     suppress_windows_console_window(&mut command);
-    let status =
-        run_toolchain_command(&mut command, &format!("rustup toolchain install {channel}"))?;
+    let status = crate::toolchain_funnel::run_mutation(
+        &mut command,
+        &format!("rustup toolchain install {channel}"),
+    )?;
     Ok(status.code().unwrap_or(1))
 }
 

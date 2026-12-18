@@ -172,6 +172,7 @@ AGENT_READS = (
 OWNER_ONLY = (
     # his presses on a turn and a post card (2026-11-22): Try again under a turn that stopped, and a post put up through the agent's browser
     (r'POST', r'^/api/tasks/\d+/again$', "Try again under a turn - his press, never an agent's"),
+    (r'POST', r'^/api/github/route$', "Which GitHub connection a repository uses (Connections) - his choice, never an agent's"),
     (r'POST', r'^/api/owed/\d+/not-owed$', "Not owed on the opening page (owed.not_owed) - his word that nobody is owed, never an agent's"),
     (r'POST', r'^/api/tasks/\d+/skill-learned/undo$', "Undo on a skill the work taught (skill_learn.undo) - his press, never an agent's"),
     (r'POST', r'^/api/tasks/\d+/page/open$', "Open the page on a page step's card - his press brings back the step's run and browser, never an agent's"),
@@ -229,7 +230,7 @@ OWNER_ONLY = (
      "a pending reply - its words, recipients and attachments - is the owner's; an agent drafts through --reply"),
     (r'POST', r'^/api/concierge/[a-z/]+$', "the owner's chat with the assistant"),
     (r'POST', r'^/api/walk/(start|next|back|open|leave)$', "the walk's moves are the owner's presses, as /api/concierge/next was - a leave closes the row"),
-    (r'POST', r'^/api/assistant/(dock(/new)?|doorways(/listens)?|ideas/[^/]+/[^/]+)$', "the assistant's dock, doorways and ideas"),
+    (r'POST', r'^/api/assistant/(dock(/new)?|doorways(/listens|/test)?|ideas/[^/]+/[^/]+)$', "the assistant's dock, doorways and ideas"),
     (r'POST|PATCH', r'^/api/tasks(/purge-dropped|/\d+)?$', 'making, editing and purging tasks'),
     (r'POST|PUT|PATCH', r'^/api/tasks/\d+/(agent/(stop|cancel)|assistant/(browser|cancel|messages|session|stream)|checklist(/\d+)?'
                         r'|batch/\d+|batch-combine|code|comments|continue|continue-work|discussion|dispatch|merge|not-a-task|not-coding|pause|remind|repo'

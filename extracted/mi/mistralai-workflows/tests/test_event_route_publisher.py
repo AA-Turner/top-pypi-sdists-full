@@ -84,12 +84,19 @@ class _MockEventRouteTransport:
 @asynccontextmanager
 async def _publisher_harness(
     capture_request: _TransportHandler,
+    events_server_url: str | None = None,
 ) -> AsyncIterator[EventRoutePublisher]:
-    worker_client = create_http_test_worker_client(httpx.MockTransport(capture_request))
-    publisher = EventRoutePublisher(worker_client)
+    transport = httpx.MockTransport(capture_request)
+    worker_client = create_http_test_worker_client(transport)
+    events_client = create_http_test_worker_client(transport, events_server_url) if events_server_url else None
+    publisher = EventRoutePublisher(worker_client, events_client=events_client)
 
     async with worker_client:
-        yield publisher
+        if events_client is None:
+            yield publisher
+            return
+        async with events_client:
+            yield publisher
 
 
 @dataclass(frozen=True)
@@ -141,6 +148,34 @@ _EVENT_CASES = (
 
 
 class TestEventRoutePublisher:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("events", "publish_path"), _EVENT_CASES)
+    async def test_events_server_url_receives_only_the_events(
+        self, events: list[WorkflowEvent], publish_path: str
+    ) -> None:
+        requests: list[tuple[str, str, str | None, str | None]] = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(
+                (
+                    request.url.host,
+                    request.url.path,
+                    request.headers.get("Authorization"),
+                    request.headers.get(EVENT_ROUTE_TOKEN_HEADER),
+                )
+            )
+            if request.url.path == "/v2/workflows/workers/event-route-token":
+                return _route_token_response("route-token-1")
+            return _event_publish_success_response(request)
+
+        async with _publisher_harness(handler, events_server_url="http://events.local/") as publisher:
+            await publisher.publish(events)
+
+        assert requests == [
+            ("localhost", "/v2/workflows/workers/event-route-token", "Bearer test-key", None),
+            ("events.local", publish_path, "Bearer test-key", "route-token-1"),
+        ]
+
     @pytest.mark.asyncio
     async def test_empty_batch_does_not_publish(self) -> None:
         transport = _MockEventRouteTransport()

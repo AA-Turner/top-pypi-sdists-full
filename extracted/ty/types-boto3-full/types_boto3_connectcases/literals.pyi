@@ -29,6 +29,7 @@ __all__ = (
     "DomainStatusType",
     "FieldNamespaceType",
     "FieldTypeType",
+    "IdentifierTypeType",
     "ListCaseRulesPaginatorName",
     "MergeStatusType",
     "OrderType",
@@ -61,6 +62,7 @@ CommentBodyTextTypeType = Literal["Text/Plain"]
 DomainStatusType = Literal["Active", "CreationFailed", "CreationInProgress"]
 FieldNamespaceType = Literal["Custom", "System"]
 FieldTypeType = Literal["Boolean", "DateTime", "Number", "SingleSelect", "Text", "Url", "User"]
+IdentifierTypeType = Literal["ID", "NAME"]
 ListCaseRulesPaginatorName = Literal["list_case_rules"]
 MergeStatusType = Literal["COMPLETED", "IN_PROGRESS"]
 OrderType = Literal["Asc", "Desc"]

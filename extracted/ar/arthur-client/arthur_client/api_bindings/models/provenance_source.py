@@ -21,6 +21,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from arthur_client.api_bindings.models.agent_observations import AgentObservations
+from arthur_client.api_bindings.models.agent_trace_source import AgentTraceSource
 from arthur_client.api_bindings.models.source_address import SourceAddress
 from arthur_client.api_bindings.models.source_class import SourceClass
 from typing import Optional, Set
@@ -38,7 +39,8 @@ class ProvenanceSource(BaseModel):
     last_seen: Optional[datetime] = None
     external_id: Optional[StrictStr] = None
     last_scanned: Optional[datetime] = None
-    __properties: ClassVar[List[str]] = ["source_class", "source_id", "vendor", "address", "observations", "last_seen", "external_id", "last_scanned"]
+    trace_source: Optional[AgentTraceSource] = None
+    __properties: ClassVar[List[str]] = ["source_class", "source_id", "vendor", "address", "observations", "last_seen", "external_id", "last_scanned", "trace_source"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -85,6 +87,9 @@ class ProvenanceSource(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of observations
         if self.observations:
             _dict['observations'] = self.observations.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of trace_source
+        if self.trace_source:
+            _dict['trace_source'] = self.trace_source.to_dict()
         # set to None if source_id (nullable) is None
         # and model_fields_set contains the field
         if self.source_id is None and "source_id" in self.model_fields_set:
@@ -120,6 +125,11 @@ class ProvenanceSource(BaseModel):
         if self.last_scanned is None and "last_scanned" in self.model_fields_set:
             _dict['last_scanned'] = None
 
+        # set to None if trace_source (nullable) is None
+        # and model_fields_set contains the field
+        if self.trace_source is None and "trace_source" in self.model_fields_set:
+            _dict['trace_source'] = None
+
         return _dict
 
     @classmethod
@@ -139,7 +149,8 @@ class ProvenanceSource(BaseModel):
             "observations": AgentObservations.from_dict(obj["observations"]) if obj.get("observations") is not None else None,
             "last_seen": obj.get("last_seen"),
             "external_id": obj.get("external_id"),
-            "last_scanned": obj.get("last_scanned")
+            "last_scanned": obj.get("last_scanned"),
+            "trace_source": AgentTraceSource.from_dict(obj["trace_source"]) if obj.get("trace_source") is not None else None
         })
         return _obj
 

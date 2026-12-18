@@ -72,8 +72,8 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """ "That solved it" — the AI answer resolved the problem without a ticket.
 
-     Records a ticket PREVENTED by the support AI (s1014 L39), counted in the admin support stats. Scoped
-    to the caller's own organizations; another org's id is a `404`.
+     Records a ticket PREVENTED by the support AI, counted in the admin support stats. Scoped to the
+    caller's own organizations; another org's id is a `404`.
 
     Args:
         deflection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -105,8 +105,8 @@ def sync(
 ) -> Any | Error | None:
     """ "That solved it" — the AI answer resolved the problem without a ticket.
 
-     Records a ticket PREVENTED by the support AI (s1014 L39), counted in the admin support stats. Scoped
-    to the caller's own organizations; another org's id is a `404`.
+     Records a ticket PREVENTED by the support AI, counted in the admin support stats. Scoped to the
+    caller's own organizations; another org's id is a `404`.
 
     Args:
         deflection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -133,8 +133,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """ "That solved it" — the AI answer resolved the problem without a ticket.
 
-     Records a ticket PREVENTED by the support AI (s1014 L39), counted in the admin support stats. Scoped
-    to the caller's own organizations; another org's id is a `404`.
+     Records a ticket PREVENTED by the support AI, counted in the admin support stats. Scoped to the
+    caller's own organizations; another org's id is a `404`.
 
     Args:
         deflection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -164,8 +164,8 @@ async def asyncio(
 ) -> Any | Error | None:
     """ "That solved it" — the AI answer resolved the problem without a ticket.
 
-     Records a ticket PREVENTED by the support AI (s1014 L39), counted in the admin support stats. Scoped
-    to the caller's own organizations; another org's id is a `404`.
+     Records a ticket PREVENTED by the support AI, counted in the admin support stats. Scoped to the
+    caller's own organizations; another org's id is a `404`.
 
     Args:
         deflection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsCampaignDiagnosisResponse200]:
-    """Every campaign's "not showing — why" and budget pacing (za-76).
+    """Every campaign's "not showing — why" and budget pacing.
 
      Gated on `ads.view`. One row per enabled campaign of the connection — the house account and every
     customer connection alike — refreshed by the connection's daily job, never a network call in the
@@ -121,7 +121,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsCampaignDiagnosisResponse200 | None:
-    """Every campaign's "not showing — why" and budget pacing (za-76).
+    """Every campaign's "not showing — why" and budget pacing.
 
      Gated on `ads.view`. One row per enabled campaign of the connection — the house account and every
     customer connection alike — refreshed by the connection's daily job, never a network call in the
@@ -161,7 +161,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsCampaignDiagnosisResponse200]:
-    """Every campaign's "not showing — why" and budget pacing (za-76).
+    """Every campaign's "not showing — why" and budget pacing.
 
      Gated on `ads.view`. One row per enabled campaign of the connection — the house account and every
     customer connection alike — refreshed by the connection's daily job, never a network call in the
@@ -204,7 +204,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsCampaignDiagnosisResponse200 | None:
-    """Every campaign's "not showing — why" and budget pacing (za-76).
+    """Every campaign's "not showing — why" and budget pacing.
 
      Gated on `ads.view`. One row per enabled campaign of the connection — the house account and every
     customer connection alike — refreshed by the connection's daily job, never a network call in the

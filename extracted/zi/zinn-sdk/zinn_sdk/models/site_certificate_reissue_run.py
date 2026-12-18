@@ -11,7 +11,7 @@ T = TypeVar("T", bound="SiteCertificateReissueRun")
 
 @_attrs_define
 class SiteCertificateReissueRun:
-    """The latest certificate re-issue run for a site (P4-014).
+    """The latest certificate re-issue run for a site.
 
     Attributes:
         status (str): `none` (never ran), `running`, `completed`, `failed`, `timed_out`, `terminated`, `canceled` or

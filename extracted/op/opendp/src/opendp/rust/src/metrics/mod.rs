@@ -28,8 +28,6 @@ use crate::{
     error::Fallible,
     traits::CheckAtom,
 };
-#[cfg(feature = "contrib")]
-use crate::{traits::Hashable, transformations::DataFrameDomain};
 use std::fmt::{Debug, Formatter};
 
 /// The type that represents the distance between datasets.
@@ -84,21 +82,7 @@ impl Metric for SymmetricDistance {
     type Distance = IntDistance;
 }
 
-// Symmetric distance is defined in terms of unescaped line-breaks for CSV string datasets
-impl MetricSpace for (AtomDomain<String>, SymmetricDistance) {
-    fn check_space(&self) -> Fallible<()> {
-        Ok(())
-    }
-}
-
 impl<D: Domain> MetricSpace for (VectorDomain<D>, SymmetricDistance) {
-    fn check_space(&self) -> Fallible<()> {
-        Ok(())
-    }
-}
-
-#[cfg(feature = "contrib")]
-impl<K: Hashable> MetricSpace for (DataFrameDomain<K>, SymmetricDistance) {
     fn check_space(&self) -> Fallible<()> {
         Ok(())
     }
@@ -155,13 +139,6 @@ impl Metric for InsertDeleteDistance {
 }
 
 impl<D: Domain> MetricSpace for (VectorDomain<D>, InsertDeleteDistance) {
-    fn check_space(&self) -> Fallible<()> {
-        Ok(())
-    }
-}
-
-#[cfg(feature = "contrib")]
-impl<K: Hashable> MetricSpace for (DataFrameDomain<K>, InsertDeleteDistance) {
     fn check_space(&self) -> Fallible<()> {
         Ok(())
     }
@@ -715,8 +692,6 @@ pub trait MicrodataMetric: 'static + Metric<Distance = IntDistance> {
     #[cfg(feature = "polars")]
     /// The identifier column if defined.
     fn identifier(&self) -> Option<polars_plan::dsl::Expr>;
-
-    type EventMetric: EventLevelMetric;
 }
 impl MicrodataMetric for SymmetricDistance {
     const SIZED: bool = false;
@@ -725,7 +700,6 @@ impl MicrodataMetric for SymmetricDistance {
     fn identifier(&self) -> Option<polars_plan::dsl::Expr> {
         None
     }
-    type EventMetric = SymmetricDistance;
 }
 impl MicrodataMetric for InsertDeleteDistance {
     const SIZED: bool = false;
@@ -734,7 +708,6 @@ impl MicrodataMetric for InsertDeleteDistance {
     fn identifier(&self) -> Option<polars_plan::dsl::Expr> {
         None
     }
-    type EventMetric = InsertDeleteDistance;
 }
 impl MicrodataMetric for ChangeOneDistance {
     const SIZED: bool = true;
@@ -743,7 +716,6 @@ impl MicrodataMetric for ChangeOneDistance {
     fn identifier(&self) -> Option<polars_plan::dsl::Expr> {
         None
     }
-    type EventMetric = ChangeOneDistance;
 }
 impl MicrodataMetric for HammingDistance {
     const SIZED: bool = true;
@@ -752,7 +724,6 @@ impl MicrodataMetric for HammingDistance {
     fn identifier(&self) -> Option<polars_plan::dsl::Expr> {
         None
     }
-    type EventMetric = HammingDistance;
 }
 
 pub trait EventLevelMetric: MicrodataMetric + Default {}

@@ -21,8 +21,8 @@ class ManagedDatabaseSize:
         ram_gb (int):
         storage_gb (int):
         high_availability (bool):
-        price_minor (int): Monthly price in integer minor units (§2.8 — money is never a float): what the basket charges
-            in `currency`.
+        price_minor (int): Monthly price in integer minor units (— money is never a float): what the basket charges in
+            `currency`.
         currency (str):  Example: EUR.
         memory_mb (int | Unset): Memory in MB. Exact for Zinn® Managed Redis (Valkey) plans, whose smallest size is 256
             MB (`ram_gb` rounds it up to 1); `ram_gb * 1024` for the SQL engines.

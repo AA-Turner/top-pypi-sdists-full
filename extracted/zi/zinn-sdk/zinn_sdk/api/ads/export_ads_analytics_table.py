@@ -190,7 +190,7 @@ def sync_detailed(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Response[Error | File]:
-    """One analytics table as CSV or XLSX, every row (za-286).
+    """One analytics table as CSV or XLSX, every row.
 
      Gated on `ads.view`, over the same filters as the analytics reads. `table`: `breakdown` (the
     leaderboard, grouped by `by`), `currencies`, `truth` (network-reported vs measured conversions per
@@ -283,7 +283,7 @@ def sync(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Error | File | None:
-    """One analytics table as CSV or XLSX, every row (za-286).
+    """One analytics table as CSV or XLSX, every row.
 
      Gated on `ads.view`, over the same filters as the analytics reads. `table`: `breakdown` (the
     leaderboard, grouped by `by`), `currencies`, `truth` (network-reported vs measured conversions per
@@ -371,7 +371,7 @@ async def asyncio_detailed(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Response[Error | File]:
-    """One analytics table as CSV or XLSX, every row (za-286).
+    """One analytics table as CSV or XLSX, every row.
 
      Gated on `ads.view`, over the same filters as the analytics reads. `table`: `breakdown` (the
     leaderboard, grouped by `by`), `currencies`, `truth` (network-reported vs measured conversions per
@@ -462,7 +462,7 @@ async def asyncio(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Error | File | None:
-    """One analytics table as CSV or XLSX, every row (za-286).
+    """One analytics table as CSV or XLSX, every row.
 
      Gated on `ads.view`, over the same filters as the analytics reads. `table`: `breakdown` (the
     leaderboard, grouped by `by`), `currencies`, `truth` (network-reported vs measured conversions per

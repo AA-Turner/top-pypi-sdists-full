@@ -21,11 +21,16 @@ A path is Probe's own when it, or a folder above it, is one of those
 folders. Checked by walking up the path through a set, never by scanning a
 list of prefixes: a process may have used thousands of outboxes (the test
 suite does), and read capture asks on every ``open()``.
+
+Another process's outbox (another run's job, an older SDK) is named nowhere
+here, so captures also skip any credential queue by its layout
+(:class:`OutboxQueues`).
 """
 
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -36,21 +41,35 @@ from ...foundation.durable import homedir
 #: code manifest).
 REASON = "probe_state"
 
+#: What every credential queue the SDK opens holds (`journal.Journal`): any one marks the folder a queue.
+_QUEUE_MARKS = (".append.lock", ".drain.lock", "producers", "progress.json", "status.json", "delivery-v1")
+_FINGERPRINT = re.compile(r"[0-9a-f]{16}")
+
 _lock = threading.Lock()
 #: Every outbox a `Client` of this process queued in, both spellings.
 _noted: set[str] = set()
 _cached: tuple[tuple, Owned] | None = None
+#: A folder's absolute spelling -> every resolved one seen (`_spellings`).
+_resolved: dict[str, frozenset[str]] = {}
 
 
 def _uid() -> int | str:
     return os.getuid() if hasattr(os, "getuid") else "user"
 
 
-def _spellings(path: str) -> set[str]:
+def _spellings(path: str, *, is_noted: bool = False) -> set[str]:
     """``path`` as given (absolute, normalized) and resolved: a folder is
-    named both ways, and a walk may meet it either way."""
+    named both ways, and a walk may meet it either way. Resolved once per
+    process, so a folder named again (a new outbox changed what else is ours)
+    never touches a home that stopped answering (cluster smoke S6); an outbox
+    noted again (``is_noted``: a link repointed) is resolved again, and every
+    target it had stays Probe's own."""
     given = os.path.abspath(os.path.expanduser(path))
-    return {given, os.path.realpath(given)}
+    known = _resolved.get(given)
+    if known is None or is_noted:
+        known = (known or frozenset()) | {os.path.realpath(given)}
+        _resolved[given] = known
+    return {given, *known}
 
 
 def _tmp_name(name: str) -> bool:
@@ -88,7 +107,7 @@ def note(path: str | os.PathLike | None) -> None:
         return
     global _cached
     try:
-        spellings = _spellings(os.fspath(path))
+        spellings = _spellings(os.fspath(path), is_noted=True)
     except (OSError, TypeError, ValueError):
         return
     with _lock:
@@ -230,3 +249,46 @@ def owns(path: str) -> bool:
         return current().owns(path)
     except Exception:  # noqa: BLE001 -- a filter must never break a capture
         return False
+
+
+def _get_queue_namespace() -> str:
+    from ..delivery.ops.ops import CREDENTIAL_NAMESPACE  # lazy: read capture loads this module early
+
+    return CREDENTIAL_NAMESPACE
+
+
+def is_outbox_queue(path: str) -> bool:
+    """Whether ``path`` is a credential queue of any Probe outbox: `credential-v1/<16 hex>/` holding a queue's
+    files. By layout alone, so another run's outbox, or one an older SDK wrote, is seen too (D6)."""
+    parent, name = os.path.split(os.path.normpath(path))
+    if os.path.basename(parent) != _get_queue_namespace() or not _FINGERPRINT.fullmatch(name):
+        return False
+    return any(os.path.lexists(os.path.join(path, mark)) for mark in _QUEUE_MARKS)
+
+
+class OutboxQueues:
+    """The credential queues (`is_outbox_queue`) below one capture root, asked about relative paths; each folder
+    is checked once. Not through `Owned.within()`: that knows only this process's outboxes, and is None when
+    the root holds none of them."""
+
+    def __init__(self, root: str) -> None:
+        self.root = root
+        self._namespace = _get_queue_namespace()
+        self._seen: dict[str, bool] = {}
+
+    def find_top(self, rel: str) -> str | None:
+        """The queue folder ``rel`` (posix, relative to the root) is or lies in -- the folder a capture skips
+        and reports once -- or None."""
+        if self._namespace not in rel:
+            return None
+        parts = rel.split("/")
+        for index in range(1, len(parts)):
+            if parts[index - 1] != self._namespace or not _FINGERPRINT.fullmatch(parts[index]):
+                continue
+            folder = "/".join(parts[: index + 1])
+            hit = self._seen.get(folder)
+            if hit is None:
+                hit = self._seen[folder] = is_outbox_queue(os.path.join(self.root, *parts[: index + 1]))
+            if hit:
+                return folder
+        return None

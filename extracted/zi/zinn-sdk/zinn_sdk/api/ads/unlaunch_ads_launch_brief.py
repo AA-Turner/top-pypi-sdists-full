@@ -87,15 +87,14 @@ def sync_detailed(
 ) -> Response[AdsLaunchBrief | Error]:
     """Unlaunch a brief - pause everything it launched, approve-first, deleting nothing.
 
-     Gated on `ads.manage`; audit action `ads.brief_unlaunch` (za-317, owner ruling 2026-11-04). Every
-    launch change still pending is rejected (nothing was sent for it); every campaign a launch change
-    created gets a PAUSE change in the approval queue (`listAdsChanges`) on its own network (Google,
-    Microsoft, X), which a person approves. An Unlaunch pause cannot be undone from Zinn® Ads. Once
-    every item is paused or gone the brief is `done`: its plans become `paused`, the offering stops
-    counting it against its ceiling, and its currency can change. Calling again moves it on and re-
-    proposes a pause a person rejected or the network refused. An unlaunched brief is never launched
-    again (`unlaunched`); make a new brief. Refused `notLaunched` when nothing was launched and
-    `unlaunchDone` once done.
+     Gated on `ads.manage`; audit action `ads.brief_unlaunch`. Every launch change still pending is
+    rejected (nothing was sent for it); every campaign a launch change created gets a PAUSE change in
+    the approval queue (`listAdsChanges`) on its own network (Google, Microsoft, X), which a person
+    approves. An Unlaunch pause cannot be undone from Zinn® Ads. Once every item is paused or gone the
+    brief is `done`: its plans become `paused`, the offering stops counting it against its ceiling, and
+    its currency can change. Calling again moves it on and re-proposes a pause a person rejected or the
+    network refused. An unlaunched brief is never launched again (`unlaunched`); make a new brief.
+    Refused `notLaunched` when nothing was launched and `unlaunchDone` once done.
 
     Args:
         brief_id (UUID):
@@ -129,15 +128,14 @@ def sync(
 ) -> AdsLaunchBrief | Error | None:
     """Unlaunch a brief - pause everything it launched, approve-first, deleting nothing.
 
-     Gated on `ads.manage`; audit action `ads.brief_unlaunch` (za-317, owner ruling 2026-11-04). Every
-    launch change still pending is rejected (nothing was sent for it); every campaign a launch change
-    created gets a PAUSE change in the approval queue (`listAdsChanges`) on its own network (Google,
-    Microsoft, X), which a person approves. An Unlaunch pause cannot be undone from Zinn® Ads. Once
-    every item is paused or gone the brief is `done`: its plans become `paused`, the offering stops
-    counting it against its ceiling, and its currency can change. Calling again moves it on and re-
-    proposes a pause a person rejected or the network refused. An unlaunched brief is never launched
-    again (`unlaunched`); make a new brief. Refused `notLaunched` when nothing was launched and
-    `unlaunchDone` once done.
+     Gated on `ads.manage`; audit action `ads.brief_unlaunch`. Every launch change still pending is
+    rejected (nothing was sent for it); every campaign a launch change created gets a PAUSE change in
+    the approval queue (`listAdsChanges`) on its own network (Google, Microsoft, X), which a person
+    approves. An Unlaunch pause cannot be undone from Zinn® Ads. Once every item is paused or gone the
+    brief is `done`: its plans become `paused`, the offering stops counting it against its ceiling, and
+    its currency can change. Calling again moves it on and re-proposes a pause a person rejected or the
+    network refused. An unlaunched brief is never launched again (`unlaunched`); make a new brief.
+    Refused `notLaunched` when nothing was launched and `unlaunchDone` once done.
 
     Args:
         brief_id (UUID):
@@ -166,15 +164,14 @@ async def asyncio_detailed(
 ) -> Response[AdsLaunchBrief | Error]:
     """Unlaunch a brief - pause everything it launched, approve-first, deleting nothing.
 
-     Gated on `ads.manage`; audit action `ads.brief_unlaunch` (za-317, owner ruling 2026-11-04). Every
-    launch change still pending is rejected (nothing was sent for it); every campaign a launch change
-    created gets a PAUSE change in the approval queue (`listAdsChanges`) on its own network (Google,
-    Microsoft, X), which a person approves. An Unlaunch pause cannot be undone from Zinn® Ads. Once
-    every item is paused or gone the brief is `done`: its plans become `paused`, the offering stops
-    counting it against its ceiling, and its currency can change. Calling again moves it on and re-
-    proposes a pause a person rejected or the network refused. An unlaunched brief is never launched
-    again (`unlaunched`); make a new brief. Refused `notLaunched` when nothing was launched and
-    `unlaunchDone` once done.
+     Gated on `ads.manage`; audit action `ads.brief_unlaunch`. Every launch change still pending is
+    rejected (nothing was sent for it); every campaign a launch change created gets a PAUSE change in
+    the approval queue (`listAdsChanges`) on its own network (Google, Microsoft, X), which a person
+    approves. An Unlaunch pause cannot be undone from Zinn® Ads. Once every item is paused or gone the
+    brief is `done`: its plans become `paused`, the offering stops counting it against its ceiling, and
+    its currency can change. Calling again moves it on and re-proposes a pause a person rejected or the
+    network refused. An unlaunched brief is never launched again (`unlaunched`); make a new brief.
+    Refused `notLaunched` when nothing was launched and `unlaunchDone` once done.
 
     Args:
         brief_id (UUID):
@@ -206,15 +203,14 @@ async def asyncio(
 ) -> AdsLaunchBrief | Error | None:
     """Unlaunch a brief - pause everything it launched, approve-first, deleting nothing.
 
-     Gated on `ads.manage`; audit action `ads.brief_unlaunch` (za-317, owner ruling 2026-11-04). Every
-    launch change still pending is rejected (nothing was sent for it); every campaign a launch change
-    created gets a PAUSE change in the approval queue (`listAdsChanges`) on its own network (Google,
-    Microsoft, X), which a person approves. An Unlaunch pause cannot be undone from Zinn® Ads. Once
-    every item is paused or gone the brief is `done`: its plans become `paused`, the offering stops
-    counting it against its ceiling, and its currency can change. Calling again moves it on and re-
-    proposes a pause a person rejected or the network refused. An unlaunched brief is never launched
-    again (`unlaunched`); make a new brief. Refused `notLaunched` when nothing was launched and
-    `unlaunchDone` once done.
+     Gated on `ads.manage`; audit action `ads.brief_unlaunch`. Every launch change still pending is
+    rejected (nothing was sent for it); every campaign a launch change created gets a PAUSE change in
+    the approval queue (`listAdsChanges`) on its own network (Google, Microsoft, X), which a person
+    approves. An Unlaunch pause cannot be undone from Zinn® Ads. Once every item is paused or gone the
+    brief is `done`: its plans become `paused`, the offering stops counting it against its ceiling, and
+    its currency can change. Calling again moves it on and re-proposes a pause a person rejected or the
+    network refused. An unlaunched brief is never launched again (`unlaunched`); make a new brief.
+    Refused `notLaunched` when nothing was launched and `unlaunchDone` once done.
 
     Args:
         brief_id (UUID):

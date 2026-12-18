@@ -140,7 +140,7 @@ pub async fn ensure_llvm_toolchain(paths: &SoldrPaths) -> Result<PathBuf, SoldrE
 }
 
 fn llvm_dir_from_env_var() -> Option<PathBuf> {
-    let value = std::env::var_os(LLVM_DIR_ENV_VAR)?;
+    let value = soldr_core::core::EnvKey::SoldrLlvmDir.get_os()?;
     let p = PathBuf::from(value);
     if p.is_dir() {
         Some(p)
@@ -173,6 +173,16 @@ fn host_triple_for_llvm() -> Option<&'static str> {
         (HostOs::Windows, HostArch::X86_64, _) => Some("x86_64-pc-windows-msvc"),
         _ => None,
     }
+}
+
+/// The compiled-in `(url, sha256)` pin of the managed LLVM bundle for
+/// `triple`, or `None` when the table has no row for it (toolchain asset
+/// enumeration).
+pub(super) fn managed_pin_for(triple: &str) -> Option<(&'static str, &'static str)> {
+    LLVM_ASSETS
+        .iter()
+        .find(|(t, _)| *t == triple)
+        .map(|(_, asset)| (asset.url, asset.sha256))
 }
 
 /// Does this host have a managed LLVM asset?
@@ -673,12 +683,12 @@ mod tests {
         let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tmpdir");
         let fake_bin = tmp.path().join("hardlinked").join("bin");
         std::fs::create_dir_all(&fake_bin).expect("mk");
-        let prev = std::env::var_os(LLVM_DIR_ENV_VAR);
-        std::env::set_var(LLVM_DIR_ENV_VAR, &fake_bin);
+        let prev = soldr_core::core::EnvKey::SoldrLlvmDir.get_os();
+        soldr_core::core::EnvKey::SoldrLlvmDir.set_var(&fake_bin);
         let resolved = llvm_dir_from_env_var();
         match prev {
-            Some(v) => std::env::set_var(LLVM_DIR_ENV_VAR, v),
-            None => std::env::remove_var(LLVM_DIR_ENV_VAR),
+            Some(v) => soldr_core::core::EnvKey::SoldrLlvmDir.set_var(v),
+            None => soldr_core::core::EnvKey::SoldrLlvmDir.remove_var(),
         }
         assert_eq!(resolved.as_deref(), Some(fake_bin.as_path()));
     }
@@ -688,12 +698,12 @@ mod tests {
         let _guard = LLVM_DIR_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let prev = std::env::var_os(LLVM_DIR_ENV_VAR);
-        std::env::set_var(LLVM_DIR_ENV_VAR, "/definitely/not/a/real/path/29384720");
+        let prev = soldr_core::core::EnvKey::SoldrLlvmDir.get_os();
+        soldr_core::core::EnvKey::SoldrLlvmDir.set_var("/definitely/not/a/real/path/29384720");
         let resolved = llvm_dir_from_env_var();
         match prev {
-            Some(v) => std::env::set_var(LLVM_DIR_ENV_VAR, v),
-            None => std::env::remove_var(LLVM_DIR_ENV_VAR),
+            Some(v) => soldr_core::core::EnvKey::SoldrLlvmDir.set_var(v),
+            None => soldr_core::core::EnvKey::SoldrLlvmDir.remove_var(),
         }
         assert!(
             resolved.is_none(),

@@ -104,9 +104,9 @@ def sync_detailed(
 ) -> Response[Error | SiteWordPressStaging]:
     """Push a site's staging copy back over the live site (any stageable hosting type).
 
-     P3-078: on a WordPress multisite network publishing staging over live is refused with `422` and the
-    refusal key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at
-    the wrong address; nothing is changed.
+     On a WordPress multisite network publishing staging over live is refused with `422` and the refusal
+    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
     ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
     are replaced by the staging clone's. Its own path, so no request aimed at any other staging
     operation can reach it.
@@ -124,13 +124,13 @@ def sync_detailed(
     operation takes no scope at all. That is a property of the platform, not of the customer's plan — a
     larger package does not add a database-only publish.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05): the same path pushes back
-    a staging copy of WordPress, WooCommerce, PHP, static (PBN included), Node, headless CMS, Joomla and
-    the other one-click PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. A safety backup of
-    the live site is taken first. On a non-WordPress stack the live site keeps its own configuration
-    files, every `.env` and its `robots.txt`, so it keeps its own database credentials (and its own
-    runtime environment and .NET variables); the application's stored address is moved back to the live
-    domain and the application is restarted on the new files. A stack that cannot have a staging copy is
+    ⭐ **Every stageable hosting type, not only WordPress**: the same path pushes back a staging copy of
+    WordPress, WooCommerce, PHP, static (PBN included), Node, headless CMS, Joomla and the other one-
+    click PHP applications, Nextcloud, ownCloud, Python, Ruby and.NET. A safety backup of the live site
+    is taken first. On a non-WordPress stack the live site keeps its own configuration files, every
+    `.env` and its `robots.txt`, so it keeps its own database credentials (and its own runtime
+    environment and.NET variables); the application's stored address is moved back to the live domain
+    and the application is restarted on the new files. A stack that cannot have a staging copy is
     refused `422` with the reason.
 
     Refused `422` when the site has **no staging clone** — the platform does not check, and would
@@ -177,9 +177,9 @@ def sync(
 ) -> Error | SiteWordPressStaging | None:
     """Push a site's staging copy back over the live site (any stageable hosting type).
 
-     P3-078: on a WordPress multisite network publishing staging over live is refused with `422` and the
-    refusal key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at
-    the wrong address; nothing is changed.
+     On a WordPress multisite network publishing staging over live is refused with `422` and the refusal
+    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
     ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
     are replaced by the staging clone's. Its own path, so no request aimed at any other staging
     operation can reach it.
@@ -197,13 +197,13 @@ def sync(
     operation takes no scope at all. That is a property of the platform, not of the customer's plan — a
     larger package does not add a database-only publish.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05): the same path pushes back
-    a staging copy of WordPress, WooCommerce, PHP, static (PBN included), Node, headless CMS, Joomla and
-    the other one-click PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. A safety backup of
-    the live site is taken first. On a non-WordPress stack the live site keeps its own configuration
-    files, every `.env` and its `robots.txt`, so it keeps its own database credentials (and its own
-    runtime environment and .NET variables); the application's stored address is moved back to the live
-    domain and the application is restarted on the new files. A stack that cannot have a staging copy is
+    ⭐ **Every stageable hosting type, not only WordPress**: the same path pushes back a staging copy of
+    WordPress, WooCommerce, PHP, static (PBN included), Node, headless CMS, Joomla and the other one-
+    click PHP applications, Nextcloud, ownCloud, Python, Ruby and.NET. A safety backup of the live site
+    is taken first. On a non-WordPress stack the live site keeps its own configuration files, every
+    `.env` and its `robots.txt`, so it keeps its own database credentials (and its own runtime
+    environment and.NET variables); the application's stored address is moved back to the live domain
+    and the application is restarted on the new files. A stack that cannot have a staging copy is
     refused `422` with the reason.
 
     Refused `422` when the site has **no staging clone** — the platform does not check, and would
@@ -245,9 +245,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteWordPressStaging]:
     """Push a site's staging copy back over the live site (any stageable hosting type).
 
-     P3-078: on a WordPress multisite network publishing staging over live is refused with `422` and the
-    refusal key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at
-    the wrong address; nothing is changed.
+     On a WordPress multisite network publishing staging over live is refused with `422` and the refusal
+    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
     ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
     are replaced by the staging clone's. Its own path, so no request aimed at any other staging
     operation can reach it.
@@ -265,13 +265,13 @@ async def asyncio_detailed(
     operation takes no scope at all. That is a property of the platform, not of the customer's plan — a
     larger package does not add a database-only publish.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05): the same path pushes back
-    a staging copy of WordPress, WooCommerce, PHP, static (PBN included), Node, headless CMS, Joomla and
-    the other one-click PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. A safety backup of
-    the live site is taken first. On a non-WordPress stack the live site keeps its own configuration
-    files, every `.env` and its `robots.txt`, so it keeps its own database credentials (and its own
-    runtime environment and .NET variables); the application's stored address is moved back to the live
-    domain and the application is restarted on the new files. A stack that cannot have a staging copy is
+    ⭐ **Every stageable hosting type, not only WordPress**: the same path pushes back a staging copy of
+    WordPress, WooCommerce, PHP, static (PBN included), Node, headless CMS, Joomla and the other one-
+    click PHP applications, Nextcloud, ownCloud, Python, Ruby and.NET. A safety backup of the live site
+    is taken first. On a non-WordPress stack the live site keeps its own configuration files, every
+    `.env` and its `robots.txt`, so it keeps its own database credentials (and its own runtime
+    environment and.NET variables); the application's stored address is moved back to the live domain
+    and the application is restarted on the new files. A stack that cannot have a staging copy is
     refused `422` with the reason.
 
     Refused `422` when the site has **no staging clone** — the platform does not check, and would
@@ -316,9 +316,9 @@ async def asyncio(
 ) -> Error | SiteWordPressStaging | None:
     """Push a site's staging copy back over the live site (any stageable hosting type).
 
-     P3-078: on a WordPress multisite network publishing staging over live is refused with `422` and the
-    refusal key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at
-    the wrong address; nothing is changed.
+     On a WordPress multisite network publishing staging over live is refused with `422` and the refusal
+    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
     ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
     are replaced by the staging clone's. Its own path, so no request aimed at any other staging
     operation can reach it.
@@ -336,13 +336,13 @@ async def asyncio(
     operation takes no scope at all. That is a property of the platform, not of the customer's plan — a
     larger package does not add a database-only publish.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05): the same path pushes back
-    a staging copy of WordPress, WooCommerce, PHP, static (PBN included), Node, headless CMS, Joomla and
-    the other one-click PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. A safety backup of
-    the live site is taken first. On a non-WordPress stack the live site keeps its own configuration
-    files, every `.env` and its `robots.txt`, so it keeps its own database credentials (and its own
-    runtime environment and .NET variables); the application's stored address is moved back to the live
-    domain and the application is restarted on the new files. A stack that cannot have a staging copy is
+    ⭐ **Every stageable hosting type, not only WordPress**: the same path pushes back a staging copy of
+    WordPress, WooCommerce, PHP, static (PBN included), Node, headless CMS, Joomla and the other one-
+    click PHP applications, Nextcloud, ownCloud, Python, Ruby and.NET. A safety backup of the live site
+    is taken first. On a non-WordPress stack the live site keeps its own configuration files, every
+    `.env` and its `robots.txt`, so it keeps its own database credentials (and its own runtime
+    environment and.NET variables); the application's stored address is moved back to the live domain
+    and the application is restarted on the new files. A stack that cannot have a staging copy is
     refused `422` with the reason.
 
     Refused `422` when the site has **no staging clone** — the platform does not check, and would

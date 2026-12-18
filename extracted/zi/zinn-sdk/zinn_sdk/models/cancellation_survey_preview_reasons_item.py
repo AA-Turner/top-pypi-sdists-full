@@ -15,7 +15,7 @@ T = TypeVar("T", bound="CancellationSurveyPreviewReasonsItem")
 class CancellationSurveyPreviewReasonsItem:
     """
     Attributes:
-        code (CancellationReason): Why a customer cancels. Values never change (DAY-0928).
+        code (CancellationReason): Why a customer cancels. Values never change.
         label (str): English label; the apps translate by code.
     """
 

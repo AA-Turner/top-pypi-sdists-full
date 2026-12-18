@@ -1,6 +1,6 @@
 [project]
 name = "fastapi-redis-sdk"
-version = "0.9.1"
+version = "0.10.0"
 description = "The official Redis integration with FastAPI"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -31,8 +31,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "redis>=6.0.0",
-    "fastapi>=0.115.0",
+    "redis>=7.2.0",
+    "fastapi>=0.134.0",
     "pydantic-settings>=2.7.0",
     "pydantic>=2.12.5",
     "anyio>=4.13.0",
@@ -81,6 +81,18 @@ skips = [
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]
+norecursedirs = [
+    "*.egg",
+    ".*",
+    "_darcs",
+    "build",
+    "CVS",
+    "dist",
+    "node_modules",
+    "venv",
+    "{arch}",
+    "examples",
+]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
@@ -201,6 +213,7 @@ test = [
     "coverage[toml]>=7.10.1",
     "fakeredis[lua]>=2.36.2",
     "httpx>=0.23.0,<1.0.0",
+    "jinja2>=3.1.0",
     "pytest>=9.0.0",
     "pytest-asyncio>=1.1.0",
     "pytest-cov>=6.2.1",

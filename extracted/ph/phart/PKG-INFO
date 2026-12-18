@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: phart
-Version: 2.3.1
+Version: 2.3.2
 Summary: Python Hierarchical ASCII Representation Tool - Pure Python graph visualization in ASCII, no external dependencies* (*except NetworkX)
 Project-URL: Homepage, https://github.com/scottvr/phart
 Project-URL: Repository, https://github.com/scottvr/phart.git
@@ -65,10 +65,11 @@ Description-Content-Type: text/markdown
 
 Release status:
 
-- Current PyPI release: `2.3.1`
+- Current PyPI release: `2.3.2`
 - Previous long-lived PyPI release: `1.1.4`
 - Concise publish notes: [PYPI-RELEASE-NOTES.md](https://github.com/scottvr/phart/blob/main/PYPI-RELEASE-NOTES.md)
-- Using phart from Python? Every CLI flag's `LayoutOptions` equivalent: [docs/api-options.md](https://github.com/scottvr/phart/blob/main/docs/api-options.md)
+- All documentation, by topic: [docs/README.md](https://github.com/scottvr/phart/blob/main/docs/README.md)
+- Using phart from Python? Method and `LayoutOptions` reference with a coloured-SVG recipe: [docs/python-api.md](https://github.com/scottvr/phart/blob/main/docs/python-api.md); every CLI flag's API equivalent: [docs/api-options.md](https://github.com/scottvr/phart/blob/main/docs/api-options.md)
 - Contributing, docs conventions and the release process: [CONTRIBUTING.md](https://github.com/scottvr/phart/blob/main/CONTRIBUTING.md)
 
 ## Quick Start

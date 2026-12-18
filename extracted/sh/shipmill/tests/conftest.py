@@ -9,6 +9,7 @@ from typing import Concatenate
 
 import pytest
 
+from shipmill.agent_marker import marked
 from shipmill.autonomy import HOLD_LABEL
 from shipmill.config import CONFIG_PATH, config_path
 from shipmill.errors import ReleaseError
@@ -180,6 +181,7 @@ class FakeGitHub:
     labelled_reads: list[str] = field(default_factory=list)  # the label of each open_labelled call
     waits: LabelWaits = field(default_factory=lambda: LabelWaits("o/demo"))  # label_waits' answer (spec 126)
     waits_reads: int = 0  # label_waits calls
+    waits_login: str | None = None  # the bot_login of the last label_waits call (D-62)
     shipped: list[ShippedPull] = field(default_factory=list)  # merged pull requests shipped_pulls reads
     shipped_reads: list[dt.datetime] = field(default_factory=list)  # the since of each shipped_pulls call
     shipped_error: str = ""  # when set, reading the shipped pull requests fails with it
@@ -284,7 +286,7 @@ class FakeGitHub:
 
     def create_issue(self, title: str, body: str, labels: Sequence[str] = ()) -> int:
         number = 100 + len(self.issues) + len(self.closed)
-        self.issues[number] = Issue(number, title, body)
+        self.issues[number] = Issue(number, title, marked(body))  # as GhCli writes it (spec 050)
         self.labels[number] = tuple(labels)
         return number
 
@@ -305,7 +307,7 @@ class FakeGitHub:
         )
 
     def update_issue(self, number: int, title: str, body: str, labels: Sequence[str] = ()) -> None:
-        self.issues[number] = Issue(number, title, body)
+        self.issues[number] = Issue(number, title, marked(body))  # as GhCli writes it (spec 050)
         have = self.labels.get(number, ())
         self.labels[number] = (*have, *(label for label in labels if label not in have))
         self.edits += 1
@@ -318,8 +320,9 @@ class FakeGitHub:
         self.label_reads += 1
         return frozenset(self.repo_labels)
 
-    def label_waits(self) -> LabelWaits:
+    def label_waits(self, bot_login: str | None = None) -> LabelWaits:
         self.waits_reads += 1
+        self.waits_login = bot_login
         return self.waits
 
     def described_labels(self) -> tuple[RepoLabel, ...]:

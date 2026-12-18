@@ -110,13 +110,13 @@ def sync_detailed(
 ) -> Response[AgedDomainPage | Error]:
     """Search the aged domains on sale (signed in).
 
-     s1006 (owner D44) — V1's aged-domain shop, mirrored HOURLY since s1014 (a conditional read of V1's
-    export; a sold domain leaves within the hour). Every filter V1 has: `q` (domain or description),
-    `tld`, `language`, `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`,
-    `added_year` and `price` (USD), flags `indexed`, `wiki`, `gnews` (`1`), `sort` (`dr`, `da`, `tf`,
-    `cf`, `rd`, `uniques`, `price`, `added_year`, `domain`; prefix `-` for descending; unmeasured values
-    sort last), `page`, `per_page` (25, 50 or 100). Prices are the supplier list price with no markup
-    (owner D55). Requires authentication — any signed-in user.
+     V1's aged-domain shop, mirrored HOURLY (a conditional read of V1's export; a sold domain leaves
+    within the hour). Every filter V1 has: `q` (domain or description), `tld`, `language`, `category`,
+    `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `added_year` and `price` (USD), flags
+    `indexed`, `wiki`, `gnews` (`1`), `sort` (`dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `price`,
+    `added_year`, `domain`; prefix `-` for descending; unmeasured values sort last), `page`, `per_page`
+    (25, 50 or 100). Prices are the supplier list price with no markup. Requires authentication — any
+    signed-in user.
 
     Args:
         q (str | Unset):
@@ -177,13 +177,13 @@ def sync(
 ) -> AgedDomainPage | Error | None:
     """Search the aged domains on sale (signed in).
 
-     s1006 (owner D44) — V1's aged-domain shop, mirrored HOURLY since s1014 (a conditional read of V1's
-    export; a sold domain leaves within the hour). Every filter V1 has: `q` (domain or description),
-    `tld`, `language`, `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`,
-    `added_year` and `price` (USD), flags `indexed`, `wiki`, `gnews` (`1`), `sort` (`dr`, `da`, `tf`,
-    `cf`, `rd`, `uniques`, `price`, `added_year`, `domain`; prefix `-` for descending; unmeasured values
-    sort last), `page`, `per_page` (25, 50 or 100). Prices are the supplier list price with no markup
-    (owner D55). Requires authentication — any signed-in user.
+     V1's aged-domain shop, mirrored HOURLY (a conditional read of V1's export; a sold domain leaves
+    within the hour). Every filter V1 has: `q` (domain or description), `tld`, `language`, `category`,
+    `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `added_year` and `price` (USD), flags
+    `indexed`, `wiki`, `gnews` (`1`), `sort` (`dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `price`,
+    `added_year`, `domain`; prefix `-` for descending; unmeasured values sort last), `page`, `per_page`
+    (25, 50 or 100). Prices are the supplier list price with no markup. Requires authentication — any
+    signed-in user.
 
     Args:
         q (str | Unset):
@@ -239,13 +239,13 @@ async def asyncio_detailed(
 ) -> Response[AgedDomainPage | Error]:
     """Search the aged domains on sale (signed in).
 
-     s1006 (owner D44) — V1's aged-domain shop, mirrored HOURLY since s1014 (a conditional read of V1's
-    export; a sold domain leaves within the hour). Every filter V1 has: `q` (domain or description),
-    `tld`, `language`, `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`,
-    `added_year` and `price` (USD), flags `indexed`, `wiki`, `gnews` (`1`), `sort` (`dr`, `da`, `tf`,
-    `cf`, `rd`, `uniques`, `price`, `added_year`, `domain`; prefix `-` for descending; unmeasured values
-    sort last), `page`, `per_page` (25, 50 or 100). Prices are the supplier list price with no markup
-    (owner D55). Requires authentication — any signed-in user.
+     V1's aged-domain shop, mirrored HOURLY (a conditional read of V1's export; a sold domain leaves
+    within the hour). Every filter V1 has: `q` (domain or description), `tld`, `language`, `category`,
+    `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `added_year` and `price` (USD), flags
+    `indexed`, `wiki`, `gnews` (`1`), `sort` (`dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `price`,
+    `added_year`, `domain`; prefix `-` for descending; unmeasured values sort last), `page`, `per_page`
+    (25, 50 or 100). Prices are the supplier list price with no markup. Requires authentication — any
+    signed-in user.
 
     Args:
         q (str | Unset):
@@ -304,13 +304,13 @@ async def asyncio(
 ) -> AgedDomainPage | Error | None:
     """Search the aged domains on sale (signed in).
 
-     s1006 (owner D44) — V1's aged-domain shop, mirrored HOURLY since s1014 (a conditional read of V1's
-    export; a sold domain leaves within the hour). Every filter V1 has: `q` (domain or description),
-    `tld`, `language`, `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`,
-    `added_year` and `price` (USD), flags `indexed`, `wiki`, `gnews` (`1`), `sort` (`dr`, `da`, `tf`,
-    `cf`, `rd`, `uniques`, `price`, `added_year`, `domain`; prefix `-` for descending; unmeasured values
-    sort last), `page`, `per_page` (25, 50 or 100). Prices are the supplier list price with no markup
-    (owner D55). Requires authentication — any signed-in user.
+     V1's aged-domain shop, mirrored HOURLY (a conditional read of V1's export; a sold domain leaves
+    within the hour). Every filter V1 has: `q` (domain or description), `tld`, `language`, `category`,
+    `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `added_year` and `price` (USD), flags
+    `indexed`, `wiki`, `gnews` (`1`), `sort` (`dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `price`,
+    `added_year`, `domain`; prefix `-` for descending; unmeasured values sort last), `page`, `per_page`
+    (25, 50 or 100). Prices are the supplier list price with no markup. Requires authentication — any
+    signed-in user.
 
     Args:
         q (str | Unset):

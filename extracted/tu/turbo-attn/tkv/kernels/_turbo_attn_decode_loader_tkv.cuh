@@ -598,6 +598,33 @@ struct TkvDecodeLoader {
                              - entry * lt.norm_pull + (kv_head_idx & ~1) * 2);
     }
 
+    // Copy `i`'s place in a staged row and its source's offset: a code
+    // chunk's from the token's slot, a norm word's from the slot less
+    // entry * norm_pull (issue_async_copy's bytes). Neither depends on the
+    // token, so a walk whose lanes copy the same chunk of every row they
+    // copy computes them once and adds each row's slot.
+    template <int K_BW, int V_BW, int VEC>
+    __device__ __forceinline__ static int async_copy_dst(int i)
+    {
+        constexpr int CH = async_chunk<K_BW, V_BW, VEC>();
+        constexpr int KB = async_code_bytes<K_BW, V_BW, VEC>(false);
+        constexpr int VB = async_code_bytes<K_BW, V_BW, VEC>(true);
+        constexpr int KC = row_bytes<K_BW, VEC>() / CH;
+        constexpr int VC = row_bytes<V_BW, VEC>() / CH;
+        return i < KC ? i * CH : (i < KC + VC ? KB + (i - KC) * CH : KB + VB + (i - KC - VC) * 4);
+    }
+    template <int K_BW, int V_BW, int VEC>
+    __device__ __forceinline__ static int async_copy_src(int i, int kv_head_idx,
+                                                         const LoaderTensors& lt)
+    {
+        constexpr int CH = async_chunk<K_BW, V_BW, VEC>();
+        constexpr int KC = row_bytes<K_BW, VEC>() / CH;
+        constexpr int VC = row_bytes<V_BW, VEC>() / CH;
+        return i < KC ? lt.k_packed_off + kv_head_idx * lt.k_packed_dim + i * CH
+             : i < KC + VC ? lt.v_packed_off + kv_head_idx * lt.v_packed_dim + (i - KC) * CH
+             : (i == KC + VC ? lt.k_norm_off : lt.v_norm_off) + (kv_head_idx & ~1) * 2;
+    }
+
     // Issue the copies of one token's row, spread over `group` lanes of
     // which this is `lane`.
     template <int K_BW, int V_BW, int VEC>

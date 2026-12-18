@@ -7,7 +7,7 @@ use crate::domains::{ExprDomain, OuterMetric, WildExprDomain};
 use crate::error::*;
 use crate::metrics::MicrodataMetric;
 
-use super::StableExpr;
+use super::{StableExpr, cast::check_private_cast};
 
 #[cfg(test)]
 mod test;
@@ -33,18 +33,20 @@ where
     let Expr::Cast {
         expr: input,
         dtype: to_type,
-        mut options,
+        options,
     } = expr
     else {
         return fallible!(MakeTransformation, "expected cast expression");
     };
 
-    // Strict casting makes the transformation unstable: errors tell you things about private data.
-    // Could throw an error if strict, but it is the default, so for ease-of-use it is forced to be non-strict.
-    // It is also ok for overflow to wraparound.
-    if matches!(options, CastOptions::Strict) {
-        options = CastOptions::NonStrict;
-    }
+    // Strict casting can fail on private data. Replace it with non-strict casting.
+    // Exhaustively match cast modes so new Polars variants require review.
+    let options = match options {
+        CastOptions::Strict | CastOptions::NonStrict => CastOptions::NonStrict,
+        CastOptions::Overflowing => {
+            return fallible!(MakeTransformation, "overflowing casts are not supported");
+        }
+    };
 
     let t_prior = input
         .as_ref()
@@ -65,10 +67,14 @@ where
         })?
         .clone();
 
-    // it is possible to tighten this:
-    // in cases where casting will never fail, the nullable and/or nan bits can be left false
-    // in the meantime, users will need to impute
-    data_column.set_dtype(to_type_dtype.clone())?;
+    let from_dtype = data_column.dtype();
+    let may_introduce_null = check_private_cast(&from_dtype, &to_type_dtype)?;
+
+    if from_dtype != to_type_dtype {
+        data_column.set_dtype(to_type_dtype.clone())?;
+        // Non-strict casts may introduce nulls, even from non-null inputs.
+        data_column.nullable |= may_introduce_null;
+    }
 
     t_prior
         >> Transformation::new(

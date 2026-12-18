@@ -28,18 +28,22 @@ from flwr.proto.log_pb2 import (  # pylint: disable=E0611
 from flwr.proto.runtime_pb2 import (  # pylint: disable=E0611
     AcquireTaskRequest,
     AcquireTaskResponse,
+    ConnectorToolPermissions,
     CreateTaskRequest,
     CreateTaskResponse,
     DeleteFileRequest,
     DeleteFileResponse,
     GetCompactedContextsRequest,
     GetCompactedContextsResponse,
+    GetConnectorToolPermissionsRequest,
+    GetConnectorToolPermissionsResponse,
     GetFileRequest,
     GetFileResponse,
     GetSpaceEventsRequest,
     GetSpaceEventsResponse,
     ListFilesRequest,
     ListFilesResponse,
+    PullTaskInputResponse,
     PullTaskMessageRequest,
     PullTaskMessageResponse,
     PushTaskEventsRequest,
@@ -89,6 +93,20 @@ def get_task_run(state: CoreState, task: Task) -> Run:
     return runs[0]
 
 
+def pull_connector_task_input(state: CoreState, task: Task) -> PullTaskInputResponse:
+    """Activate a connector and return only the IDs used by its worker."""
+    if not state.activate_task(task.task_id):
+        raise FlowerError(
+            ApiErrorCode.RUNTIME_TASK_START_FAILED,
+            f"Failed to start task {task.task_id} of run {task.run_id}",
+        )
+    # The connector receives its request separately through PullTaskMessage.
+    response = PullTaskInputResponse(task_id=task.task_id)
+    response.run.run_id = task.run_id
+    response.context.node_id = state.get_node_id()
+    return response
+
+
 def get_space_events(
     request: GetSpaceEventsRequest,
     state: CoreState,
@@ -132,6 +150,28 @@ def authenticate_space_agent(
             "Only the primary AgentApp task can access this endpoint.",
         )
     return run.space_id, SpaceParticipant(agent_id=str(run.agent_id))
+
+
+def get_connector_tool_permissions(
+    request: GetConnectorToolPermissionsRequest, state: CoreState, task: Task
+) -> GetConnectorToolPermissionsResponse:
+    """Read grants for the primary Space AgentApp's available connections."""
+    _, participant = authenticate_space_agent(state, task)
+    connector_ids = list(dict.fromkeys(request.connector_ids))
+    permissions = state.get_connector_tool_permissions(
+        connector_ids, agent_id=UUID(participant.agent_id)
+    )
+    # Keep request order while omitting unavailable IDs and repeated IDs.
+    return GetConnectorToolPermissionsResponse(
+        connector_permissions=[
+            ConnectorToolPermissions(
+                connector_id=connector_id,
+                permissions=permissions[connector_id],
+            )
+            for connector_id in connector_ids
+            if connector_id in permissions
+        ],
+    )
 
 
 def get_space_items(

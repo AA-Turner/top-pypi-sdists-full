@@ -65,7 +65,12 @@ impl AdmissionPriority {
         if request_env.is_some_and(|v| !v.trim().is_empty()) {
             return Self::parse(request_env);
         }
-        Self::parse(std::env::var(ADMISSION_PRIORITY_ENV_VAR).ok().as_deref())
+        Self::parse(
+            soldr_core::core::EnvKey::SoldrAdmissionPriority
+                .var()
+                .ok()
+                .as_deref(),
+        )
     }
 
     /// Maximum slot count visible to this priority class out of `host_cap`.
@@ -125,14 +130,16 @@ impl HostSlotPool {
     /// `None` only when `SOLDR_HOST_SLOT_POOL` is explicitly set to an off
     /// value (`0`, `false`, `no`, `off`).
     pub(crate) fn from_env() -> Option<Self> {
-        if std::env::var(HOST_SLOT_POOL_ENV_VAR)
+        if soldr_core::core::EnvKey::SoldrHostSlotPool
+            .var()
             .ok()
             .is_some_and(|raw| crate::core::is_off_value(&raw))
         {
             return None;
         }
         let dir = resolve_pool_dir();
-        let explicit_cap = std::env::var(HOST_MAX_PARALLEL_COMPILES_ENV_VAR)
+        let explicit_cap = soldr_core::core::EnvKey::SoldrHostMaxParallelCompiles
+            .var()
             .ok()
             .and_then(|raw| raw.trim().parse::<usize>().ok())
             .filter(|cap| *cap > 0);
@@ -187,6 +194,37 @@ impl HostSlotPool {
     /// Degrades gracefully (returns an unbacked permit after logging a warning)
     /// if the pool directory cannot be accessed, so a read-only temp dir or
     /// container restriction never breaks builds.
+    /// One non-blocking attempt for a host slot. `None` means every slot is
+    /// busy; a pool that cannot be opened yields an unbacked permit so builds
+    /// proceed on daemon-local admission alone.
+    pub(crate) fn poll_slot(
+        &self,
+        daemon_limit: usize,
+        priority: AdmissionPriority,
+    ) -> Option<HostSlotPermit> {
+        match self.try_acquire(self.effective_slots(daemon_limit, priority)) {
+            Ok(permit) => permit,
+            Err(error) => {
+                kernal_api::log::tracing::warn!(
+                    dir = %self.dir.display(),
+                    %error,
+                    "host slot pool unavailable; proceeding with daemon-local admission"
+                );
+                Some(HostSlotPermit {
+                    _lock: None,
+                    slot_index: None,
+                })
+            }
+        }
+    }
+
+    /// Poll interval bounds (min, max) for retrying a busy pool.
+    pub(crate) fn poll_interval(priority: AdmissionPriority) -> (Duration, Duration) {
+        let (min_ms, max_ms) = priority.poll_bounds();
+        (Duration::from_millis(min_ms), Duration::from_millis(max_ms))
+    }
+
+    #[cfg(test)]
     pub(crate) async fn acquire(
         &self,
         daemon_limit_fn: impl Fn() -> usize,
@@ -223,19 +261,20 @@ fn slot_file_path(dir: &Path, index: usize) -> PathBuf {
 }
 
 fn resolve_pool_dir() -> PathBuf {
-    if let Some(override_dir) = std::env::var_os(HOST_SLOT_POOL_DIR_ENV_VAR) {
+    if let Some(override_dir) = soldr_core::core::EnvKey::SoldrHostSlotPoolDir.get_os() {
         if !override_dir.is_empty() {
             return PathBuf::from(override_dir);
         }
     }
-    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+    if let Some(runtime_dir) = soldr_core::core::EnvKey::XdgRuntimeDir.get_os() {
         if !runtime_dir.is_empty() {
             return PathBuf::from(runtime_dir).join("soldr-host-slots");
         }
     }
-    let user = std::env::var("USER")
-        .or_else(|_| std::env::var("LOGNAME"))
-        .or_else(|_| std::env::var("USERNAME"))
+    let user = soldr_core::core::EnvKey::User
+        .var()
+        .or_else(|_| soldr_core::core::EnvKey::Logname.var())
+        .or_else(|_| soldr_core::core::EnvKey::Username.var())
         .unwrap_or_else(|_| "default".to_string());
     let clean_user: String = user
         .chars()

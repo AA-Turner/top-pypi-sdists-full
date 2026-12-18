@@ -57,8 +57,8 @@ class SiteSeoSummary:
             referring_domains (int | None | Unset): Distinct domains linking here. Null when not supplied; `0` is a
                 measurement. Example: 118.
             external_backlinks (int | None | Unset): Total external backlinks. Null when not supplied; `0` is a measurement.
-                The owner asked for backlinks on the list by name (2026-09-03); before W39-N the summary did not carry the
-                field, so the column could not have existed however it was rendered. Example: 4210.
+                The for backlinks on the list by name (2026-09-03); before W39-N the summary did not carry the field, so the
+                column could not have existed however it was rendered. Example: 4210.
             seo_next_due_at (datetime.datetime | None | Unset): When the sweep will next re-measure this domain. Null unless
                 there is a reading.
 
@@ -85,15 +85,14 @@ class SiteSeoSummary:
                 zero. Example: 12.
             external_backlinks_delta (int | None | Unset): Change in external backlinks since `seo_compared_to`. Null is not
                 zero. Example: 340.
-            domain_rating (int | None | Unset): s1006 (owner D42) — Domain Rating by Ahrefs (https://ahrefs.com/), 0-100, on
-                every site whatever the plan: first measured 3 days after the site is added, then monthly. Null = not measured
-                yet or no answer — never 0. Any surface showing it must credit "Domain Rating by Ahrefs" (licence term).
-                Example: 37.
+            domain_rating (int | None | Unset): Domain Rating by Ahrefs (https://ahrefs.com/), 0-100, on every site whatever
+                the plan: first measured 3 days after the site is added, then monthly. Null = not measured yet or no answer —
+                never 0. Any surface showing it must credit "Domain Rating by Ahrefs" (licence term). Example: 37.
             domain_rating_measured_at (datetime.datetime | None | Unset): When the Domain Rating was read.
-            domain_authority (int | None | Unset): s1014 MOZ-V2 (owner 2026-11-03) — Domain Authority by Moz
-                (https://moz.com/), 1-100, free on every LIVE site whatever the plan: first measured 3 days after the site's own
-                domain first reached us, then every 30 days. Null = not measured yet or Moz had no answer — never 0. Any surface
-                showing it credits "Domain Authority by Moz". Example: 24.
+            domain_authority (int | None | Unset): Domain Authority by Moz (https://moz.com/), 1-100, free on every LIVE
+                site whatever the plan: first measured 3 days after the site's own domain first reached us, then every 30 days.
+                Null = not measured yet or Moz had no answer — never 0. Any surface showing it credits "Domain Authority by
+                Moz". Example: 24.
             page_authority (int | None | Unset): Moz Page Authority of the site's homepage, 1-100, from the same reading.
                 Example: 31.
             spam_score (int | None | Unset): Moz Spam Score, 0-100 (percent of sites with similar features Moz found

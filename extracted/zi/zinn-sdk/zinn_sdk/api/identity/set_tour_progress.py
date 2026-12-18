@@ -85,9 +85,9 @@ def sync_detailed(
 ) -> Response[Error | TourProgress]:
     """Record the step and status of one product tour.
 
-     P1-074. Sets this tour's zero-based `step` and its `status`: `active` while it is on screen,
-    `dismissed` when the person closed it early, `completed` when they finished it. Idempotent by
-    construction, so it takes no `Idempotency-Key`. One person keeps at most 32 tours.
+     Sets this tour's zero-based `step` and its `status`: `active` while it is on screen, `dismissed`
+    when the person closed it early, `completed` when they finished it. Idempotent by construction, so
+    it takes no `Idempotency-Key`. One person keeps at most 32 tours.
 
     Args:
         tour_id (str):
@@ -121,9 +121,9 @@ def sync(
 ) -> Error | TourProgress | None:
     """Record the step and status of one product tour.
 
-     P1-074. Sets this tour's zero-based `step` and its `status`: `active` while it is on screen,
-    `dismissed` when the person closed it early, `completed` when they finished it. Idempotent by
-    construction, so it takes no `Idempotency-Key`. One person keeps at most 32 tours.
+     Sets this tour's zero-based `step` and its `status`: `active` while it is on screen, `dismissed`
+    when the person closed it early, `completed` when they finished it. Idempotent by construction, so
+    it takes no `Idempotency-Key`. One person keeps at most 32 tours.
 
     Args:
         tour_id (str):
@@ -152,9 +152,9 @@ async def asyncio_detailed(
 ) -> Response[Error | TourProgress]:
     """Record the step and status of one product tour.
 
-     P1-074. Sets this tour's zero-based `step` and its `status`: `active` while it is on screen,
-    `dismissed` when the person closed it early, `completed` when they finished it. Idempotent by
-    construction, so it takes no `Idempotency-Key`. One person keeps at most 32 tours.
+     Sets this tour's zero-based `step` and its `status`: `active` while it is on screen, `dismissed`
+    when the person closed it early, `completed` when they finished it. Idempotent by construction, so
+    it takes no `Idempotency-Key`. One person keeps at most 32 tours.
 
     Args:
         tour_id (str):
@@ -186,9 +186,9 @@ async def asyncio(
 ) -> Error | TourProgress | None:
     """Record the step and status of one product tour.
 
-     P1-074. Sets this tour's zero-based `step` and its `status`: `active` while it is on screen,
-    `dismissed` when the person closed it early, `completed` when they finished it. Idempotent by
-    construction, so it takes no `Idempotency-Key`. One person keeps at most 32 tours.
+     Sets this tour's zero-based `step` and its `status`: `active` while it is on screen, `dismissed`
+    when the person closed it early, `completed` when they finished it. Idempotent by construction, so
+    it takes no `Idempotency-Key`. One person keeps at most 32 tours.
 
     Args:
         tour_id (str):

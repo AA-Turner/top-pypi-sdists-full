@@ -32,12 +32,12 @@ class AgedDomainOrder:
         price_minor (int): USD cents; the supplier list price quoted, no markup (D55).
         currency (str):
         destination (AgedDomainOrderDestination):
-        transfer (AgedDomainOrderTransfer): AGEDORDER r3 (owner 2026-12-14): the transfer code (EPP/auth code) the
-            supplier gave us for this domain. `code_ready` means staff entered it (kept in Vault, never in this payload).
-            For `destination.kind: code` the buyer reads it with `POST /v1/marketplace/aged-domain-orders/{id}/transfer-
-            code`; for `zinn` staff use it to move the domain into the buyer's Zinn® account. AGEDORDER r6: saving the code
-            on a `zinn` order starts the transfer-in automatically; it is delivered when the transfer completes and the
-            buyer's owner details are on the domain (a failure is held for staff, never refunded).
+        transfer (AgedDomainOrderTransfer): AGEDORDER r3: the transfer code (EPP/auth code) the supplier gave us for
+            this domain. `code_ready` means staff entered it (kept in Vault, never in this payload). For `destination.kind:
+            code` the buyer reads it with `POST /v1/marketplace/aged-domain-orders/{id}/transfer-code`; for `zinn` staff use
+            it to move the domain into the buyer's Zinn® account. AGEDORDER r6: saving the code on a `zinn` order starts the
+            transfer-in automatically; it is delivered when the transfer completes and the buyer's owner details are on the
+            domain (a failure is held for staff, never refunded).
         order_id (None | UUID):
         ticket_id (None | UUID):
         hold_expires_at (datetime.datetime):
@@ -45,11 +45,11 @@ class AgedDomainOrder:
         created_at (datetime.datetime):
         warning_code (AgedDomainOrderWarningCode): ZH-AGEDV2HELDVIS (2026-12-15): the order's warning as a stable code;
             `null` = none (a re-check after payment that confirms the domain clears it). `unconfirmed` = the supplier did
-            not answer when it was ordered or re-checked (owner ruling: never stop sales); `another_open_order` = another
-            open order was seen on it; `price_rose` = the supplier price rose after payment (we still buy it at the price
-            you paid). The staff text behind it is never sent to a client.
+            not answer when it was ordered or re-checked (never stop sales); `another_open_order` = another open order was
+            seen on it; `price_rose` = the supplier price rose after payment (we still buy it at the price you paid). The
+            staff text behind it is never sent to a client.
         held (bool): ZH-AGEDV2HELDVIS: the order is on hold for staff. Nothing is refunded automatically; staff offer a
-            similar domain or Zinn® credit (owner rule).
+            similar domain or Zinn® credit.
         hold_reason (AgedDomainOrderHoldReason): Why it is held; `null` when `held` is false. `sold_after_payment` = the
             supplier sold it before we could buy it; `owner_details_needed` = complete the default domain owner details
             (`PUT /v1/domains/default-registrant`); `transfer_failed` = the transfer into the buyer's Zinn® account stalled

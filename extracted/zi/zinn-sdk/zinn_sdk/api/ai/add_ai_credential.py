@@ -84,10 +84,10 @@ def sync_detailed(
     in the same transaction — one live key per provider, because two is not a richer model, it is an
     ambiguity about which key we are about to spend the customer's money through.
 
-    ⚖️ **The key is TESTED before this responds** — owner instruction 2026-08-20: *"we need to test the
-    api keys when they add them."* A **real** completion with our own prompts and tool format, not the
-    free authentication probe: the narrower question is one a screen would render as a green tick while
-    a recipe fails on its first run. The response carries `state`, `last_error` and `tested_on_save`.
+    ⚖️ **The key is TESTED before this responds** — A **real** completion with our own prompts and tool
+    format, not the free authentication probe: the narrower question is one a screen would render as a
+    green tick while a recipe fails on its first run. The response carries `state`, `last_error` and
+    `tested_on_save`.
 
     ⛔⛔ **A FAILED TEST DOES NOT FAIL THE SAVE.** The key is already in Vault by then. Refusing would
     leave a customer who pasted a valid key with an empty screen and no way to tell "we could not reach
@@ -136,10 +136,10 @@ def sync(
     in the same transaction — one live key per provider, because two is not a richer model, it is an
     ambiguity about which key we are about to spend the customer's money through.
 
-    ⚖️ **The key is TESTED before this responds** — owner instruction 2026-08-20: *"we need to test the
-    api keys when they add them."* A **real** completion with our own prompts and tool format, not the
-    free authentication probe: the narrower question is one a screen would render as a green tick while
-    a recipe fails on its first run. The response carries `state`, `last_error` and `tested_on_save`.
+    ⚖️ **The key is TESTED before this responds** — A **real** completion with our own prompts and tool
+    format, not the free authentication probe: the narrower question is one a screen would render as a
+    green tick while a recipe fails on its first run. The response carries `state`, `last_error` and
+    `tested_on_save`.
 
     ⛔⛔ **A FAILED TEST DOES NOT FAIL THE SAVE.** The key is already in Vault by then. Refusing would
     leave a customer who pasted a valid key with an empty screen and no way to tell "we could not reach
@@ -183,10 +183,10 @@ async def asyncio_detailed(
     in the same transaction — one live key per provider, because two is not a richer model, it is an
     ambiguity about which key we are about to spend the customer's money through.
 
-    ⚖️ **The key is TESTED before this responds** — owner instruction 2026-08-20: *"we need to test the
-    api keys when they add them."* A **real** completion with our own prompts and tool format, not the
-    free authentication probe: the narrower question is one a screen would render as a green tick while
-    a recipe fails on its first run. The response carries `state`, `last_error` and `tested_on_save`.
+    ⚖️ **The key is TESTED before this responds** — A **real** completion with our own prompts and tool
+    format, not the free authentication probe: the narrower question is one a screen would render as a
+    green tick while a recipe fails on its first run. The response carries `state`, `last_error` and
+    `tested_on_save`.
 
     ⛔⛔ **A FAILED TEST DOES NOT FAIL THE SAVE.** The key is already in Vault by then. Refusing would
     leave a customer who pasted a valid key with an empty screen and no way to tell "we could not reach
@@ -233,10 +233,10 @@ async def asyncio(
     in the same transaction — one live key per provider, because two is not a richer model, it is an
     ambiguity about which key we are about to spend the customer's money through.
 
-    ⚖️ **The key is TESTED before this responds** — owner instruction 2026-08-20: *"we need to test the
-    api keys when they add them."* A **real** completion with our own prompts and tool format, not the
-    free authentication probe: the narrower question is one a screen would render as a green tick while
-    a recipe fails on its first run. The response carries `state`, `last_error` and `tested_on_save`.
+    ⚖️ **The key is TESTED before this responds** — A **real** completion with our own prompts and tool
+    format, not the free authentication probe: the narrower question is one a screen would render as a
+    green tick while a recipe fails on its first run. The response carries `state`, `last_error` and
+    `tested_on_save`.
 
     ⛔⛔ **A FAILED TEST DOES NOT FAIL THE SAVE.** The key is already in Vault by then. Refusing would
     leave a customer who pasted a valid key with an empty screen and no way to tell "we could not reach

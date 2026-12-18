@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsQualitySegmentsResponse200]:
-    """Sign-ups, activations and sales per keyword, search term, country and device (za-156).
+    """Sign-ups, activations and sales per keyword, search term, country and device.
 
      Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
     in the request. Each segment's funnel comes from the account's conversion actions put on the signal
@@ -115,7 +115,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsQualitySegmentsResponse200 | None:
-    """Sign-ups, activations and sales per keyword, search term, country and device (za-156).
+    """Sign-ups, activations and sales per keyword, search term, country and device.
 
      Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
     in the request. Each segment's funnel comes from the account's conversion actions put on the signal
@@ -149,7 +149,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsQualitySegmentsResponse200]:
-    """Sign-ups, activations and sales per keyword, search term, country and device (za-156).
+    """Sign-ups, activations and sales per keyword, search term, country and device.
 
      Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
     in the request. Each segment's funnel comes from the account's conversion actions put on the signal
@@ -186,7 +186,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsQualitySegmentsResponse200 | None:
-    """Sign-ups, activations and sales per keyword, search term, country and device (za-156).
+    """Sign-ups, activations and sales per keyword, search term, country and device.
 
      Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
     in the request. Each segment's funnel comes from the account's conversion actions put on the signal

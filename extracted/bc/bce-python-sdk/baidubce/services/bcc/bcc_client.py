@@ -8671,6 +8671,423 @@ class BccClient(bce_base_client.BceBaseClient):
         return self._send_request(http_methods.POST, path, json.dumps(body),
                                   params=params, config=config)
 
+    def describe_migrate_sources(self, migrate_source_ids=None, migrate_source_name=None,
+                                 migrate_status=None, marker=None, max_keys=100, config=None):
+        """
+        Listing the migrate sources of the server migration center.
+
+        Attention: the endpoint must be the global one bcc.baidubce.com.
+
+        :param migrate_source_ids:
+            The optional list of the migrate source id used for exact matching,
+            at most 100 ids.
+        :type migrate_source_ids: list<string>
+
+        :param migrate_source_name:
+            The optional name of the migrate source used for fuzzy matching.
+        :type migrate_source_name: string
+
+        :param migrate_status:
+            The optional status of the migrate source, such as ONLINE/OFFLINE/ERROR.
+        :type migrate_status: string
+
+        :param marker:
+            The optional parameter marker returned by the previous response,
+            empty for the first page.
+        :type marker: string
+
+        :param max_keys:
+            The optional parameter to specify the max number of list result to return,
+            between 1 and 1000, the default value is 100.
+        :type max_keys: int
+
+        :return:
+            The response body contains marker(string), isTruncated(bool),
+            nextMarker(string), maxKeys(int) and migrateSources(list). Every item of
+            migrateSources contains migrateSourceId, migrateSourceName, status, ip,
+            osType, bootMode, osArch, migrateSourceCpu, migrateSourceMemoryInGiB,
+            lastTaskId and migrateSourceDisk.
+        :rtype baidubce.bce_response.BceResponse
+        """
+        body = {}
+        if migrate_source_ids is not None:
+            body['migrateSourceIds'] = migrate_source_ids
+        if migrate_source_name is not None:
+            body['migrateSourceName'] = migrate_source_name
+        if migrate_status is not None:
+            body['migrateStatus'] = migrate_status
+        if marker is not None:
+            body['marker'] = marker
+        if max_keys is not None:
+            body['maxKeys'] = max_keys
+        return self._send_migrate_center_action('DescribeMigrateSources', body, config=config)
+
+    @required(migrate_source_ids=list)
+    def delete_migrate_sources(self, migrate_source_ids, config=None):
+        """
+        Deleting the migrate sources of the server migration center.
+        The source which is used by a running migrate task can not be deleted.
+
+        Attention: the endpoint must be the global one bcc.baidubce.com.
+
+        :param migrate_source_ids:
+            The list of the migrate source id to be deleted.
+        :type migrate_source_ids: list<string>
+
+        :return:
+            The response body contains requestId(string).
+        :rtype baidubce.bce_response.BceResponse
+        """
+        body = {
+            'migrateSourceIds': migrate_source_ids
+        }
+        return self._send_migrate_center_action('DeleteMigrateSources', body, config=config)
+
+    @required(migrate_source_ids=list,
+              target_type=(bytes, str),
+              region_id=(bytes, str),
+              zone_name=(bytes, str),
+              net_mode=(bytes, str))
+    def create_migrate_task(self, migrate_source_ids, target_type, region_id, zone_name, net_mode,
+                            migrate_task_name=None, migrate_task_name_prefix=None,
+                            max_bandwidth_in_mbps=None, instance_id=None, subnet_id=None,
+                            security_group_id=None, image_name=None, image_name_prefix=None,
+                            disks=None, auto_incremental_sync=None, sync_frequency_unit=None,
+                            sync_frequency_period=None, enable_image_inspection=None,
+                            send_notification=None, config=None):
+        """
+        Creating the migrate tasks of the server migration center,
+        one migrate task for each migrate source.
+
+        Attention: the endpoint must be the global one bcc.baidubce.com.
+
+        :param migrate_source_ids:
+            The list of the migrate source ids to be migrated.
+        :type migrate_source_ids: list<string>
+
+        :param target_type:
+            The target type of the migrate task, IMAGE or INSTANCE.
+        :type target_type: string
+
+        :param region_id:
+            The region id of the target resource, such as bj.
+        :type region_id: string
+
+        :param zone_name:
+            The name of the target availability zone, such as cn-bj-a.
+        :type zone_name: string
+
+        :param net_mode:
+            The network transmission mode, public or private.
+        :type net_mode: string
+
+        :param migrate_task_name:
+            The optional name of the migrate task.
+        :type migrate_task_name: string
+
+        :param migrate_task_name_prefix:
+            The optional name prefix of the migrate tasks when creating in batch.
+            It is exclusive with migrate_task_name.
+        :type migrate_task_name_prefix: string
+
+        :param max_bandwidth_in_mbps:
+            The optional max bandwidth in Mbps.
+        :type max_bandwidth_in_mbps: int
+
+        :param instance_id:
+            The optional id of the target instance. It is required when target_type
+            is INSTANCE.
+        :type instance_id: string
+
+        :param subnet_id:
+            The optional id of the subnet used by the transit instance.
+        :type subnet_id: string
+
+        :param security_group_id:
+            The optional id of the security group used by the transit instance.
+        :type security_group_id: string
+
+        :param image_name:
+            The optional name of the image. It is exclusive with image_name_prefix.
+        :type image_name: string
+
+        :param image_name_prefix:
+            The optional name prefix of the images when creating in batch.
+        :type image_name_prefix: string
+
+        :param disks:
+            The optional disk configurations of the migrate sources, one item for
+            one migrate source. Every item is a dict containing migrateSourceId and
+            diskModels, and every disk model contains device, deviceCapacityInGiB,
+            mountPoint and partitions. Every partition contains partition,
+            partitionCapacityInGiB and mountPoint. When the disks of one source are
+            not specified, the reported disks of the source are used.
+            For example:
+            [{'migrateSourceId': 's-xxxxxxxx',
+              'diskModels': [{'device': 'vda',
+                              'deviceCapacityInGiB': 40,
+                              'mountPoint': '/',
+                              'partitions': [{'partition': 'vda1',
+                                              'partitionCapacityInGiB': 40,
+                                              'mountPoint': '/'}]}]}]
+        :type disks: list<dict>
+
+        :param auto_incremental_sync:
+            The optional parameter to enable the incremental sync.
+        :type auto_incremental_sync: bool
+
+        :param sync_frequency_unit:
+            The optional unit of the sync frequency, hour or day.
+        :type sync_frequency_unit: string
+
+        :param sync_frequency_period:
+            The optional period of the sync frequency.
+        :type sync_frequency_period: int
+
+        :param enable_image_inspection:
+            The optional parameter to enable the image inspection.
+        :type enable_image_inspection: bool
+
+        :param send_notification:
+            The optional parameter to send the notification.
+        :type send_notification: bool
+
+        :return:
+            The response body contains requestId(string) and migrateTaskIds(list).
+        :rtype baidubce.bce_response.BceResponse
+        """
+        body = {
+            'migrateSourceIds': migrate_source_ids,
+            'targetType': target_type,
+            'regionId': region_id,
+            'zoneName': zone_name,
+            'netMode': net_mode
+        }
+        if migrate_task_name is not None:
+            body['migrateTaskName'] = migrate_task_name
+        if migrate_task_name_prefix is not None:
+            body['migrateTaskNamePrefix'] = migrate_task_name_prefix
+        if max_bandwidth_in_mbps is not None:
+            body['maxBandwidthInMbps'] = max_bandwidth_in_mbps
+        if instance_id is not None:
+            body['instanceId'] = instance_id
+        if subnet_id is not None:
+            body['subnetId'] = subnet_id
+        if security_group_id is not None:
+            body['securityGroupId'] = security_group_id
+        if image_name is not None:
+            body['imageName'] = image_name
+        if image_name_prefix is not None:
+            body['imageNamePrefix'] = image_name_prefix
+        if disks is not None:
+            body['disks'] = disks
+        if auto_incremental_sync is not None:
+            body['autoIncrementalSync'] = auto_incremental_sync
+        if sync_frequency_unit is not None:
+            body['syncFrequencyUnit'] = sync_frequency_unit
+        if sync_frequency_period is not None:
+            body['syncFrequencyPeriod'] = sync_frequency_period
+        if enable_image_inspection is not None:
+            body['enableImageInspection'] = enable_image_inspection
+        if send_notification is not None:
+            body['sendNotification'] = send_notification
+        return self._send_migrate_center_action('CreateMigrateTask', body, config=config)
+
+    @required(migrate_task_ids=list)
+    def delete_migrate_tasks(self, migrate_task_ids, config=None):
+        """
+        Deleting the migrate tasks of the server migration center.
+
+        Attention: the endpoint must be the global one bcc.baidubce.com.
+
+        :param migrate_task_ids:
+            The list of the migrate task id to be deleted.
+        :type migrate_task_ids: list<string>
+
+        :return:
+            The response body contains requestId(string).
+        :rtype baidubce.bce_response.BceResponse
+        """
+        body = {
+            'migrateTaskIds': migrate_task_ids
+        }
+        return self._send_migrate_center_action('DeleteMigrateTasks', body, config=config)
+
+    @required(migrate_task_ids=list)
+    def start_migrate_task(self, migrate_task_ids, config=None):
+        """
+        Starting the migrate tasks of the server migration center.
+
+        Attention: the endpoint must be the global one bcc.baidubce.com.
+
+        :param migrate_task_ids:
+            The list of the migrate task id to be started.
+        :type migrate_task_ids: list<string>
+
+        :return:
+            The response body contains requestId(string).
+        :rtype baidubce.bce_response.BceResponse
+        """
+        body = {
+            'migrateTaskIds': migrate_task_ids
+        }
+        return self._send_migrate_center_action('StartMigrateTask', body, config=config)
+
+    @required(migrate_task_ids=list)
+    def pause_migrate_task(self, migrate_task_ids, config=None):
+        """
+        Pausing the migrate tasks of the server migration center.
+
+        Attention: the endpoint must be the global one bcc.baidubce.com.
+
+        :param migrate_task_ids:
+            The list of the migrate task id to be paused.
+        :type migrate_task_ids: list<string>
+
+        :return:
+            The response body contains requestId(string).
+        :rtype baidubce.bce_response.BceResponse
+        """
+        body = {
+            'migrateTaskIds': migrate_task_ids
+        }
+        return self._send_migrate_center_action('PauseMigrateTask', body, config=config)
+
+    @required(migrate_task_ids=list)
+    def start_incremental_migrate(self, migrate_task_ids, config=None):
+        """
+        Starting the incremental migration of the migrate tasks.
+
+        Attention: the endpoint must be the global one bcc.baidubce.com.
+
+        :param migrate_task_ids:
+            The list of the migrate task id to be incrementally synced.
+        :type migrate_task_ids: list<string>
+
+        :return:
+            The response body contains requestId(string).
+        :rtype baidubce.bce_response.BceResponse
+        """
+        body = {
+            'migrateTaskIds': migrate_task_ids
+        }
+        return self._send_migrate_center_action('StartIncrementalMigrate', body, config=config)
+
+    @required(migrate_task_ids=list)
+    def finish_incremental_migrate(self, migrate_task_ids, last_sync=False, config=None):
+        """
+        Finishing the incremental migration of the migrate tasks.
+
+        Attention: the endpoint must be the global one bcc.baidubce.com.
+
+        :param migrate_task_ids:
+            The list of the migrate task id to be finished.
+        :type migrate_task_ids: list<string>
+
+        :param last_sync:
+            Whether this is the last sync. It decides whether the task goes to the
+            last syncing state or the sync finished state. The default value is False.
+        :type last_sync: bool
+
+        :return:
+            The response body contains requestId(string).
+        :rtype baidubce.bce_response.BceResponse
+        """
+        body = {
+            'migrateTaskIds': migrate_task_ids,
+            'lastSync': last_sync
+        }
+        return self._send_migrate_center_action('FinishIncrementalMigrate', body, config=config)
+
+    def describe_migrate_tasks(self, migrate_task_ids=None, migrate_task_name=None,
+                               migrate_source_id=None, connection_status=None, task_status=None,
+                               marker=None, max_keys=100, config=None):
+        """
+        Listing the migrate tasks of the server migration center.
+
+        Attention: the endpoint must be the global one bcc.baidubce.com.
+
+        :param migrate_task_ids:
+            The optional list of the migrate task id used for exact matching.
+        :type migrate_task_ids: list<string>
+
+        :param migrate_task_name:
+            The optional name of the migrate task used for fuzzy matching.
+        :type migrate_task_name: string
+
+        :param migrate_source_id:
+            The optional id of the migrate source used to filter the result.
+        :type migrate_source_id: string
+
+        :param connection_status:
+            The optional connection status of the migrate task, such as ONLINE/OFFLINE.
+        :type connection_status: string
+
+        :param task_status:
+            The optional status of the migrate task.
+        :type task_status: string
+
+        :param marker:
+            The optional parameter marker returned by the previous response,
+            empty for the first page.
+        :type marker: string
+
+        :param max_keys:
+            The optional parameter to specify the max number of list result to return,
+            between 1 and 1000, the default value is 100.
+        :type max_keys: int
+
+        :return:
+            The response body contains marker(string), isTruncated(bool),
+            nextMarker(string), maxKeys(int) and migrateTasks(list). Every item of
+            migrateTasks contains migrateTaskId, migrateTaskName, connectStatus,
+            taskStatus, taskRate, taskCompletionTime, migrateProduct, vpcId, subnetId,
+            securityGroupId, transitInstance, sourceIp, destinationIp, instanceId
+            and imageId.
+        :rtype baidubce.bce_response.BceResponse
+        """
+        body = {}
+        if migrate_task_ids is not None:
+            body['migrateTaskIds'] = migrate_task_ids
+        if migrate_task_name is not None:
+            body['migrateTaskName'] = migrate_task_name
+        if migrate_source_id is not None:
+            body['migrateSourceId'] = migrate_source_id
+        if connection_status is not None:
+            body['connectionStatus'] = connection_status
+        if task_status is not None:
+            body['taskStatus'] = task_status
+        if marker is not None:
+            body['marker'] = marker
+        if max_keys is not None:
+            body['maxKeys'] = max_keys
+        return self._send_migrate_center_action('DescribeMigrateTasks', body, config=config)
+
+    def _send_migrate_center_action(self, action, body, config=None):
+        """
+        Sending one server migration center request. All the actions of the server
+        migration center share the root path and are routed by the action parameter,
+        so the endpoint must be the global one bcc.baidubce.com.
+
+        :param action:
+            The action name of the server migration center.
+        :type action: string
+
+        :param body:
+            The request body dict of the action.
+        :type body: dict
+
+        :return:
+            The response of the action.
+        :rtype baidubce.bce_response.BceResponse
+        """
+        path = b'/'
+        params = {
+            'action': action
+        }
+        return self._send_action_request(http_methods.POST, path, json.dumps(body),
+                                         params=params, config=config)
+
 
 
 def generate_client_token_by_uuid():

@@ -33,10 +33,10 @@ class EmptyAdsAudienceResponse202:
         consent (AdsAudienceConsent):
         members (AdsAudienceMembers):
         blocked_by (AdsAudienceBlockedByType1 | AdsAudienceBlockedByType2Type1 | AdsAudienceBlockedByType3Type1 | None):
-            Why nothing is sent now. `noSourceConsent` (za-95) = the list is filled from a CRM source whose Customer Match
-            consents (BOTH ad_user_data and ad_personalization) are not attested; the remedy is to attest both for that
-            source on the list. A list that may not add people (`noConsent` / `noSourceConsent`) still has its removals
-            sent: withdrawing consent or unlinking the CRM takes everyone off at the network.
+            Why nothing is sent now. `noSourceConsent` = the list is filled from a CRM source whose Customer Match consents
+            (BOTH ad_user_data and ad_personalization) are not attested; the remedy is to attest both for that source on the
+            list. A list that may not add people (`noConsent` / `noSourceConsent`) still has its removals sent: withdrawing
+            consent or unlinking the CRM takes everyone off at the network.
         last_status (AdsAudienceLastStatus):
         created_at (datetime.datetime):
         description (str | Unset):
@@ -46,8 +46,8 @@ class EmptyAdsAudienceResponse202:
         added_last (int | Unset):
         removed_last (int | Unset):
         at_network_list (bool | Unset):
-        crm_feed (AdsAudienceCrmFeed | None | Unset): za-95 — the CRM source filling this list automatically (null = an
-            uploaded list).
+        crm_feed (AdsAudienceCrmFeed | None | Unset): The CRM source filling this list automatically (null = an uploaded
+            list).
         sync_started (bool | Unset):
     """
 

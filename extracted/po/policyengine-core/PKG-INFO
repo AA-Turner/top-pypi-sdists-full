@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: policyengine-core
-Version: 3.49.19
+Version: 3.49.23
 Summary: Core microsimulation engine enabling country-specific policy models.
 Project-URL: Homepage, https://github.com/policyengine/policyengine-core
 Author-email: PolicyEngine <hello@policyengine.org>
@@ -41,6 +41,7 @@ Requires-Dist: markupsafe==2.0.1; extra == 'dev'
 Requires-Dist: pytest-cov; extra == 'dev'
 Requires-Dist: pytest-rerunfailures<17,>=16.2; extra == 'dev'
 Requires-Dist: ruff==0.16.10; extra == 'dev'
+Requires-Dist: shellcheck-py==0.11.0.1; extra == 'dev'
 Requires-Dist: sphinx-argparse==0.4.0; extra == 'dev'
 Requires-Dist: sphinx-math-dollar==1.2.1; extra == 'dev'
 Requires-Dist: sphinx==5.0.0; extra == 'dev'
@@ -76,15 +77,23 @@ See the [documentation](https://policyengine.github.io/policyengine-core/) for A
 
 ## Development
 
+`make install` creates `.venv` from `uv.lock` (`uv sync --frozen --all-extras`)
+and needs uv 0.13 or newer: `pyproject.toml` refuses older releases, and CI
+installs the release `.github/uv-version.txt` names. It always uses the
+project's `.venv` and ignores an activated virtual environment, which
+`make install` installed into from 3.49.14. If an earlier `make install` put
+core into your system Python or an activated environment, run it again and
+use `uv run` from then on.
+
 ```bash
-# Install dev dependencies (uses uv)
+# Create .venv from uv.lock, with every extra
 make install
 
 # Run the full test suite
 make test
 
 # Run a single test
-uv run pytest tests/core/test_file.py::test_name -v
+uv run --frozen --all-extras pytest tests/core/test_file.py::test_name -v
 
 # Format before committing (CI enforces)
 make format
@@ -94,7 +103,14 @@ make format
 uvx --from actionlint-py==1.7.12.25 actionlint
 ```
 
-**Always use `uv run`** for Python commands; bare `python` / `pytest` / `pip` may pick up the wrong environment.
+**Always use `uv run --frozen --all-extras`** for Python commands, as the
+Makefile does: it runs them in `.venv` with the versions `uv.lock` records,
+while bare `python` / `pytest` / `pip` may pick up another environment.
+A pull request that changes a requirement in `pyproject.toml` runs `uv lock`
+and commits `uv.lock`, since the Rules registry job's `uv lock --check` fails
+otherwise.
+Dependabot proposes newer locked versions every week, in a pull request that
+changes only `uv.lock` and needs no changelog fragment.
 
 Contributions: see [CONTRIBUTING.md](./CONTRIBUTING.md) for branching, PR conventions, and the towncrier `changelog.d/` workflow. Default branch is `master`.
 

@@ -21,7 +21,7 @@ class SeoProductRunResult:
     [{question, answer, source_url}]. `brief`: `median_words`, `questions`, `terms`, `term_stats` [{term, pages, min,
     median, max}] (terms several top pages share and how often each uses them), `entities` [{name, pages}],
     `page_questions`, `pages` [{url, title, words, headings, outline [{level, text}], read}] — the content optimiser's
-    model (zs-766); the pages' text is never returned or stored. `domain_overview`: `domains` [{monthly_visits|null,
+    model; the pages' text is never returned or stored. `domain_overview`: `domains` [{monthly_visits|null,
     keywords|null, top3, top10, top_keywords, top_pages, backlinks|null}]. `visibility`: `own`, `domains` [{domain,
     visibility %}], `leaders`, `pages` [{url, visibility}], `phrases` [{positions, url, top}]. `trends`: `time_range`,
     `phrases` [{phrase, average, points [{date, value|null}], top, rising, seasonality [{month, value}]}].

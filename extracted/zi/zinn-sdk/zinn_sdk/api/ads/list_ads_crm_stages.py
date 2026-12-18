@@ -85,7 +85,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsCrmStagesResponse200]:
-    """The stages the connected CRM holds, to map to conversion actions (za-160).
+    """The stages the connected CRM holds, to map to conversion actions.
 
      Gated on `ads.view`. One read of the customer's own CRM (lifecycle stages, deal stages, lead
     statuses, a sheet's stage column); an upload source answers an empty list. A vendor refusal answers
@@ -121,7 +121,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsCrmStagesResponse200 | None:
-    """The stages the connected CRM holds, to map to conversion actions (za-160).
+    """The stages the connected CRM holds, to map to conversion actions.
 
      Gated on `ads.view`. One read of the customer's own CRM (lifecycle stages, deal stages, lead
     statuses, a sheet's stage column); an upload source answers an empty list. A vendor refusal answers
@@ -152,7 +152,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsCrmStagesResponse200]:
-    """The stages the connected CRM holds, to map to conversion actions (za-160).
+    """The stages the connected CRM holds, to map to conversion actions.
 
      Gated on `ads.view`. One read of the customer's own CRM (lifecycle stages, deal stages, lead
     statuses, a sheet's stage column); an upload source answers an empty list. A vendor refusal answers
@@ -186,7 +186,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsCrmStagesResponse200 | None:
-    """The stages the connected CRM holds, to map to conversion actions (za-160).
+    """The stages the connected CRM holds, to map to conversion actions.
 
      Gated on `ads.view`. One read of the customer's own CRM (lifecycle stages, deal stages, lead
     statuses, a sheet's stage column); an upload source answers an empty list. A vendor refusal answers

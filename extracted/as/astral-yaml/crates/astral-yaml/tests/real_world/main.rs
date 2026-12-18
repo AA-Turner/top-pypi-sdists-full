@@ -22,9 +22,8 @@ fn assert_alias_targets(stream: &astral_yaml::Stream<'_>) {
             .filter(|candidate| {
                 candidate.span.start() < node.span.start()
                     && candidate
-                        .anchor
-                        .as_ref()
-                        .is_some_and(|anchor| anchor.value == *name)
+                        .anchor()
+                        .is_some_and(|anchor| anchor.name() == *name)
             })
             .max_by_key(|candidate| candidate.span.start())
             .unwrap();
@@ -60,7 +59,8 @@ fn check_fixture(name: &str) -> String {
     tree
 }
 
-// The rejected fixtures exercise flow continuation indentation and document-scoped tag handles.
+// Rejections cover duplicate keys, flow indentation, and document-scoped tag handles.
+// https://yaml.org/spec/1.2.2/#3213-node-comparison
 // https://yaml.org/spec/1.2.2/#rule-s-flow-line-prefix
 // https://yaml.org/spec/1.2.2/#rule-s-l+flow-in-block
 // https://yaml.org/spec/1.2.2/#6821-tag-handles

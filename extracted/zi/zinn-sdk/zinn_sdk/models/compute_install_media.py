@@ -13,7 +13,7 @@ class ComputeInstallMedia:
     """
     Attributes:
         id (str):
-        name (str): The disc's human name
+        name (str): The disc's human name, e.g. "Ubuntu 24.04".
         architecture (str): `x86` or `arm`.
     """
 

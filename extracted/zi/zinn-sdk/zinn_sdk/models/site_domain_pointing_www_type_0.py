@@ -18,15 +18,14 @@ T = TypeVar("T", bound="SiteDomainPointingWwwType0")
 
 @_attrs_define
 class SiteDomainPointingWwwType0:
-    """Whether `www.<apex>` answers (P4-030 www hint). The apex alone decides "live"; this is the hint beside it. `ok`
-    resolves; `missing` resolves nowhere and the customer adds `record` at their DNS provider; `adding` resolves nowhere
-    and the zone is delegated to us, so the serving sweep publishes `record` itself; `unknown` has no reading yet;
-    `elsewhere` resolves, but not where the apex does (straight at a box past the CDN the apex uses, or off the box the
-    apex is on), so the customer replaces it with `record` (a CNAME to the apex, never a box address); `correcting` is
-    `elsewhere` in a zone delegated to us where `www` answers only our own origin box, so the serving sweep replaces it
-    with `record` itself (RECOVER r36). `dns_at_zinn` says whether that change is made in our DNS editor (the zone is
-    delegated to us) or at the customer's DNS provider. Null when the name has no `www.` partner (a subdomain, or a
-    `www.` primary).
+    """Whether `www.<apex>` answers (www hint). The apex alone decides "live"; this is the hint beside it. `ok` resolves;
+    `missing` resolves nowhere and the customer adds `record` at their DNS provider; `adding` resolves nowhere and the
+    zone is delegated to us, so the serving sweep publishes `record` itself; `unknown` has no reading yet; `elsewhere`
+    resolves, but not where the apex does (straight at a box past the CDN the apex uses, or off the box the apex is on),
+    so the customer replaces it with `record` (a CNAME to the apex, never a box address); `correcting` is `elsewhere` in
+    a zone delegated to us where `www` answers only our own origin box, so the serving sweep replaces it with `record`
+    itself (RECOVER r36). `dns_at_zinn` says whether that change is made in our DNS editor (the zone is delegated to us)
+    or at the customer's DNS provider. Null when the name has no `www.` partner (a subdomain, or a `www.` primary).
 
         Attributes:
             host (str):  Example: www.example.com.

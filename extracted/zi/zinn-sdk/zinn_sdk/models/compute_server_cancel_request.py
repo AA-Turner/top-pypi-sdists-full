@@ -12,9 +12,8 @@ T = TypeVar("T", bound="ComputeServerCancelRequest")
 
 @_attrs_define
 class ComputeServerCancelRequest:
-    """P3-003. `confirm` is the server's exact `name`, checked server-side. Required only while live sites are on the
-    server; without it (or with a different name) the cancel is refused with 422
-    `refusal.compute.cancelServerWithSites`.
+    """`Confirm` is the server's exact `name`, checked server-side. Required only while live sites are on the server;
+    without it (or with a different name) the cancel is refused with 422 `refusal.compute.cancelServerWithSites`.
 
         Attributes:
             confirm (str | Unset): The server's `name`, typed by the customer. Compared case-sensitively after trimming

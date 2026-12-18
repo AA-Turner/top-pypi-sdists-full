@@ -36,14 +36,13 @@ class AdsTrackingCheck:
         credited_after (int | None):
         gap_pct (int | None): Negative = the network over-counts.
         by_kind (AdsTrackingCheckByKind):
-        by_action (AdsTrackingCheckByAction): What the network credited per compared action. On ChatGPT Ads (za-320)
-            with no action chosen the one key is `all_goals` (every goal conversion of the account); otherwise the keys are
-            the chosen conversion event setting ids.
-        by_provider (list[AdsTrackingCheckByProviderItem]): za-124: the real outcomes per checkout provider (stripe,
-            paddle, freemius) or other source (store, plugin, crm, events, ledger), largest first, and how many of them the
-            network can match (its click id or a hashed e-mail). The network credits per conversion action, never per
-            provider, so `lost` is the provider's own gap: real outcomes no tag and no upload can be credited for. Rows sum
-            to `real`.
+        by_action (AdsTrackingCheckByAction): What the network credited per compared action. On ChatGPT Ads with no
+            action chosen the one key is `all_goals` (every goal conversion of the account); otherwise the keys are the
+            chosen conversion event setting ids.
+        by_provider (list[AdsTrackingCheckByProviderItem]): The real outcomes per checkout provider (stripe, paddle,
+            freemius) or other source (store, plugin, crm, events, ledger), largest first, and how many of them the network
+            can match (its click id or a hashed e-mail). The network credits per conversion action, never per provider, so
+            `lost` is the provider's own gap: real outcomes no tag and no upload can be credited for. Rows sum to `real`.
         diagnoses (list[AdsTrackingCheckDiagnosesItem]): The fix assistant's findings, filtered by the network's
             registry row on read (ZA320-FU3): no upload finding (noUploadAction, uploadActionNotPrimary,
             uploadRequestRejected, uploadResponseUnreadable) on a network that takes no conversion upload (ChatGPT Ads), no

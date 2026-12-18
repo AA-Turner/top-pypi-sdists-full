@@ -201,6 +201,11 @@ def render_signed_out(*, should_paint: bool = True) -> str:
     return render_failure(NOTE_SIGNED_OUT, should_paint=should_paint)
 
 
+def render_sign_in_here(*, should_paint: bool = True) -> str:
+    """The line where this computer has no key of its own, only another computer's (F1 D24)."""
+    return render_failure(NOTE_SIGN_IN_HERE, should_paint=should_paint)
+
+
 def get_lowered_status_word(config: "dict | None" = None) -> str:
     """The newest machine-wide lowering's status words (`load_lowered_now`), else ""."""
     for entry in load_lowered_now(config):

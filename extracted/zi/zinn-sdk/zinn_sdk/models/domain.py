@@ -22,7 +22,7 @@ T = TypeVar("T", bound="Domain")
 @_attrs_define
 class Domain:
     """A registered or connected domain. The registrar reference, credential connection and auth-code are engine secrets
-    and are never returned (§2.4).
+    and are never returned.
 
         Attributes:
             id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.

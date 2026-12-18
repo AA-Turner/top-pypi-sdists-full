@@ -110,13 +110,13 @@ def sync_detailed(
     `urls` (for example `domain` or `zone`), a URL on another host, a non-http(s) URL, an empty list or
     more than 30 URLs is a `422`, not a silently ignored field.
 
-    ⛔ **A URL purge is never widened into a full purge** (P6e-019). Every CDN network we drive purges
-    only the named objects; a network whose driver cannot purge by URL answers `422` with
+    ⛔ **A URL purge is never widened into a full purge**. Every CDN network we drive purges only the
+    named objects; a network whose driver cannot purge by URL answers `422` with
     `refusal.edge.urlPurgeUnsupported` (`details[0].code` `URL_PURGE_UNSUPPORTED`) before any vendor
     call, and nothing is purged. Send no body to clear everything instead.
 
-    ⛔ **A prefix purge is never widened either** (P6e-018): CloudFront, Cloudflare and Bunny clear only
-    the objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
+    ⛔ **A prefix purge is never widened either**: CloudFront, Cloudflare and Bunny clear only the
+    objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
     (`details[0].code` `PREFIX_PURGE_UNSUPPORTED`) before any vendor call. Only `urls` or `prefix` may
     be sent, never both.
 
@@ -169,13 +169,13 @@ def sync(
     `urls` (for example `domain` or `zone`), a URL on another host, a non-http(s) URL, an empty list or
     more than 30 URLs is a `422`, not a silently ignored field.
 
-    ⛔ **A URL purge is never widened into a full purge** (P6e-019). Every CDN network we drive purges
-    only the named objects; a network whose driver cannot purge by URL answers `422` with
+    ⛔ **A URL purge is never widened into a full purge**. Every CDN network we drive purges only the
+    named objects; a network whose driver cannot purge by URL answers `422` with
     `refusal.edge.urlPurgeUnsupported` (`details[0].code` `URL_PURGE_UNSUPPORTED`) before any vendor
     call, and nothing is purged. Send no body to clear everything instead.
 
-    ⛔ **A prefix purge is never widened either** (P6e-018): CloudFront, Cloudflare and Bunny clear only
-    the objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
+    ⛔ **A prefix purge is never widened either**: CloudFront, Cloudflare and Bunny clear only the
+    objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
     (`details[0].code` `PREFIX_PURGE_UNSUPPORTED`) before any vendor call. Only `urls` or `prefix` may
     be sent, never both.
 
@@ -223,13 +223,13 @@ async def asyncio_detailed(
     `urls` (for example `domain` or `zone`), a URL on another host, a non-http(s) URL, an empty list or
     more than 30 URLs is a `422`, not a silently ignored field.
 
-    ⛔ **A URL purge is never widened into a full purge** (P6e-019). Every CDN network we drive purges
-    only the named objects; a network whose driver cannot purge by URL answers `422` with
+    ⛔ **A URL purge is never widened into a full purge**. Every CDN network we drive purges only the
+    named objects; a network whose driver cannot purge by URL answers `422` with
     `refusal.edge.urlPurgeUnsupported` (`details[0].code` `URL_PURGE_UNSUPPORTED`) before any vendor
     call, and nothing is purged. Send no body to clear everything instead.
 
-    ⛔ **A prefix purge is never widened either** (P6e-018): CloudFront, Cloudflare and Bunny clear only
-    the objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
+    ⛔ **A prefix purge is never widened either**: CloudFront, Cloudflare and Bunny clear only the
+    objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
     (`details[0].code` `PREFIX_PURGE_UNSUPPORTED`) before any vendor call. Only `urls` or `prefix` may
     be sent, never both.
 
@@ -280,13 +280,13 @@ async def asyncio(
     `urls` (for example `domain` or `zone`), a URL on another host, a non-http(s) URL, an empty list or
     more than 30 URLs is a `422`, not a silently ignored field.
 
-    ⛔ **A URL purge is never widened into a full purge** (P6e-019). Every CDN network we drive purges
-    only the named objects; a network whose driver cannot purge by URL answers `422` with
+    ⛔ **A URL purge is never widened into a full purge**. Every CDN network we drive purges only the
+    named objects; a network whose driver cannot purge by URL answers `422` with
     `refusal.edge.urlPurgeUnsupported` (`details[0].code` `URL_PURGE_UNSUPPORTED`) before any vendor
     call, and nothing is purged. Send no body to clear everything instead.
 
-    ⛔ **A prefix purge is never widened either** (P6e-018): CloudFront, Cloudflare and Bunny clear only
-    the objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
+    ⛔ **A prefix purge is never widened either**: CloudFront, Cloudflare and Bunny clear only the
+    objects under `prefix`; any other network answers `422` `refusal.edge.prefixPurgeUnsupported`
     (`details[0].code` `PREFIX_PURGE_UNSUPPORTED`) before any vendor call. Only `urls` or `prefix` may
     be sent, never both.
 

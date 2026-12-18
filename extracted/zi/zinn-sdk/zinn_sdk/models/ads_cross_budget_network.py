@@ -27,7 +27,7 @@ class AdsCrossBudgetNetwork:
         value_minor (int): Conversion value on the goals used for BIDDING only (Google `conversions_value`; 0 for a
             network whose value is not read). `roas_pct` is over this value; never divide it by `conversions_milli`.
         cost_per_conversion_minor (int | None): Cost per RECORDED conversion.
-        roas_pct (int | None): Biddable value per unit spent
+        roas_pct (int | None): Biddable value per unit spent, as a percent.
         reason (AdsCrossBudgetNetworkReason):
     """
 

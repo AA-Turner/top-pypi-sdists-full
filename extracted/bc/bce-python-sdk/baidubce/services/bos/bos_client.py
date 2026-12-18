@@ -1701,10 +1701,44 @@ class BosClient(BceBaseClient):
         :return:
             **HttpResponse Class**
         """
-        key_list_json = [{'key': compat.convert_to_string(k)} for k in key_list]
+        objects = [{'key': compat.convert_to_string(k)} for k in key_list]
+        return self.delete_multiple_objects_v2(bucket_name, objects, config=config)
+
+    @required(bucket_name=(bytes, str), objects=(list, ))
+    def delete_multiple_objects_v2(self, bucket_name, objects, config=None):
+        """
+        Delete Multiple Objects, each object to delete is described by a dict
+
+        :type bucket_name: string
+        :param bucket_name: None
+
+        :type objects: list of dict
+        :param objects: objects to delete, in the same form as the "objects" field of the
+            request body. Each item must contain "key", and may contain "versionId" to delete
+            a specific version of the object in a versioning bucket, for example
+            [{"key": "key1"}, {"key": "key2", "versionId": "AJeQIA+5cxU="}]
+            No other field is allowed in the item, a ValueError is raised otherwise.
+        :return:
+            **HttpResponse Class**
+        """
+        object_list = []
+        for item in objects:
+            if not isinstance(item, dict):
+                raise TypeError('each item of objects should be a dict, but got %s' % type(item))
+            invalid_fields = [name for name in item if name not in ('key', 'versionId')]
+            if invalid_fields:
+                raise ValueError(
+                    'invalid field in the item of objects: %s, only "key" and "versionId" are allowed'
+                    % ', '.join('"%s"' % name for name in invalid_fields))
+            if item.get('key') is None:
+                raise ValueError('each item of objects should contain "key"')
+            obj = {'key': compat.convert_to_string(item['key'])}
+            if item.get('versionId') is not None:
+                obj['versionId'] = compat.convert_to_string(item['versionId'])
+            object_list.append(obj)
         return self._send_request(http_methods.POST, 
                                   bucket_name, 
-                                  body=json.dumps({'objects': key_list_json}),
+                                  body=json.dumps({'objects': object_list}),
                                   params={b'delete': b''},
                                   config=config)
 

@@ -29,7 +29,7 @@ class AdsTracking:
         settings (AdsTrackingSettings): One ad account's tracking-truth settings.
         latest (AdsTrackingCheck | None):
         history (list[AdsTrackingCheck]):
-        hold (AdsTrackingHoldType0 | None): Why the autopilot is not judging this account today (za-116), or null.
+        hold (AdsTrackingHoldType0 | None): Why the autopilot is not judging this account today, or null.
         outcomes (AdsTrackingOutcomes): Outcomes per recovery status.
         given_up (int): Uploads Google accepted and never gave a verdict on within 3 days (not refunded, still inside
             the network's upload window). Nothing more is sent automatically; `POST .../tracking/retry` sends exactly these

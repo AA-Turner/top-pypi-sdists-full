@@ -19,7 +19,7 @@ class SetAdsBriefBody:
     """
     Attributes:
         objective (SetAdsBriefBodyObjective):
-        budget_minor (int): The monthly budget, integer minor units of `currency` (§2.8).
+        budget_minor (int): The monthly budget, integer minor units of `currency`.
         currency (str): ISO 4217
         org_id (UUID | Unset):
         target (int | None | Unset): `leads` — a cost per conversion in minor units; `revenue` — a ROAS in %.

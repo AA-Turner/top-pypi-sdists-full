@@ -92,9 +92,9 @@ def sync_detailed(
 ) -> Response[AdsShieldClaim | Error]:
     """Record that a person sent the pack through Google's form.
 
-     Gated on `ads.manage`; audit action `ads.shield_claim_sent`. Zinn® never files a claim itself (owner
-    ruling) — this records the person's word and, optionally, Google's reference, so the credit can be
-    looked for on the following invoices.
+     Gated on `ads.manage`; audit action `ads.shield_claim_sent`. Zinn® never files a claim itself — this
+    records the person's word and, optionally, Google's reference, so the credit can be looked for on
+    the following invoices.
 
     Args:
         claim_id (UUID):
@@ -128,9 +128,9 @@ def sync(
 ) -> AdsShieldClaim | Error | None:
     """Record that a person sent the pack through Google's form.
 
-     Gated on `ads.manage`; audit action `ads.shield_claim_sent`. Zinn® never files a claim itself (owner
-    ruling) — this records the person's word and, optionally, Google's reference, so the credit can be
-    looked for on the following invoices.
+     Gated on `ads.manage`; audit action `ads.shield_claim_sent`. Zinn® never files a claim itself — this
+    records the person's word and, optionally, Google's reference, so the credit can be looked for on
+    the following invoices.
 
     Args:
         claim_id (UUID):
@@ -159,9 +159,9 @@ async def asyncio_detailed(
 ) -> Response[AdsShieldClaim | Error]:
     """Record that a person sent the pack through Google's form.
 
-     Gated on `ads.manage`; audit action `ads.shield_claim_sent`. Zinn® never files a claim itself (owner
-    ruling) — this records the person's word and, optionally, Google's reference, so the credit can be
-    looked for on the following invoices.
+     Gated on `ads.manage`; audit action `ads.shield_claim_sent`. Zinn® never files a claim itself — this
+    records the person's word and, optionally, Google's reference, so the credit can be looked for on
+    the following invoices.
 
     Args:
         claim_id (UUID):
@@ -193,9 +193,9 @@ async def asyncio(
 ) -> AdsShieldClaim | Error | None:
     """Record that a person sent the pack through Google's form.
 
-     Gated on `ads.manage`; audit action `ads.shield_claim_sent`. Zinn® never files a claim itself (owner
-    ruling) — this records the person's word and, optionally, Google's reference, so the credit can be
-    looked for on the following invoices.
+     Gated on `ads.manage`; audit action `ads.shield_claim_sent`. Zinn® never files a claim itself — this
+    records the person's word and, optionally, Google's reference, so the credit can be looked for on
+    the following invoices.
 
     Args:
         claim_id (UUID):

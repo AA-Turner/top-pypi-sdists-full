@@ -15,12 +15,14 @@ use serde::Serialize;
 /// Replaces the deleted managed-download version constant.
 pub(crate) const EMBEDDED_ZCCACHE_VERSION: &str = zccache::core::VERSION;
 
+pub(crate) mod dag_cmd;
 mod release_worktree;
 mod report;
 mod session;
 pub(crate) mod snapshot;
 pub mod snapshot_erofs;
 pub mod snapshot_kv;
+pub mod snapshot_read_through;
 pub mod snapshot_remote;
 mod store_budget;
 mod trim;
@@ -39,12 +41,24 @@ pub(crate) use store_budget::{run_cache_gc_command, run_cache_stats_command};
 pub(crate) use trim::{run_cache_prune_target_command, run_cache_trim_target_command, TrimProfile};
 
 pub(crate) fn clear_zccache_cache() -> Result<(), SoldrError> {
-    // soldr#1368: no externally-resolved zccache binary to run
-    // `zccache clear` against — compile caching lives in the soldr-daemon
-    // embedded service. `soldr cache clean` now just removes soldr's own
-    // on-disk zccache state directory.
     let paths = SoldrPaths::new()?;
-    let zccache_dir = managed_zccache_cache_dir(&paths)?;
+    let live_pid = crate::daemon::lifecycle::is_live(&paths);
+    clear_zccache_cache_in(&paths, live_pid)
+}
+
+pub(crate) fn clear_zccache_cache_in(
+    paths: &SoldrPaths,
+    live_daemon_pid: Option<u32>,
+) -> Result<(), SoldrError> {
+    // soldr#3992: never delete the embedded zccache state tree out from under a
+    // live daemon (which races background writers and fails with ENOTEMPTY).
+    if let Some(pid) = live_daemon_pid {
+        return Err(SoldrError::Other(format!(
+            "cannot clean zccache state while soldr-daemon (PID {pid}) is running; \
+             run `soldr daemon stop` first, then retry `soldr clean`"
+        )));
+    }
+    let zccache_dir = managed_zccache_cache_dir(paths)?;
 
     if zccache_dir.exists() {
         std::fs::remove_dir_all(&zccache_dir)?;
@@ -118,6 +132,12 @@ pub(crate) struct StatusOutput {
     fallbacks: crate::compile_fallback_rollup::FallbackRollup,
     /// Rollup of explicit `ZCCACHE_DISABLE=1` cache-bypass sessions (soldr#4203).
     cache_bypasses: crate::cache_bypass::BypassRollup,
+    /// Resolved Cargo home used for builds (`~/.cargo`, explicit, etc., soldr#4402).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cargo_home: Option<String>,
+    /// Source that selected `cargo_home` (`host`, `explicit`, `project`, `scope`, `managed`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cargo_home_source: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -166,6 +186,8 @@ pub(crate) fn version_output() -> VersionOutput {
 pub(crate) fn collect_status_output(cache_enabled: bool) -> Result<StatusOutput, SoldrError> {
     let target = crate::core::TargetTriple::detect()?;
     let paths = SoldrPaths::new()?;
+    let cargo_home_info =
+        crate::binaries::build_cargo_home(std::env::current_dir().ok().as_deref());
     Ok(StatusOutput {
         schema_version: JSON_SCHEMA_VERSION,
         command: "status",
@@ -191,6 +213,10 @@ pub(crate) fn collect_status_output(cache_enabled: bool) -> Result<StatusOutput,
             &paths,
             crate::cache_bypass::STATUS_RECENT_LIMIT,
         ),
+        cargo_home: cargo_home_info
+            .as_ref()
+            .map(|(home, _)| home.display().to_string()),
+        cargo_home_source: cargo_home_info.map(|(_, source)| source),
     })
 }
 
@@ -325,17 +351,36 @@ pub(crate) fn print_maintenance_status(
             status.deferred_reason.as_deref().unwrap_or("pass failed")
         ),
     }
+    if status.eager_prune.items_removed > 0 || status.eager_prune.bytes_reclaimed > 0 {
+        println!(
+            "  eager prune:    reclaimed={} ({} bytes) / {} items",
+            crate::cache_lib::target_registry::human_size(status.eager_prune.bytes_reclaimed),
+            status.eager_prune.bytes_reclaimed,
+            status.eager_prune.items_removed,
+        );
+    }
     for (name, component) in [
         ("cook", &status.cook),
         ("history", &status.history),
         ("pep517 targets", &status.pep517_targets),
         ("pep517 wheels", &status.pep517_wheels),
+        ("cargo targets", &status.cargo_targets),
+        ("dylint libraries", &status.dylint_libraries),
+        ("retired versions", &status.retired_versions),
         ("trash", &status.trash),
         ("workspace targets", &status.workspace_targets),
         ("daemon events", &status.daemon_events),
+        ("verdicts", &status.verdicts),
         ("legacy zccache", &status.legacy_zccache),
         ("toolchain store", &status.toolchain_store),
+        ("eager prune", &status.eager_prune),
     ] {
+        if component.items_removed > 0 || component.bytes_reclaimed > 0 {
+            println!(
+                "  {name}: reclaimed={} bytes / {} items",
+                component.bytes_reclaimed, component.items_removed
+            );
+        }
         if let Some(error) = component.error.as_deref() {
             println!("  {name} error: {error}");
         }
@@ -402,4 +447,29 @@ pub(crate) fn print_json<T: Serialize>(value: &T) -> Result<(), SoldrError> {
         .map_err(|e| SoldrError::Other(format!("failed to serialize JSON output: {e}")))?;
     println!();
     Ok(())
+}
+
+#[cfg(test)]
+mod clean_tests {
+    use super::*;
+
+    #[test]
+    fn clear_zccache_refuses_when_daemon_is_live_and_cleans_when_stopped() {
+        let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let paths = SoldrPaths::with_root(dir.path().join("root"));
+        let zccache_dir = managed_zccache_cache_dir(&paths).unwrap();
+        std::fs::create_dir_all(&zccache_dir).unwrap();
+        std::fs::write(zccache_dir.join("marker"), b"live").unwrap();
+
+        let err = clear_zccache_cache_in(&paths, Some(42424))
+            .expect_err("live daemon must block zccache deletion");
+        assert!(
+            err.to_string().contains("42424") && err.to_string().contains("soldr daemon stop"),
+            "unexpected error: {err}"
+        );
+        assert!(zccache_dir.exists(), "live daemon dir must stay intact");
+
+        clear_zccache_cache_in(&paths, None).expect("stopped daemon cleans cleanly");
+        assert!(!zccache_dir.exists());
+    }
 }

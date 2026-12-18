@@ -76,6 +76,9 @@ class MoleculePreparation:
     atom_params:
     """
 
+    # EspalomaTyper shared by all instances, so the espaloma model is loaded once per process
+    _espaloma_typer = None
+
     packaged_params = {}
     for path in params_dir.glob("*.json"):  # e.g. data/params/ad4_types.json
         name = path.with_suffix("").name  # e.g. "ad4_types"
@@ -113,6 +116,7 @@ class MoleculePreparation:
         compute_charges=False,
         crippen=False,
         crippen_as_solpar=False,
+        solpar_offset=0.0,
         override_ad4sol_par_including_q=False,
         override_ad4sol_par_including_q_qasp=0.0,
     ):
@@ -191,7 +195,7 @@ class MoleculePreparation:
             raise NotImplementedError("load_offatom_params not implemented")
         self.load_offatom_params = load_offatom_params
 
-        allowed_charge_models = ["espaloma", "gasteiger", "zero", "read", "nagl"]
+        allowed_charge_models = ["espaloma", "gasteiger", "zero", "read", "nagl", "espaloma_onnx", "espaloma_charge"]
         if charge_model not in allowed_charge_models:
             raise ValueError(
                 "unrecognized charge_model: %s, allowed options are: %s"
@@ -203,6 +207,7 @@ class MoleculePreparation:
         self.charge_atom_prop = charge_atom_prop
         self.crippen = crippen
         self.crippen_as_solpar = crippen_as_solpar
+        self.solpar_offset = solpar_offset
         self.override_ad4sol_par_including_q = override_ad4sol_par_including_q
         self.override_ad4sol_par_including_q_qasp = override_ad4sol_par_including_q_qasp
 
@@ -473,16 +478,11 @@ class MoleculePreparation:
 
             atom_params.update(d)
 
+        if "add_atom_params" in atom_params:
+            raise ValueError("'add_atom_types' key is reserved for add_atom_types feature")
+
         if add_atom_types is not None:
-            key = "add_atom_types"
-            attempts = 99
-            for attempt_index in range(attempts):
-                if key not in atom_params:
-                    atom_params[key] = add_atom_types
-                    break
-                key = f"add_atom_types_{attempt_index}"
-            if key == f"add_atom_types_{attempts}":
-                raise RuntimeError("could not find a key for add atom types, tried up to {key}")
+            atom_params["add_atom_types"] = add_atom_types
 
         return atom_params
 
@@ -620,12 +620,18 @@ class MoleculePreparation:
             qasp = self.override_ad4sol_par_including_q_qasp
             set_ad4sol_par_including_q(setup, qasp)
 
+        if "ad4_sol_par" in setup.atom_params:
+            setup.atom_params["ad4_sol_par"] = [value + self.solpar_offset for value in setup.atom_params["ad4_sol_par"]]
+            
+
         # Convert molecule to graph and apply trained Espaloma model
         # skip if charges are read from template
         if self.dihedral_model == "espaloma" or (self.charge_model == "espaloma" and self.compute_charges):
-            self.espaloma_model = EspalomaTyper()
+            if MoleculePreparation._espaloma_typer is None:
+                MoleculePreparation._espaloma_typer = EspalomaTyper()
+            self.espaloma_model = MoleculePreparation._espaloma_typer
             if mol.GetNumAtoms() > 1:
-                molgraph = self.espaloma_model.get_espaloma_graph(setup)
+                molgraph = self.espaloma_model.get_espaloma_graph(setup, charges_only=self.dihedral_model != "espaloma")
 
         # Grab dihedrals from graph node and set them to the molsetup
         if self.dihedral_model == "espaloma" and mol.GetNumAtoms() > 3:

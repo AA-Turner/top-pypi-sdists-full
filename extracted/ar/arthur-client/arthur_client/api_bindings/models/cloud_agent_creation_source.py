@@ -20,6 +20,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
 from arthur_client.api_bindings.models.agent_observations import AgentObservations
+from arthur_client.api_bindings.models.agent_trace_source import AgentTraceSource
 from arthur_client.api_bindings.models.source_address import SourceAddress
 from typing import Optional, Set
 from typing_extensions import Self
@@ -32,7 +33,8 @@ class CloudAgentCreationSource(BaseModel):
     address: SourceAddress = Field(description="Where to find this agent again upstream. Required: a discovered agent that cannot be located again is not actionable.")
     observations: Optional[AgentObservations] = Field(default=None, description="What the source could see. Only fields in `observable_fields()` are ever populated by this category.")
     type: Optional[StrictStr] = 'CLOUD'
-    __properties: ClassVar[List[str]] = ["vendor", "address", "observations", "type"]
+    trace_source: Optional[AgentTraceSource] = None
+    __properties: ClassVar[List[str]] = ["vendor", "address", "observations", "type", "trace_source"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -89,6 +91,14 @@ class CloudAgentCreationSource(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of observations
         if self.observations:
             _dict['observations'] = self.observations.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of trace_source
+        if self.trace_source:
+            _dict['trace_source'] = self.trace_source.to_dict()
+        # set to None if trace_source (nullable) is None
+        # and model_fields_set contains the field
+        if self.trace_source is None and "trace_source" in self.model_fields_set:
+            _dict['trace_source'] = None
+
         return _dict
 
     @classmethod
@@ -104,7 +114,8 @@ class CloudAgentCreationSource(BaseModel):
             "vendor": obj.get("vendor"),
             "address": SourceAddress.from_dict(obj["address"]) if obj.get("address") is not None else None,
             "observations": AgentObservations.from_dict(obj["observations"]) if obj.get("observations") is not None else None,
-            "type": obj.get("type") if obj.get("type") is not None else 'CLOUD'
+            "type": obj.get("type") if obj.get("type") is not None else 'CLOUD',
+            "trace_source": AgentTraceSource.from_dict(obj["trace_source"]) if obj.get("trace_source") is not None else None
         })
         return _obj
 

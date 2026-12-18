@@ -37,7 +37,7 @@ class EmailMarketingColdReply:
         lead_id (None | Unset | UUID):
         from_name (str | Unset):
         subject (str | Unset):
-        snippet (str | Unset): The reply's own words
+        snippet (str | Unset): The reply's own words, without the quoted original.
         body (str | Unset): The reply's full text, without the quoted original (up to 20,000 characters). `snippet` is
             its first 500 characters; a reply stored before 2026-12-15 carries the snippet here.
     """

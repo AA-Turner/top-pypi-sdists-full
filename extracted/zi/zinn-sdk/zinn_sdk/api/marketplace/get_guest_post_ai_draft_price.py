@@ -56,10 +56,10 @@ def sync_detailed(
 ) -> Response[Error | GetGuestPostAiDraftPriceResponse200]:
     """What one AI-written guest-post draft costs, measured (signed in).
 
-     ANS-132 - the price shown on the order screen before the buyer picks "AI draft". It is measured from
-    recent real writer calls priced with the meter's own table and margin, in integer minor units (US
-    cents, rounded up). `price_minor` is null when nothing has been measured; the screen then shows no
-    figure. `Cache-Control: private, no-store`.
+     The price shown on the order screen before the buyer picks "AI draft". It is measured from recent
+    real writer calls priced with the meter's own table and margin, in integer minor units (US cents,
+    rounded up). `price_minor` is null when nothing has been measured; the screen then shows no figure.
+    `Cache-Control: private, no-store`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -84,10 +84,10 @@ def sync(
 ) -> Error | GetGuestPostAiDraftPriceResponse200 | None:
     """What one AI-written guest-post draft costs, measured (signed in).
 
-     ANS-132 - the price shown on the order screen before the buyer picks "AI draft". It is measured from
-    recent real writer calls priced with the meter's own table and margin, in integer minor units (US
-    cents, rounded up). `price_minor` is null when nothing has been measured; the screen then shows no
-    figure. `Cache-Control: private, no-store`.
+     The price shown on the order screen before the buyer picks "AI draft". It is measured from recent
+    real writer calls priced with the meter's own table and margin, in integer minor units (US cents,
+    rounded up). `price_minor` is null when nothing has been measured; the screen then shows no figure.
+    `Cache-Control: private, no-store`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -108,10 +108,10 @@ async def asyncio_detailed(
 ) -> Response[Error | GetGuestPostAiDraftPriceResponse200]:
     """What one AI-written guest-post draft costs, measured (signed in).
 
-     ANS-132 - the price shown on the order screen before the buyer picks "AI draft". It is measured from
-    recent real writer calls priced with the meter's own table and margin, in integer minor units (US
-    cents, rounded up). `price_minor` is null when nothing has been measured; the screen then shows no
-    figure. `Cache-Control: private, no-store`.
+     The price shown on the order screen before the buyer picks "AI draft". It is measured from recent
+    real writer calls priced with the meter's own table and margin, in integer minor units (US cents,
+    rounded up). `price_minor` is null when nothing has been measured; the screen then shows no figure.
+    `Cache-Control: private, no-store`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,10 +134,10 @@ async def asyncio(
 ) -> Error | GetGuestPostAiDraftPriceResponse200 | None:
     """What one AI-written guest-post draft costs, measured (signed in).
 
-     ANS-132 - the price shown on the order screen before the buyer picks "AI draft". It is measured from
-    recent real writer calls priced with the meter's own table and margin, in integer minor units (US
-    cents, rounded up). `price_minor` is null when nothing has been measured; the screen then shows no
-    figure. `Cache-Control: private, no-store`.
+     The price shown on the order screen before the buyer picks "AI draft". It is measured from recent
+    real writer calls priced with the meter's own table and margin, in integer minor units (US cents,
+    rounded up). `price_minor` is null when nothing has been measured; the screen then shows no figure.
+    `Cache-Control: private, no-store`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

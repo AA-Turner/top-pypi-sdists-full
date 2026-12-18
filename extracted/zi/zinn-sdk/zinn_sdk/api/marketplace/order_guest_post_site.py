@@ -88,7 +88,7 @@ def sync_detailed(
 ) -> Response[Error | OrderGuestPostSiteResponse201]:
     """Start buying a guest post on one site — reserves the caller's own package to pay for.
 
-     a guest-post site is a real order. This reserves a package for the chosen offer that only the
+     A guest-post site is a real order. This reserves a package for the chosen offer that only the
     caller's org can buy (`reserved_for_org_id`) and returns its id; nothing is charged here. The caller
     pays through the ordinary basket (`addCartLine` with kind `marketplace_package` and this
     `listing_package_id`, then checkout); payment creates the order, the marketplace sale
@@ -130,7 +130,7 @@ def sync(
 ) -> Error | OrderGuestPostSiteResponse201 | None:
     """Start buying a guest post on one site — reserves the caller's own package to pay for.
 
-     a guest-post site is a real order. This reserves a package for the chosen offer that only the
+     A guest-post site is a real order. This reserves a package for the chosen offer that only the
     caller's org can buy (`reserved_for_org_id`) and returns its id; nothing is charged here. The caller
     pays through the ordinary basket (`addCartLine` with kind `marketplace_package` and this
     `listing_package_id`, then checkout); payment creates the order, the marketplace sale
@@ -167,7 +167,7 @@ async def asyncio_detailed(
 ) -> Response[Error | OrderGuestPostSiteResponse201]:
     """Start buying a guest post on one site — reserves the caller's own package to pay for.
 
-     a guest-post site is a real order. This reserves a package for the chosen offer that only the
+     A guest-post site is a real order. This reserves a package for the chosen offer that only the
     caller's org can buy (`reserved_for_org_id`) and returns its id; nothing is charged here. The caller
     pays through the ordinary basket (`addCartLine` with kind `marketplace_package` and this
     `listing_package_id`, then checkout); payment creates the order, the marketplace sale
@@ -207,7 +207,7 @@ async def asyncio(
 ) -> Error | OrderGuestPostSiteResponse201 | None:
     """Start buying a guest post on one site — reserves the caller's own package to pay for.
 
-     a guest-post site is a real order. This reserves a package for the chosen offer that only the
+     A guest-post site is a real order. This reserves a package for the chosen offer that only the
     caller's org can buy (`reserved_for_org_id`) and returns its id; nothing is charged here. The caller
     pays through the ordinary basket (`addCartLine` with kind `marketplace_package` and this
     `listing_package_id`, then checkout); payment creates the order, the marketplace sale

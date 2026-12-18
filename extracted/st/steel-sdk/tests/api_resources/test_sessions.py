@@ -159,6 +159,7 @@ class TestSessions:
             api_timeout=-9007199254740991,
             use_proxy=True,
             user_agent="userAgent",
+            idempotency_key="idempotency-key",
         )
         assert_matches_type(TypesSession, session, path=["response"])
 
@@ -1473,6 +1474,7 @@ class TestAsyncSessions:
             api_timeout=-9007199254740991,
             use_proxy=True,
             user_agent="userAgent",
+            idempotency_key="idempotency-key",
         )
         assert_matches_type(TypesSession, session, path=["response"])
 

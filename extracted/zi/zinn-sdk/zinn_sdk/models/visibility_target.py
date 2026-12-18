@@ -31,7 +31,7 @@ class VisibilityTarget:
 
     Attributes:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        domain (str): The hostname
+        domain (str): The hostname, normalised.
         is_external (bool): True when this is not one of this organisation's own domains — a competitor or a prospect.
             Only external targets count against the plan's allowance. A domain is the organisation's own when it is a hosted
             site's primary domain or alias, a hostname attached to a hosted site, or a domain registered with or connected

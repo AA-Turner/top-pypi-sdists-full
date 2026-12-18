@@ -88,12 +88,12 @@ def sync_detailed(
 
      Every active, visible Freemius affiliation programme across our Pro plugins, with the commission
     Freemius holds today (never a typed figure) and where to apply. Licences sold through these
-    programmes are sold under the Zinn® brand; the reseller earns the commission (owner ruling
-    2026-11-13, "A: affiliate link"). `complete` is false only when Freemius was asked and could not
-    answer, so a short list is never read as "none". A product Freemius says has no programme is in
-    `without_programme`; one that cannot be checked (no key pair, e.g. a bundle) is in `skipped` with
-    its reason. Neither makes the list incomplete. Cached for an hour. 404 when the org has no reseller
-    programme. Requires `reseller.view`.
+    programmes are sold under the Zinn® brand; the reseller earns the commission ("A: affiliate link").
+    `complete` is false only when Freemius was asked and could not answer, so a short list is never read
+    as "none". A product Freemius says has no programme is in `without_programme`; one that cannot be
+    checked (no key pair, e.g. a bundle) is in `skipped` with its reason. Neither makes the list
+    incomplete. Cached for an hour. 404 when the org has no reseller programme. Requires
+    `reseller.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -127,12 +127,12 @@ def sync(
 
      Every active, visible Freemius affiliation programme across our Pro plugins, with the commission
     Freemius holds today (never a typed figure) and where to apply. Licences sold through these
-    programmes are sold under the Zinn® brand; the reseller earns the commission (owner ruling
-    2026-11-13, "A: affiliate link"). `complete` is false only when Freemius was asked and could not
-    answer, so a short list is never read as "none". A product Freemius says has no programme is in
-    `without_programme`; one that cannot be checked (no key pair, e.g. a bundle) is in `skipped` with
-    its reason. Neither makes the list incomplete. Cached for an hour. 404 when the org has no reseller
-    programme. Requires `reseller.view`.
+    programmes are sold under the Zinn® brand; the reseller earns the commission ("A: affiliate link").
+    `complete` is false only when Freemius was asked and could not answer, so a short list is never read
+    as "none". A product Freemius says has no programme is in `without_programme`; one that cannot be
+    checked (no key pair, e.g. a bundle) is in `skipped` with its reason. Neither makes the list
+    incomplete. Cached for an hour. 404 when the org has no reseller programme. Requires
+    `reseller.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -161,12 +161,12 @@ async def asyncio_detailed(
 
      Every active, visible Freemius affiliation programme across our Pro plugins, with the commission
     Freemius holds today (never a typed figure) and where to apply. Licences sold through these
-    programmes are sold under the Zinn® brand; the reseller earns the commission (owner ruling
-    2026-11-13, "A: affiliate link"). `complete` is false only when Freemius was asked and could not
-    answer, so a short list is never read as "none". A product Freemius says has no programme is in
-    `without_programme`; one that cannot be checked (no key pair, e.g. a bundle) is in `skipped` with
-    its reason. Neither makes the list incomplete. Cached for an hour. 404 when the org has no reseller
-    programme. Requires `reseller.view`.
+    programmes are sold under the Zinn® brand; the reseller earns the commission ("A: affiliate link").
+    `complete` is false only when Freemius was asked and could not answer, so a short list is never read
+    as "none". A product Freemius says has no programme is in `without_programme`; one that cannot be
+    checked (no key pair, e.g. a bundle) is in `skipped` with its reason. Neither makes the list
+    incomplete. Cached for an hour. 404 when the org has no reseller programme. Requires
+    `reseller.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -198,12 +198,12 @@ async def asyncio(
 
      Every active, visible Freemius affiliation programme across our Pro plugins, with the commission
     Freemius holds today (never a typed figure) and where to apply. Licences sold through these
-    programmes are sold under the Zinn® brand; the reseller earns the commission (owner ruling
-    2026-11-13, "A: affiliate link"). `complete` is false only when Freemius was asked and could not
-    answer, so a short list is never read as "none". A product Freemius says has no programme is in
-    `without_programme`; one that cannot be checked (no key pair, e.g. a bundle) is in `skipped` with
-    its reason. Neither makes the list incomplete. Cached for an hour. 404 when the org has no reseller
-    programme. Requires `reseller.view`.
+    programmes are sold under the Zinn® brand; the reseller earns the commission ("A: affiliate link").
+    `complete` is false only when Freemius was asked and could not answer, so a short list is never read
+    as "none". A product Freemius says has no programme is in `without_programme`; one that cannot be
+    checked (no key pair, e.g. a bundle) is in `skipped` with its reason. Neither makes the list
+    incomplete. Cached for an hour. 404 when the org has no reseller programme. Requires
+    `reseller.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

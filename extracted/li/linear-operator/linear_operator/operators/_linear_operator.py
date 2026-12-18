@@ -80,7 +80,7 @@ def _implements_second_arg(torch_function: Callable) -> Callable:
     where the first argument of the function is a torch.Tensor and the
     second argument is a LinearOperator
 
-    Examples of this include :meth:`torch.cholesky_solve`, `torch.solve`, or `torch.matmul`.
+    Examples of this include `torch.linalg.solve` or `torch.matmul`.
     """
 
     @functools.wraps(torch_function)
@@ -1074,9 +1074,10 @@ class LinearOperator(object):
                 new_linear_op = to_linear_operator(new_linear_op.to_dense())
 
         # if the old LinearOperator does not have either a root decomposition or a root inverse decomposition
-        # don't create one
+        # don't create one. Also skip if the caller explicitly doesn't want roots generated.
+        # The root update is only beneficial when self already has cached roots that can be efficiently updated.
         has_roots = any(_is_in_cache_ignore_args(self, key) for key in ("root_decomposition", "root_inv_decomposition"))
-        if not generate_roots and not has_roots:
+        if not (generate_roots and has_roots):
             return new_linear_op
 
         # we are going to compute the following
@@ -1218,8 +1219,14 @@ class LinearOperator(object):
             If :math:`\mathbf B` is ... x N x K, then this matrix should be ... x K x K.
         :param generate_roots: whether to generate the root
             decomposition of :math:`\mathbf A` even if it has not been created yet.
-        :param generate_inv_roots: whether to generate the root inv
+            If True (default), root decompositions will only be updated if
+            :math:`\mathbf A` already has cached roots. Set to False to skip
+            root updates entirely.
+        :param generate_inv_roots: whether to generate the root inverse
             decomposition of :math:`\mathbf A` even if it has not been created yet.
+            If True (default), root inverse decompositions will only be updated if
+            :math:`\mathbf A` already has cached roots. Set to False to skip
+            root inverse updates entirely.
 
         :return: The concatenated LinearOperator with the new rows and columns.
 
@@ -1253,7 +1260,8 @@ class LinearOperator(object):
         new_linear_op = CatLinearOperator(upper_row, lower_row, dim=-1, output_device=A.device)
 
         # if the old LinearOperator does not have either a root decomposition or a root inverse decomposition
-        # don't create one
+        # don't create one. Also skip if the caller explicitly doesn't want roots generated.
+        # The root update is only beneficial when self already has cached roots that can be efficiently updated.
         has_roots = any(
             _is_in_cache_ignore_args(self, key)
             for key in (
@@ -1261,7 +1269,7 @@ class LinearOperator(object):
                 "root_inv_decomposition",
             )
         )
-        if not generate_roots and not has_roots:
+        if not (generate_roots and has_roots):
             return new_linear_op
 
         # Get components for new root Z = [E 0; F G]
@@ -1795,13 +1803,17 @@ class LinearOperator(object):
             inv_quad_term = inv_quad_term.sum(-1)
         return inv_quad_term, logdet_term
 
+    @_implements(torch.linalg.inv)
     @_implements(torch.inverse)
     def inverse(
         self: LinearOperator,  # shape: (*batch, N, N)
     ) -> LinearOperator:  # shape: (*batch, N, N)
         # Only implemented by some LinearOperator subclasses
-        # We define it here so that we can map the torch function torch.inverse to the LinearOperator method
-        raise NotImplementedError(f"torch.inverse({self.__class__.__name__}) is not implemented.")
+        # We define it here so that we can map torch.linalg.inv / torch.inverse to the LinearOperator method
+        raise NotImplementedError(
+            f"torch.linalg.inv({self.__class__.__name__}) is not implemented. "
+            "The LinearOperator subclass must implement the `inverse` method."
+        )
 
     @property
     def is_square(self) -> bool:
@@ -1901,6 +1913,12 @@ class LinearOperator(object):
                 return self._mul_constant(other.squeeze())
             elif other.shape[-2:] == torch.Size((1, 1)) and self.batch_shape == broadcast_shape[:-2]:
                 return self._mul_constant(other.view(*other.shape[:-2]))
+
+        if isinstance(other, LinearOperator):
+            from linear_operator.operators.identity_linear_operator import IdentityLinearOperator
+
+            if isinstance(other, IdentityLinearOperator):
+                return other._mul_matrix(self)
 
         return self._mul_matrix(to_linear_operator(other))
 
@@ -2288,7 +2306,7 @@ class LinearOperator(object):
         elif method == "pinverse":
             # this is numerically unstable and should rarely be used
             root = self.root_decomposition().root.to_dense()
-            inv_root = torch.pinverse(root).mT
+            inv_root = torch.linalg.pinv(root).mT
         else:
             raise RuntimeError(f"Unknown root inv decomposition method '{method}'")
 

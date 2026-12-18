@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.social_variant_create_delete_after_hours import SocialVariantCreateDeleteAfterHours
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="SocialVariantCreate")
@@ -24,7 +25,7 @@ class SocialVariantCreate:
             catalogue entry lists `syndication:poll`. The post text is the question (Telegram and Discord hold it to 300
             characters). Refused at compose with `poll_unsupported`, `poll_options` or `poll_hours`. A poll carries no
             image.
-        poll_hours (int | Unset): How long the poll stays open
+        poll_hours (int | Unset): How long the poll stays open, 1 to 168 hours (required with a poll).
         thread (list[str] | Unset): A thread's follow-on parts, in order, on a channel whose catalogue entry lists
             `syndication:thread` (Mastodon, Bluesky, X, Threads). Each part replies to the one before it once the post is
             live. Blank parts are dropped; at most 24 remain, each within the channel's limit. Refused at compose with
@@ -32,6 +33,11 @@ class SocialVariantCreate:
         as_story (bool | Unset): Post the first library image or video as a 24-hour Story instead of a feed post, on a
             channel whose catalogue entry lists `syndication:story` (Instagram, Facebook Pages). A Story shows no caption,
             link or extra images. Refused at compose with `story_unsupported` or `story_needs_media`. Default: False.
+        delete_after_hours (SocialVariantCreateDeleteAfterHours | Unset): Delete the post from the channel this many
+            hours after it goes out (row 31): 24 (1 day), 168 (1 week), 720 (30 days) or 2160 (90 days); 0 keeps it. Only on
+            a channel whose catalogue entry lists `syndication:delete` (Mastodon, Bluesky, Telegram, Discord); Instagram's
+            API cannot delete a post. Refused at compose with `delete_after_hours` or `delete_unsupported`. Default:
+            SocialVariantCreateDeleteAfterHours.VALUE_0.
         scheduled_at (datetime.datetime | None | Unset):
         media_ids (list[UUID] | Unset):
     """
@@ -43,6 +49,7 @@ class SocialVariantCreate:
     poll_hours: int | Unset = UNSET
     thread: list[str] | Unset = UNSET
     as_story: bool | Unset = False
+    delete_after_hours: SocialVariantCreateDeleteAfterHours | Unset = SocialVariantCreateDeleteAfterHours.VALUE_0
     scheduled_at: datetime.datetime | None | Unset = UNSET
     media_ids: list[UUID] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -65,6 +72,10 @@ class SocialVariantCreate:
             thread = self.thread
 
         as_story = self.as_story
+
+        delete_after_hours: int | Unset = UNSET
+        if not isinstance(self.delete_after_hours, Unset):
+            delete_after_hours = self.delete_after_hours.value
 
         scheduled_at: None | str | Unset
         if isinstance(self.scheduled_at, Unset):
@@ -100,6 +111,8 @@ class SocialVariantCreate:
             field_dict["thread"] = thread
         if as_story is not UNSET:
             field_dict["as_story"] = as_story
+        if delete_after_hours is not UNSET:
+            field_dict["delete_after_hours"] = delete_after_hours
         if scheduled_at is not UNSET:
             field_dict["scheduled_at"] = scheduled_at
         if media_ids is not UNSET:
@@ -123,6 +136,13 @@ class SocialVariantCreate:
         thread = cast(list[str], d.pop("thread", UNSET))
 
         as_story = d.pop("as_story", UNSET)
+
+        _delete_after_hours = d.pop("delete_after_hours", UNSET)
+        delete_after_hours: SocialVariantCreateDeleteAfterHours | Unset
+        if isinstance(_delete_after_hours, Unset):
+            delete_after_hours = UNSET
+        else:
+            delete_after_hours = SocialVariantCreateDeleteAfterHours(_delete_after_hours)
 
         def _parse_scheduled_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -158,6 +178,7 @@ class SocialVariantCreate:
             poll_hours=poll_hours,
             thread=thread,
             as_story=as_story,
+            delete_after_hours=delete_after_hours,
             scheduled_at=scheduled_at,
             media_ids=media_ids,
         )

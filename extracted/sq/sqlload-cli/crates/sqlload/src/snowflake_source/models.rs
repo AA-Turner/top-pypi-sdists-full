@@ -1,13 +1,13 @@
 use crate::postgres_source::models::{ReadColumn, SourceTable};
 use crate::project::models::UnloadStage;
 use crate::sql_api::models::SqlClient;
-use crate::stage_api::models::DriverSession;
+use sqlload_auth::snowflake_session::models::DriverSession;
 
 /// A connected Snowflake source: SQL API statements, a driver session for `GET`, and where it unloads.
 #[derive(Debug)]
 pub struct SnowflakeReader {
     pub(crate) sql: SqlClient,
-    pub(crate) driver: DriverSession,
+    pub(crate) driver: std::sync::Arc<DriverSession>,
     pub(crate) http: reqwest::Client,
     pub(crate) stage: Option<UnloadStage>,
 }

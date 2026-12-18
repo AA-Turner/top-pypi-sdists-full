@@ -76,6 +76,7 @@ from arthur_client.api_bindings.models.agent_registration_response import AgentR
 from arthur_client.api_bindings.models.agent_registration_status import AgentRegistrationStatus
 from arthur_client.api_bindings.models.agent_response import AgentResponse
 from arthur_client.api_bindings.models.agent_sort import AgentSort
+from arthur_client.api_bindings.models.agent_trace_source import AgentTraceSource
 from arthur_client.api_bindings.models.agentic_apps_first_dashboard import AgenticAppsFirstDashboard
 from arthur_client.api_bindings.models.aggregation_kind import AggregationKind
 from arthur_client.api_bindings.models.aggregation_metric_type import AggregationMetricType

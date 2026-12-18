@@ -182,13 +182,14 @@ TOOLS = {
     'skills': ('read', "How this company does each kind of job, written by the owner: with no `skill`, the list of skills, each with its "
                           "description; with a `skill` (its name), that skill's SKILL.md whole. Read-only.",
                   _S({'skill': _STR}), ('GET', '/api/tasks/1')),
-    # ...AND ONE ADDED OR CHANGED AT ONCE (the owner, 2026-12-04: walled from the skills folder, the agent handed him a file to import - it had
-    # no road; 2026-12-11: "If you ask it to edit it, it should just do it. It's low stakes"): read as an import is (skillshare.pack), saved by
-    # the one save (proposals._keep_skill) into Taskuary's own store - unpressed, contract 9 - the SKILL.md it replaced kept (skills.PREV)
-    'add_skill': ('own', "Add a skill to the owner's skills in Taskuary, or change one he has: saved at once and shown in his chat; the SKILL.md "
-                         "it replaces is kept, and its path answered, to put back. `file`: a SKILL.md, a skill's folder or a .zip you may read; "
-                         "or `text`: the SKILL.md whole. `skill`: the name of his skill it changes - none adds a new one. A routine that uses "
-                         "it can carry it instead (propose kind routine, `skill` its path or `skill_text` the SKILL.md): its one card saves both.",
+    # ...AND ONE ADDED AT ONCE (the owner, 2026-12-04: walled from the skills folder, the agent handed him a file to import - it had no road):
+    # read as an import is (skillshare.pack), saved by the one save (proposals._keep_skill) into Taskuary's own store - unpressed, contract 9.
+    # ONE HE HAS IS CHANGED ONLY AT HIS PRESS (the owner, 2026-12-17: "don't ever edit skills automatically. It can create new skills if you keep
+    # on doing the same thing"): its card (proposals.SKILL_CHANGE) shows his SKILL.md beside the new one
+    'add_skill': ('own', "Add a skill to the owner's skills in Taskuary: a new one is saved at once and shown in his chat; a change to one he "
+                         "has is a card for his press, showing his SKILL.md beside the new one. `file`: a SKILL.md, a skill's folder or a .zip "
+                         "you may read; or `text`: the SKILL.md whole. `skill`: the name of his skill it changes - none adds a new one. A routine "
+                         "that uses it can carry it instead (propose kind routine, `skill` its path or `skill_text` the SKILL.md): its one card saves both.",
                   _S({'file': _STR, 'text': _STR, 'skill': {**_STR, 'description': 'his skill this changes; none: a new one'}}),
                   ('POST', '/api/agent/propose')),
     # ...and his routines, read as they are saved (the owner, 2026-11-26): what one does, when, with what - and the skill it uses, by name
@@ -324,11 +325,11 @@ TOOLS = {
                 {'type': 'object', 'properties': {
                     'kind': {'type': 'string', 'enum': OFFERED},
                     'text': {'type': 'string', 'description': 'the whole message, exactly as it goes (an email goes as plain text)'},
-                    'to': {'type': 'array', 'items': _STR, 'description': "reply: else the newest message's sender"},
-                    'subject': _STR, 'cc': {'type': 'array', 'items': _STR},
+                    'to': {'type': 'array', 'items': _STR, 'description': "reply: the message it answers; who hears it is `only` and `cc`"},
+                    'subject': _STR, 'cc': {'type': 'array', 'items': _STR, 'description': 'email reply: with only=true, its only copies; with only=false, added to Reply all'},
                     'bcc': {'type': 'array', 'items': _STR},
                     'answers': {'type': 'integer', 'description': 'reply: the message it answers'},
-                    'only': {'type': 'boolean', 'description': 'reply: to its sender alone'},
+                    'only': {'type': 'boolean', 'description': 'email reply to a group: true - the reply target and any `cc` only; false - everyone on it (Reply all). A group reply names one.'},
                     'from': {'type': 'string', 'description': 'email: a connected mailbox'},
                     'guessed': {'type': 'array', 'items': _STR, 'description': 'addresses you guessed'},
                     'networks': {'type': 'array', 'items': {'type': 'object', 'properties': {'network': {'type': 'string', 'enum': list(NETWORKS)}}},
@@ -629,8 +630,10 @@ def browsing(store, tid) -> bool:
     if store is None or not str(tid or '').isdigit(): return False
     from . import browserview, general, workerstate as ws
     try:
+        task = store.get_task(int(tid))
+        if browserview.disabled(task): return False
         sess = ws._live(int(tid))
-        return (browserview.wanted(store.get_task(int(tid))) or general.browser_offered(store, int(tid), str(getattr(sess, 'pick', '') or ''))
+        return (browserview.wanted(task) or general.browser_offered(store, int(tid), str(getattr(sess, 'pick', '') or ''))
                 or bool(getattr(sess, 'sid', None) and browserview.state(sess.sid).get('open')))
     except Exception as e: logger.debug(f'tools: whether task {tid} has a browser was not read - {e}'); return False
 # ...AND THE TASK'S OWN CONNECTION COMES WITH IT, UP FRONT (the replay, 2026-12-09: asked what one connection shows this week, each road's first
@@ -824,6 +827,7 @@ def _no_of(store, rids) -> str:
     "Why a call that waited behind the cards `rids` is not run - '' where each of them went, was taken back or still stands."
     from . import card
     for r in filter(None, map(store.get_review, sorted(rids))):
+        if card.execution(r): return f"the result of rv{r['ReviewId']} is unconfirmed. Check it before continuing"
         st = 'failed' if card.press_failed(r) else card.state_of(r)
         if st == 'failed': return f"the card before it (rv{r['ReviewId']}) was pressed and did not go"
         if st == 'set_aside' or st == 'done' and r.get('Status') not in ('approved', 'edited', 'sent'): return f"the card before it (rv{r['ReviewId']}) was dismissed by him"
@@ -928,7 +932,7 @@ def wait_for(store, tid, rids, gone=None) -> str | None:
     def waiting_on_run(r):
         return runs_on(r) and not any(e['kind'] == 'said' for e in said_())
 
-    settled = lambda: all((card.state_of(r) not in ('pending', 'pressed') or card.press_failed(r)) and r['ReviewId'] not in verdicts._RUNNING
+    settled = lambda: all((card.state_of(r) not in ('pending', 'pressed') or card.press_failed(r) or card.execution(r)) and r['ReviewId'] not in verdicts._RUNNING
                           and cardqueue.post_state(r) != 'handing' and not waiting_on_run(r)
                           for r in (store._rows(f'SELECT * FROM review WHERE ReviewId IN ({marks})', tuple(rids)) if rids else ())) \
                           and not (land and lands() and not said_())
@@ -1694,10 +1698,13 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         if a.get('document') not in (None, ''):
             if not (doc := _DOC.match(str(a['document']))):
                 raise ValueError(refusal(f"there is no linked document {echo(a['document'])}", see=('read_message', "lists a message's linked documents with their ids")))
-            from . import linkdocs
+            from . import linkdocs, origin
             on = store.get_message(int(doc[1])) if doc[1] else None
             if on: mailsearch.wall(store, tid, on, f"read a document on m{on['MessageId']}")
-            d = next((x for x in (linkdocs.of_message(store, on['MessageId']) if on else linkdocs.of_task(store, tid)) if x['id'] == doc[2]), None)
+            # ...never one a line held for his Trust carries, by its message or by the bare id (origin.heard: a line it hears may link it too)
+            if on and unvouched(store, tid, {'id': on['MessageId']}): raise ValueError(UNVOUCHED)
+            ds = linkdocs.of_message(store, on['MessageId']) if on else linkdocs.of_task(store, tid, origin.heard(store, tid))
+            d = next((x for x in ds if x['id'] == doc[2]), None)
             if not d: raise ValueError(refusal(f"there is no linked document {echo(a['document'])}", see=('read_message', "lists a message's linked documents with their ids")))
             at = int(a.get('start') or 0)
             got = linkdocs.full(store, d, at, DOC_ROWS)
@@ -1720,6 +1727,7 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         if not on or on.get('Channel') == 'assistant':
             raise ValueError(refusal(f"there is no attachment {echo(a['id'])}", see=('read_message', "lists a message's attachments with their ids")))
         mailsearch.wall(store, tid, on, f"read attachment {x['AttachmentId']}")      # a file is read as the mail it came on is
+        if unvouched(store, tid, {'id': on['MessageId']}): raise ValueError(UNVOUCHED)      # ...never opened nor copied while that mail is held
         p = Path(x['Path']) if x.get('Path') else None
         if not p or not p.is_file(): raise ValueError(not_kept(x.get('Name')))
         got = attachtext.read(x.get('Name'), p.read_bytes())
@@ -1985,6 +1993,7 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         return f'{out}\n({a[TOOK]}.)' if a.get(TOOK) else out
     if name == 'hand_over':
         from . import browserview
+        if browserview.disabled(store.get_task(tid)): raise ValueError(browserview.OFF_MESSAGE)
         was = set(_waiting(store, tid))
         out = browserview.hand_over(store, tid, str(a.get('what') or ''), str(a.get('site') or ''))
         return raised_says(store, out, [r for r in _waiting(store, tid) if r not in was])
@@ -2068,6 +2077,8 @@ def _review(store, tid: int, a: dict, doors: dict) -> str:
         # ...SEVERAL IN `to` ARE KEPT IN ITS ORDER: the first is whom it answers, the rest copied by their address - never re-sorted to the newest sender
         if len(to) > 1:
             from .wrapup import addressee
+            # ...several named in `to` are the audience he will see on the card: the rest of the thread is not added
+            who.setdefault('only', True)
             to, who['cc'] = to[:1], [*(who.get('cc') or []), *(str((addressee(store, tid, x)[0] or {}).get('FromEmail') or x) for x in to[1:])]
         was, files = verdicts.unsent(store, tid), attached(store, tid, a.get('attach'))
         # ...its note written with it, inside its filing: the card is born whole (the page walk, 2026-12-06: the note came a beat after the card was
@@ -2178,20 +2189,24 @@ def routine_act(store, a: dict, tid=None) -> dict:
 # A SKILL AN AGENT BRINGS IS READ AS AN IMPORT IS (skillshare.pack): from where it may read (the read gate's own judge - never Taskuary's data or
 # a sign-in place, and what This computer keeps out, kept out), a SKILL.md, a skill's folder whole or a .zip - or its SKILL.md given as words
 def add_skill(store, tid, a: dict) -> str:
-    """add_skill's call: the skill saved into his skills at once (Taskuary's own store), audited as the agent's on task `tid`, and shown in his
-    chat as the file it is (show_files) - never from work a stranger started (proposals.queue's own reading: their mail may be what wrote it)."""
-    from . import origin, skills
+    """add_skill's call: a new skill saved into his skills at once (Taskuary's own store), audited as the agent's on task `tid`, and shown in
+    his chat as the file it is (show_files); a change to one he has is its card, saved only by his press (proposals.SKILL_CHANGE) - never from
+    work a stranger started (proposals.queue's own reading: their mail may be what wrote it)."""
+    from . import origin, proposals, skills
     from .proposals import ADDS, _keep_skill
     if not str(a.get('file') or a.get('text') or '').strip(): raise ValueError(wrong('add_skill', 'neither `file` nor `text` was given - nothing was saved', a, 'file', 'text'))
     pk = skill_pack(store, tid, a.get('file') or '', a.get('text') or '', str(a.get('skill') or ''))
     if origin.of_task(store, tid)[0] == 'stranger':
         raise ValueError(refusal('a skill is not added from work a stranger started - nothing was saved', "go on with the task; the owner's Trust of its sender opens it"))
+    if pk.get('into'):          # ...his own skill, changed: its card, which the call waits at like any card it raises
+        if not (q := proposals.queue(store, int(tid), {'action': proposals.SKILL_CHANGE, ADDS: pk}, 'agent', refused=(miss := []))):
+            raise ValueError(refusal(miss[0] if miss else 'no card was raised - nothing was saved', 'fix what it says and call again'))
+        return _j({'review': q['reviewId'], 'says': f"A card to change his skill \"{pk['slug']}\" waits for his press - nothing is saved before it."})
     try: k = _keep_skill(store, {ADDS: pk}, 'agent', tid)
     except RuntimeError as e: raise ValueError(refusal(str(e), 'fix what it says and call again')) from e
-    path, prev = skills.path_of(k['slug']), skills.path_of(k['slug']).with_name(skills.PREV)
+    path = skills.path_of(k['slug'])
     shown = show_files(store, tid, [{'path': str(path), 'title': k['slug']}], roots=[path.parent.resolve()])
-    return answer(done=f"{'Changed his skill' if pk.get('into') else 'Added the skill'} \"{k['slug']}\" - saved at {path}. {shown}",
-                  next=f'to put the version it replaced back: add_skill with `skill` "{k["slug"]}" and `file` "{prev}"' if pk.get('into') and prev.is_file() else '')
+    return answer(done=f"Added the skill \"{k['slug']}\" - saved at {path}. {shown}")
 
 
 def skill_at(store, tid, raw):
@@ -2284,7 +2299,7 @@ def task_files(store, tid: int) -> list:
     from pathlib import Path
     from . import outputs
     from .store import files_of
-    rows = outputs.task_files(store, int(tid))
+    rows = outputs.task_files(store, int(tid), agent=True)
     out = [f"{r['name']}: {r['path'] if r.get('attachment') or not r.get('path') else outputs.folder(int(tid)) / r['path']}"
            for r in rows if not r.get('chrome') and r.get('saved', True)]
     out += [f"{Path(p).name}: {p}" for p in files_of(store.get_task(int(tid)))]
@@ -2413,10 +2428,12 @@ def not_kept(name) -> str:
     return f"{name or 'that file'} was not kept by Taskuary, so it cannot be read or attached from here - it is on the original message in the owner's mailbox"
 
 
-def mail_file(store, tid: int, aid, kept: bool = True) -> tuple:
+class Held(ValueError): "A file that came on a line held for his Trust (unvouched), asked for by an agent."
+def mail_file(store, tid: int, aid, kept: bool = True, owner: bool = False) -> tuple:
     """(name, path) of attachment `aid` - a file that came on a message ON task `tid`, kept under Taskuary's own attachments folder (a Path
     column pointing anywhere else would make this a local file read). A ValueError says why not. `kept=False`: only whether it is this
-    task's - the Send carries the copy it took."""
+    task's - the Send carries the copy it took. Every agent's road to a mail's file is this one, and is refused one on a line held for his
+    Trust (Held); `owner`: his own press or pick, which reads what he can see."""
     from pathlib import Path
     from . import config
     try: x = store.get_attachment(int(aid)) or {}
@@ -2424,6 +2441,7 @@ def mail_file(store, tid: int, aid, kept: bool = True) -> tuple:
     m = store.get_message(x.get('MessageId')) if x.get('MessageId') else None
     if not m or str(m.get('TaskId') or '') != str(tid) or m.get('Channel') == 'assistant':
         raise ValueError(refusal(f'attachment {echo(aid)} is not an attachment on this task', see=('read_message', 'lists the ones it has, with their ids')))
+    if not owner and unvouched(store, tid, {'id': m['MessageId']}): raise Held(UNVOUCHED)
     if not kept: return x.get('Name') or 'attachment', None
     try:
         p = Path(str(x.get('Path') or '')).resolve()
@@ -2451,10 +2469,13 @@ UNVOUCHED = ("this message is from someone the owner has not vouched for, and th
 
 
 def unvouched(store, tid: int, args: dict) -> bool:
-    "Whether the message a read_message call names is one this task's agent is handed by no road until his Trust - the hold's own reading (origin.withheld)."
+    """Whether the message a read_message call names is one no agent is handed by any road until his Trust - the hold's own reading
+    (origin.withheld) of the task it is ON, which may be another than `tid`'s: a line held there is held from every task's agent."""
     from . import mailsearch, origin
-    try: return mailsearch.message_id((args or {}).get('id')) in origin.withheld(store, tid)
+    try: mid = mailsearch.message_id((args or {}).get('id'))
     except (ValueError, TypeError): return False
+    on = (store.get_message(mid) or {}).get('TaskId')
+    return any(mid in origin.withheld(store, t) for t in dict.fromkeys(x for x in (on, tid) if x))
 
 
 def proposal_of(args: dict) -> dict:

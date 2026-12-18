@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsProspectingPreviewEnvelope | Error]:
-    """Queue a ready Prospecting preview as ONE approve-first change (za-158).
+    """Queue a ready Prospecting preview as ONE approve-first change.
 
      Gated on `ads.manage`. Fast: nothing is rebuilt. The gates (kill switch, good standing, campaign
     changes on) and the ad-quality gate run again on the preview's stored request, then it is queued as
@@ -124,7 +124,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsProspectingPreviewEnvelope | Error | None:
-    """Queue a ready Prospecting preview as ONE approve-first change (za-158).
+    """Queue a ready Prospecting preview as ONE approve-first change.
 
      Gated on `ads.manage`. Fast: nothing is rebuilt. The gates (kill switch, good standing, campaign
     changes on) and the ad-quality gate run again on the preview's stored request, then it is queued as
@@ -159,7 +159,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsProspectingPreviewEnvelope | Error]:
-    """Queue a ready Prospecting preview as ONE approve-first change (za-158).
+    """Queue a ready Prospecting preview as ONE approve-first change.
 
      Gated on `ads.manage`. Fast: nothing is rebuilt. The gates (kill switch, good standing, campaign
     changes on) and the ad-quality gate run again on the preview's stored request, then it is queued as
@@ -197,7 +197,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsProspectingPreviewEnvelope | Error | None:
-    """Queue a ready Prospecting preview as ONE approve-first change (za-158).
+    """Queue a ready Prospecting preview as ONE approve-first change.
 
      Gated on `ads.manage`. Fast: nothing is rebuilt. The gates (kill switch, good standing, campaign
     changes on) and the ad-quality gate run again on the preview's stored request, then it is queued as

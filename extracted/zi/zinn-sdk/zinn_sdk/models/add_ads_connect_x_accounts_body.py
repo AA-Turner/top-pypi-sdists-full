@@ -18,7 +18,7 @@ class AddAdsConnectXAccountsBody:
     Attributes:
         customer_ids (list[str]):
         org_id (UUID | Unset):
-        client_org_id (None | Unset | UUID): za-52: file the picked accounts under one of this organisation's CLIENT
+        client_org_id (None | Unset | UUID): File the picked accounts under one of this organisation's CLIENT
             organisations (an agency signs in once with its manager account). The person must manage ads there;
             `noSuchClient` when it is not in this organisation's tree, `connectedElsewhere` when a picked account is already
             connected under another organisation of the tree.

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: cyberwave-contracts
-Version: 0.1.6
+Version: 0.1.7
 Summary: Payload and configuration contracts shared by the Cyberwave backend, SDK, and edge components
 Author-email: Cyberwave Team <info@cyberwave.com>
 License: Apache-2.0

@@ -24,11 +24,11 @@ class SharedAgencyBoardActivity:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         verb (str):
         created_at (datetime.datetime):
-        actor_label (str): ⚖️ **Who did it, as the CLIENT is allowed to see it.** Owner ruling 2026-09-01: a client is
-            never shown an individual member of the agency's staff, so anything the agency did is attributed to the agency
-            ORGANISATION by name. The client's own colleagues ARE named — a client who cannot see which of their own people
-            answered a question has been given half a feed. ⛔ A rendered label, deliberately not an `AgencyBoardActor`:
-            there is no field here a staff member's name or email could travel in even by accident.
+        actor_label (str): ⚖️ **Who did it, as the CLIENT is allowed to see it.** A client is never shown an individual
+            member of the agency's staff, so anything the agency did is attributed to the agency ORGANISATION by name. The
+            client's own colleagues ARE named — a client who cannot see which of their own people answered a question has
+            been given half a feed. ⛔ A rendered label, deliberately not an `AgencyBoardActor`: there is no field here a
+            staff member's name or email could travel in even by accident.
         payload (SharedAgencyBoardActivityPayload | Unset):
         card_id (None | Unset | UUID):
         actor_is_client (bool | Unset): Whether this was done by the client's own side.

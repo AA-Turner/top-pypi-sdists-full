@@ -1,1 +1,0 @@
-function e(e,t){return e instanceof Error&&e.message?e.message:t}export{e as t};

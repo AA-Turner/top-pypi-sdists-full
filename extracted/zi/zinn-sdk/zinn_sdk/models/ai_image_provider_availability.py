@@ -27,7 +27,7 @@ class AiImageProviderAvailability:
             platform key behind it.
         model_count (int): How many selectable models this provider has in the catalogue.
         on_customer_key (bool): True when this organisation's own key is what a request would run on. False means
-            platform credits — the default route (owner ruling 2026-08-20).
+            platform credits — the default route.
         key_broken (bool): The organisation's own key exists and its last **real generation** check failed. Independent
             of `usable`: with platform credits behind it the provider still works.
     """

@@ -42,7 +42,7 @@ pub(crate) fn low_disk_warning_for_free_bytes(free_bytes: u64, use_color: bool) 
 }
 
 pub(crate) fn available_space(path: &std::path::Path) -> std::io::Result<u64> {
-    if let Some(raw) = std::env::var_os(TEST_FREE_DISK_BYTES_ENV_VAR) {
+    if let Some(raw) = crate::core::EnvKey::SoldrTestFreeDiskBytes.get_os() {
         let raw = raw.to_string_lossy();
         if raw.eq_ignore_ascii_case("error") {
             return Err(std::io::Error::other("test disk-space failure"));
@@ -77,7 +77,7 @@ pub(super) fn cargo_disk_space_probe_path(args: &[String]) -> std::path::PathBuf
     if let Some(target_dir) = cargo_arg_value(args, "--target-dir") {
         return absolutize_path(std::path::PathBuf::from(target_dir));
     }
-    if let Some(target_dir) = crate::non_empty_env_path("CARGO_TARGET_DIR") {
+    if let Some(target_dir) = crate::non_empty_env_path(crate::core::EnvKey::CargoTargetDir) {
         return absolutize_path(target_dir);
     }
     std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))

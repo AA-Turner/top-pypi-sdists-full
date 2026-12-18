@@ -78,10 +78,10 @@ def sync_detailed(
 ) -> Response[Error | SiteAiReadiness]:
     """Get a site's AI agent readiness score, its latest report and the score history.
 
-     The latest stored run of the free AI agent readiness checker (P7-255) against the site's primary
-    domain (`latest`, the same versioned report the public checker returns, or `null` before the first
-    run), when it ran (`measured_at`) and the last 30 runs' scores, newest first (`history`). Free: no
-    credits are spent. Requires `sites.view`.
+     The latest stored run of the free AI agent readiness checker against the site's primary domain
+    (`latest`, the same versioned report the public checker returns, or `null` before the first run),
+    when it ran (`measured_at`) and the last 30 runs' scores, newest first (`history`). Free: no credits
+    are spent. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -113,10 +113,10 @@ def sync(
 ) -> Error | SiteAiReadiness | None:
     """Get a site's AI agent readiness score, its latest report and the score history.
 
-     The latest stored run of the free AI agent readiness checker (P7-255) against the site's primary
-    domain (`latest`, the same versioned report the public checker returns, or `null` before the first
-    run), when it ran (`measured_at`) and the last 30 runs' scores, newest first (`history`). Free: no
-    credits are spent. Requires `sites.view`.
+     The latest stored run of the free AI agent readiness checker against the site's primary domain
+    (`latest`, the same versioned report the public checker returns, or `null` before the first run),
+    when it ran (`measured_at`) and the last 30 runs' scores, newest first (`history`). Free: no credits
+    are spent. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -143,10 +143,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteAiReadiness]:
     """Get a site's AI agent readiness score, its latest report and the score history.
 
-     The latest stored run of the free AI agent readiness checker (P7-255) against the site's primary
-    domain (`latest`, the same versioned report the public checker returns, or `null` before the first
-    run), when it ran (`measured_at`) and the last 30 runs' scores, newest first (`history`). Free: no
-    credits are spent. Requires `sites.view`.
+     The latest stored run of the free AI agent readiness checker against the site's primary domain
+    (`latest`, the same versioned report the public checker returns, or `null` before the first run),
+    when it ran (`measured_at`) and the last 30 runs' scores, newest first (`history`). Free: no credits
+    are spent. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -176,10 +176,10 @@ async def asyncio(
 ) -> Error | SiteAiReadiness | None:
     """Get a site's AI agent readiness score, its latest report and the score history.
 
-     The latest stored run of the free AI agent readiness checker (P7-255) against the site's primary
-    domain (`latest`, the same versioned report the public checker returns, or `null` before the first
-    run), when it ran (`measured_at`) and the last 30 runs' scores, newest first (`history`). Free: no
-    credits are spent. Requires `sites.view`.
+     The latest stored run of the free AI agent readiness checker against the site's primary domain
+    (`latest`, the same versioned report the public checker returns, or `null` before the first run),
+    when it ran (`measured_at`) and the last 30 runs' scores, newest first (`history`). Free: no credits
+    are spent. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from pathlib import Path
 import platform
 import re
 import subprocess
@@ -217,9 +218,13 @@ def capture_env(
     venv_root: str | None = None
 
     if venv is not None:
-        venv_root, resolved_via = os.path.abspath(venv), "explicit"
+        expanded_venv = os.path.expanduser(venv)
+        base = cwd or os.getcwd()
+        joined = expanded_venv if os.path.isabs(expanded_venv) else os.path.join(base, expanded_venv)
+        venv_root = os.path.realpath(joined) if ".." in Path(joined).parts else os.path.abspath(joined)
+        resolved_via = "explicit"
         if venv_python(venv_root) is None:
-            raise SnapshotError(f"{venv} is not a virtualenv (no bin/python inside)")
+            raise SnapshotError(f"{venv_root} is not a virtualenv (no bin/python inside)")
     elif detect_venv:
         venv_root, found_via = find_venv(cwd)
         if venv_root is not None:

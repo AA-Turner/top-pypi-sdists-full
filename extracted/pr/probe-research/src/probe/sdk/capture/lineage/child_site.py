@@ -37,6 +37,8 @@ from probe.sdk.capture.lineage.lineage import (
 )
 from probe.sdk.capture.lineage.spool.spool import (
     MAX_PATHS,
+    RACY_NS,
+    RACY_REPEATS,
     _host,
     _mark_live,
     _write_owner,
@@ -342,13 +344,15 @@ def _probe_reads_install():
                 return
             if writing and (state["writes_off"] or not state["bind_writes"]):
                 return
-            if not writing and state["count"] >= max_paths:
-                cut()
-                return
             path = as_path(path)
             if path is None:
                 return
             path = os.path.abspath(path)
+            # Past the cap only a path already held is looked at (a racy
+            # read's repeat, its first settled read), as `_RunReads.record`.
+            if not writing and state["count"] >= max_paths and path not in state["seen"]:
+                cut()
+                return
             if writing and path in state["written"]:
                 return
             if writing and state["wcount"] >= max_paths:
@@ -369,14 +373,34 @@ def _probe_reads_install():
             if not _stat.S_ISREG(st.st_mode):
                 return
             ident = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-            if state["seen"].get(path) == ident:
+            # A racy read (changed within RACY_NS of now) is a version of its own,
+            # keyed by its instant ("r"), its repeats capped and not counted,
+            # as `_RunReads.record` does it.
+            now, last = time.time_ns(), state.get("last_r", 0)
+            if last - 1000000 < now <= last:  # moved on within a tick only (`_read_instant`)
+                now = last + 1
+            racy = abs(now - st.st_mtime_ns) < __RACY_NS__ or abs(now - st.st_ctime_ns) < __RACY_NS__
+            prior = state["seen"].get(path)
+            repeats = 0
+            if prior is not None and prior[0] == ident:
+                if not prior[1]:
+                    return
+                repeats = prior[2] + 1
+                if racy and repeats > __RACY_REPEATS__:
+                    return
+            elif state["count"] >= max_paths:
+                cut()
                 return
-            state["seen"][path] = ident
-            state["count"] += 1
-            spool().write(json.dumps({
+            state["seen"][path] = (ident, racy, repeats)
+            if not repeats:
+                state["count"] += 1
+            line = {
                 "p": path, "d": st.st_dev, "i": st.st_ino, "s": st.st_size,
                 "m": st.st_mtime_ns, "c": st.st_ctime_ns,
-                "t": datetime.now(timezone.utc).isoformat()}) + "\n")
+                "t": datetime.now(timezone.utc).isoformat()}
+            if racy:
+                state["last_r"] = line["r"] = now
+            spool().write(json.dumps(line) + "\n")
         except Exception:
             pass
         finally:
@@ -537,6 +561,8 @@ for _name, _value in (
     ("__OBJECTS__", _readers_source("object_store.py")),
     ("__BIND_CHECK__", BIND_CHECK_S),
     ("__OWNER_CHECK__", OWNER_CHECK_S),
+    ("__RACY_NS__", RACY_NS),
+    ("__RACY_REPEATS__", RACY_REPEATS),
 ):
     CHILD_SITE_CODE = CHILD_SITE_CODE.replace(_name, repr(_value))
 del _name, _value

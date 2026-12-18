@@ -20,6 +20,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
+from arthur_client.api_bindings.models.trace_source import TraceSource
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -30,7 +31,8 @@ class RegisterUnregisteredAgentRequest(BaseModel):
     project_id: Optional[StrictStr] = None
     name: Optional[Annotated[str, Field(strict=True, max_length=256)]] = None
     description: Optional[StrictStr] = None
-    __properties: ClassVar[List[str]] = ["project_id", "name", "description"]
+    trace_source: Optional[TraceSource] = None
+    __properties: ClassVar[List[str]] = ["project_id", "name", "description", "trace_source"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -71,6 +73,9 @@ class RegisterUnregisteredAgentRequest(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # override the default output from pydantic by calling `to_dict()` of trace_source
+        if self.trace_source:
+            _dict['trace_source'] = self.trace_source.to_dict()
         # set to None if project_id (nullable) is None
         # and model_fields_set contains the field
         if self.project_id is None and "project_id" in self.model_fields_set:
@@ -86,6 +91,11 @@ class RegisterUnregisteredAgentRequest(BaseModel):
         if self.description is None and "description" in self.model_fields_set:
             _dict['description'] = None
 
+        # set to None if trace_source (nullable) is None
+        # and model_fields_set contains the field
+        if self.trace_source is None and "trace_source" in self.model_fields_set:
+            _dict['trace_source'] = None
+
         return _dict
 
     @classmethod
@@ -100,7 +110,8 @@ class RegisterUnregisteredAgentRequest(BaseModel):
         _obj = cls.model_validate({
             "project_id": obj.get("project_id"),
             "name": obj.get("name"),
-            "description": obj.get("description")
+            "description": obj.get("description"),
+            "trace_source": TraceSource.from_dict(obj["trace_source"]) if obj.get("trace_source") is not None else None
         })
         return _obj
 

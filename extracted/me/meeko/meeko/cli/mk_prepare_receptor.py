@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import gzip
 import json
 import math
 eol="\n"
@@ -29,14 +30,9 @@ from meeko import __file__ as pkg_init_path
 from rdkit import Chem
 import meeko
 
-try:
-    import prody
-except ImportError as import_error:
-    _prody_import_error = import_error
-    _got_prody = False
-else:
-    SUPPORTED_PRODY_FORMATS = {"pdb": prody.parsePDB, "cif": prody.parseMMCIF}
-    _got_prody = True
+from meeko._prody import parsePDB, parseMMCIF
+
+SUPPORTED_PRODY_FORMATS = {"pdb": parsePDB, "cif": parseMMCIF}
 
 path_to_this_script = pathlib.Path(__file__).resolve()
 pkg_dir = pathlib.Path(meeko.__file__).parents[0]
@@ -143,16 +139,11 @@ def get_args():
         metavar="PQR_FILENAME",
         help="reads PQR and does not use ProDy",
     )
-    need_prody_msg = ""
-    # if prody is not installed, the help message is extended to tell
-    # the user how to install prody
-    if not _got_prody:
-        need_prody_msg = " which can be installed from PyPI or conda-forge."
     io_group.add_argument(
         "-i",
         "--read_with_prody",
         metavar="MACROMOL_FILENAME",
-        help=f"reads PDB/mmCIF file with Prody{need_prody_msg}")
+        help="reads PDB/mmCIF file with ProDy's parsers (included in meeko)")
     io_group.add_argument(
         "-o",
         "--output_basename",
@@ -217,7 +208,7 @@ def get_args():
                               default=False,
     )
     config_group.add_argument("--config_file", help="local json configuration file. Overrides --config_preset option-wise. Overriden by command line options.")
-    config_group.add_argument("--config_preset", help="name of packaged configuration (choices: scofu1). Overriden by --config_file and by command line options.")
+    config_group.add_argument("--config_preset", help="name of packaged config: [vina, ad4, scofu-1.0]. Overriden by --config_file and by command line options.")
     config_group.add_argument(
         "-x", "--delete_bad_res",
         action="store_true",
@@ -269,7 +260,7 @@ def get_args():
 
     config_group.add_argument(
         "--charge_model",
-        choices=("gasteiger", "espaloma", "nagl", "zero", "read"),
+        choices=("gasteiger", "espaloma", "espaloma_onnx", "espaloma_charge", "nagl", "zero", "read"),
         help="default is gasteiger, 'zero' sets all zeros, 'read' requires --read_pqr",
         default=None,
     )
@@ -683,11 +674,6 @@ def main():
     
     # create polymers
     if args.read_with_prody is not None:
-        if not _got_prody:
-            print(_prody_import_error, file=sys.stderr)
-            print("option --read_with_prody requires Prody, which is not installed.")
-            print("Installable from PyPI (pip install prody) or conda-forge (micromamba install prody)")
-            sys.exit(2)
         ext = pathlib.Path(args.read_with_prody).suffix[1:].lower()
         if ext in SUPPORTED_PRODY_FORMATS:
             parser = SUPPORTED_PRODY_FORMATS[ext]
@@ -948,8 +934,12 @@ def main():
             fn = args.write_json[0]
         else:  # args.write_json is empty list (was used without arg)
             fn = str(outpath) + ".json"
-        with open(fn, "w") as f:
-            f.write(polymer.to_json())
+        if fn.endswith(".gz"):
+            with gzip.open(fn, "wb") as f:
+                f.write(polymer.to_json().encode())
+        else:
+            with open(fn, "w") as f:
+                f.write(polymer.to_json())
         written_files_log["filename"].append(fn)
         written_files_log["description"].append("parameterized receptor")
     

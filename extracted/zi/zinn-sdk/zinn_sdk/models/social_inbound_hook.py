@@ -19,7 +19,7 @@ class SocialInboundHook:
     Attributes:
         id (UUID):
         label (str):
-        token_hint (str): The last characters of the token
+        token_hint (str): The last characters of the token, to tell hooks apart.
         mode (SocialInboundHookMode):
         connection_ids (list[UUID]):
         uses (int):

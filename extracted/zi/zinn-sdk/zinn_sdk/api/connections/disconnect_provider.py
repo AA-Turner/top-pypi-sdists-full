@@ -96,18 +96,17 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Disconnect a provider account (lists what depends on it first; confirm to proceed).
 
-     Removes the connection and its Vault secret. Two steps when anything depends on the account
-    (P4-091): without `confirm=true` the call changes nothing and answers 409 `CONNECTION_IN_USE` with
-    every dependant in `error.dependants`; show them, then repeat with `confirm=true`. On confirm, a
-    mainstream site whose CDN runs on this account is left UNMANAGED (P6e-045): still served by that
-    account, which we can no longer purge or change (its CDN reads `tier=off` with a non-null
-    `unmanaged`); connecting the same account again re-links it once the new credential is seen to hold
-    its zone. Edge-hosted and git-deployed sites lose the account they deploy through (the running copy
-    keeps serving), and registrar domains mirrored from it leave the list. Refused with 409
-    `CONNECTION_DISCONNECT_REFUSED`, even with `confirm=true`, while a footprint-free site runs its CDN
-    on the account (move it to a Zinn® CDN first), while sites are served from this DNS account (switch
-    them to Zinn® DNS first), or while a hosting panel uses the credential. Requires
-    `connections.manage`.
+     Removes the connection and its Vault secret. Two steps when anything depends on the account: without
+    `confirm=true` the call changes nothing and answers 409 `CONNECTION_IN_USE` with every dependant in
+    `error.dependants`; show them, then repeat with `confirm=true`. On confirm, a mainstream site whose
+    CDN runs on this account is left UNMANAGED: still served by that account, which we can no longer
+    purge or change (its CDN reads `tier=off` with a non-null `unmanaged`); connecting the same account
+    again re-links it once the new credential is seen to hold its zone. Edge-hosted and git-deployed
+    sites lose the account they deploy through (the running copy keeps serving), and registrar domains
+    mirrored from it leave the list. Refused with 409 `CONNECTION_DISCONNECT_REFUSED`, even with
+    `confirm=true`, while a footprint-free site runs its CDN on the account (move it to a Zinn® CDN
+    first), while sites are served from this DNS account (switch them to Zinn® DNS first), or while a
+    hosting panel uses the credential. Requires `connections.manage`.
 
     Args:
         provider (ConnectionProvider): A third-party account a customer can connect. Every value
@@ -179,18 +178,17 @@ def sync(
 ) -> Any | Error | None:
     """Disconnect a provider account (lists what depends on it first; confirm to proceed).
 
-     Removes the connection and its Vault secret. Two steps when anything depends on the account
-    (P4-091): without `confirm=true` the call changes nothing and answers 409 `CONNECTION_IN_USE` with
-    every dependant in `error.dependants`; show them, then repeat with `confirm=true`. On confirm, a
-    mainstream site whose CDN runs on this account is left UNMANAGED (P6e-045): still served by that
-    account, which we can no longer purge or change (its CDN reads `tier=off` with a non-null
-    `unmanaged`); connecting the same account again re-links it once the new credential is seen to hold
-    its zone. Edge-hosted and git-deployed sites lose the account they deploy through (the running copy
-    keeps serving), and registrar domains mirrored from it leave the list. Refused with 409
-    `CONNECTION_DISCONNECT_REFUSED`, even with `confirm=true`, while a footprint-free site runs its CDN
-    on the account (move it to a Zinn® CDN first), while sites are served from this DNS account (switch
-    them to Zinn® DNS first), or while a hosting panel uses the credential. Requires
-    `connections.manage`.
+     Removes the connection and its Vault secret. Two steps when anything depends on the account: without
+    `confirm=true` the call changes nothing and answers 409 `CONNECTION_IN_USE` with every dependant in
+    `error.dependants`; show them, then repeat with `confirm=true`. On confirm, a mainstream site whose
+    CDN runs on this account is left UNMANAGED: still served by that account, which we can no longer
+    purge or change (its CDN reads `tier=off` with a non-null `unmanaged`); connecting the same account
+    again re-links it once the new credential is seen to hold its zone. Edge-hosted and git-deployed
+    sites lose the account they deploy through (the running copy keeps serving), and registrar domains
+    mirrored from it leave the list. Refused with 409 `CONNECTION_DISCONNECT_REFUSED`, even with
+    `confirm=true`, while a footprint-free site runs its CDN on the account (move it to a Zinn® CDN
+    first), while sites are served from this DNS account (switch them to Zinn® DNS first), or while a
+    hosting panel uses the credential. Requires `connections.manage`.
 
     Args:
         provider (ConnectionProvider): A third-party account a customer can connect. Every value
@@ -257,18 +255,17 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Disconnect a provider account (lists what depends on it first; confirm to proceed).
 
-     Removes the connection and its Vault secret. Two steps when anything depends on the account
-    (P4-091): without `confirm=true` the call changes nothing and answers 409 `CONNECTION_IN_USE` with
-    every dependant in `error.dependants`; show them, then repeat with `confirm=true`. On confirm, a
-    mainstream site whose CDN runs on this account is left UNMANAGED (P6e-045): still served by that
-    account, which we can no longer purge or change (its CDN reads `tier=off` with a non-null
-    `unmanaged`); connecting the same account again re-links it once the new credential is seen to hold
-    its zone. Edge-hosted and git-deployed sites lose the account they deploy through (the running copy
-    keeps serving), and registrar domains mirrored from it leave the list. Refused with 409
-    `CONNECTION_DISCONNECT_REFUSED`, even with `confirm=true`, while a footprint-free site runs its CDN
-    on the account (move it to a Zinn® CDN first), while sites are served from this DNS account (switch
-    them to Zinn® DNS first), or while a hosting panel uses the credential. Requires
-    `connections.manage`.
+     Removes the connection and its Vault secret. Two steps when anything depends on the account: without
+    `confirm=true` the call changes nothing and answers 409 `CONNECTION_IN_USE` with every dependant in
+    `error.dependants`; show them, then repeat with `confirm=true`. On confirm, a mainstream site whose
+    CDN runs on this account is left UNMANAGED: still served by that account, which we can no longer
+    purge or change (its CDN reads `tier=off` with a non-null `unmanaged`); connecting the same account
+    again re-links it once the new credential is seen to hold its zone. Edge-hosted and git-deployed
+    sites lose the account they deploy through (the running copy keeps serving), and registrar domains
+    mirrored from it leave the list. Refused with 409 `CONNECTION_DISCONNECT_REFUSED`, even with
+    `confirm=true`, while a footprint-free site runs its CDN on the account (move it to a Zinn® CDN
+    first), while sites are served from this DNS account (switch them to Zinn® DNS first), or while a
+    hosting panel uses the credential. Requires `connections.manage`.
 
     Args:
         provider (ConnectionProvider): A third-party account a customer can connect. Every value
@@ -338,18 +335,17 @@ async def asyncio(
 ) -> Any | Error | None:
     """Disconnect a provider account (lists what depends on it first; confirm to proceed).
 
-     Removes the connection and its Vault secret. Two steps when anything depends on the account
-    (P4-091): without `confirm=true` the call changes nothing and answers 409 `CONNECTION_IN_USE` with
-    every dependant in `error.dependants`; show them, then repeat with `confirm=true`. On confirm, a
-    mainstream site whose CDN runs on this account is left UNMANAGED (P6e-045): still served by that
-    account, which we can no longer purge or change (its CDN reads `tier=off` with a non-null
-    `unmanaged`); connecting the same account again re-links it once the new credential is seen to hold
-    its zone. Edge-hosted and git-deployed sites lose the account they deploy through (the running copy
-    keeps serving), and registrar domains mirrored from it leave the list. Refused with 409
-    `CONNECTION_DISCONNECT_REFUSED`, even with `confirm=true`, while a footprint-free site runs its CDN
-    on the account (move it to a Zinn® CDN first), while sites are served from this DNS account (switch
-    them to Zinn® DNS first), or while a hosting panel uses the credential. Requires
-    `connections.manage`.
+     Removes the connection and its Vault secret. Two steps when anything depends on the account: without
+    `confirm=true` the call changes nothing and answers 409 `CONNECTION_IN_USE` with every dependant in
+    `error.dependants`; show them, then repeat with `confirm=true`. On confirm, a mainstream site whose
+    CDN runs on this account is left UNMANAGED: still served by that account, which we can no longer
+    purge or change (its CDN reads `tier=off` with a non-null `unmanaged`); connecting the same account
+    again re-links it once the new credential is seen to hold its zone. Edge-hosted and git-deployed
+    sites lose the account they deploy through (the running copy keeps serving), and registrar domains
+    mirrored from it leave the list. Refused with 409 `CONNECTION_DISCONNECT_REFUSED`, even with
+    `confirm=true`, while a footprint-free site runs its CDN on the account (move it to a Zinn® CDN
+    first), while sites are served from this DNS account (switch them to Zinn® DNS first), or while a
+    hosting panel uses the credential. Requires `connections.manage`.
 
     Args:
         provider (ConnectionProvider): A third-party account a customer can connect. Every value

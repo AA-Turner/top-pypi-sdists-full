@@ -7,6 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
+from agntspace.automation.inbox_safety import GuardUnavailable
 from agntspace.automation.inbox_setup import ManagedInboxes, StalePolicy
 from agntspace.infra.sync_offload import run_sync_service
 
@@ -84,6 +85,10 @@ async def update_file_inbox_setup(request: Request, response: Response) -> dict:
         result = await run_sync_service(service.save, data)
         request.state.activity_recorded = True
         return result
+    except GuardUnavailable as exc:
+        raise HTTPException(
+            409, "Check the local account, reference settings and filing receipts."
+        ) from exc
     except StalePolicy as exc:
         raise HTTPException(409, "Reload the current preview first.") from exc
     except (OSError, KeyError, ValueError, TypeError, AttributeError, RecursionError) as exc:

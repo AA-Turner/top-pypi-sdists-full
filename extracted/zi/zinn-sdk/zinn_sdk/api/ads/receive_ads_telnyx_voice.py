@@ -71,7 +71,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ReceiveAdsTelnyxVoiceBody,
 ) -> Response[Any | ReceiveAdsTelnyxVoiceResponse200]:
-    """Call events for Zinn® tracking numbers from our voice vendor (za-160).
+    """Call events for Zinn® tracking numbers from our voice vendor.
 
      **Unauthenticated by design**: the vendor's Ed25519 signature over `timestamp|raw body` (`telnyx-
     signature-ed25519`, `telnyx-timestamp`), checked with the same public key as the Campaigns SMS
@@ -109,7 +109,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ReceiveAdsTelnyxVoiceBody,
 ) -> Any | ReceiveAdsTelnyxVoiceResponse200 | None:
-    """Call events for Zinn® tracking numbers from our voice vendor (za-160).
+    """Call events for Zinn® tracking numbers from our voice vendor.
 
      **Unauthenticated by design**: the vendor's Ed25519 signature over `timestamp|raw body` (`telnyx-
     signature-ed25519`, `telnyx-timestamp`), checked with the same public key as the Campaigns SMS
@@ -142,7 +142,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ReceiveAdsTelnyxVoiceBody,
 ) -> Response[Any | ReceiveAdsTelnyxVoiceResponse200]:
-    """Call events for Zinn® tracking numbers from our voice vendor (za-160).
+    """Call events for Zinn® tracking numbers from our voice vendor.
 
      **Unauthenticated by design**: the vendor's Ed25519 signature over `timestamp|raw body` (`telnyx-
     signature-ed25519`, `telnyx-timestamp`), checked with the same public key as the Campaigns SMS
@@ -178,7 +178,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ReceiveAdsTelnyxVoiceBody,
 ) -> Any | ReceiveAdsTelnyxVoiceResponse200 | None:
-    """Call events for Zinn® tracking numbers from our voice vendor (za-160).
+    """Call events for Zinn® tracking numbers from our voice vendor.
 
      **Unauthenticated by design**: the vendor's Ed25519 signature over `timestamp|raw body` (`telnyx-
     signature-ed25519`, `telnyx-timestamp`), checked with the same public key as the Campaigns SMS

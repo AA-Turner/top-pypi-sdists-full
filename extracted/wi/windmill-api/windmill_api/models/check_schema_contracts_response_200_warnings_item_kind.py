@@ -2,6 +2,7 @@ from enum import Enum
 
 
 class CheckSchemaContractsResponse200WarningsItemKind(str, Enum):
+    INCOMPLETE = "incomplete"
     MISSING_COLUMN = "missing_column"
     MISSING_DIMENSION_COLUMN = "missing_dimension_column"
     MISSING_LINEAGE_SOURCE = "missing_lineage_source"

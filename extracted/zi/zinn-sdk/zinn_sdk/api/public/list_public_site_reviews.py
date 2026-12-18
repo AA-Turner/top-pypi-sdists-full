@@ -70,9 +70,9 @@ def sync_detailed(
 ) -> Response[Error | SiteReviewList]:
     """Real reviews shown on one of our own public sites.
 
-     **Anonymous.** Only reviews that name a platform, a link to the original and a date (ANS-162).
-    `count: 0` means the site block renders nothing and emits no `aggregateRating`; `average` is
-    computed from the returned rows only and is `null` at zero. Nothing is ever generated.
+     **Anonymous.** Only reviews that name a platform, a link to the original and a date. `count: 0`
+    means the site block renders nothing and emits no `aggregateRating`; `average` is computed from the
+    returned rows only and is `null` at zero. Nothing is ever generated.
 
     Args:
         site (str):
@@ -103,9 +103,9 @@ def sync(
 ) -> Error | SiteReviewList | None:
     """Real reviews shown on one of our own public sites.
 
-     **Anonymous.** Only reviews that name a platform, a link to the original and a date (ANS-162).
-    `count: 0` means the site block renders nothing and emits no `aggregateRating`; `average` is
-    computed from the returned rows only and is `null` at zero. Nothing is ever generated.
+     **Anonymous.** Only reviews that name a platform, a link to the original and a date. `count: 0`
+    means the site block renders nothing and emits no `aggregateRating`; `average` is computed from the
+    returned rows only and is `null` at zero. Nothing is ever generated.
 
     Args:
         site (str):
@@ -131,9 +131,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteReviewList]:
     """Real reviews shown on one of our own public sites.
 
-     **Anonymous.** Only reviews that name a platform, a link to the original and a date (ANS-162).
-    `count: 0` means the site block renders nothing and emits no `aggregateRating`; `average` is
-    computed from the returned rows only and is `null` at zero. Nothing is ever generated.
+     **Anonymous.** Only reviews that name a platform, a link to the original and a date. `count: 0`
+    means the site block renders nothing and emits no `aggregateRating`; `average` is computed from the
+    returned rows only and is `null` at zero. Nothing is ever generated.
 
     Args:
         site (str):
@@ -162,9 +162,9 @@ async def asyncio(
 ) -> Error | SiteReviewList | None:
     """Real reviews shown on one of our own public sites.
 
-     **Anonymous.** Only reviews that name a platform, a link to the original and a date (ANS-162).
-    `count: 0` means the site block renders nothing and emits no `aggregateRating`; `average` is
-    computed from the returned rows only and is `null` at zero. Nothing is ever generated.
+     **Anonymous.** Only reviews that name a platform, a link to the original and a date. `count: 0`
+    means the site block renders nothing and emits no `aggregateRating`; `average` is computed from the
+    returned rows only and is `null` at zero. Nothing is ever generated.
 
     Args:
         site (str):

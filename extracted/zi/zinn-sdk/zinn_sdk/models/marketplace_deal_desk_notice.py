@@ -12,7 +12,7 @@ T = TypeVar("T", bound="MarketplaceDealDeskNotice")
 
 @_attrs_define
 class MarketplaceDealDeskNotice:
-    """which of these negotiations our deal desk is helping with, free. Only THAT it is assisted; stage, notes and assignee
+    """Which of these negotiations our deal desk is helping with, free. Only THAT it is assisted; stage, notes and assignee
     are staff-only. Empty while the deal-desk switch is off for these organisations.
 
         Attributes:

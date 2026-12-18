@@ -43,6 +43,10 @@ class AppWithLastVersion:
             then at `/apps/icon/{path}?v={hash}`. An update may name an image by `hash` alone to
             set the image the app stores under it: setting a Lucide icon keeps the stored image,
             and removing the icon (`null`) deletes it.
+        sandbox_optional (Union[Unset, bool]): The app was not isolated when new apps started running isolated, so its
+            deployer may turn
+            `policy.sandbox` off. Absent means false: the app always runs isolated.
+            Returned by the get-app-by-path endpoints (full and lite) only.
     """
 
     id: int
@@ -61,6 +65,7 @@ class AppWithLastVersion:
     bundle_secret: Union[Unset, str] = UNSET
     labels: Union[Unset, List[str]] = UNSET
     icon: Union[Unset, "AppWithLastVersionIcon"] = UNSET
+    sandbox_optional: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -91,6 +96,8 @@ class AppWithLastVersion:
         if not isinstance(self.icon, Unset):
             icon = self.icon.to_dict()
 
+        sandbox_optional = self.sandbox_optional
+
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -117,6 +124,8 @@ class AppWithLastVersion:
             field_dict["labels"] = labels
         if icon is not UNSET:
             field_dict["icon"] = icon
+        if sandbox_optional is not UNSET:
+            field_dict["sandbox_optional"] = sandbox_optional
 
         return field_dict
 
@@ -164,6 +173,8 @@ class AppWithLastVersion:
         else:
             icon = AppWithLastVersionIcon.from_dict(_icon)
 
+        sandbox_optional = d.pop("sandbox_optional", UNSET)
+
         app_with_last_version = cls(
             id=id,
             workspace_id=workspace_id,
@@ -181,6 +192,7 @@ class AppWithLastVersion:
             bundle_secret=bundle_secret,
             labels=labels,
             icon=icon,
+            sandbox_optional=sandbox_optional,
         )
 
         app_with_last_version.additional_properties = d

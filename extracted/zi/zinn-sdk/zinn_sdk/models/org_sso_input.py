@@ -13,7 +13,7 @@ T = TypeVar("T", bound="OrgSsoInput")
 
 @_attrs_define
 class OrgSsoInput:
-    """An org's SAML identity provider - public metadata only (DAY-1005).
+    """An org's SAML identity provider - public metadata only.
 
     Attributes:
         display_name (str):

@@ -93,8 +93,8 @@ def sync_detailed(
 ) -> Response[BillingCurrencyChangeResult | Error]:
     """Change what this organization is invoiced in.
 
-     ⚖️ Owner ruling 2026-08-31 (W37-V). A customer may re-denominate their own organization. Three
-    things happen and they are deliberately different:
+     A customer may re-denominate their own organization. Three things happen and they are deliberately
+    different:
 
     1. **Invoices already issued are frozen.** An invoice is a legal document with a number; its
     currency, FX stamps and tax treatment stay as issued, for ever. ⚠️ An invoice that is still DUE
@@ -152,8 +152,8 @@ def sync(
 ) -> BillingCurrencyChangeResult | Error | None:
     """Change what this organization is invoiced in.
 
-     ⚖️ Owner ruling 2026-08-31 (W37-V). A customer may re-denominate their own organization. Three
-    things happen and they are deliberately different:
+     A customer may re-denominate their own organization. Three things happen and they are deliberately
+    different:
 
     1. **Invoices already issued are frozen.** An invoice is a legal document with a number; its
     currency, FX stamps and tax treatment stay as issued, for ever. ⚠️ An invoice that is still DUE
@@ -206,8 +206,8 @@ async def asyncio_detailed(
 ) -> Response[BillingCurrencyChangeResult | Error]:
     """Change what this organization is invoiced in.
 
-     ⚖️ Owner ruling 2026-08-31 (W37-V). A customer may re-denominate their own organization. Three
-    things happen and they are deliberately different:
+     A customer may re-denominate their own organization. Three things happen and they are deliberately
+    different:
 
     1. **Invoices already issued are frozen.** An invoice is a legal document with a number; its
     currency, FX stamps and tax treatment stay as issued, for ever. ⚠️ An invoice that is still DUE
@@ -263,8 +263,8 @@ async def asyncio(
 ) -> BillingCurrencyChangeResult | Error | None:
     """Change what this organization is invoiced in.
 
-     ⚖️ Owner ruling 2026-08-31 (W37-V). A customer may re-denominate their own organization. Three
-    things happen and they are deliberately different:
+     A customer may re-denominate their own organization. Three things happen and they are deliberately
+    different:
 
     1. **Invoices already issued are frozen.** An invoice is a legal document with a number; its
     currency, FX stamps and tax treatment stay as issued, for ever. ⚠️ An invoice that is still DUE

@@ -522,6 +522,53 @@ class RecordsTest(unittest.TestCase):
     self.assertDictEqual(er.to_dict(), new_er.to_dict())
     self.assertEqual(er.type, 'RecordTestRecursiveError')
 
+  def test_result_record_deepcopy_deep_parent_chain(self):
+    """Verifies deepcopy on TestResultRecord handles long parent chains."""
+    previous_record = None
+    for i in range(500):
+      record = records.TestResultRecord(f'{self.tn}_{i}')
+      record.test_begin()
+      record.test_pass()
+      if previous_record is not None:
+        record.parent = (previous_record, records.TestParentType.REPEAT)
+      previous_record = record
+    copied_record = copy.deepcopy(previous_record)
+    self.assertIsNot(copied_record, previous_record)
+    self.assertDictEqual(copied_record.to_dict(), previous_record.to_dict())
+    self.assertEqual(copied_record.parent, previous_record.parent)
+    self.assertIs(copied_record.parent[0], previous_record.parent[0])
+
+  def test_result_record_to_dict_retry_parent_key(self):
+    """Verifies `Retry Parent` is only populated for a RETRY parent."""
+    parent_record = records.TestResultRecord(self.tn)
+    parent_record.test_begin()
+    parent_record.test_fail()
+    retry_record = records.TestResultRecord(f'{self.tn}_retry_1')
+    retry_record.parent = (parent_record, records.TestParentType.RETRY)
+    retry_record.test_begin()
+    retry_record.test_pass()
+    repeat_record = records.TestResultRecord(f'{self.tn}_1')
+    repeat_record.parent = (parent_record, records.TestParentType.REPEAT)
+    repeat_record.test_begin()
+    repeat_record.test_pass()
+
+    retry_dict = retry_record.to_dict()
+    repeat_dict = repeat_record.to_dict()
+
+    self.assertEqual(
+        retry_dict[records.TestResultEnums.RECORD_RETRY_PARENT],
+        parent_record.signature,
+    )
+    self.assertEqual(
+        retry_dict[records.TestResultEnums.RECORD_PARENT],
+        {'parent': parent_record.signature, 'type': 'retry'},
+    )
+    self.assertIsNone(repeat_dict[records.TestResultEnums.RECORD_RETRY_PARENT])
+    self.assertEqual(
+        repeat_dict[records.TestResultEnums.RECORD_PARENT],
+        {'parent': parent_record.signature, 'type': 'repeat'},
+    )
+
   def test_add_controller_info_record(self):
     tr = records.TestResult()
     self.assertFalse(tr.controller_info)
@@ -541,6 +588,48 @@ class RecordsTest(unittest.TestCase):
       """Dummy test used by `test_uid` for testing the uid decorator."""
 
     self.assertEqual(test_uid_helper.uid, 'some-uuid')
+
+  def test_test_class_info_record(self):
+    record = records.TestClassInfoRecord('SomeTestClass')
+    self.assertEqual(
+        record.to_dict(),
+        {
+            records.TestResultEnums.RECORD_CLASS: 'SomeTestClass',
+            records.TestResultEnums.RECORD_BEGIN_TIME: None,
+            records.TestResultEnums.RECORD_END_TIME: None,
+            records.TestResultEnums.RECORD_DETAILS: None,
+            records.TestResultEnums.RECORD_TERMINATION_SIGNAL_TYPE: None,
+            records.TestResultEnums.RECORD_STACKTRACE: None,
+            records.TestResultEnums.RECORD_EXTRAS: None,
+        },
+    )
+    record.class_begin()
+    record.class_end()
+    d = record.to_dict()
+    self.assertIsInstance(d[records.TestResultEnums.RECORD_BEGIN_TIME], int)
+    self.assertIsInstance(d[records.TestResultEnums.RECORD_END_TIME], int)
+    self.assertLessEqual(
+        d[records.TestResultEnums.RECORD_BEGIN_TIME],
+        d[records.TestResultEnums.RECORD_END_TIME],
+    )
+    # Must be serializable by the summary writer.
+    yaml.safe_dump(d)
+
+  def test_test_class_info_record_with_termination_signal(self):
+    record = records.TestClassInfoRecord('SomeTestClass')
+    record.class_begin()
+    record.class_end(
+        signals.TestAbortClass('device not supported', extras={'k': 'v'})
+    )
+    d = record.to_dict()
+    self.assertEqual(
+        d[records.TestResultEnums.RECORD_DETAILS], 'device not supported'
+    )
+    self.assertEqual(
+        d[records.TestResultEnums.RECORD_TERMINATION_SIGNAL_TYPE],
+        'TestAbortClass',
+    )
+    self.assertEqual(d[records.TestResultEnums.RECORD_EXTRAS], {'k': 'v'})
 
 
 if __name__ == '__main__':

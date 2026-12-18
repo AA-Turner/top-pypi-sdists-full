@@ -96,9 +96,9 @@ def sync_detailed(
 ) -> Response[Error | ListAdsConnectGoogleAccountsResponse200]:
     """The Google Ads accounts one sign-in reaches.
 
-     Gated on `ads.manage`. Google: the whole manager tree the sign-in reaches (za-52) — an agency
-    manager account (MCC), its sub-managers and every client account below them, each naming the manager
-    it sits under (`parent_id`, `parent_name`); a manager itself is reached through, never connected.
+     Gated on `ads.manage`. Google: the whole manager tree the sign-in reaches — an agency manager
+    account (MCC), its sub-managers and every client account below them, each naming the manager it sits
+    under (`parent_id`, `parent_name`); a manager itself is reached through, never connected.
     `connected` marks accounts the organisation already has.
 
     Args:
@@ -133,9 +133,9 @@ def sync(
 ) -> Error | ListAdsConnectGoogleAccountsResponse200 | None:
     """The Google Ads accounts one sign-in reaches.
 
-     Gated on `ads.manage`. Google: the whole manager tree the sign-in reaches (za-52) — an agency
-    manager account (MCC), its sub-managers and every client account below them, each naming the manager
-    it sits under (`parent_id`, `parent_name`); a manager itself is reached through, never connected.
+     Gated on `ads.manage`. Google: the whole manager tree the sign-in reaches — an agency manager
+    account (MCC), its sub-managers and every client account below them, each naming the manager it sits
+    under (`parent_id`, `parent_name`); a manager itself is reached through, never connected.
     `connected` marks accounts the organisation already has.
 
     Args:
@@ -165,9 +165,9 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsConnectGoogleAccountsResponse200]:
     """The Google Ads accounts one sign-in reaches.
 
-     Gated on `ads.manage`. Google: the whole manager tree the sign-in reaches (za-52) — an agency
-    manager account (MCC), its sub-managers and every client account below them, each naming the manager
-    it sits under (`parent_id`, `parent_name`); a manager itself is reached through, never connected.
+     Gated on `ads.manage`. Google: the whole manager tree the sign-in reaches — an agency manager
+    account (MCC), its sub-managers and every client account below them, each naming the manager it sits
+    under (`parent_id`, `parent_name`); a manager itself is reached through, never connected.
     `connected` marks accounts the organisation already has.
 
     Args:
@@ -200,9 +200,9 @@ async def asyncio(
 ) -> Error | ListAdsConnectGoogleAccountsResponse200 | None:
     """The Google Ads accounts one sign-in reaches.
 
-     Gated on `ads.manage`. Google: the whole manager tree the sign-in reaches (za-52) — an agency
-    manager account (MCC), its sub-managers and every client account below them, each naming the manager
-    it sits under (`parent_id`, `parent_name`); a manager itself is reached through, never connected.
+     Gated on `ads.manage`. Google: the whole manager tree the sign-in reaches — an agency manager
+    account (MCC), its sub-managers and every client account below them, each naming the manager it sits
+    under (`parent_id`, `parent_name`); a manager itself is reached through, never connected.
     `connected` marks accounts the organisation already has.
 
     Args:

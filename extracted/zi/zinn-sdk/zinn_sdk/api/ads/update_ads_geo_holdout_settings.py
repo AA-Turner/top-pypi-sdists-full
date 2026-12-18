@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsGeoHoldoutSettingsBody,
 ) -> Response[Error | UpdateAdsGeoHoldoutSettingsResponse200]:
-    """Store the customer's geo hold-out thresholds (za-202).
+    """Store the customer's geo hold-out thresholds.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_settings`. `mode` suggest (propose for
     approval, the default) · auto (start without asking, never for a country in the customer's markets)
@@ -128,7 +128,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UpdateAdsGeoHoldoutSettingsBody,
 ) -> Error | UpdateAdsGeoHoldoutSettingsResponse200 | None:
-    """Store the customer's geo hold-out thresholds (za-202).
+    """Store the customer's geo hold-out thresholds.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_settings`. `mode` suggest (propose for
     approval, the default) · auto (start without asking, never for a country in the customer's markets)
@@ -160,7 +160,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsGeoHoldoutSettingsBody,
 ) -> Response[Error | UpdateAdsGeoHoldoutSettingsResponse200]:
-    """Store the customer's geo hold-out thresholds (za-202).
+    """Store the customer's geo hold-out thresholds.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_settings`. `mode` suggest (propose for
     approval, the default) · auto (start without asking, never for a country in the customer's markets)
@@ -195,7 +195,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UpdateAdsGeoHoldoutSettingsBody,
 ) -> Error | UpdateAdsGeoHoldoutSettingsResponse200 | None:
-    """Store the customer's geo hold-out thresholds (za-202).
+    """Store the customer's geo hold-out thresholds.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_settings`. `mode` suggest (propose for
     approval, the default) · auto (start without asking, never for a country in the customer's markets)

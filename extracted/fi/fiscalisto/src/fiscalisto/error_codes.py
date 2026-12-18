@@ -326,6 +326,9 @@ class ErrorCode:
     ISSUER_REQUIRED: Final = "issuer_required"
     """La cuenta tiene varios emisores y la solicitud no dice cuál: mande issuer (iss_…)."""
 
+    ISSUER_UNVERIFIED: Final = "issuer_unverified"
+    """Ningún certificado prueba ese RFC en la empresa (se registró sin su CSD ni su e.firma, o se le quitaron): no se manda nada con su nombre a un cliente hasta que suba su sello digital (CSD) o su e.firma."""
+
     KEY_IN_SANDBOX: Final = "key_in_sandbox"
     """La llave es de un entorno de prueba y la solicitud es de toda la cuenta (como crear o borrar entornos): use una llave de pruebas de la cuenta."""
 
@@ -709,6 +712,7 @@ ErrorCodeValue = Literal[
     "issuer_not_ready",
     "issuer_own_rfc",
     "issuer_required",
+    "issuer_unverified",
     "key_in_sandbox",
     "key_read_only",
     "key_resource_denied",

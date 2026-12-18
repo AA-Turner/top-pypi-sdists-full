@@ -92,7 +92,7 @@ def sync_detailed(
 ) -> Response[ClientPortalLinkPage | Error]:
     """The client's own page links, newest first.
 
-     Zinn® SEO stage E5 (zs-421). Requires `sites.view`.
+     Zinn® SEO stage E5. Requires `sites.view`.
 
     Args:
         client_id (UUID):
@@ -129,7 +129,7 @@ def sync(
 ) -> ClientPortalLinkPage | Error | None:
     """The client's own page links, newest first.
 
-     Zinn® SEO stage E5 (zs-421). Requires `sites.view`.
+     Zinn® SEO stage E5. Requires `sites.view`.
 
     Args:
         client_id (UUID):
@@ -161,7 +161,7 @@ async def asyncio_detailed(
 ) -> Response[ClientPortalLinkPage | Error]:
     """The client's own page links, newest first.
 
-     Zinn® SEO stage E5 (zs-421). Requires `sites.view`.
+     Zinn® SEO stage E5. Requires `sites.view`.
 
     Args:
         client_id (UUID):
@@ -196,7 +196,7 @@ async def asyncio(
 ) -> ClientPortalLinkPage | Error | None:
     """The client's own page links, newest first.
 
-     Zinn® SEO stage E5 (zs-421). Requires `sites.view`.
+     Zinn® SEO stage E5. Requires `sites.view`.
 
     Args:
         client_id (UUID):

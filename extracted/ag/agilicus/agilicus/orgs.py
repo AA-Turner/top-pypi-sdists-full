@@ -31,7 +31,7 @@ def get_org_by_dictionary(ctx, org_id):
     if org_id:
         data = [get(ctx, org_id)]
     else:
-        data = query(ctx, org_id)
+        data = query(ctx, org_id, page_at_id="", page_size=500)
 
     org_dict_by_id = {}
     org_dict_by_name = {}

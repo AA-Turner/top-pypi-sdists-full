@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 import copy
 import functools
 import io
@@ -159,6 +160,57 @@ class BaseTestTest(unittest.TestCase):
     bt_cls.run()
     actual_record = bt_cls.results.passed[0]
     self.assertEqual(actual_record.test_name, 'test_something')
+
+  def test_list_test_names_resolves_selectors_like_run(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def pre_run(self):
+        self.tests = ('re:test_a.*', 'test_generated_1')
+        self.generate_tests(
+            test_logic=lambda _: None,
+            name_func=lambda i: f'test_generated_{i}',
+            arg_sets=[(1,), (2,)],
+        )
+
+      def test_a1(self):
+        pass
+
+      def test_a2(self):
+        pass
+
+      def test_b(self):
+        pass
+
+    def listed_and_executed(test_names):
+      listed = MockBaseTest(self.mock_test_cls_configs)._list_test_names(
+          test_names
+      )
+      bt_cls = MockBaseTest(self.mock_test_cls_configs)
+      bt_cls.run(test_names)
+      return listed, [r.test_name for r in bt_cls.results.executed]
+
+    # The run list in the class, including its regex selector, is resolved.
+    listed, executed = listed_and_executed(None)
+    self.assertEqual(listed, ['test_a1', 'test_a2', 'test_generated_1'])
+    self.assertEqual(listed, executed)
+    # Requested tests override the run list in the class.
+    listed, executed = listed_and_executed(['test_b', 're:test_generated_.*'])
+    self.assertEqual(listed, ['test_b', 'test_generated_1', 'test_generated_2'])
+    self.assertEqual(listed, executed)
+
+  def test_list_test_names_cleans_up_on_error(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_something(self):
+        pass
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    with mock.patch.object(bt_cls, '_clean_up') as mock_clean_up:
+      with self.assertRaisesRegex(
+          base_test.Error, 'MockBaseTest does not have test method test_nope.'
+      ):
+        bt_cls._list_test_names(['test_nope'])
+    mock_clean_up.assert_called_once_with()
 
   def test_self_tests_list_fail_by_convention(self):
     class MockBaseTest(base_test.BaseTestClass):
@@ -379,7 +431,8 @@ class BaseTestTest(unittest.TestCase):
     bt_cls = MockBaseTest(self.mock_test_cls_configs)
     bt_cls.run()
 
-  def test_missing_requested_test_func(self):
+  @mock.patch('mobly.records.TestSummaryWriter.dump')
+  def test_missing_requested_test_func(self, mock_dump):
     class MockBaseTest(base_test.BaseTestClass):
       pass
 
@@ -388,6 +441,18 @@ class BaseTestTest(unittest.TestCase):
     with self.assertRaisesRegex(base_test.Error, expected_msg):
       bt_cls.run(test_names=['test_something'])
     self.assertFalse(bt_cls.results.executed)
+    class_info = next(
+        call.args[0]
+        for call in mock_dump.call_args_list
+        if call.args[1] == records.TestSummaryEntryType.TEST_CLASS_INFO
+    )
+    self.assertEqual(
+        class_info[records.TestResultEnums.RECORD_TERMINATION_SIGNAL_TYPE],
+        'Error',
+    )
+    self.assertRegex(
+        class_info[records.TestResultEnums.RECORD_DETAILS], expected_msg
+    )
 
   def test_setup_class_fail_by_exception(self):
     teardown_class_call_check = mock.MagicMock()
@@ -1125,7 +1190,8 @@ class BaseTestTest(unittest.TestCase):
     )
     self.assertEqual(bt_cls.results.summary_str(), expected_summary)
 
-  def test_abort_class_setup_class(self):
+  @mock.patch('mobly.records.TestSummaryWriter.dump')
+  def test_abort_class_setup_class(self, mock_dump):
     """A class was intentionally aborted by the test.
 
     This is not considered an error as the abort class is used as a skip
@@ -1153,6 +1219,16 @@ class BaseTestTest(unittest.TestCase):
     self.assertEqual(
         bt_cls.results.summary_str(),
         'Error 0, Executed 0, Failed 0, Passed 0, Requested 3, Skipped 3',
+    )
+    # The abort signal is recorded as the class's termination signal.
+    class_info = next(
+        call.args[0]
+        for call in mock_dump.call_args_list
+        if call.args[1] == records.TestSummaryEntryType.TEST_CLASS_INFO
+    )
+    self.assertEqual(
+        class_info[records.TestResultEnums.RECORD_TERMINATION_SIGNAL_TYPE],
+        'TestAbortClass',
     )
 
   def test_abort_class_in_setup_test(self):
@@ -1344,7 +1420,10 @@ class BaseTestTest(unittest.TestCase):
         'Error 0, Executed 1, Failed 1, Passed 0, Requested 3, Skipped 2',
     )
 
-  def test_abort_all_in_on_fail_from_setup_class(self):
+  @mock.patch('mobly.records.TestSummaryWriter.dump')
+  def test_abort_all_in_on_fail_from_setup_class(self, mock_dump):
+    on_fail_record_state = {}
+
     class MockBaseTest(base_test.BaseTestClass):
 
       def setup_class(self):
@@ -1360,6 +1439,8 @@ class BaseTestTest(unittest.TestCase):
         never_call()
 
       def on_fail(self, record):
+        on_fail_record_state['end_time'] = record.end_time
+        on_fail_record_state['details'] = record.details
         asserts.abort_all(MSG_EXPECTED_EXCEPTION)
 
     bt_cls = MockBaseTest(self.mock_test_cls_configs)
@@ -1367,6 +1448,8 @@ class BaseTestTest(unittest.TestCase):
         signals.TestAbortAll, MSG_EXPECTED_EXCEPTION
     ) as context:
       bt_cls.run(test_names=['test_1', 'test_2', 'test_3'])
+    self.assertIsNotNone(on_fail_record_state['end_time'])
+    self.assertEqual(on_fail_record_state['details'], MSG_UNEXPECTED_EXCEPTION)
     setup_class_record = bt_cls.results.error[0]
     self.assertEqual(setup_class_record.test_name, 'setup_class')
     self.assertTrue(hasattr(context.exception, 'results'))
@@ -1374,6 +1457,50 @@ class BaseTestTest(unittest.TestCase):
         bt_cls.results.summary_str(),
         'Error 1, Executed 0, Failed 0, Passed 0, Requested 3, Skipped 3',
     )
+    setup_class_dict = mock_dump.call_args_list[1][0][0]
+    self.assertEqual(setup_class_dict['Test Name'], 'setup_class')
+    self.assertEqual(setup_class_dict['Result'], 'ERROR')
+
+  @mock.patch('mobly.records.TestSummaryWriter.dump')
+  def test_abort_all_in_on_fail_from_setup_class_with_expects(self, mock_dump):
+    on_fail_record_state = {}
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def setup_class(self):
+        expects.expect_true(False, MSG_UNEXPECTED_EXCEPTION)
+
+      def test_1(self):
+        never_call()
+
+      def test_2(self):
+        never_call()
+
+      def test_3(self):
+        never_call()
+
+      def on_fail(self, record):
+        on_fail_record_state['end_time'] = record.end_time
+        on_fail_record_state['details'] = record.details
+        asserts.abort_all(MSG_EXPECTED_EXCEPTION)
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    with self.assertRaisesRegex(
+        signals.TestAbortAll, MSG_EXPECTED_EXCEPTION
+    ) as context:
+      bt_cls.run(test_names=['test_1', 'test_2', 'test_3'])
+    self.assertIsNotNone(on_fail_record_state['end_time'])
+    self.assertEqual(on_fail_record_state['details'], MSG_UNEXPECTED_EXCEPTION)
+    setup_class_record = bt_cls.results.error[0]
+    self.assertEqual(setup_class_record.test_name, 'setup_class')
+    self.assertTrue(hasattr(context.exception, 'results'))
+    self.assertEqual(
+        bt_cls.results.summary_str(),
+        'Error 1, Executed 0, Failed 0, Passed 0, Requested 3, Skipped 3',
+    )
+    setup_class_dict = mock_dump.call_args_list[1][0][0]
+    self.assertEqual(setup_class_dict['Test Name'], 'setup_class')
+    self.assertEqual(setup_class_dict['Result'], 'ERROR')
 
   def test_abort_all_in_test(self):
     class MockBaseTest(base_test.BaseTestClass):
@@ -1423,6 +1550,171 @@ class BaseTestTest(unittest.TestCase):
         'Exception: This is an expected exception.', actual_record.stacktrace
     )
 
+  def test_uncaught_base_exception_is_recorded_as_error(self):
+    """A BaseException that is not a process-exit signal errors the test only.
+
+    Mirrors unittest/pytest: e.g. asyncio.CancelledError leaking from a
+    library should not abort the whole run.
+    """
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_func(self):
+        raise asyncio.CancelledError(MSG_EXPECTED_EXCEPTION)
+
+      def test_func2(self):
+        pass
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run(test_names=['test_func', 'test_func2'])
+    actual_record = bt_cls.results.error[0]
+    self.assertEqual(actual_record.test_name, 'test_func')
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+    self.assertIn('CancelledError', actual_record.stacktrace)
+    # The remaining test still ran.
+    self.assertEqual(bt_cls.results.passed[0].test_name, 'test_func2')
+    expected_summary = (
+        'Error 1, Executed 2, Failed 0, Passed 1, Requested 2, Skipped 0'
+    )
+    self.assertEqual(bt_cls.results.summary_str(), expected_summary)
+
+  def test_base_exception_in_setup_class_is_recorded(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def setup_class(self):
+        raise asyncio.CancelledError(MSG_EXPECTED_EXCEPTION)
+
+      def test_func(self):
+        never_call()
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run()
+    actual_record = bt_cls.results.error[0]
+    self.assertEqual(actual_record.test_name, 'setup_class')
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+    skipped_record = bt_cls.results.skipped[0]
+    self.assertEqual(skipped_record.test_name, 'test_func')
+
+  def test_base_exception_in_teardown_test_is_recorded(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def teardown_test(self):
+        raise asyncio.CancelledError(MSG_EXPECTED_EXCEPTION)
+
+      def test_func(self):
+        pass
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run()
+    actual_record = bt_cls.results.error[0]
+    self.assertEqual(actual_record.test_name, 'test_func')
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+    self.assertFalse(actual_record.extra_errors)
+
+  def test_keyboard_interrupt_still_propagates(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_func(self):
+        raise KeyboardInterrupt()
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    with self.assertRaises(KeyboardInterrupt):
+      bt_cls.run()
+
+  def test_system_exit_still_propagates(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def setup_class(self):
+        raise SystemExit(1)
+
+      def test_func(self):
+        never_call()
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    with self.assertRaises(SystemExit):
+      bt_cls.run()
+
+  def _make_cleanup_tracking_class(self, exception_to_raise):
+    """Builds a test class that records the order of its lifecycle stages."""
+    stages = []
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def setup_class(self):
+        self.register_controller(mock_controller)
+
+      def test_func(self):
+        stages.append('test_func')
+        raise exception_to_raise
+
+      def test_func2(self):
+        stages.append('test_func2')
+
+      def teardown_test(self):
+        stages.append('teardown_test')
+
+      def on_fail(self, record):
+        stages.append('on_fail')
+
+      def teardown_class(self):
+        stages.append('teardown_class')
+
+    return MockBaseTest, stages
+
+  def test_base_exception_runs_all_cleanups(self):
+    mock_test_config = self.mock_test_cls_configs.copy()
+    mock_test_config.controller_configs[
+        mock_controller.MOBLY_CONTROLLER_CONFIG_NAME
+    ] = [{'serial': 'xxxx', 'magic': 'Magic'}]
+    test_cls, stages = self._make_cleanup_tracking_class(
+        asyncio.CancelledError(MSG_EXPECTED_EXCEPTION)
+    )
+    with mock.patch.object(
+        mock_controller,
+        'destroy',
+        side_effect=lambda _: stages.append('destroy'),
+    ):
+      bt_cls = test_cls(mock_test_config)
+      bt_cls.run(test_names=['test_func', 'test_func2'])
+    self.assertEqual(
+        stages,
+        [
+            'test_func',
+            'teardown_test',
+            'on_fail',
+            'test_func2',
+            'teardown_test',
+            'teardown_class',
+            'destroy',
+        ],
+    )
+    self.assertEqual(bt_cls.results.error[0].test_name, 'test_func')
+    self.assertEqual(bt_cls.results.passed[0].test_name, 'test_func2')
+    # The controller info was still written by clean_up.
+    self.assertEqual(
+        bt_cls.results.controller_info[0].controller_name, 'MagicDevice'
+    )
+
+  def test_keyboard_interrupt_runs_cleanups_before_propagating(self):
+    mock_test_config = self.mock_test_cls_configs.copy()
+    mock_test_config.controller_configs[
+        mock_controller.MOBLY_CONTROLLER_CONFIG_NAME
+    ] = [{'serial': 'xxxx', 'magic': 'Magic'}]
+    test_cls, stages = self._make_cleanup_tracking_class(KeyboardInterrupt())
+    with mock.patch.object(
+        mock_controller,
+        'destroy',
+        side_effect=lambda _: stages.append('destroy'),
+    ):
+      bt_cls = test_cls(mock_test_config)
+      with self.assertRaises(KeyboardInterrupt):
+        bt_cls.run(test_names=['test_func', 'test_func2'])
+    # teardown_test, teardown_class and controller teardown still run via the
+    # finally blocks; test_func2 and on_fail do not.
+    self.assertEqual(
+        stages, ['test_func', 'teardown_test', 'teardown_class', 'destroy']
+    )
+
   def test_fail(self):
     class MockBaseTest(base_test.BaseTestClass):
 
@@ -1436,6 +1728,21 @@ class BaseTestTest(unittest.TestCase):
     self.assertEqual(actual_record.test_name, 'test_func')
     self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
     self.assertEqual(actual_record.extras, MOCK_EXTRA)
+
+  def test_fail_is_logged_with_traceback(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_func(self):
+        asserts.fail(MSG_EXPECTED_EXCEPTION)
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    with self.assertLogs(level='ERROR') as logs:
+      bt_cls.run(test_names=['test_func'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    output = '\n'.join(logs.output)
+    self.assertIn('Exception occurred in test_func.', output)
+    self.assertIn('Traceback (most recent call last)', output)
+    self.assertIn(MSG_EXPECTED_EXCEPTION, output)
 
   def test_assert_true(self):
     class MockBaseTest(base_test.BaseTestClass):
@@ -1777,6 +2084,7 @@ class BaseTestTest(unittest.TestCase):
   def test_expect_in_setup_class(self, mock_dump):
     must_call = mock.Mock()
     must_call2 = mock.Mock()
+    on_fail_record_state = {}
 
     class MockBaseTest(base_test.BaseTestClass):
 
@@ -1788,12 +2096,16 @@ class BaseTestTest(unittest.TestCase):
         pass
 
       def on_fail(self, record):
+        on_fail_record_state['end_time'] = record.end_time
+        on_fail_record_state['details'] = record.details
         must_call2('on_fail')
 
     bt_cls = MockBaseTest(self.mock_test_cls_configs)
     bt_cls.run()
     must_call.assert_called_once_with('ha')
     must_call2.assert_called_once_with('on_fail')
+    self.assertIsNotNone(on_fail_record_state['end_time'])
+    self.assertEqual(on_fail_record_state['details'], MSG_EXPECTED_EXCEPTION)
     actual_record = bt_cls.results.error[0]
     self.assertEqual(actual_record.test_name, 'setup_class')
     self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
@@ -1862,6 +2174,26 @@ class BaseTestTest(unittest.TestCase):
     self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
     self.assertEqual(actual_record.extras, MOCK_EXTRA)
     self.assertIsNotNone(actual_record.end_time)
+
+  def test_expect_in_pre_run(self):
+    must_call = mock.Mock()
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def pre_run(self):
+        expects.expect_true(False, MSG_EXPECTED_EXCEPTION, extras=MOCK_EXTRA)
+        must_call('ha')
+
+      def setup_class(self):
+        never_call()
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run()
+    must_call.assert_called_once_with('ha')
+    actual_record = bt_cls.results.error[0]
+    self.assertEqual(actual_record.test_name, 'pre_run')
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+    self.assertEqual(actual_record.extras, MOCK_EXTRA)
 
   def test_expect_in_setup_test(self):
     must_call = mock.Mock()
@@ -2288,6 +2620,95 @@ class BaseTestTest(unittest.TestCase):
     )
     self.assertEqual(bt_cls.results.summary_str(), expected_summary)
 
+  def test_generate_tests_many_tests_dup_test_name(self):
+    """Duplicate detection still works with many generated tests.
+
+    Covers duplicates against a statically defined test method, against a
+    test generated earlier in the same `generate_tests` call, and against a
+    test generated in a previous `generate_tests` call.
+    """
+    num_tests = 500
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def pre_run(self):
+        self.generate_tests(
+            test_logic=self.logic,
+            name_func=self.name_gen,
+            arg_sets=[(i,) for i in range(num_tests)],
+        )
+        self.generate_tests(
+            test_logic=self.logic,
+            name_func=self.name_gen,
+            arg_sets=[(i,) for i in range(num_tests, num_tests + 50)],
+        )
+
+      def name_gen(self, a):
+        return f'test_{a}'
+
+      def logic(self, a):
+        pass
+
+      def test_static(self):
+        pass
+
+    # No duplicates: all tests generated.
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run()
+    self.assertEqual(
+        set(bt_cls.get_existing_test_names()),
+        {'test_static'} | {f'test_{i}' for i in range(num_tests + 50)},
+    )
+    self.assertEqual(len(bt_cls.results.passed), num_tests + 50 + 1)
+    self.assertFalse(bt_cls.results.error)
+
+    expected_details_tmpl = (
+        'During test generation of "logic": Test name "{}" already exists'
+        ', cannot be duplicated!'
+    )
+
+    # Duplicate of a statically defined test method.
+    class MockBaseTestDupStatic(MockBaseTest):
+
+      def name_gen(self, a):
+        return 'test_static' if a == num_tests - 1 else f'test_{a}'
+
+    bt_cls = MockBaseTestDupStatic(self.mock_test_cls_configs)
+    bt_cls.run()
+    self.assertEqual(bt_cls.results.error[0].test_name, 'pre_run')
+    self.assertEqual(
+        bt_cls.results.error[0].details,
+        expected_details_tmpl.format('test_static'),
+    )
+
+    # Duplicate of a test generated earlier in the same generate_tests call.
+    class MockBaseTestDupSameCall(MockBaseTest):
+
+      def name_gen(self, a):
+        return 'test_0' if a == num_tests - 1 else f'test_{a}'
+
+    bt_cls = MockBaseTestDupSameCall(self.mock_test_cls_configs)
+    bt_cls.run()
+    self.assertEqual(bt_cls.results.error[0].test_name, 'pre_run')
+    self.assertEqual(
+        bt_cls.results.error[0].details,
+        expected_details_tmpl.format('test_0'),
+    )
+
+    # Duplicate of a test generated in a previous generate_tests call.
+    class MockBaseTestDupPrevCall(MockBaseTest):
+
+      def name_gen(self, a):
+        return 'test_1' if a == num_tests + 49 else f'test_{a}'
+
+    bt_cls = MockBaseTestDupPrevCall(self.mock_test_cls_configs)
+    bt_cls.run()
+    self.assertEqual(bt_cls.results.error[0].test_name, 'pre_run')
+    self.assertEqual(
+        bt_cls.results.error[0].details,
+        expected_details_tmpl.format('test_1'),
+    )
+
   def test_write_user_data(self):
     content = {'a': 1}
     original_content = content.copy()
@@ -2423,7 +2844,7 @@ class BaseTestTest(unittest.TestCase):
         ValueError,
         re.escape(
             'The `max_consecutive_error` (4) for `repeat` must be '
-            'smaller than `count` (3).'
+            '<= `count` (3).'
         ),
     ):
 
@@ -2565,6 +2986,38 @@ class BaseTestTest(unittest.TestCase):
     for i, record in enumerate(bt_cls.results.passed):
       self.assertEqual(record.test_name, f'test_something_{i}')
 
+  def test_expect_no_raises_decorator_on_test_method(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @expects.expect_no_raises(message='Step 1 failed')
+      def test_step(self):
+        raise ValueError('Expected failure in step')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run()
+    self.assertEqual(1, len(bt_cls.results.failed))
+    self.assertEqual(1, len(bt_cls.results.executed))
+    record = bt_cls.results.failed[0]
+    self.assertIn('Step 1 failed', record.details)
+    self.assertIn('Expected failure in step', record.details)
+
+  def test_expect_no_raises_decorator_on_helper_method(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @expects.expect_no_raises
+      def helper_func(self):
+        raise RuntimeError('Helper failed')
+
+      def test_method(self):
+        self.helper_func()
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run()
+    self.assertEqual(1, len(bt_cls.results.failed))
+    self.assertEqual(1, len(bt_cls.results.executed))
+    record = bt_cls.results.failed[0]
+    self.assertIn('Helper failed', record.details)
+
   def test_repeat_with_consec_error_does_not_abort_repeat(self):
     repeat_count = 5
     max_consec_error = 2
@@ -2589,6 +3042,245 @@ class BaseTestTest(unittest.TestCase):
     bt_cls.run()
     self.assertEqual(repeat_count, len(bt_cls.results.executed))
     self.assertEqual(3, len(bt_cls.results.error))
+
+  def test_repeat_with_user_param_count_key(self):
+    mock_action_1 = mock.MagicMock()
+    mock_action_2 = mock.MagicMock()
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.repeat(count=2, count_key='repeat_key_1')
+      def test_case_1(self):
+        mock_action_1()
+
+      @base_test.repeat(count=2, count_key='repeat_key_2')
+      def test_case_2(self):
+        mock_action_2()
+
+    # When repeat_key_1 is 3 and repeat_key_2 is 5, both override their default (2).
+    configs = copy.deepcopy(self.mock_test_cls_configs)
+    configs.user_params['repeat_key_1'] = 3
+    configs.user_params['repeat_key_2'] = 5
+    bt_cls = MockBaseTest(configs)
+    bt_cls.run()
+    self.assertEqual(8, len(bt_cls.results.passed))
+    self.assertEqual(3, mock_action_1.call_count)
+    self.assertEqual(5, mock_action_2.call_count)
+
+  def test_repeat_with_user_param_count_key_not_provided_uses_default(self):
+    mock_action_1 = mock.MagicMock()
+    mock_action_2 = mock.MagicMock()
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.repeat(count=3, count_key='repeat_key_1')
+      def test_case_1(self):
+        mock_action_1()
+
+      @base_test.repeat(count=4, count_key='repeat_key_2')
+      def test_case_2(self):
+        mock_action_2()
+
+    # When neither key is in user_params, both use their respective defaults (3 and 4).
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run()
+    self.assertEqual(7, len(bt_cls.results.passed))
+    self.assertEqual(3, mock_action_1.call_count)
+    self.assertEqual(4, mock_action_2.call_count)
+
+  def test_repeat_with_user_param_max_consecutive_error_key(self):
+    mock_action = mock.MagicMock(
+        side_effect=[Exception('Error 1'), Exception('Error 2'), None, None]
+    )
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.repeat(
+          count=4,
+          max_consecutive_error=3,
+          max_consecutive_error_key='custom_consec_err',
+      )
+      def test_something(self):
+        mock_action()
+
+    # Overriding max_consecutive_error to 2 aborts after 2 consecutive errors.
+    configs = copy.deepcopy(self.mock_test_cls_configs)
+    configs.user_params['custom_consec_err'] = 2
+    bt_cls = MockBaseTest(configs)
+    bt_cls.run()
+    self.assertEqual(2, len(bt_cls.results.executed))
+    self.assertEqual(2, len(bt_cls.results.error))
+
+  def test_repeat_with_user_param_invalid_integer(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.repeat(count=2, count_key='custom_repeat')
+      def test_something(self):
+        pass
+
+    configs = copy.deepcopy(self.mock_test_cls_configs)
+    configs.user_params['custom_repeat'] = 'not_a_number'
+    bt_cls = MockBaseTest(configs)
+    with self.assertRaisesRegex(
+        ValueError, 'Invalid integer in user_params\\["custom_repeat"\\]'
+    ):
+      bt_cls.run()
+
+  def test_repeat_with_user_param_max_consec_error_larger_than_count(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.repeat(
+          count=2,
+          count_key='custom_repeat',
+          max_consecutive_error=1,
+          max_consecutive_error_key='custom_consec',
+      )
+      def test_something(self):
+        pass
+
+    configs = copy.deepcopy(self.mock_test_cls_configs)
+    configs.user_params['custom_repeat'] = 3
+    configs.user_params['custom_consec'] = 4
+    bt_cls = MockBaseTest(configs)
+    with self.assertRaisesRegex(
+        ValueError,
+        re.escape(
+            'The `max_consecutive_error` (4) for `repeat` must be <= `count` '
+            '(3) for test "test_something".'
+        ),
+    ):
+      bt_cls.run()
+
+  def test_retry_with_user_param_max_count_key(self):
+    mock_action_1 = mock.MagicMock(
+        side_effect=[
+            Exception('Fail 1'),
+            Exception('Fail 2'),
+            Exception('Fail 3'),
+            None,
+        ]
+    )
+    mock_action_2 = mock.MagicMock(side_effect=[Exception('Fail 1'), None])
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.retry(max_count=2, max_count_key='retry_key_1')
+      def test_case_1(self):
+        mock_action_1()
+
+      @base_test.retry(max_count=5, max_count_key='retry_key_2')
+      def test_case_2(self):
+        mock_action_2()
+
+    # Overriding retry_key_1 from 2 to 4 allows test_case_1 to pass on 4th attempt;
+    # overriding retry_key_2 from 5 to 3 allows test_case_2 to pass on 2nd attempt.
+    configs = copy.deepcopy(self.mock_test_cls_configs)
+    configs.user_params['retry_key_1'] = 4
+    configs.user_params['retry_key_2'] = 3
+    bt_cls = MockBaseTest(configs)
+    bt_cls.run()
+    self.assertTrue(bt_cls.results.is_all_pass)
+    self.assertEqual(6, len(bt_cls.results.executed))
+    self.assertEqual(2, len(bt_cls.results.passed))
+
+  def test_retry_with_user_param_max_count_key_not_provided_uses_default(self):
+    mock_action_1 = mock.MagicMock(side_effect=[Exception('Fail 1'), None])
+    mock_action_2 = mock.MagicMock(
+        side_effect=[Exception('Fail 1'), Exception('Fail 2'), None]
+    )
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.retry(max_count=2, max_count_key='retry_key_1')
+      def test_case_1(self):
+        mock_action_1()
+
+      @base_test.retry(max_count=3, max_count_key='retry_key_2')
+      def test_case_2(self):
+        mock_action_2()
+
+    # When custom retry keys are not in user_params, default max_count values (2 and 3) are used.
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run()
+    self.assertTrue(bt_cls.results.is_all_pass)
+    self.assertEqual(5, len(bt_cls.results.executed))
+    self.assertEqual(2, len(bt_cls.results.passed))
+
+  def test_repeat_and_retry_with_dynamic_user_params(self):
+    mock_action_repeat = mock.MagicMock()
+    mock_action_retry = mock.MagicMock(
+        side_effect=[Exception('Fail 1'), Exception('Fail 2'), None]
+    )
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.repeat(count=2, count_key='repeat_count_key')
+      def test_repeat(self):
+        mock_action_repeat()
+
+      @base_test.retry(max_count=2, max_count_key='retry_count_key')
+      def test_retry(self):
+        mock_action_retry()
+
+    configs = copy.deepcopy(self.mock_test_cls_configs)
+    configs.user_params['repeat_count_key'] = 4
+    configs.user_params['retry_count_key'] = 3
+    bt_cls = MockBaseTest(configs)
+    bt_cls.run()
+
+    self.assertTrue(bt_cls.results.is_all_pass)
+    # 4 repeat executions + 3 retry executions = 7 executions in total
+    self.assertEqual(7, len(bt_cls.results.executed))
+    self.assertEqual(5, len(bt_cls.results.passed))
+    self.assertEqual(4, mock_action_repeat.call_count)
+    self.assertEqual(3, mock_action_retry.call_count)
+
+  def test_repeat_with_user_param_count_less_than_two(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.repeat(count=2, count_key='custom_repeat')
+      def test_something(self):
+        pass
+
+    configs = copy.deepcopy(self.mock_test_cls_configs)
+    configs.user_params['custom_repeat'] = 1
+    bt_cls = MockBaseTest(configs)
+    with self.assertRaisesRegex(
+        ValueError,
+        'The `count` for `repeat` must be larger than 1, got "1" for test "test_something".',
+    ):
+      bt_cls.run()
+
+  def test_retry_with_user_param_count_less_than_two(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.retry(max_count=2, max_count_key='custom_retry')
+      def test_something(self):
+        pass
+
+    configs = copy.deepcopy(self.mock_test_cls_configs)
+    configs.user_params['custom_retry'] = 0
+    bt_cls = MockBaseTest(configs)
+    with self.assertRaisesRegex(
+        ValueError,
+        'The `max_count` for `retry` must be larger than 1, got "0" for test "test_something".',
+    ):
+      bt_cls.run()
+
+  def test_retry_with_user_param_invalid_integer(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.retry(max_count=2, max_count_key='custom_retry')
+      def test_something(self):
+        pass
+
+    configs = copy.deepcopy(self.mock_test_cls_configs)
+    configs.user_params['custom_retry'] = 'not_a_number'
+    bt_cls = MockBaseTest(configs)
+    with self.assertRaisesRegex(
+        ValueError, 'Invalid integer in user_params\\["custom_retry"\\]'
+    ):
+      bt_cls.run()
 
   def test_retry_invalid_count(self):
     with self.assertRaisesRegex(
@@ -2647,11 +3339,9 @@ class BaseTestTest(unittest.TestCase):
     error_record_1, error_record_2 = bt_cls.results.error
     self.assertEqual(error_record_1.test_name, 'test_something')
     self.assertEqual(error_record_2.test_name, 'test_something_retry_1')
-    self.assertIs(error_record_1, error_record_2.retry_parent)
     self.assertEqual(
         (error_record_1, records.TestParentType.RETRY), error_record_2.parent
     )
-    self.assertIs(error_record_2, pass_record.retry_parent)
     self.assertEqual(
         (error_record_2, records.TestParentType.RETRY), pass_record.parent
     )
@@ -2688,11 +3378,9 @@ class BaseTestTest(unittest.TestCase):
     error_record_1, error_record_2 = bt_cls.results.error
     self.assertEqual(error_record_1.test_name, 'test_generated_1')
     self.assertEqual(error_record_2.test_name, 'test_generated_1_retry_1')
-    self.assertIs(error_record_1, error_record_2.retry_parent)
     self.assertEqual(
         (error_record_1, records.TestParentType.RETRY), error_record_2.parent
     )
-    self.assertIs(error_record_2, pass_record.retry_parent)
     self.assertEqual(
         (error_record_2, records.TestParentType.RETRY), pass_record.parent
     )
@@ -2723,11 +3411,9 @@ class BaseTestTest(unittest.TestCase):
     self.assertEqual(error_record_1.test_name, 'test_something')
     self.assertEqual(error_record_2.test_name, 'test_something_retry_1')
     self.assertEqual(error_record_3.test_name, 'test_something_retry_2')
-    self.assertIs(error_record_1, error_record_2.retry_parent)
     self.assertEqual(
         (error_record_1, records.TestParentType.RETRY), error_record_2.parent
     )
-    self.assertIs(error_record_2, error_record_3.retry_parent)
     self.assertEqual(
         (error_record_2, records.TestParentType.RETRY), error_record_3.parent
     )
@@ -2806,6 +3492,21 @@ class BaseTestTest(unittest.TestCase):
       self.assertEqual(record.test_name, f'test_something_{i}')
       self.assertEqual(record.uid, 'some-uid')
 
+  def test_repeat_large_count(self):
+    repeat_count = 200
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      @base_test.repeat(count=repeat_count)
+      def test_something(self):
+        pass
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run()
+    self.assertTrue(bt_cls.results.is_all_pass)
+    self.assertEqual(repeat_count, len(bt_cls.results.passed))
+    self.assertEqual(0, len(bt_cls.results.error))
+
   def test_log_stage_always_logs_end_statement(self):
     instance = base_test.BaseTestClass(self.mock_test_cls_configs)
     instance.current_test_info = mock.Mock()
@@ -2821,7 +3522,354 @@ class BaseTestTest(unittest.TestCase):
       except RecoverableError:
         pass
 
-    logging_patch.debug.assert_called_with('[TestClass]#stage <<< END <<<')
+    logging_patch.debug.assert_called_with(
+        base_test.TEST_STAGE_END_LOG_TEMPLATE, 'TestClass', 'stage'
+    )
+
+  def test_current_test_info_record_populated_in_teardown_test(self):
+    observed_records = {}
+
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def teardown_test(self):
+        record = self.current_test_info.record
+        observed_records[self.current_test_info.name] = (
+            record.result,
+            record.details,
+        )
+
+      def test_pass_case(self):
+        pass
+
+      def test_assert_fail_case(self):
+        asserts.fail('assert fail')
+
+      def test_expect_fail_case(self):
+        expects.expect_true(False, 'expect fail')
+
+      def test_error_case(self):
+        raise RuntimeError('uncaught error')
+
+      def test_skip_case(self):
+        asserts.skip('skipped')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run(
+        test_names=[
+            'test_pass_case',
+            'test_assert_fail_case',
+            'test_expect_fail_case',
+            'test_error_case',
+            'test_skip_case',
+        ]
+    )
+    self.assertEqual(
+        observed_records,
+        {
+            'test_pass_case': (records.TestResultEnums.TEST_RESULT_PASS, None),
+            'test_assert_fail_case': (
+                records.TestResultEnums.TEST_RESULT_FAIL,
+                'assert fail',
+            ),
+            'test_expect_fail_case': (
+                records.TestResultEnums.TEST_RESULT_FAIL,
+                'expect fail',
+            ),
+            'test_error_case': (
+                records.TestResultEnums.TEST_RESULT_ERROR,
+                'uncaught error',
+            ),
+            'test_skip_case': (
+                records.TestResultEnums.TEST_RESULT_SKIP,
+                'skipped',
+            ),
+        },
+    )
+
+  def test_expect_in_test_and_exception_in_teardown_test(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_func(self):
+        expects.expect_true(False, MSG_EXPECTED_EXCEPTION, extras=MOCK_EXTRA)
+
+      def teardown_test(self):
+        raise RuntimeError('teardown error')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run(test_names=['test_func'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    self.assertEqual(len(bt_cls.results.error), 0)
+    actual_record = bt_cls.results.failed[0]
+    self.assertEqual(actual_record.test_name, 'test_func')
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+    self.assertEqual(actual_record.extras, MOCK_EXTRA)
+    self.assertEqual(
+        actual_record.extra_errors['teardown_test'].details, 'teardown error'
+    )
+
+  def test_expect_in_test_and_expect_in_teardown_test(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_func(self):
+        expects.expect_true(False, MSG_EXPECTED_EXCEPTION, extras=MOCK_EXTRA)
+
+      def teardown_test(self):
+        expects.expect_true(False, 'teardown expect error')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run(test_names=['test_func'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    self.assertEqual(len(bt_cls.results.error), 0)
+    actual_record = bt_cls.results.failed[0]
+    self.assertEqual(actual_record.test_name, 'test_func')
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+    self.assertEqual(actual_record.extras, MOCK_EXTRA)
+    self.assertEqual(len(actual_record.extra_errors), 1)
+    extra_error = next(iter(actual_record.extra_errors.values()))
+    self.assertEqual(extra_error.details, 'teardown expect error')
+
+  def test_abort_class_in_teardown_test_preserves_test_failure(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_1(self):
+        asserts.fail(MSG_EXPECTED_EXCEPTION, extras=MOCK_EXTRA)
+
+      def test_2(self):
+        never_call()
+
+      def teardown_test(self):
+        asserts.abort_class('abort class in teardown')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run(test_names=['test_1', 'test_2'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    self.assertEqual(len(bt_cls.results.skipped), 1)
+    actual_record = bt_cls.results.failed[0]
+    self.assertEqual(actual_record.test_name, 'test_1')
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+    self.assertEqual(actual_record.extras, MOCK_EXTRA)
+    self.assertEqual(
+        actual_record.extra_errors['teardown_test'].details,
+        'abort class in teardown',
+    )
+
+  def test_abort_class_in_teardown_test_preserves_expect_failure(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_1(self):
+        expects.expect_true(False, MSG_EXPECTED_EXCEPTION, extras=MOCK_EXTRA)
+
+      def test_2(self):
+        never_call()
+
+      def teardown_test(self):
+        asserts.abort_class('abort class in teardown')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run(test_names=['test_1', 'test_2'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    self.assertEqual(len(bt_cls.results.error), 0)
+    self.assertEqual(len(bt_cls.results.skipped), 1)
+    actual_record = bt_cls.results.failed[0]
+    self.assertEqual(actual_record.test_name, 'test_1')
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+    self.assertEqual(actual_record.extras, MOCK_EXTRA)
+    self.assertEqual(
+        actual_record.extra_errors['teardown_test'].details,
+        'abort class in teardown',
+    )
+
+  def test_abort_all_in_teardown_test_preserves_test_failure(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_1(self):
+        asserts.fail(MSG_EXPECTED_EXCEPTION, extras=MOCK_EXTRA)
+
+      def test_2(self):
+        never_call()
+
+      def teardown_test(self):
+        asserts.abort_all('abort all in teardown')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    with self.assertRaisesRegex(signals.TestAbortAll, 'abort all in teardown'):
+      bt_cls.run(test_names=['test_1', 'test_2'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    self.assertEqual(len(bt_cls.results.skipped), 1)
+    actual_record = bt_cls.results.failed[0]
+    self.assertEqual(actual_record.test_name, 'test_1')
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+    self.assertEqual(actual_record.extras, MOCK_EXTRA)
+    self.assertEqual(
+        actual_record.extra_errors['teardown_test'].details,
+        'abort all in teardown',
+    )
+
+  def test_abort_all_in_teardown_test_preserves_test_error(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_1(self):
+        raise RuntimeError(MSG_EXPECTED_EXCEPTION)
+
+      def test_2(self):
+        never_call()
+
+      def teardown_test(self):
+        asserts.abort_all('abort all in teardown')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    with self.assertRaisesRegex(signals.TestAbortAll, 'abort all in teardown'):
+      bt_cls.run(test_names=['test_1', 'test_2'])
+    self.assertEqual(len(bt_cls.results.error), 1)
+    self.assertEqual(len(bt_cls.results.skipped), 1)
+    actual_record = bt_cls.results.error[0]
+    self.assertEqual(actual_record.test_name, 'test_1')
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+    self.assertEqual(
+        actual_record.extra_errors['teardown_test'].details,
+        'abort all in teardown',
+    )
+
+  def test_abort_class_in_teardown_test_when_test_passes(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_1(self):
+        pass
+
+      def test_2(self):
+        never_call()
+
+      def teardown_test(self):
+        asserts.abort_class('abort class in teardown')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run(test_names=['test_1', 'test_2'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    self.assertEqual(len(bt_cls.results.skipped), 1)
+    actual_record = bt_cls.results.failed[0]
+    self.assertEqual(actual_record.test_name, 'test_1')
+    self.assertEqual(actual_record.details, 'abort class in teardown')
+    self.assertFalse(actual_record.extra_errors)
+
+  def test_abort_all_in_test_and_nested_abort_class_in_teardown_test(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_1(self):
+        asserts.abort_all('abort all in test')
+
+      def test_2(self):
+        never_call()
+
+      def teardown_test(self):
+        try:
+          raise RuntimeError('intermediate teardown error')
+        except RuntimeError:
+          asserts.abort_class('abort class in teardown')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    with self.assertRaisesRegex(signals.TestAbortAll, 'abort all in test'):
+      bt_cls.run(test_names=['test_1', 'test_2'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    self.assertEqual(len(bt_cls.results.skipped), 1)
+    actual_record = bt_cls.results.failed[0]
+    self.assertEqual(actual_record.details, 'abort all in test')
+    self.assertEqual(
+        actual_record.extra_errors['teardown_test'].details,
+        'abort class in teardown',
+    )
+
+  def test_expect_and_abort_class_in_teardown_test_when_test_passes(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_1(self):
+        pass
+
+      def test_2(self):
+        never_call()
+
+      def teardown_test(self):
+        expects.expect_true(False, 'expect error in teardown')
+        asserts.abort_class('abort class in teardown')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run(test_names=['test_1', 'test_2'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    self.assertEqual(len(bt_cls.results.skipped), 1)
+    actual_record = bt_cls.results.failed[0]
+    self.assertEqual(actual_record.details, 'abort class in teardown')
+    self.assertEqual(len(actual_record.extra_errors), 1)
+    extra_error = next(iter(actual_record.extra_errors.values()))
+    self.assertEqual(extra_error.details, 'expect error in teardown')
+
+  def test_private_setup_test_override_fail_by_test_signal(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def _setup_test(self, test_name):
+        asserts.fail(MSG_EXPECTED_EXCEPTION)
+        super()._setup_test(test_name)
+
+      def test_something(self):
+        never_call()
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run(test_names=['test_something'])
+    self.assertEqual(len(bt_cls.results.error), 1)
+    self.assertEqual(len(bt_cls.results.failed), 0)
+    actual_record = bt_cls.results.error[0]
+    self.assertEqual(actual_record.test_name, self.mock_test_name)
+    self.assertEqual(actual_record.details, MSG_EXPECTED_EXCEPTION)
+
+  def test_abort_class_in_test_and_abort_class_in_teardown_test(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_1(self):
+        asserts.abort_class('abort class in test')
+
+      def test_2(self):
+        never_call()
+
+      def teardown_test(self):
+        asserts.abort_class('abort class in teardown')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    bt_cls.run(test_names=['test_1', 'test_2'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    self.assertEqual(len(bt_cls.results.skipped), 1)
+    failed_record = bt_cls.results.failed[0]
+    self.assertEqual(failed_record.details, 'abort class in test')
+    self.assertEqual(
+        failed_record.extra_errors['teardown_test'].details,
+        'abort class in teardown',
+    )
+    skipped_record = bt_cls.results.skipped[0]
+    self.assertEqual(
+        skipped_record.details,
+        'Test class aborted due to: abort class in test',
+    )
+
+  def test_abort_class_in_test_escalated_to_abort_all_in_teardown_test(self):
+    class MockBaseTest(base_test.BaseTestClass):
+
+      def test_1(self):
+        asserts.abort_class('abort class in test')
+
+      def test_2(self):
+        never_call()
+
+      def teardown_test(self):
+        asserts.abort_all('abort all in teardown')
+
+    bt_cls = MockBaseTest(self.mock_test_cls_configs)
+    with self.assertRaisesRegex(signals.TestAbortAll, 'abort all in teardown'):
+      bt_cls.run(test_names=['test_1', 'test_2'])
+    self.assertEqual(len(bt_cls.results.failed), 1)
+    self.assertEqual(len(bt_cls.results.skipped), 1)
+    failed_record = bt_cls.results.failed[0]
+    self.assertEqual(failed_record.details, 'abort class in test')
+    self.assertEqual(
+        failed_record.extra_errors['teardown_test'].details,
+        'abort all in teardown',
+    )
 
 
 if __name__ == '__main__':

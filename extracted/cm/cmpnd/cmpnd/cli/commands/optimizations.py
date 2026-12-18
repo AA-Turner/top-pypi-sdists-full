@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from argparse import ArgumentParser, _SubParsersAction
 from collections.abc import Callable
@@ -706,7 +707,8 @@ def _decision_setting(setting: Any) -> str:
 
 
 def _render_run(payload: Any) -> None:
-    """A run's status, program and cost, then its cost by role, binding and model."""
+    """A run's status, program and cost, then its cost by role, binding and model, then
+    the settings it recorded."""
     run = payload if isinstance(payload, dict) else {}
     print(f"{run.get('run_id') or ''}  {run.get('status') or ''}  {run.get('program_name') or _UNRECORDED}")
     print(f"Cost: {costs.describe(run.get('derived_total_cost'))}")
@@ -714,6 +716,61 @@ def _render_run(payload: Any) -> None:
     if rows:
         print()
         _table(("ROLE · BINDING · MODEL", "CALLS", "COST"), rows)
+    print()
+    _render_settings(run.get("config"))
+
+
+# The order `show` prints a run's settings in: the budget, the reflection model, then
+# dspy.GEPA's search settings. A hosted run and a local one record these under the same
+# names, so two runs' settings read side by side. Any other setting follows, by name.
+_SETTING_ORDER = (
+    "auto",
+    "max_full_evals",
+    "max_metric_calls",
+    "max_proposals",
+    "reflection_model",
+    "reflection_sampling",
+    "reflection_minibatch_size",
+    "batch_sampler",
+    "candidate_selection_strategy",
+    "component_selector",
+    "use_merge",
+    "max_merge_invocations",
+    "skip_perfect_score",
+    "perfect_score",
+    "failure_score",
+    "add_format_failure_as_feedback",
+    "seed",
+)
+# Config entries that describe the program rather than how the run searched it.
+_NOT_SETTINGS = ("components",)
+
+
+def _render_settings(config: Any) -> None:
+    """The settings a run recorded, one per line. Serve answers them as JSON text."""
+    if isinstance(config, str):
+        try:
+            config = json.loads(config) if config else {}
+        except ValueError:
+            config = {}
+    settings = {k: v for k, v in config.items() if k not in _NOT_SETTINGS} if isinstance(config, dict) else {}
+    if not settings:
+        print("Settings: none recorded")
+        return
+    order = [k for k in _SETTING_ORDER if k in settings] + sorted(k for k in settings if k not in _SETTING_ORDER)
+    width = max(len(k) for k in order)
+    print("Settings:")
+    for key in order:
+        print(f"  {key.ljust(width)}  {_setting(settings[key])}")
+
+
+def _setting(value: Any) -> str:
+    """One setting's value: text as it is, none for a setting recorded as unset, JSON otherwise."""
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return "none"
+    return json.dumps(value, sort_keys=True)
 
 
 def handle_cancel(client: api_client.ApiClient, args: Any) -> Any:

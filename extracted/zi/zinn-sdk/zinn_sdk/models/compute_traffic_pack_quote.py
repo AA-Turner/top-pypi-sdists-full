@@ -15,11 +15,11 @@ class ComputeTrafficPackQuote:
     Attributes:
         tb (int):
         unit_price_minor (int): Price of one TB in minor units.
-        net_minor (int): unit_price_minor x tb
+        net_minor (int): unit_price_minor x tb, before tax.
         currency (str):
         period (str): The month the pack counts in (YYYY-MM).
         expires_at (datetime.datetime): When the pack expires (the reset); never pro-rated.
-        days_left (int): Whole days the pack will last
+        days_left (int): Whole days the pack will last, rounded up.
         expiry_note (str):
     """
 

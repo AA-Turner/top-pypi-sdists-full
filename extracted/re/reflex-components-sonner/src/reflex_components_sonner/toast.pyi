@@ -13,7 +13,7 @@ from reflex_base.components.props import NoExtrasAllowedProps
 from reflex_base.constants.base import Dirs
 from reflex_base.event import EventSpec, EventType, PointerEventInfo
 from reflex_base.style import Style
-from reflex_base.utils.imports import ImportVar
+from reflex_base.utils.imports import ImportDict, ImportVar
 from reflex_base.utils.serializers import serializer
 from reflex_base.vars import VarData
 from reflex_base.vars.base import Var
@@ -67,7 +67,11 @@ class ToastProps(NoExtrasAllowedProps):
 
     def dict(self, *args: Any, **kwargs: Any) -> builtins.dict[str, Any]: ...
 
+_BODY_PORTAL = '\nconst RADIX_THEME_ATTRIBUTES = [\n    "data-accent-color",\n    "data-gray-color",\n    "data-panel-background",\n    "data-radius",\n    "data-scaling",\n];\n\nfunction ReflexBodyPortal({ component, ...props }) {\n    const anchor = useRef(null);\n    const [mounted, setMounted] = useState(false);\n    useEffect(() => setMounted(true), []);\n    // Radix Themes defines its tokens on its theme element, not on :root, so the\n    // portal mirrors the theme the provider was placed in.\n    const mirrorTheme = useCallback((portal) => {\n        const placement = anchor.current;\n        const sync = () => {\n            const theme = placement.closest(".radix-themes");\n            for (const name of RADIX_THEME_ATTRIBUTES) {\n                const value = theme?.getAttribute(name);\n                if (value == null) portal.removeAttribute(name);\n                else portal.setAttribute(name, value);\n            }\n            if (!theme) {\n                portal.removeAttribute("class");\n                portal.removeAttribute("data-is-root-theme");\n                return;\n            }\n            // Like a nested Radix theme, the copy never takes the root theme\'s page styles.\n            portal.dataset.isRootTheme = "false";\n            const scheme = theme.closest(".light, .light-theme, .dark, .dark-theme");\n            portal.className = scheme\n                ? `radix-themes ${scheme.matches(".dark, .dark-theme") ? "dark" : "light"}`\n                : "radix-themes";\n        };\n        sync();\n        // The theme and its appearance come from the provider\'s ancestors only.\n        const observer = new MutationObserver(sync);\n        for (let node = placement.parentElement; node; node = node.parentElement) {\n            observer.observe(node, {\n                attributeFilter: ["class", ...RADIX_THEME_ATTRIBUTES],\n            });\n        }\n        return () => observer.disconnect();\n    }, []);\n    return createElement(\n        Fragment,\n        null,\n        // A template is valid anywhere, even in tables, so hydration keeps it in place.\n        createElement("template", { ref: anchor }),\n        mounted && createPortal(\n            // A custom element keeps the app\'s own body children\'s selectors unchanged.\n            createElement(\n                "reflex-toast-portal",\n                { ref: mirrorTheme, style: { display: "contents" } },\n                createElement(component, props),\n            ),\n            document.body,\n        ),\n    );\n}\n'
+
 class Toaster(Component):
+    def add_imports(self) -> ImportDict: ...
+    def add_custom_code(self) -> list[str]: ...
     def add_hooks(self) -> list[Var | str]: ...
     @staticmethod
     def send_toast(

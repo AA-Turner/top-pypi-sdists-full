@@ -96,6 +96,7 @@ BASE = DeployBase(
         runtime=Session(
             exported=EXPORTED,
             catalog_exports={C.BAGEL_ROBOTICS_1_YAM_CATALOG_MODEL: EXPORTED},
+            records_rollouts=True,
         ),
         refuse_import=refuse_import,
     ),

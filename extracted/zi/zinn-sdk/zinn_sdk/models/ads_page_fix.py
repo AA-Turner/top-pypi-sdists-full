@@ -24,7 +24,7 @@ T = TypeVar("T", bound="AdsPageFix")
 
 @_attrs_define
 class AdsPageFix:
-    """a landing-page fix applied on a page hosted with us — the text edits, the page file, its state, and the before/after
+    """A landing-page fix applied on a page hosted with us — the text edits, the page file, its state, and the before/after
     measurement (landing-page Quality Score part and first-party outcomes, 14 days each side).
 
         Attributes:
@@ -43,8 +43,8 @@ class AdsPageFix:
             after (AdsPageFixAfter):
             can_undo (bool):
             ad_group (str | Unset):
-            failure (None | Unset | VendorFailure): §2.57: when the AI writer failed, what kind of failure it was (provider
-                outage with its status page, the customer's own key, a refusal, or ours) — rendered by the dashboard's
+            failure (None | Unset | VendorFailure): When the AI writer failed, what kind of failure it was (provider outage
+                with its status page, the customer's own key, a refusal, or ours) — rendered by the dashboard's
                 VendorFailureNotice. Null otherwise.
             approved_at (datetime.datetime | None | Unset):
             applied_at (datetime.datetime | None | Unset):

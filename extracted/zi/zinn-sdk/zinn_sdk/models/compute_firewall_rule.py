@@ -26,7 +26,7 @@ class ComputeFirewallRule:
             port (str): A port or range (`"22"`, `"8000-9000"`). ⛔ Blank is valid and meaningful — ICMP, ESP and GRE have no
                 ports, and sending one for them is a provider error rather than a harmless extra.
             sources (list[str]): The CIDRs the rule applies to.
-            description (str): What the rule is for
+            description (str): What the rule is for, or `""`.
             managed (bool | Unset): `true` on a rule the platform pins so it can always manage the machine (inbound SSH from
                 our management addresses; DNS and HTTPS out when the set filters outbound). Show it as "managed by Zinn®" with
                 no remove control. Ignored on write: every save re-pins it, an empty rule set included. Default: False.

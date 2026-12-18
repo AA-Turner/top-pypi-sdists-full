@@ -57,7 +57,7 @@ WRITE_GROUPS = frozenset(
         # `status` reads, `keep` and `delete` end it. The agent runs them in every recorder mode.
         "example",
         # Panes (run compare + panes T11): `pane push` records; `data`, `get` and `list` read;
-        # `rm` removes. `pane preview` (SUBGROUPS): `show` and `checkout` read; `clear` records.
+        # `rm` removes. `pane preview` (SUBGROUPS): removed stubs that only say so (delete-all-panes T5).
         "pane",
         # Chart layouts (team flag chart_layouts): `chart set` and `chart layout` record.
         "chart",
@@ -181,10 +181,14 @@ REMOVAL_WRITES = frozenset({"pin rm"})
 #: local review; nothing reaches the team's records until `import start|resume`, writes the
 #: person asks for (`--directed` in a daemon chat; refused in a `read` or `off` one, D51).
 #: `import cancel` stops a local import the person asked to stop (fixes-1107b T6b): what came in stays.
+#: `pane preview show|checkout|clear` were removed with project previews (delete-all-panes T5-D4): they send
+#: nothing and only say so, in every state, so the agent reads that rather than a refusal.
+#: TODO(delete-all-panes): drop the `pane preview` stubs here when the CLI drops them.
 UNGATED_COMMANDS = frozenset(
     {"notes sync", "project use", "wandb discover", "wandb find", "wandb key set", "wandb key status", "wandb login",
      "wandb key request", "wandb key receive", "example keep", "import folders", "import review", "import status",
-     "import question", "import cancel", "import key request", "import key receive"}
+     "import question", "import cancel", "import key request", "import key receive",
+     "pane preview show", "pane preview checkout", "pane preview clear"}
 )
 
 #: `probe companion feedback` steers the daemon (its note reaches the model as
@@ -232,7 +236,10 @@ HELP_FLAGS = frozenset({HELP_FLAG, "-h"})
 UNKNOWN_OPTIONS_PASSED = frozenset(
     {"exec", "docs", "cli search", "daemon worker", "daemon override", "daemon session", "daemon task", "run resume",
      # The removed W&B imports and trial reads take any old argv and only print what replaced them (#5245).
-     "wandb import-local", "wandb import-hosted", "client check", "trial list", "trial get", "trial set"}
+     "wandb import-local", "wandb import-hosted", "client check", "trial list", "trial get", "trial set",
+     # The removed project-preview commands, the same way (delete-all-panes T5-D4).
+     # TODO(delete-all-panes): drop them here when the CLI drops the stubs.
+     "pane preview show", "pane preview checkout", "pane preview clear"}
 )
 
 
@@ -343,8 +350,7 @@ PLUMBING_GROUP_WRITES = frozenset({"workspace set", "session home set", "session
 #: with: part of the launch (`probe exec --detached-launcher` mints one), and
 #: the run's expiry alert tells the agent to `--extend` it.
 #: `pane push` saves a pane, a visual the coding agent writes over its runs' data
-#: (`write-pane`): the agent's own work (R10 of run-compare-and-panes); the daemon
-#: pushes only a project's preview (`--preview`, `write-preview`). `pane rm` removes
+#: (`write-pane`): the agent's own work (R10 of run-compare-and-panes). `pane rm` removes
 #: the agent's own pane beside it (agent-friendly R11): the daemon never writes one,
 #: so a removal sent its way (the profile's refusal) had nowhere to go.
 #: `pin add` and `pin rm` pin a chart or view to the top of a page and unpin it: the coding agent's
@@ -681,10 +687,14 @@ DAEMON_PROFILE_RUN_READS = frozenset(
 #: list`). A pane cannot be written without them (R10), so they are admitted
 #: though `pane data` reads a scope's runs as the pane will; searches and
 #: listings across the team's work stay the daemon's.
-#: A project's canvas preview too (`pane preview show`): which pane fills its box, read only; the
-#: daemon's writer writes it.
 #: A pane's history (`pane versions`): its versions, read before a revert.
-DAEMON_PROFILE_PANE_READS = frozenset({"pane data", "pane get", "pane list", "pane versions", "pane preview show"})
+#: `pane preview show|checkout|clear`: removed with project previews, they send nothing and only say so;
+#: admitted so that reaches the agent rather than a refusal.
+#: TODO(delete-all-panes): drop the `pane preview` stubs here when the CLI drops them.
+DAEMON_PROFILE_PANE_READS = frozenset(
+    {"pane data", "pane get", "pane list", "pane versions",
+     "pane preview show", "pane preview checkout", "pane preview clear"}
+)
 
 #: The team's tables, one page at a time: runs with their latest metrics (`run list
 #: --latest-metrics loss`, `--project <slug>` for one project), how many, experiments,
@@ -1725,10 +1735,8 @@ def get_key_server(url: "str | None") -> str:
 def saved_server(config: "dict | None" = None) -> "str | None":
     """The server this computer is signed in to (the current account's, holding a
     key), normalized; None when no sign-in is saved. The key itself is never read out."""
-    data = _read_config() if config is None else config
-    contexts = data.get("contexts")
-    row = contexts.get(data.get("current_context") or "default") if isinstance(contexts, dict) else data
-    if not isinstance(row, dict) or not row.get("token"):
+    row = get_active_context(config)
+    if not row.get("token"):
         return None
     url = row.get("base_url")
     return normalize_server(url if isinstance(url, str) and url.strip() else DEFAULT_SERVER)

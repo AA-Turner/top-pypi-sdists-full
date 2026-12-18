@@ -131,31 +131,6 @@ fn expanded_tags_and_core_types() {
     roundtrip(&from_str::<Tagged<Option<String>>>("!Maybe null").unwrap());
     roundtrip(&from_str::<Tagged<Vec<u32>>>("!!seq [1, 2]").unwrap());
     roundtrip(&from_str::<Tagged<BTreeMap<String, u32>>>("!!map {a: 1}").unwrap());
-    assert_eq!(
-        from_str::<Tagged<bool>>("!!bool yes").unwrap_err().message,
-        "scalar does not match its tag"
-    );
-    assert_eq!(
-        from_str::<Tagged<String>>("!!seq text")
-            .unwrap_err()
-            .message,
-        "unsupported scalar tag"
-    );
-
-    for source in [
-        "!!bool yes",
-        "!!int text",
-        "!!seq {}",
-        "!!map []",
-        "!!str []",
-        "!!seq text",
-        "!!map text",
-    ] {
-        assert!(
-            from_str::<Tagged<serde::de::IgnoredAny>>(source).is_err(),
-            "{source}"
-        );
-    }
 }
 
 #[test]
@@ -278,9 +253,35 @@ fn tagged_aliases_compare_expanded_tags_across_nodes() {
 }
 
 // https://yaml.org/spec/1.2.2/#3213-node-comparison
+#[test_case("int", 42)]
+#[test_case("bool", true)]
+#[test_case("null", ())]
+fn serialization_matches_implicit_and_explicit_core_keys<T: Copy + Ord + Serialize>(
+    tag: &str,
+    value: T,
+) {
+    #[derive(Eq, Ord, PartialEq, PartialOrd, Serialize)]
+    #[serde(untagged)]
+    enum Key<T> {
+        Plain(T),
+        Explicit(Tagged<T>),
+    }
+
+    let tagged = Tagged {
+        tag: format!("tag:yaml.org,2002:{tag}"),
+        value,
+    };
+    let map = BTreeMap::from([(Key::Plain(value), 1), (Key::Explicit(tagged), 2)]);
+    assert_eq!(
+        to_string(&map).unwrap_err().message,
+        "duplicate mapping key"
+    );
+}
+
+// https://yaml.org/spec/1.2.2/#3213-node-comparison
 #[test]
 fn serialization_compares_tagged_mapping_keys_by_yaml_identity() {
-    use astral_yaml_serde::{CollectionStyle, SerializationPolicy, to_string_with_policy};
+    use astral_yaml_serde::{CollectionStyle, EmitOptions, to_string_with_options};
 
     #[derive(Eq, Ord, PartialEq, PartialOrd, Serialize)]
     #[serde(untagged)]
@@ -321,12 +322,14 @@ fn serialization_compares_tagged_mapping_keys_by_yaml_identity() {
             ),
         ]);
         for collection_style in [CollectionStyle::Block, CollectionStyle::Flow] {
-            let policy = SerializationPolicy {
+            let options = EmitOptions {
                 collection_style,
                 ..Default::default()
             };
             assert_eq!(
-                to_string_with_policy(&mapping, policy).unwrap_err().message,
+                to_string_with_options(&mapping, options)
+                    .unwrap_err()
+                    .message,
                 "duplicate mapping key",
                 "{text:?}"
             );
@@ -446,6 +449,8 @@ fn tag_serialization_rejects_invalid_tags_and_stacked_tags() {
 #[test_case("'42'", &["str", "int", "float"])]
 #[test_case("'0x10'", &["str", "int"])]
 #[test_case("'0o10'", &["str", "int"])]
+#[test_case("'340282366920938463463374607431768211456'", &["str", "float"])]
+#[test_case("'1e10000'", &["str"])]
 #[test_case("'true'", &["str", "bool"])]
 #[test_case("''", &["str", "null"])]
 #[test_case("text", &["str"])]
@@ -627,4 +632,20 @@ fn tag_serialization_validates_the_private_protocol() {
         fields: 2,
     };
     assert_eq!(to_string(&record).unwrap(), "- \"!Text\"\n- \"!Text\"\n");
+}
+
+#[test_case(
+    "int",
+    "340282366920938463463374607431768211456",
+    "integer out of range"
+)]
+#[test_case("float", "1e10000", "float out of range")]
+fn serialization_checks_numeric_limits_on_tagged_keys(tag: &str, value: &str, message: &str) {
+    let key = Tagged {
+        tag: format!("tag:yaml.org,2002:{tag}"),
+        value,
+    };
+    let error = to_string(&BTreeMap::from([(key, 1)])).unwrap_err();
+    assert_eq!(error.kind, astral_yaml_serde::ErrorKind::Serde);
+    assert_eq!(error.message, message);
 }

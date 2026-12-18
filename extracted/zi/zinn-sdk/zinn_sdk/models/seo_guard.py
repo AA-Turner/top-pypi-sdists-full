@@ -25,7 +25,7 @@ class SeoGuard:
         key_urls (list[str]):
         max_key_urls (int):
         tier (SeoGuardTier):
-        interval_minutes (int): 1440 on Free
+        interval_minutes (int): 1440 on Free, 15 on a confirmed Pro licence.
         pro_until (datetime.datetime | None):
         last_checked_at (datetime.datetime | None):
         next_check_at (datetime.datetime | None):

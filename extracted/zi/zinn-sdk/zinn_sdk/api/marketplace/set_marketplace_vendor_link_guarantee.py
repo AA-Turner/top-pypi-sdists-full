@@ -77,10 +77,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceVendorLinkGuarantee]:
     """Set (or clear) the seller-wide guarantee term.
 
-     [ANS-129] `term` is `three_months`, `six_months`, `twelve_months`, `twentyfour_months` or
-    `lifetime`; an empty string clears it back to the 12-month default. A listing's own term always
-    wins, and a term longer than the sold link is shown as 12 months on that listing. The seller's live
-    listings are re-projected so public pages show it.
+     `term` is `three_months`, `six_months`, `twelve_months`, `twentyfour_months` or `lifetime`; an empty
+    string clears it back to the 12-month default. A listing's own term always wins, and a term longer
+    than the sold link is shown as 12 months on that listing. The seller's live listings are re-
+    projected so public pages show it.
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -114,10 +114,10 @@ def sync(
 ) -> Error | MarketplaceVendorLinkGuarantee | None:
     """Set (or clear) the seller-wide guarantee term.
 
-     [ANS-129] `term` is `three_months`, `six_months`, `twelve_months`, `twentyfour_months` or
-    `lifetime`; an empty string clears it back to the 12-month default. A listing's own term always
-    wins, and a term longer than the sold link is shown as 12 months on that listing. The seller's live
-    listings are re-projected so public pages show it.
+     `term` is `three_months`, `six_months`, `twelve_months`, `twentyfour_months` or `lifetime`; an empty
+    string clears it back to the 12-month default. A listing's own term always wins, and a term longer
+    than the sold link is shown as 12 months on that listing. The seller's live listings are re-
+    projected so public pages show it.
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -146,10 +146,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceVendorLinkGuarantee]:
     """Set (or clear) the seller-wide guarantee term.
 
-     [ANS-129] `term` is `three_months`, `six_months`, `twelve_months`, `twentyfour_months` or
-    `lifetime`; an empty string clears it back to the 12-month default. A listing's own term always
-    wins, and a term longer than the sold link is shown as 12 months on that listing. The seller's live
-    listings are re-projected so public pages show it.
+     `term` is `three_months`, `six_months`, `twelve_months`, `twentyfour_months` or `lifetime`; an empty
+    string clears it back to the 12-month default. A listing's own term always wins, and a term longer
+    than the sold link is shown as 12 months on that listing. The seller's live listings are re-
+    projected so public pages show it.
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -181,10 +181,10 @@ async def asyncio(
 ) -> Error | MarketplaceVendorLinkGuarantee | None:
     """Set (or clear) the seller-wide guarantee term.
 
-     [ANS-129] `term` is `three_months`, `six_months`, `twelve_months`, `twentyfour_months` or
-    `lifetime`; an empty string clears it back to the 12-month default. A listing's own term always
-    wins, and a term longer than the sold link is shown as 12 months on that listing. The seller's live
-    listings are re-projected so public pages show it.
+     `term` is `three_months`, `six_months`, `twelve_months`, `twentyfour_months` or `lifetime`; an empty
+    string clears it back to the 12-month default. A listing's own term always wins, and a term longer
+    than the sold link is shown as 12 months on that listing. The seller's live listings are re-
+    projected so public pages show it.
 
     Args:
         x_zinn_org (UUID | Unset):

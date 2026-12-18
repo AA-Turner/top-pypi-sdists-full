@@ -79,9 +79,8 @@ def sync_detailed(
     """What closing this plan now would mean.
 
      A read that changes nothing: how many sites on the plan would go offline at once, the paid-until
-    date that is given up, and the 30-day money-back offer when it applies (owner answer A260: Zinn®
-    credit, once per customer per product line). Requires `billing.payment.manage`; another tenant's
-    plan is `404`.
+    date that is given up, and the 30-day money-back offer when it applies (Zinn® credit, once per
+    customer per product line). Requires `billing.payment.manage`; another tenant's plan is `404`.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -114,9 +113,8 @@ def sync(
     """What closing this plan now would mean.
 
      A read that changes nothing: how many sites on the plan would go offline at once, the paid-until
-    date that is given up, and the 30-day money-back offer when it applies (owner answer A260: Zinn®
-    credit, once per customer per product line). Requires `billing.payment.manage`; another tenant's
-    plan is `404`.
+    date that is given up, and the 30-day money-back offer when it applies (Zinn® credit, once per
+    customer per product line). Requires `billing.payment.manage`; another tenant's plan is `404`.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -144,9 +142,8 @@ async def asyncio_detailed(
     """What closing this plan now would mean.
 
      A read that changes nothing: how many sites on the plan would go offline at once, the paid-until
-    date that is given up, and the 30-day money-back offer when it applies (owner answer A260: Zinn®
-    credit, once per customer per product line). Requires `billing.payment.manage`; another tenant's
-    plan is `404`.
+    date that is given up, and the 30-day money-back offer when it applies (Zinn® credit, once per
+    customer per product line). Requires `billing.payment.manage`; another tenant's plan is `404`.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -177,9 +174,8 @@ async def asyncio(
     """What closing this plan now would mean.
 
      A read that changes nothing: how many sites on the plan would go offline at once, the paid-until
-    date that is given up, and the 30-day money-back offer when it applies (owner answer A260: Zinn®
-    credit, once per customer per product line). Requires `billing.payment.manage`; another tenant's
-    plan is `404`.
+    date that is given up, and the 30-day money-back offer when it applies (Zinn® credit, once per
+    customer per product line). Requires `billing.payment.manage`; another tenant's plan is `404`.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

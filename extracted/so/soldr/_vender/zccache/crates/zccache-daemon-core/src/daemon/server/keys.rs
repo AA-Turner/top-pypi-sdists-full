@@ -160,10 +160,13 @@ pub(super) fn compile_worktree_root(
 /// the object free of both paths. Everything outside `OUT_DIR` (the registry
 /// sources) stays keyed by its absolute path, so nothing is shared that was
 /// not compiled from the same files. Applies only under
-/// `ZCCACHE_PATH_REMAP=auto`, never to rustc, never over an explicit
-/// `ZCCACHE_WORKTREE_ROOT`, and the second shape only to clang/GCC (whose
-/// prefix maps can scrub the object) when `OUT_DIR` lies outside the
-/// worktree root, so an in-tree target keeps sharing across checkouts.
+/// `ZCCACHE_PATH_REMAP=auto` and never to rustc. An explicit
+/// `ZCCACHE_WORKTREE_ROOT` does not suppress it: Soldr sets one on every
+/// compile, which kept openssl-src keyed by its target dir (soldr#3860).
+/// The second shape applies only to clang/GCC (whose prefix maps can scrub
+/// the object), and only when `OUT_DIR` lies outside the worktree root or
+/// no source operand lies in the worktree outside `OUT_DIR`, so an in-tree
+/// target compiling worktree sources keeps sharing across checkouts.
 pub(super) fn build_script_out_dir_root(
     compiler_path: &Path,
     cwd: &Path,
@@ -171,10 +174,7 @@ pub(super) fn build_script_out_dir_root(
     client_env: Option<&[(String, String)]>,
     worktree_root: Option<&NormalizedPath>,
 ) -> Option<NormalizedPath> {
-    if compiler_is_rustc_like(compiler_path)
-        || !path_remap_auto_enabled(client_env)
-        || client_env_value(client_env, WORKTREE_ROOT_ENV).is_some()
-    {
+    if compiler_is_rustc_like(compiler_path) || !path_remap_auto_enabled(client_env) {
         return None;
     }
     let out_dir = Path::new(client_env_value(client_env, "OUT_DIR")?);
@@ -186,9 +186,31 @@ pub(super) fn build_script_out_dir_root(
     }
     let writes_into_out_dir = compiler_supports_ffile_prefix_map(compiler_path)
         && cc_output_path(args).is_some_and(|output| cwd.join(output).starts_with(out_dir));
-    let out_dir_outside_root =
-        worktree_root.is_none_or(|root| !out_dir.starts_with(root.as_path()));
-    (writes_into_out_dir && out_dir_outside_root).then(|| out_dir.into())
+    let shares_with_worktree = worktree_root.is_some_and(|root| {
+        out_dir.starts_with(root.as_path())
+            && cc_source_operands(args).any(|source| {
+                let source = cwd.join(source);
+                source.starts_with(root.as_path()) && !source.starts_with(out_dir)
+            })
+    });
+    (writes_into_out_dir && !shares_with_worktree).then(|| out_dir.into())
+}
+
+/// The C/C++ source operands of a GCC/clang command line: positional
+/// arguments with a source extension, skipping the values of flags that take
+/// a separate argument.
+fn cc_source_operands(args: &[String]) -> impl Iterator<Item = &Path> {
+    let mut skip_value = false;
+    args.iter().filter_map(move |arg| {
+        if std::mem::take(&mut skip_value) {
+            return None;
+        }
+        if arg.starts_with('-') {
+            skip_value = arg == "-o" || crate::compiler::gnu_flag_takes_value(arg);
+            return None;
+        }
+        crate::compiler::is_source_file(arg).then(|| Path::new(arg.as_str()))
+    })
 }
 
 /// The `-o` operand of a GCC/clang command line (`-o <path>` or `-o<path>`).
@@ -230,6 +252,9 @@ pub(super) fn normalize_rust_remap_path_prefix_value_for_key(
     value: &str,
     key_root: Option<&Path>,
 ) -> Option<String> {
+    if let Some(normalized) = out_dir_remap_key_value(value) {
+        return Some(normalized);
+    }
     let (old, new) = value.split_once('=')?;
     normalize_request_path_value(old, key_root)
         .map(|normalized_old| format!("{normalized_old}={new}"))
@@ -388,25 +413,7 @@ pub(super) fn effective_compile_args(
 
     let root_path = root.as_path();
     if compiler_is_rustc_like(compiler_path) {
-        if rust_args_have_remap_for_old(&expanded_args, root_path) {
-            return expanded_args;
-        }
-
-        let mut effective = Vec::with_capacity(expanded_args.len() + 2);
-        if crate::compiler::is_dylint_driver(&compiler_path.to_string_lossy()) {
-            if expanded_args.is_empty() {
-                return expanded_args;
-            };
-            effective.push(expanded_args.remove(0));
-            effective.push("--remap-path-prefix".to_string());
-            effective.push(format!("{}=.", root_path.to_string_lossy()));
-            effective.append(&mut expanded_args);
-            return effective;
-        }
-        effective.push("--remap-path-prefix".to_string());
-        effective.push(format!("{}=.", root_path.to_string_lossy()));
-        effective.append(&mut expanded_args);
-        return effective;
+        return effective_rustc_args(expanded_args, compiler_path, root_path, client_env);
     }
 
     if !compiler_supports_ffile_prefix_map(compiler_path) {
@@ -447,6 +454,43 @@ pub(super) fn effective_compile_args(
     auto_args.reserve(expanded_args.len());
     auto_args.append(&mut expanded_args);
     auto_args
+}
+
+/// Rustc arm of [`effective_compile_args`]: the worktree-root remap, plus a
+/// remap of an `OUT_DIR` outside that root onto a per-unit destination so
+/// generated sources `include!`d from another checkout's target dir leave no
+/// absolute path in the outputs (zccache#2359).
+fn effective_rustc_args(
+    mut expanded_args: Vec<String>,
+    compiler_path: &Path,
+    root_path: &Path,
+    client_env: Option<&[(String, String)]>,
+) -> Vec<String> {
+    let mut injected = Vec::with_capacity(4);
+    if !rust_args_have_remap_for_old(&expanded_args, root_path) {
+        injected.push("--remap-path-prefix".to_string());
+        injected.push(format!("{}=.", root_path.to_string_lossy()));
+    }
+    if let Some((out_dir, destination)) = external_out_dir_remap(client_env, root_path) {
+        if !rust_args_have_remap_overlapping(&expanded_args, Path::new(out_dir)) {
+            injected.push("--remap-path-prefix".to_string());
+            injected.push(format!("{out_dir}={destination}"));
+        }
+    }
+    if injected.is_empty() {
+        return expanded_args;
+    }
+
+    let mut effective = Vec::with_capacity(expanded_args.len() + injected.len());
+    if crate::compiler::is_dylint_driver(&compiler_path.to_string_lossy()) {
+        if expanded_args.is_empty() {
+            return expanded_args;
+        };
+        effective.push(expanded_args.remove(0));
+    }
+    effective.append(&mut injected);
+    effective.append(&mut expanded_args);
+    effective
 }
 
 pub(super) fn normalize_request_arg(arg: &str, key_root: Option<&Path>) -> String {
@@ -611,6 +655,14 @@ pub(super) fn request_fingerprint(
 ) -> ContentHash {
     let mut h = crate::hash::StreamHasher::new();
     let tool = compiler;
+    // soldr#4774: thread-count flags never change the compile result.
+    let stripped;
+    let args = if compiler_is_rustc_like(tool) {
+        stripped = crate::compiler::rustc_concurrency::strip_rustc_concurrency_flags(args);
+        stripped.as_slice()
+    } else {
+        args
+    };
     let compiler = crate::core::path::normalize_for_key(compiler);
     let mut remap_value = false;
     let normalized_args = args.iter().map(|arg| {

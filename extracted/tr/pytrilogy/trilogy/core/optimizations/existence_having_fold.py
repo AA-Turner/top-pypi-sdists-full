@@ -35,27 +35,27 @@ from trilogy.core.enums import (
     Modifier,
     Purpose,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildAggregateWrapper,
-    BuildCaseWhen,
-    BuildComparison,
+from trilogy.core.models.build.concept import (
     BuildConcept,
-    BuildDatasource,
-    BuildFilterItem,
-    BuildFunction,
     BuildParamaterizedConceptReference,
+)
+from trilogy.core.models.build.conditions import (
+    BoolExpr,
+    BuildComparison,
     BuildParenthetical,
     BuildSubselectComparison,
 )
-from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import (
-    CTE,
-    DatasourceCTE,
-    Join,
-    UnionCTE,
-    pair_matches_nulls,
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
+    BuildCaseWhen,
+    BuildFilterItem,
+    BuildFunction,
 )
+from trilogy.core.models.core import DataType
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import pair_matches_nulls
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import (
     append_condition,
@@ -63,10 +63,8 @@ from trilogy.core.optimizations.utils import (
     keyed_on,
     output_addresses,
 )
-from trilogy.core.processing.condition_utility import (
-    condition_proves_non_null,
-    decompose_condition,
-)
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 from trilogy.utility import UniqueList, append_new, assume_unique, unique
 
 

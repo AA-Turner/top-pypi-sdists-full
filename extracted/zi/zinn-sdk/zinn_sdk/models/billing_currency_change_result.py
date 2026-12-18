@@ -25,8 +25,8 @@ class BillingCurrencyChangeResult:
             from_currency (str):
             to_currency (str):
             rate (str): Units of `to_currency` per unit of `from_currency`, to ten decimal places. ⛔ A **string**: JSON has
-                no decimal type, and a float here would be the one place in this path that breaks §2.8 — on the number every
-                other figure was derived from. Example: 0.9240000000.
+                no decimal type, and a float here would be the one place in this path that breaks — on the number every other
+                figure was derived from. Example: 0.9240000000.
             converted (list[ConvertedPurse]): The purses that moved. A purse whose balance rounds to zero in the target
                 currency is **left alone** and is absent here — debiting it would destroy the customer's credit.
             subscriptions_repriced (int): Live subscriptions now priced from the catalogue in the new currency.

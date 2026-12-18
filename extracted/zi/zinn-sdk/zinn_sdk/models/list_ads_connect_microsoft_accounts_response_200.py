@@ -21,9 +21,9 @@ class ListAdsConnectMicrosoftAccountsResponse200:
     """
     Attributes:
         data (list[AdsGrantAccount]):
-        failure (None | Unset | VendorFailure): Why the list is empty when the vendor REFUSED it (the §2.57 class, never
-            the raw vendor text) — e.g. Microsoft's `IdentityTypeMismatch` (the Ads user signs in with Google). `null` when
-            the vendor answered.
+        failure (None | Unset | VendorFailure): Why the list is empty when the vendor REFUSED it (the class, never the
+            raw vendor text) — e.g. Microsoft's `IdentityTypeMismatch` (the Ads user signs in with Google). `null` when the
+            vendor answered.
     """
 
     data: list[AdsGrantAccount]

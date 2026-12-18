@@ -4,6 +4,7 @@
 //! `#[path]` so `maintenance.rs` stays under the 1000-LOC ceiling.
 
 use super::*;
+use soldr_core::core::CommandEnvExt as _;
 
 /// Fixture directory shared between the sweep child process and the
 /// probing parent — see [`sweep_never_holds_state_db_across_filesystem_work`].
@@ -51,7 +52,10 @@ fn pressure_uses_capacity_headroom_and_preserves_custom_absolute_config() {
 // suite run treats it as a no-op case.
 #[test]
 fn sweep_fs_phase_child_holds_the_barrier() {
-    let Some(root) = std::env::var_os(FS_BARRIER_ROOT_ENV).map(PathBuf::from) else {
+    let Some(root) = soldr_core::core::EnvKey::SoldrTestSweepFixtureRoot
+        .get_os()
+        .map(PathBuf::from)
+    else {
         return;
     };
     let paths = SoldrPaths::with_root(root);
@@ -65,7 +69,10 @@ fn sweep_fs_phase_child_holds_the_barrier() {
     let outcome = sweep_workspace_targets(&paths, &config, MaintenanceKind::Full);
     // Handed back out-of-band so the parent can assert the sweep really
     // entered its delete loop rather than no-opping past it.
-    if let Some(dir) = std::env::var_os(FS_BARRIER_DIR_ENV).map(PathBuf::from) {
+    if let Some(dir) = soldr_core::core::EnvKey::SoldrTestSweepFsBarrierDir
+        .get_os()
+        .map(PathBuf::from)
+    {
         std::fs::write(
             dir.join("sweep-outcome"),
             serde_json::to_vec(&outcome).expect("serialize sweep outcome"),
@@ -90,7 +97,7 @@ fn sweep_never_holds_state_db_across_filesystem_work() {
     let barrier = fixture.path().join("barrier");
     std::fs::create_dir_all(&barrier).expect("barrier dir");
     let paths = SoldrPaths::with_root(root.clone());
-    let db_path = crate::cache_lib::data_db_path(&paths);
+    let db_path = crate::cache_lib::targets_db_path(&paths);
 
     // A registered target the sweep will actually *delete*, not
     // merely snapshot. Three things have to line up or the row is
@@ -144,8 +151,11 @@ fn sweep_never_holds_state_db_across_filesystem_work() {
     let mut command = std::process::Command::new(std::env::current_exe().expect("test executable"));
     command
         .args(["--exact", SWEEP_CHILD_TEST, "--nocapture"])
-        .env(FS_BARRIER_ROOT_ENV, &root)
-        .env(FS_BARRIER_DIR_ENV, &barrier);
+        .env_key(soldr_core::core::EnvKey::SoldrTestSweepFixtureRoot, &root)
+        .env_key(
+            soldr_core::core::EnvKey::SoldrTestSweepFsBarrierDir,
+            &barrier,
+        );
     let mut child = running_process::spawn(
         &mut command,
         running_process::SpawnStdio {
@@ -204,8 +214,13 @@ fn sweep_never_holds_state_db_across_filesystem_work() {
             },
         )
         .map_err(|e| e.to_string())?;
+        let events_handle = db::open_events_handle(&crate::cache_lib::events_db_path(&paths))
+            .map_err(|e| e.to_string())?;
+        events_handle
+            .busy_timeout(Duration::ZERO)
+            .map_err(|e| e.to_string())?;
         db::append_event_in(
-            &handle,
+            &events_handle,
             &db::Event {
                 ts_ms: 1_000,
                 session_id: Some(4242),
@@ -489,7 +504,8 @@ fn disabled_auto_gc_never_sweeps_registered_workspace_targets() {
         format!("[auto_gc]\nenabled = false\n[gc]\nallowlist_roots = [\"{allowlist}\"]\n"),
     )
     .unwrap();
-    let db_path = crate::cache_lib::data_db_path(&paths);
+    let db_path = crate::cache_lib::targets_db_path(&paths);
+    let telemetry_db = crate::cache_lib::builds_db_path(&paths);
     {
         let registry = TargetRegistry::open(&db_path).unwrap();
         registry.upsert_with_time(&target, 0).unwrap();
@@ -498,7 +514,7 @@ fn disabled_auto_gc_never_sweeps_registered_workspace_targets() {
     let shutdown = ShutdownSignal::default();
     let outcomes = run_local_components(
         &paths,
-        &db_path,
+        &telemetry_db,
         MaintenanceKind::Full,
         SystemTime::now(),
         true,
@@ -519,14 +535,15 @@ fn invalid_config_does_not_disable_independent_collectors() {
     std::fs::create_dir_all(paths.root.join("trash-C/item")).unwrap();
     std::fs::write(paths.root.join("trash-C/item/stale"), b"delete").unwrap();
     std::fs::write(&paths.config_file, "[auto_gc\nenabled = true").unwrap();
-    let db_path = crate::cache_lib::data_db_path(&paths);
-    TargetRegistry::open(&db_path).unwrap();
-    db::ensure_initialized(&db_path).unwrap();
+    let targets_db = crate::cache_lib::targets_db_path(&paths);
+    let telemetry_db = crate::cache_lib::builds_db_path(&paths);
+    TargetRegistry::open(&targets_db).unwrap();
+    db::ensure_initialized(&telemetry_db).unwrap();
 
     let shutdown = ShutdownSignal::default();
     let outcomes = run_local_components(
         &paths,
-        &db_path,
+        &telemetry_db,
         MaintenanceKind::Full,
         SystemTime::now(),
         true,
@@ -600,6 +617,10 @@ fn status_attempted_at(attempted_at_ms: i64) -> MaintenanceStatus {
         verdicts: ComponentOutcome::default(),
         legacy_zccache: ComponentOutcome::default(),
         toolchain_store: ComponentOutcome::default(),
+        dylint_libraries: ComponentOutcome::default(),
+        cargo_targets: ComponentOutcome::default(),
+        retired_versions: ComponentOutcome::default(),
+        eager_prune: ComponentOutcome::default(),
         retired_store_bytes: None,
         retired_store_count: None,
         consecutive_full_deferrals: 0,
@@ -625,7 +646,7 @@ fn old_status_json_without_retired_and_starvation_fields_deserializes() {
     assert_eq!(decoded.consecutive_full_deferrals, 0);
 }
 
-fn completed_pass(attempted_at_ms: i64, usage_after_bytes: u64) -> MaintenanceStatus {
+pub(super) fn completed_pass(attempted_at_ms: i64, usage_after_bytes: u64) -> MaintenanceStatus {
     let mut status = status_attempted_at(attempted_at_ms);
     status.successful_at_ms = Some(attempted_at_ms);
     status.zccache = Some(disk_report(usage_after_bytes));
@@ -787,7 +808,8 @@ fn full_pass_markers_are_keyed_by_the_embedded_zccache_version() {
     assert!(full_attempt_marker_path(&paths).starts_with(&own));
 }
 
-fn store_test_daemon_identity() -> running_process::broker::backend_handle::DaemonProcess {
+pub(super) fn store_test_daemon_identity() -> running_process::broker::backend_handle::DaemonProcess
+{
     let endpoint = running_process::broker::protocol::Endpoint {
         namespace_id: "shared".into(),
         path: "soldr-maintenance-store-pass".into(),
@@ -833,13 +855,9 @@ fn a_build_holding_the_root_lease_no_longer_starves_the_store_pass() {
         let paths = SoldrPaths::with_root(temp.path().join("owned"));
         std::fs::create_dir_all(&paths.root).expect("root");
         let service = Arc::new(
-            SoldrZccacheService::start_with_max_cache_bytes(
-                &paths,
-                &store_test_daemon_identity(),
-                FORCED_PRESSURE_BUDGET_BYTES,
-            )
-            .await
-            .expect("start embedded zccache service"),
+            SoldrZccacheService::start_with_max_cache_bytes(&paths, FORCED_PRESSURE_BUDGET_BYTES)
+                .await
+                .expect("start embedded zccache service"),
         );
         let retired = crate::zccache_embedded::embedded_cache_root(&paths).join("v0.0.1");
         std::fs::create_dir_all(&retired).expect("retired store");
@@ -850,7 +868,7 @@ fn a_build_holding_the_root_lease_no_longer_starves_the_store_pass() {
         );
         let context = MaintenanceContext {
             paths: paths.clone(),
-            db_path: crate::cache_lib::data_db_path(&paths),
+            db_path: crate::cache_lib::builds_db_path(&paths),
             compile_service: Arc::clone(&service),
             shutdown: Arc::new(ShutdownSignal::default()),
             activity: MaintenanceActivity::default(),
@@ -870,7 +888,7 @@ fn a_build_holding_the_root_lease_no_longer_starves_the_store_pass() {
             "the store pass must run while a build holds the lease: {status:?}"
         );
         assert!(
-            retired_store_reclaimed(&status),
+            retired_store_reclaimed(&status, temp.path()),
             "the retired store must be reclaimed while a build holds the lease: {status:?}"
         );
         assert!(!retired.exists());
@@ -923,8 +941,12 @@ fn pressure_tick_expires_the_host_shaped_retired_store() {
     let outcome = legacy_zccache_outcome(&paths, MaintenanceKind::Pressure, now, &actions)
         .expect("pressure tick plans the legacy sweep");
 
+    // Bytes are credited only where the volume proves the blocks were freed;
+    // an overlay workspace (gh-runner#935) never does.
+    let credits_bytes =
+        crate::zccache_embedded::retired_store_tests::volume_proves_exclusive_extents(temp.path());
     assert!(
-        outcome.bytes_reclaimed >= fixture.unlinked_artifact_bytes,
+        !credits_bytes || outcome.bytes_reclaimed >= fixture.unlinked_artifact_bytes,
         "expected at least {} bytes reclaimed (the unlinked/nlink==1 artifacts), got {}: \
          outcome={outcome:?}",
         fixture.unlinked_artifact_bytes,
@@ -989,7 +1011,7 @@ fn status_reports_retired_store_bytes() {
         let paths = SoldrPaths::with_root(temp.path().join("owned"));
         std::fs::create_dir_all(&paths.root).expect("root");
         let service = Arc::new(
-            SoldrZccacheService::start(&paths, &store_test_daemon_identity())
+            SoldrZccacheService::start(&paths)
                 .await
                 .expect("start embedded zccache service"),
         );
@@ -1005,7 +1027,7 @@ fn status_reports_retired_store_bytes() {
             .expect("retired route artifact");
         let context = MaintenanceContext {
             paths: paths.clone(),
-            db_path: crate::cache_lib::data_db_path(&paths),
+            db_path: crate::cache_lib::builds_db_path(&paths),
             compile_service: Arc::clone(&service),
             shutdown: Arc::new(ShutdownSignal::default()),
             activity: MaintenanceActivity::default(),
@@ -1056,17 +1078,13 @@ fn deferred_full_pass_escapes_starvation_after_threshold() {
         let paths = SoldrPaths::with_root(temp.path().join("owned"));
         std::fs::create_dir_all(&paths.root).expect("root");
         let service = Arc::new(
-            SoldrZccacheService::start_with_max_cache_bytes(
-                &paths,
-                &store_test_daemon_identity(),
-                FORCED_PRESSURE_BUDGET_BYTES,
-            )
-            .await
-            .expect("start embedded zccache service"),
+            SoldrZccacheService::start_with_max_cache_bytes(&paths, FORCED_PRESSURE_BUDGET_BYTES)
+                .await
+                .expect("start embedded zccache service"),
         );
         let context = MaintenanceContext {
             paths: paths.clone(),
-            db_path: crate::cache_lib::data_db_path(&paths),
+            db_path: crate::cache_lib::builds_db_path(&paths),
             compile_service: Arc::clone(&service),
             shutdown: Arc::new(ShutdownSignal::default()),
             activity: MaintenanceActivity::default(),
@@ -1100,7 +1118,7 @@ fn deferred_full_pass_escapes_starvation_after_threshold() {
         );
         assert_eq!(status.successful_at_ms, None, "collectors stay deferred");
         assert!(status.zccache_measured_at_ms.is_some(), "{status:?}");
-        assert!(retired_store_reclaimed(&status), "{status:?}");
+        assert!(retired_store_reclaimed(&status, temp.path()), "{status:?}");
         assert!(!retired.exists());
 
         drop(build);
@@ -1124,7 +1142,7 @@ const FORCED_PRESSURE_BUDGET_BYTES: u64 = 1;
 
 /// Under the forced budget pressure, the embedded store's own pass runs first
 /// and reclaims the 7-byte retired store, leaving soldr's legacy sweep nothing.
-fn retired_store_reclaimed(status: &MaintenanceStatus) -> bool {
+fn retired_store_reclaimed(status: &MaintenanceStatus, volume: &Path) -> bool {
     let report = status.zccache.as_ref().expect("store pass report");
     assert_ne!(
         report.pressure, "none",
@@ -1134,7 +1152,10 @@ fn retired_store_reclaimed(status: &MaintenanceStatus) -> bool {
         status.legacy_zccache.items_removed, 0,
         "the store pass reclaims the retired store before the legacy sweep: {status:?}"
     );
+    // Bytes count only where the volume proves the blocks were freed; the
+    // callers assert the retired store itself is gone either way.
     report.bytes_reclaimed >= 7
+        || !crate::zccache_embedded::retired_store_tests::volume_proves_exclusive_extents(volume)
 }
 
 fn count_store_objects(store: &Path) -> usize {
@@ -1344,13 +1365,13 @@ fn run_once_performs_build_safe_isolated_toolchain_backfill_and_gc() {
         let tc2 = write_toolchain_file(&managed, "tc-2", "bin/rustc", &payload);
 
         let service = Arc::new(
-            SoldrZccacheService::start(&paths, &store_test_daemon_identity())
+            SoldrZccacheService::start(&paths)
                 .await
                 .expect("start embedded zccache service"),
         );
         let context = MaintenanceContext {
             paths: paths.clone(),
-            db_path: crate::cache_lib::data_db_path(&paths),
+            db_path: crate::cache_lib::builds_db_path(&paths),
             compile_service: Arc::clone(&service),
             shutdown: Arc::new(ShutdownSignal::default()),
             activity: MaintenanceActivity::default(),

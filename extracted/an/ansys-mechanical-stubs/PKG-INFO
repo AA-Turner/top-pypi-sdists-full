@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: ansys-mechanical-stubs
-Version: 0.1.15
+Version: 0.1.16
 Summary: Mechanical scripting API stubs for PyMechanical.
 Author-email: "ANSYS, Inc." <pyansys.core@ansys.com>
 Maintainer-email: "ANSYS, Inc." <pyansys.core@ansys.com>
@@ -14,23 +14,24 @@ Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+License-File: AUTHORS
 License-File: LICENSE
 Requires-Dist: ansys-pythonnet==3.1.0rc8 ; extra == "build"
 Requires-Dist: ansys-sphinx-theme[autoapi]==1.9.0 ; extra == "doc"
-Requires-Dist: ansys-tools-common==0.5.1 ; extra == "doc"
+Requires-Dist: ansys-tools-common==0.5.4 ; extra == "doc"
 Requires-Dist: sphinx-copybutton==0.5.2 ; extra == "doc"
 Requires-Dist: sphinx-notfound-page==1.1.0 ; extra == "doc"
 Requires-Dist: autodoc_pydantic==2.2.0 ; extra == "doc"
 Requires-Dist: jupyter_sphinx==0.5.3 ; extra == "doc"
-Requires-Dist: numpydoc==1.10.0 ; extra == "doc"
+Requires-Dist: numpydoc==1.11.0 ; extra == "doc"
 Requires-Dist: sphinx-autodoc-typehints==3.0.1 ; extra == "doc"
 Requires-Dist: sphinxcontrib-globalsubs==1.1.0 ; extra == "doc"
-Requires-Dist: sphinxcontrib-httpdomain==2.0.0 ; extra == "doc"
-Requires-Dist: sphinx-markdown-builder==0.6.10 ; extra == "doc"
+Requires-Dist: sphinxcontrib-httpdomain==2.2.1 ; extra == "doc"
+Requires-Dist: sphinx-markdown-builder==0.6.11 ; extra == "doc"
 Requires-Dist: sphinxnotes-strike==1.2.1 ; extra == "doc"
-Requires-Dist: pytest==9.1.1 ; extra == "tests"
+Requires-Dist: pytest==9.2.0 ; extra == "tests"
 Requires-Dist: pytest-cov==7.1.0 ; extra == "tests"
-Requires-Dist: pyright==1.1.411 ; extra == "tests"
+Requires-Dist: pyright==1.1.414 ; extra == "tests"
 Project-URL: Documentation, https://scripting.mechanical.docs.pyansys.com
 Project-URL: Homepage, https://github.com/ansys/mechanical-stubs
 Project-URL: Source, https://github.com/ansys/mechanical-stubs/
@@ -38,6 +39,9 @@ Project-URL: Tracker, https://github.com/ansys/mechanical-stubs/issues
 Provides-Extra: build
 Provides-Extra: doc
 Provides-Extra: tests
+Import-Name: ansys.mechanical.stubs
+Import-Namespace: ansys
+Import-Namespace: ansys.mechanical
 
 PyMechanical Stubs
 ==================

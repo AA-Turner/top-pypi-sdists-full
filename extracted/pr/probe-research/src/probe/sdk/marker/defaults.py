@@ -111,6 +111,92 @@ def _read_config() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+#: The context keys that say a key slot may apply (`foundation/machine_slot`: MACHINES_KEY, TOKEN_DEVICE_KEY).
+_SLOT_KEYS = ("machines", "token_device")
+
+
+def get_active_context(config: "dict | None" = None) -> dict:
+    """The current context of the config (v2 `contexts.<current_context>`, else the flat v1 file) as this computer
+    reads it: its own key slot, never another computer's key on a shared home (F1 D22). {} without one."""
+    return pick_this_computer(_get_raw_context(config))
+
+
+def is_signed_in_elsewhere(config: "dict | None" = None) -> bool:
+    """Does the current context hold only another computer's key, none of this one's (F1 D24: "sign in on this
+    computer")? False with no slots and no known key owner: the id is not even read then."""
+    context = _get_raw_context(config)
+    if not any(key in context for key in _SLOT_KEYS):
+        return False
+    try:
+        slots = _load_machine_slot()
+        device = _read_device_id()
+        return (slots.find_key_place(context, device) is slots.KeyPlace.NONE
+                and slots.has_other_machine_key(context, device))
+    except Exception:  # noqa: BLE001 -- a render path never raises: no sign-in line
+        return False
+
+
+def pick_this_computer(context: dict) -> dict:
+    """`machine_slot.pick_machine_credentials` for this computer. A context with no slots and no known key owner is
+    read as it is; where the rule cannot be read, no key at all (never another computer's)."""
+    if not any(key in context for key in _SLOT_KEYS):
+        return context
+    try:
+        return _load_machine_slot().pick_machine_credentials(context, _read_device_id())
+    except Exception:  # noqa: BLE001 -- fail closed: the shared rest, no key
+        return {key: value for key, value in context.items() if key not in ("token", "machines")}
+
+
+def _get_raw_context(config: "dict | None") -> dict:
+    data = _read_config() if config is None else config
+    contexts = data.get("contexts") if isinstance(data, dict) else None
+    if isinstance(contexts, dict):
+        active = contexts.get(data.get("current_context") or "default")
+        return active if isinstance(active, dict) else {}
+    return data if isinstance(data, dict) else {}
+
+
+def _load_machine_slot():
+    """The slot rule: the hooks' copy beside this file (`_machine_slot.py`), else the CLI's own package."""
+    module = _load_hooks_sibling("_machine_slot")
+    if module is None:
+        from probe.foundation.machine_slot import machine_slot as module  # noqa: PLC0415
+    return module
+
+
+def _read_device_id() -> "str | None":
+    """This computer's machine id as saved, never minted: the hooks' read-only twin (`_device_identity.py`),
+    else the CLI's own reader."""
+    reader = _load_hooks_sibling("_device_identity")
+    if reader is not None:
+        return reader.load_device_instance_id()
+    from probe.sdk.settings.device_identity import read_device_instance_id  # noqa: PLC0415
+
+    return read_device_instance_id()
+
+
+def _load_hooks_sibling(name: str):
+    """The plugin hooks' module `name` beside this file, by explicit path (never a bare import: sys.path can carry
+    the user's project); None in the CLI's package, where nothing sits beside it."""
+    path = Path(__file__).resolve().with_name(name + ".py")
+    if not path.exists():
+        return None
+    import importlib.util  # noqa: PLC0415
+
+    key = "_probe_hooks." + name
+    if key in sys.modules:
+        return sys.modules[key]
+    spec = importlib.util.spec_from_file_location(key, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[key] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(key, None)  # never leave a half-run module for the next caller
+        raise
+    return module
+
+
 def tracking_env_override() -> bool | None:
     """The RECOGNIZED `PROBE_SESSION_TRACKING` value, or None.
 
@@ -753,13 +839,7 @@ def configured(config: dict | None = None, environ=None) -> bool:
     environ = os.environ if environ is None else environ
     if environ.get("PROBE_TOKEN") or environ.get("PROBE_MCP_TOKEN"):
         return True
-    data = _read_config() if config is None else config
-    if not data:
-        return False
-    contexts = data.get("contexts")
-    if isinstance(contexts, dict):
-        active = contexts.get(data.get("current_context") or "default")
-        data = active if isinstance(active, dict) else {}
+    data = get_active_context(config)
     return bool(data.get("token") or data.get("mcp_token"))
 
 

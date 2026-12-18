@@ -16,9 +16,9 @@ class RefreshWordPressSitesBody:
     """
     Attributes:
         site_ids (list[UUID]):
-        check_updates (bool | Unset): P3-065 "Check for updates now": each site first asks WordPress.org for updates
-            (core included, bypassing WordPress's 12-hour cache), then is collected. Debounced: a second request for the
-            same sites within 60 s joins the first and starts nothing. Default: False.
+        check_updates (bool | Unset): "Check for updates now": each site first asks WordPress.org for updates (core
+            included, bypassing WordPress's 12-hour cache), then is collected. Debounced: a second request for the same
+            sites within 60 s joins the first and starts nothing. Default: False.
     """
 
     site_ids: list[UUID]

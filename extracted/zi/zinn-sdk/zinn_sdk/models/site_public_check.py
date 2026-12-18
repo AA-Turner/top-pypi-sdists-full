@@ -22,7 +22,7 @@ class SitePublicCheck:
         url (str):
         status (int): HTTP status seen; 0 when no request could be made.
         detail (str): A short machine code for the verdict.
-        observed (str): The Location
+        observed (str): The Location, cache state or PHP version seen.
         checked_at (datetime.datetime):
     """
 

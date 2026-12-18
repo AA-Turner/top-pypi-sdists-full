@@ -526,6 +526,11 @@ __device__ __forceinline__ void warp_compress_regs_sc(
                         best_cc = better ? c.z : best_cc;
                     }
                 } else {
+                    // Kept rolled: unrolled, the scan is VQ_NCENT copies of its
+                    // body for each of the lane's pairs, most of the kernel's
+                    // code, and every launch fetches its way past them on the
+                    // grid-table path. Same entries in the same order.
+                    #pragma unroll 1
                     for (int jj = 0; jj < VQ_NCENT; jj++) {
                         float4 c = vq_sm[jj];
                         float d = c.z - 2.0f * (p0 * c.x + p1 * c.y);

@@ -55,11 +55,11 @@ class ComputeLineConfig:
                 must be one of the ordering organisation's own registered keys (`listComputeSshKeys` for that org); any other id
                 — another organisation's key, a key name, an unregistered vendor id — is refused `422`
                 `refusal.compute.sshKeyNotYours` and nothing is built.
-            management (ComputeLineConfigManagement | Unset): CLOUD-U2 (P3-007). How the server is run: `panel` = With the
-                Zinn® panel (our free web stack converged on it and managed from the dashboard), `bare` = Bare server, I manage
-                it. Omitted or blank = `bare` (R2: the panel is only ever given when the order names it; the dashboard's order
-                form always sends the choice). An explicit `panel` that cannot run (Windows, under 2 GB or an unknown size, a
-                range we do not hold the account for, or with a Docker or Kubernetes `blueprint`) is refused `422`
+            management (ComputeLineConfigManagement | Unset): How the server is run: `panel` = With the Zinn® panel (our
+                free web stack converged on it and managed from the dashboard), `bare` = Bare server, I manage it. Omitted or
+                blank = `bare` (R2: the panel is only ever given when the order names it; the dashboard's order form always
+                sends the choice). An explicit `panel` that cannot run (Windows, under 2 GB or an unknown size, a range we do
+                not hold the account for, or with a Docker or Kubernetes `blueprint`) is refused `422`
                 (`refusal.compute.panel*`) and nothing is charged.
             blueprint (ComputeLineConfigBlueprint | Unset): The software stack installed at first boot on a Zinn® Cloud
                 machine. Refused at add-to-cart on a range whose first boot we do not write.

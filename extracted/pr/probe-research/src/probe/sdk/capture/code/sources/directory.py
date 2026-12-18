@@ -135,6 +135,7 @@ def capture_directory_manifest(
     # The SDK's own folders (its outbox, its state, its $TMPDIR stand-ins)
     # when this tree holds one: a job started in $TMPDIR swept its own queue.
     own = _owndirs.current().within(os.path.realpath(cwd))
+    queues = _owndirs.OutboxQueues(cwd)  # another run's outbox, by its layout (D6)
     for root, dirnames, filenames in os.walk(cwd):
         for name in sorted(dirnames):
             if name in SKIP_DIRS:
@@ -149,7 +150,7 @@ def capture_directory_manifest(
             if d in SKIP_DIRS:
                 continue
             rel_dir = _posix(os.path.relpath(os.path.join(root, d), cwd))
-            if own is not None and own.top(rel_dir) is not None:
+            if (own is not None and own.top(rel_dir) is not None) or queues.find_top(rel_dir) is not None:
                 skipped.append({"path": rel_dir, "reason": _owndirs.REASON})
                 continue
             if is_tagged_cache_dir(os.path.join(root, d)):

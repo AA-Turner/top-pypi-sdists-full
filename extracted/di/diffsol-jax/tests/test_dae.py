@@ -1,12 +1,9 @@
-"""Tests of DAE support: a singular mass matrix gives a semi-explicit index-1 DAE."""
-
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 from diffsol_jax import DiffsolJaxError, ODEProblem, solve
-
-jax.config.update("jax_enable_x64", True)
+from helpers import finite_difference
 
 T_EVAL = jnp.array([0.0, 0.5, 1.0, 2.0, 3.0])
 T0, T1 = T_EVAL[0], T_EVAL[-1]
@@ -26,7 +23,6 @@ def linear_dae_rhs(x, p, t):
 
 def dae_problem(**kw):
     kw.setdefault("mass", lambda v, p, t: jnp.array([v[0], 0.0]))
-    kw.setdefault("dtype", jnp.float64)
     return ODEProblem(linear_dae_rhs, state=2, params=2, **kw)
 
 
@@ -40,11 +36,6 @@ def linear_dae(y0, p, problem=DIAGONAL_MASS, **kw):
 def exact(p, t):
     y = jnp.exp(-p[0] * t)
     return jnp.stack([y, p[1] * y], axis=-1)
-
-
-def finite_difference(f, p, eps=1e-6):
-    basis = jnp.eye(p.shape[0])
-    return jnp.array([(f(p + eps * e) - f(p - eps * e)) / (2 * eps) for e in basis])
 
 
 @pytest.mark.parametrize("solver", ["bdf", "esdirk34", "tr_bdf2"])
@@ -61,7 +52,6 @@ def test_algebraic_shortcut_matches_mass():
 
 
 def test_inconsistent_y0_is_projected():
-    # y0 gives z(0) = 99, but z(0) = p1 y(0) = 2: diffsol solves the algebraic variables at t0
     y0 = jnp.array([1.0, 99.0])
     np.testing.assert_allclose(linear_dae(y0, P), exact(P, T_EVAL), rtol=1e-6)
 
@@ -96,18 +86,13 @@ def test_dae_vmap_of_grad_matches_loop():
 
 
 def robertson(dae):
-    """The Robertson problem, as the ODE, or as the DAE with the conservation law
-    0 = x + y + z - 1 in place of the third rate equation."""
-
     def rhs(x, p, t):
         k1, k2, k3 = p
         r1, r2 = k1 * x[0] - k3 * x[1] * x[2], k2 * x[1] ** 2
         last = x[0] + x[1] + x[2] - 1.0 if dae else r2
         return jnp.array([-r1, r1 - r2, last])
 
-    return ODEProblem(
-        rhs, state=3, params=3, algebraic=1 if dae else None, dtype=jnp.float64
-    )
+    return ODEProblem(rhs, state=3, params=3, algebraic=1 if dae else None)
 
 
 ROBERTSON_TOL = {"rtol": 1e-10, "atol": 1e-12}
@@ -125,8 +110,6 @@ def test_robertson_dae_matches_ode_form():
         atol=1e-10,
     )
 
-    # the adjoint of the DAE form against the adjoint of the ODE form; y2 is of order 1e-5,
-    # so the gradient entries span many orders of magnitude
     def loss(problem):
         return lambda q: (
             solve(problem, y0, q * p, t[0], t[-1], saveat=t, **ROBERTSON_TOL)[:, 1]
@@ -146,7 +129,6 @@ def test_time_dependent_mass():
         state=1,
         params=2,
         mass=lambda v, p, t: (1.0 + t) * v,
-        dtype=jnp.float64,
     )
     y0 = jnp.array([1.0])
     ys = solve(problem, y0, P, T0, T1, saveat=T_EVAL, **TOL)
@@ -159,8 +141,6 @@ def test_time_dependent_mass():
 
 
 def test_parameter_dependent_mass_raises():
-    # the diffsol sensitivity and adjoint equations have no dM/dp term, so the gradient of a
-    # parameter-dependent mass would silently miss it (checked against finite differences)
     with pytest.raises(DiffsolJaxError, match="dM/dp"):
         ODEProblem(
             rhs=lambda x, p, t: -p[0] * x,

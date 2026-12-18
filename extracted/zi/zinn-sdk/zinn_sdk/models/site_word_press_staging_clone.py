@@ -17,9 +17,9 @@ class SiteWordPressStagingClone:
             is dropped rather than rendered — a delete button with no id behind it can only fail. Example: 1.
         name (str): The clone's name, in the vendor's own words. Example: staging.
         created_at (str): When the clone was made. On our own fleet this is ISO 8601 UTC with `Z`
-            (`2026-12-06T23:52:56Z`, read from the box as epoch seconds, P3-101); a vendor line may answer in its own
-            format. Not typed as a date-time: an unreadable timestamp is an empty string rather than an invented "now" — a
-            screen renders a blank as unknown, and this is the one field a customer uses to decide whether the copy is worth
+            (`2026-12-06T23:52:56Z`, read from the box as epoch seconds); a vendor line may answer in its own format. Not
+            typed as a date-time: an unreadable timestamp is an empty string rather than an invented "now" — a screen
+            renders a blank as unknown, and this is the one field a customer uses to decide whether the copy is worth
             publishing over their live site. Example: 2026-08-01 14:22:07.
         url (str): The address to open the staging copy at, or an empty string when there is not one to give.
 

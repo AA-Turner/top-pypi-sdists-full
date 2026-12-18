@@ -24,8 +24,8 @@ class SiteApmTransaction:
                 requests finished within it.
 
                 ⛔ `null` means *not enough requests to state a percentile*, and is NOT zero. A zero would read as "instant",
-                which is the most flattering possible misreading of "we do not know" (§2.44). Below the engine's sample floor
-                the 95th percentile is simply the maximum, which `max_duration_ms` already carries.
+                which is the most flattering possible misreading of "we do not know". Below the engine's sample floor the 95th
+                percentile is simply the maximum, which `max_duration_ms` already carries.
 
                 ⭐ Derived from a stored duration HISTOGRAM, not from a stored percentile: percentiles cannot be averaged, so a
                 stored p95 could never be merged across a re-collected window nor summed across pages. A histogram is exactly

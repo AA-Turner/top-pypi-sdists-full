@@ -54,7 +54,10 @@ class VoiceCloningConfigureConnectionData(UniversalBaseModel):
 
     speech_sample_rate: typing.Optional[int] = pydantic.Field(default=None)
     """
-    Output sample rate in Hz.
+    Output sample rate in Hz. When omitted, audio is returned at
+    **22050 Hz**. An explicit value is resampled to that rate.
+    For headerless codecs (`linear16`, `mulaw`, `alaw`), decode at
+    this rate (or set the field explicitly).
     """
 
     enable_pretts: typing.Optional[bool] = pydantic.Field(default=None)
@@ -75,8 +78,9 @@ class VoiceCloningConfigureConnectionData(UniversalBaseModel):
         default=None
     )
     """
-    Audio codec for streamed frames. Default is `mp3`.
-    Allowed: `mp3`, `wav`, `linear16`, `mulaw`, `alaw`.
+    Audio codec for streamed frames. Default is `wav`
+    (RIFF header + PCM). Allowed: `mp3`, `wav`, `linear16`, `mulaw`, `alaw`.
+    Use `linear16` for lower-latency backend-to-backend streaming.
     """
 
     output_audio_bitrate: typing.Optional[VoiceCloningConfigureConnectionDataOutputAudioBitrate] = pydantic.Field(

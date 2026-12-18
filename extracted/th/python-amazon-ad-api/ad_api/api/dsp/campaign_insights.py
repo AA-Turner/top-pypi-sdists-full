@@ -8,12 +8,8 @@ ids given. Amazon uses ``POST`` because the request body carries a list.
 Media type ``application/vnd.dspDspCampaignInsights.v1+json`` for the body and
 for the answer, and the success status is **207**, not 200.
 
-Headers: the contract marks ``Amazon-Advertising-API-ClientId``,
-``Amazon-Advertising-API-Scope`` and ``Amazon-Advertising-AccountId`` as
-required, and its operation page names ``Amazon-Advertising-AccountId`` as the
-identity parameter. The client knows that header as ``Amazon-Ads-AccountId``, so
-that is the one declared; a caller picks between it and the scope with
-``selector``.
+Required headers: ``Amazon-Advertising-API-Scope``, ``Amazon-Ads-AccountId``
+Optional: ``Amazon-Advertising-API-ClientId`` (added by client)
 """
 
 from ad_api.base import Client, sp_endpoint, fill_query_params, ApiResponse, Utils
@@ -26,8 +22,9 @@ class DspCampaignInsights(Client):
 
     Retrieves Performance+ campaign and ad group insights (beta). Uses
     ``application/vnd.dspDspCampaignInsights.v{version}+json`` media type.
-    Requires ``Amazon-Advertising-API-ClientId``, ``Amazon-Advertising-API-Scope``
-    and ``Amazon-Ads-AccountId``. ``selector`` chooses ``profile_id`` | ``account_id``.
+    Requires ``Amazon-Advertising-API-Scope`` and ``Amazon-Ads-AccountId`` headers.
+    ``Amazon-Advertising-API-ClientId`` is sent by client automatically.
+    ``selector`` chooses ``profile_id`` | ``account_id``.
     Returns **207** multi-status (each request succeeds/fails independently).
     """
 
@@ -39,34 +36,69 @@ class DspCampaignInsights(Client):
         Reads the campaign and ad group performance insights for the ids given.
         Read only, despite the ``POST``.
 
-        Request Body [Required]
-            Media type: ``application/vnd.dspDspCampaignInsights.v{version}+json``
-            | **requests** (list[object]): One to 25 insight requests. [required]
-            |   Each object:
-            |   | **campaignId** (str): Campaign identifier. [required]
-            |   | **insightType** (str): Insight type. Enum: [required]
-            |     | ``PERFORMANCE_PLUS_SHOPPER_TRAIT``: Shopper trait insights.
-            |     | ``PERSONA``: Persona insights.
-            |     | ``TARGETING_PERFORMANCE``: Targeting performance insights.
-            |   | **adGroupId** (str): Ad group identifier. [optional]
-            |   | **dateRange** (object): Date range for insights. [optional]
-            |     | **startDate** (str), **endDate** (str).
-
         Keyword Args
+            - **version** (str): Media type version (default: "1") [optional]
+            - **body** (list[dict]): Array of insight requests, 1-25 items (required)
 
-        - ``version`` (str): media type version. Defaults to ``1``. [optional]
-        - ``selector`` (str): ``'profile_id'`` or ``'account_id'``; decides
-          which identity header travels. [optional]
+              Each request object (DspCampaignInsightRequest):
+
+              - **campaignId** (str): Campaign identifier. [required]
+              - **insightType** (str): Insight type. Enum: [required]
+                ``PERFORMANCE_PLUS_SHOPPER_TRAIT``: Shopper trait insights.
+                ``PERSONA``: Persona insights.
+                ``TARGETING_PERFORMANCE``: Targeting performance insights.
+              - **adGroupId** (str): Ad group identifier. [optional]
+              - **dateRange** (dict): Date range for insights. [optional]
+                - **startDate** (str): Start date (ISO 8601).
+                - **endDate** (str): End date (ISO 8601).
 
         Returns
-            ApiResponse, **207** multi-status: each request can answer or fail on
-            its own. Requires ``campaign_view`` permission.
-            Response schema: ``CampaignInsightsResponse``.
-            | **responses** (list): Array of insight results.
-            |   Each: **campaignId** (str), **adGroupId** (str), **insightType** (str),
-            |     **insights** (object): Insight data (structure varies by type),
-            |     **status** (str): ``SUCCESS`` or ``ERROR``, **errors** (list).
-            | **requestId** (str): Request identifier.
+            ApiResponse: **207** multi-status; each request succeeds/fails independently.
+            Requires ``campaign_view`` permission.
+            Response schema: ``CampaignInsightsResponse`` (application/vnd.dspDspCampaignInsights.v{version}+json).
+
+            .. list-table::
+               :header-rows: 1
+               :widths: 20 20 60
+
+               * - Field
+                 - Type
+                 - Description
+               * - **responses**
+                 - list[object]
+                 - Array of insight results.
+               * - **requestId**
+                 - str
+                 - Request identifier.
+
+            Each response object:
+            .. list-table::
+               :header-rows: 1
+               :widths: 20 20 60
+
+               * - Field
+                 - Type
+                 - Description
+               * - **campaignId**
+                 - str
+                 - Campaign identifier.
+               * - **adGroupId**
+                 - str
+                 - Ad group identifier.
+               * - **insightType**
+                 - str
+                 - Insight type.
+               * - **insights**
+                 - object
+                 - Insight data (structure varies by type).
+               * - **status**
+                 - str
+                 - ``SUCCESS`` or ``ERROR``.
+               * - **errors**
+                 - list
+                 - Error details if status is ERROR.
+
+        Error responses: ``400``, ``401``, ``403``, ``429``, ``500`` as application/json Error object.
         """
         media_type = ('application/vnd.dspDspCampaignInsights.v'
                       + version + '+json')

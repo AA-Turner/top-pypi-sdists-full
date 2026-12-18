@@ -41,8 +41,8 @@ class AgencyClientHistory:
         created_at (datetime.datetime | Unset):
         invoices (list[AgencyInvoice] | Unset):
         outstanding_minor (int | Unset): What this client still owes in THEIR OWN `currency`, in minor units. ⛔ Only
-            invoices in that currency count; never a sum across currencies (§2.8). Use `outstanding_by_currency` for the
-            full picture.
+            invoices in that currency count; never a sum across currencies. Use `outstanding_by_currency` for the full
+            picture.
         invoiced_total_minor (int | Unset): Everything billed to them in their own `currency`, void invoices excluded.
             Use `invoiced_by_currency` for every currency.
         outstanding_by_currency (AgencyClientHistoryOutstandingByCurrency | Unset): What this client still owes, one

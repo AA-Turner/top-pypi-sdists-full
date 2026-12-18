@@ -18,7 +18,7 @@ class SocialAiModelOffer:
         model (str):
         credits_ (int): What one job costs this org; 0 on its own key.
         list_credits (int): ceil(measured cost x markup / credit_usd).
-        quality (float): Share of eval cases passed
+        quality (float): Share of eval cases passed, 0 to 1.
         byo (bool): The org's own key runs this model.
     """
 

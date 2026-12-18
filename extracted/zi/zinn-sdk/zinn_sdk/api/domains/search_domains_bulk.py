@@ -82,12 +82,11 @@ def sync_detailed(
 ) -> Response[BulkDomainSearchResults | Error]:
     """Search availability for a pasted list of names.
 
-     P3-142 (V1 parity). Takes up to 200 names (one per pasted line). A dotted name is checked as one
-    exact FQDN; a bare name is checked across `tlds`, or across the three most popular extensions when
-    none are given. The whole list is answered by ONE registrar availability call, never one per name;
-    names are de-duplicated in paste order. A line that cannot be a domain name is returned in `invalid`
-    rather than failing the paste. Same result rows, tokens, prices and rate limit as `searchDomains`.
-    Requires `sites.view`.
+     Takes up to 200 names (one per pasted line). A dotted name is checked as one exact FQDN; a bare name
+    is checked across `tlds`, or across the three most popular extensions when none are given. The whole
+    list is answered by ONE registrar availability call, never one per name; names are de-duplicated in
+    paste order. A line that cannot be a domain name is returned in `invalid` rather than failing the
+    paste. Same result rows, tokens, prices and rate limit as `searchDomains`. Requires `sites.view`.
 
     Args:
         body (BulkDomainSearchRequest):
@@ -118,12 +117,11 @@ def sync(
 ) -> BulkDomainSearchResults | Error | None:
     """Search availability for a pasted list of names.
 
-     P3-142 (V1 parity). Takes up to 200 names (one per pasted line). A dotted name is checked as one
-    exact FQDN; a bare name is checked across `tlds`, or across the three most popular extensions when
-    none are given. The whole list is answered by ONE registrar availability call, never one per name;
-    names are de-duplicated in paste order. A line that cannot be a domain name is returned in `invalid`
-    rather than failing the paste. Same result rows, tokens, prices and rate limit as `searchDomains`.
-    Requires `sites.view`.
+     Takes up to 200 names (one per pasted line). A dotted name is checked as one exact FQDN; a bare name
+    is checked across `tlds`, or across the three most popular extensions when none are given. The whole
+    list is answered by ONE registrar availability call, never one per name; names are de-duplicated in
+    paste order. A line that cannot be a domain name is returned in `invalid` rather than failing the
+    paste. Same result rows, tokens, prices and rate limit as `searchDomains`. Requires `sites.view`.
 
     Args:
         body (BulkDomainSearchRequest):
@@ -149,12 +147,11 @@ async def asyncio_detailed(
 ) -> Response[BulkDomainSearchResults | Error]:
     """Search availability for a pasted list of names.
 
-     P3-142 (V1 parity). Takes up to 200 names (one per pasted line). A dotted name is checked as one
-    exact FQDN; a bare name is checked across `tlds`, or across the three most popular extensions when
-    none are given. The whole list is answered by ONE registrar availability call, never one per name;
-    names are de-duplicated in paste order. A line that cannot be a domain name is returned in `invalid`
-    rather than failing the paste. Same result rows, tokens, prices and rate limit as `searchDomains`.
-    Requires `sites.view`.
+     Takes up to 200 names (one per pasted line). A dotted name is checked as one exact FQDN; a bare name
+    is checked across `tlds`, or across the three most popular extensions when none are given. The whole
+    list is answered by ONE registrar availability call, never one per name; names are de-duplicated in
+    paste order. A line that cannot be a domain name is returned in `invalid` rather than failing the
+    paste. Same result rows, tokens, prices and rate limit as `searchDomains`. Requires `sites.view`.
 
     Args:
         body (BulkDomainSearchRequest):
@@ -183,12 +180,11 @@ async def asyncio(
 ) -> BulkDomainSearchResults | Error | None:
     """Search availability for a pasted list of names.
 
-     P3-142 (V1 parity). Takes up to 200 names (one per pasted line). A dotted name is checked as one
-    exact FQDN; a bare name is checked across `tlds`, or across the three most popular extensions when
-    none are given. The whole list is answered by ONE registrar availability call, never one per name;
-    names are de-duplicated in paste order. A line that cannot be a domain name is returned in `invalid`
-    rather than failing the paste. Same result rows, tokens, prices and rate limit as `searchDomains`.
-    Requires `sites.view`.
+     Takes up to 200 names (one per pasted line). A dotted name is checked as one exact FQDN; a bare name
+    is checked across `tlds`, or across the three most popular extensions when none are given. The whole
+    list is answered by ONE registrar availability call, never one per name; names are de-duplicated in
+    paste order. A line that cannot be a domain name is returned in `invalid` rather than failing the
+    paste. Same result rows, tokens, prices and rate limit as `searchDomains`. Requires `sites.view`.
 
     Args:
         body (BulkDomainSearchRequest):

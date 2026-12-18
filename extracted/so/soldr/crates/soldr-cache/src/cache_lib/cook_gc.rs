@@ -27,7 +27,7 @@
 //! not bubble up — the pass is best-effort.
 
 use crate::cache_lib::cook_archive::{artifact_path_for_sha, cook_cache_dir, unpacked_dir_for_sha};
-use crate::cache_lib::{cook_index, state_db_path};
+use crate::cache_lib::{cook_db_path, cook_index};
 use crate::core::{CookConfig, SoldrPaths};
 use kernal_api::log::tracing;
 use std::collections::HashMap;
@@ -81,7 +81,7 @@ pub fn cook_evict_pass_with_absolute_age(
 ) -> CookEvictReport {
     let mut report = CookEvictReport::default();
     let now_unix_ms = current_unix_ms();
-    let db_path = state_db_path(paths);
+    let db_path = cook_db_path(paths);
     let cook_dir = cook_cache_dir(paths);
     if !cook_directory_is_safe(&paths.root, &cook_dir) {
         report.errors = report.errors.saturating_add(1);
@@ -174,6 +174,13 @@ pub fn cook_evict_pass_with_absolute_age(
         cfg.max_total_gb.saturating_mul(GIB),
         &mut report,
     );
+    // soldr#5081: passively checkpoint `cook.sqlite3` WAL during CLI/daemonless
+    // cook GC passes so its `-wal` stays bounded even when no daemon is active.
+    if db_path.exists() {
+        if let Ok(db) = crate::cache_lib::state_store::open_cook_db(&db_path) {
+            let _ = crate::cache_lib::state_store::idle_wal_checkpoint_passive_in(&db, &|| false);
+        }
+    }
     report
 }
 

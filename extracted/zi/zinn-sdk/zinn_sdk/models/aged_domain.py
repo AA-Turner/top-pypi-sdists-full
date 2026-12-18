@@ -25,7 +25,7 @@ class AgedDomain:
         description (str | Unset):
         da (int | None | Unset):
         dr (int | None | Unset): Ahrefs domain rating of the name itself; null for a name under a shared (PSL private)
-            zone such as `us.com`, whose feed figure is the zone's (P2b-023).
+            zone such as `us.com`, whose feed figure is the zone's.
         tf (int | None | Unset):
         cf (int | None | Unset):
         rd (int | None | Unset):

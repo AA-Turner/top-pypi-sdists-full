@@ -34,8 +34,8 @@ class AdsInsights:
         ladder (AdsInsightReadingType0 | None): One reading of an account, or null before its first audit. `figures`
             depends on `kind`: money is integer minor units (`*_minor`) or micros (`*_micros`) of the account's currency,
             never a float; missed clicks and conversions are estimates.
-        share (AdsInsightReadingType0 | None | Unset): ZWASTE3 (za-179) country share + new-campaign lost share; null
-            until the first audit.
+        share (AdsInsightReadingType0 | None | Unset): ZWASTE3 country share + new-campaign lost share; null until the
+            first audit.
     """
 
     connection_id: UUID

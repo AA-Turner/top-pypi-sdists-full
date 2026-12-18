@@ -15,7 +15,7 @@ T = TypeVar("T", bound="ConnectionRegions")
 
 @_attrs_define
 class ConnectionRegions:
-    """The regions a connected cloud server account can build in (ANS-052), read live. No list is capped.
+    """The regions a connected cloud server account can build in, read live. No list is capped.
 
     Attributes:
         regions (list[ConnectionRegion]):

@@ -92,7 +92,7 @@ class TestTheHostedPlatform:
         hosted.addresses()
         assert hosted.addresses() == self._MOVED
         _refuse_connections(monkeypatch)
-        assert hosted.rediscover("POST", "/api/v1/traces/batch", self._MOVED.ingest) == HOSTED
+        assert hosted.rediscover("POST", "/api/v1/traces", self._MOVED.ingest) == HOSTED
         assert hosted.addresses() == HOSTED
 
 
@@ -244,11 +244,11 @@ class TestDiscovery:
     def test_rediscovery_returns_moved_addresses_only(self, platform: Platform) -> None:
         handle = Endpoints(_SELF_HOSTED)
         handle.addresses()
-        assert handle.rediscover("POST", "/api/v1/traces/batch", _SPLIT.ingest) is None
+        assert handle.rediscover("POST", "/api/v1/traces", _SPLIT.ingest) is None
         assert handle.rediscover("GET", "/api/v1/traces/t1", _SPLIT.api + "/") is None
         moved = Addresses(app=_SELF_HOSTED, api="https://api2.example.test", ingest="https://ingest2.example.test")
         platform.answer = _answer(moved)
-        assert handle.rediscover("POST", "/api/v1/traces/batch", _SPLIT.ingest) == moved
+        assert handle.rediscover("POST", "/api/v1/traces", _SPLIT.ingest) == moved
         assert handle.addresses() == moved
 
     def test_rediscovery_moves_a_request_that_failed_after_another_learned_the_address(
@@ -260,7 +260,7 @@ class TestDiscovery:
         moved = Addresses(app=_SELF_HOSTED, api="https://api2.example.test", ingest="https://ingest2.example.test")
         platform.answer = _answer(moved)
         assert handle.refresh() == moved  # another thread's refresh, while the batch was on the wire
-        assert handle.rediscover("POST", "/api/v1/traces/batch", _SPLIT.ingest) == moved
+        assert handle.rediscover("POST", "/api/v1/traces", _SPLIT.ingest) == moved
 
     def test_rediscovery_falls_back_to_the_kept_answer_when_the_platform_cannot_be_asked(
         self, platform: Platform, monkeypatch: pytest.MonkeyPatch
@@ -270,8 +270,8 @@ class TestDiscovery:
         platform.answer = _answer(moved)
         handle.addresses()
         _refuse_connections(monkeypatch)
-        assert handle.rediscover("POST", "/api/v1/traces/batch", _SPLIT.ingest) == moved
-        assert handle.rediscover("POST", "/api/v1/traces/batch", moved.ingest) is None
+        assert handle.rediscover("POST", "/api/v1/traces", _SPLIT.ingest) == moved
+        assert handle.rediscover("POST", "/api/v1/traces", moved.ingest) is None
 
     def test_a_failed_background_lookup_waits_before_the_next(
         self, platform: Platform, monkeypatch: pytest.MonkeyPatch
@@ -349,7 +349,7 @@ class TestRouting:
     @pytest.mark.parametrize(
         ("method", "path", "base"),
         [
-            ("POST", "/api/v1/traces/batch", "https://ingest.test"),
+            ("POST", "/api/v1/traces", "https://ingest.test"),
             ("PUT", "/api/v1/programs/by-name/my%20program", "https://ingest.test"),
             ("PATCH", "/api/v1/traces/0190-ab/labels", "https://ingest.test"),
             ("patch", "/api/v1/traces/0190-ab/labels?x=1", "https://ingest.test"),

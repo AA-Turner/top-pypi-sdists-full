@@ -74,10 +74,10 @@ def sync_detailed(
 ) -> Response[Error | Trial]:
     """Take the one-time 7-day extension — the ended trial runs again for 7 days.
 
-     s1014 L55. The SAME trial row runs again until now + 7 days: same product line, same site limit,
-    same plan; nothing is upgraded and nothing is charged. Sites the trial's end took offline come back,
-    unless another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an
-    API key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
+     The SAME trial row runs again until now + 7 days: same product line, same site limit, same plan;
+    nothing is upgraded and nothing is charged. Sites the trial's end took offline come back, unless
+    another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an API
+    key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
     `refusal.trial.winback.alreadyUsed` (this person or this account already took it),
     `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`.
 
@@ -110,10 +110,10 @@ def sync(
 ) -> Error | Trial | None:
     """Take the one-time 7-day extension — the ended trial runs again for 7 days.
 
-     s1014 L55. The SAME trial row runs again until now + 7 days: same product line, same site limit,
-    same plan; nothing is upgraded and nothing is charged. Sites the trial's end took offline come back,
-    unless another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an
-    API key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
+     The SAME trial row runs again until now + 7 days: same product line, same site limit, same plan;
+    nothing is upgraded and nothing is charged. Sites the trial's end took offline come back, unless
+    another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an API
+    key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
     `refusal.trial.winback.alreadyUsed` (this person or this account already took it),
     `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`.
 
@@ -141,10 +141,10 @@ async def asyncio_detailed(
 ) -> Response[Error | Trial]:
     """Take the one-time 7-day extension — the ended trial runs again for 7 days.
 
-     s1014 L55. The SAME trial row runs again until now + 7 days: same product line, same site limit,
-    same plan; nothing is upgraded and nothing is charged. Sites the trial's end took offline come back,
-    unless another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an
-    API key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
+     The SAME trial row runs again until now + 7 days: same product line, same site limit, same plan;
+    nothing is upgraded and nothing is charged. Sites the trial's end took offline come back, unless
+    another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an API
+    key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
     `refusal.trial.winback.alreadyUsed` (this person or this account already took it),
     `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`.
 
@@ -175,10 +175,10 @@ async def asyncio(
 ) -> Error | Trial | None:
     """Take the one-time 7-day extension — the ended trial runs again for 7 days.
 
-     s1014 L55. The SAME trial row runs again until now + 7 days: same product line, same site limit,
-    same plan; nothing is upgraded and nothing is charged. Sites the trial's end took offline come back,
-    unless another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an
-    API key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
+     The SAME trial row runs again until now + 7 days: same product line, same site limit, same plan;
+    nothing is upgraded and nothing is charged. Sites the trial's end took offline come back, unless
+    another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an API
+    key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
     `refusal.trial.winback.alreadyUsed` (this person or this account already took it),
     `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`.
 

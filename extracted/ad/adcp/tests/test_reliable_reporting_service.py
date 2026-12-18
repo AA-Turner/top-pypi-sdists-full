@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -48,6 +50,8 @@ from adcp.reporting.source import (
 )
 from adcp.reporting.testing import (
     DeterministicReportingClock,
+    ReportingFailurePlan,
+    ReportingTestBarrier,
     ScriptedReportingAdapter,
     run_reporting_adapter_conformance,
 )
@@ -1314,7 +1318,7 @@ async def test_scheduled_retry_commits_after_real_postgres_row_lock_timeout(monk
             await service.close()
 
 
-async def test_latest_subday_service_filters_definitions_without_the_turn_lock() -> None:
+async def test_latest_subday_service_filters_definitions_and_waits_for_the_turn_lock() -> None:
     service = ReliableReportingService.memory(account_context=_account_context, clock=lambda: NOW)
     adapter = ScriptedReportingAdapter(redacted_capabilities(), [_rows(10)])
     service.sources.register("gam", adapter)
@@ -1328,12 +1332,14 @@ async def test_latest_subday_service_filters_definitions_without_the_turn_lock()
         assert adapter.calls == []
 
         async with service._turn_lock:
-            completed = await asyncio.wait_for(
+            pending = asyncio.create_task(
                 service.run_latest_closed_subday_periods(
                     NOW, definition_ids=[configuration.report_definition_id]
-                ),
-                timeout=2,
+                )
             )
+            await asyncio.sleep(0)
+            assert not pending.done()
+        completed = await asyncio.wait_for(pending, timeout=2)
         assert set(completed.configurations) == {configuration.generation_key}
         assert completed.configuration_definition_ids == {
             configuration.generation_key: configuration.report_definition_id
@@ -1489,6 +1495,185 @@ async def test_due_daily_official_runs_before_bounded_subday_catch_up() -> None:
         await service.close()
 
 
+async def test_due_daily_worker_preempts_remaining_latest_subday_bindings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    subday = replace(
+        _configuration("aaa-history"),
+        schedule=ReportingScheduleSpec(
+            period_duration="PT5M", delivery_sla="PT2M", alignment="utc"
+        ),
+        activated_at=NOW - timedelta(days=8),
+    )
+    second_subday = replace(
+        _configuration("bbb-history"),
+        schedule=ReportingScheduleSpec(
+            period_duration="PT5M", delivery_sla="PT2M", alignment="utc"
+        ),
+        activated_at=NOW - timedelta(days=8),
+    )
+    daily = replace(
+        _configuration("zzz-daily"),
+        schedule=ReportingScheduleSpec(period_duration="P1D", delivery_sla="PT5M", alignment="utc"),
+        required_finality="official",
+        activated_at=NOW - timedelta(days=2),
+        definition=replace(
+            DEFINITION,
+            finality_policy=ReportingSourceFinalPolicy("daily-close", "delivery.is_final"),
+        ),
+    )
+    subday_public = _capability_offering("aaa-history")
+    subday_public["schedule"] = {
+        "period_duration": "PT5M",
+        "delivery_sla": "PT2M",
+        "alignment": "utc",
+    }
+    second_subday_public = _capability_offering("bbb-history")
+    second_subday_public["schedule"] = dict(subday_public["schedule"])
+    daily_public = _capability_offering("zzz-daily")
+    daily_public.update(
+        schedule={
+            "period_duration": "P1D",
+            "delivery_sla": "PT5M",
+            "alignment": "utc",
+        },
+        supported_finality=["official"],
+    )
+    contexts = {
+        subday.delivery_config_id: replace(
+            _account_context(subday), capability_offering=subday_public
+        ),
+        second_subday.delivery_config_id: replace(
+            _account_context(second_subday), capability_offering=second_subday_public
+        ),
+        daily.delivery_config_id: replace(
+            _account_context(daily),
+            snapshot_offering_id=None,
+            official_offering_id=OFFICIAL_OFFERING_ID,
+            capability_offering=daily_public,
+        ),
+    }
+    service = ReliableReportingService.memory(
+        account_context=lambda configuration: contexts[configuration.delivery_config_id],
+        clock=lambda: NOW,
+    )
+    service.sources.register(
+        "aaa-history",
+        ScriptedReportingAdapter(redacted_capabilities(), [_rows(1)], asynchronous=True),
+        capability_offerings=[subday_public],
+    )
+    service.sources.register(
+        "bbb-history",
+        ScriptedReportingAdapter(redacted_capabilities(), [_rows(1)], asynchronous=True),
+        capability_offerings=[second_subday_public],
+    )
+    daily_capabilities_payload = redacted_capabilities().model_dump(mode="json")
+    daily_offering = next(
+        offering
+        for offering in daily_capabilities_payload["offerings"]
+        if offering["offering_id"] == OFFICIAL_OFFERING_ID
+    )
+    daily_offering.update(
+        source_timezone="UTC",
+        product_ids=[daily.report_definition_id],
+        source_local_ready_time="00:05",
+        days_after_period_end=0,
+        expected_availability_lag="PT5M",
+        worst_case_availability_lag="PT1H",
+    )
+    daily_capabilities_payload["capabilities_sha256"] = reporting_source_capabilities_sha256_v1(
+        daily_capabilities_payload
+    )
+    service.sources.register(
+        "zzz-daily",
+        ScriptedReportingAdapter(
+            ReportingSourceCapabilitiesV1.model_validate(daily_capabilities_payload),
+            [_rows(1)],
+            asynchronous=True,
+        ),
+        capability_offerings=[daily_public],
+    )
+    await service.configure(subday)
+    await service.configure(second_subday)
+    await service.configure(daily)
+
+    daily_started = asyncio.Event()
+    release_daily = asyncio.Event()
+    first_latest_started = asyncio.Event()
+    release_first_latest = asyncio.Event()
+    second_latest_started = asyncio.Event()
+    order: list[str] = []
+    daily_producer = service._bindings[daily.generation_key].producer
+    subday_producer = service._bindings[subday.generation_key].producer
+    second_subday_producer = service._bindings[second_subday.generation_key].producer
+
+    async def run_daily(*args: Any, **kwargs: Any) -> WorkerTurn:
+        order.append("daily")
+        daily_started.set()
+        await release_daily.wait()
+        return WorkerTurn()
+
+    async def run_first_subday_configuration(*args: Any, **kwargs: Any) -> WorkerTurn:
+        order.append("ordinary-first-subday")
+        return WorkerTurn()
+
+    async def run_second_subday_configuration(*args: Any, **kwargs: Any) -> WorkerTurn:
+        order.append("ordinary-second-subday")
+        return WorkerTurn()
+
+    async def run_first_latest(*args: Any, **kwargs: Any) -> WorkerTurn:
+        order.append("first-latest-subday")
+        first_latest_started.set()
+        await release_first_latest.wait()
+        return WorkerTurn()
+
+    async def run_second_latest(*args: Any, **kwargs: Any) -> WorkerTurn:
+        order.append("second-latest-subday")
+        second_latest_started.set()
+        return WorkerTurn()
+
+    monkeypatch.setattr(daily_producer, "run_configuration", run_daily)
+    monkeypatch.setattr(subday_producer, "run_configuration", run_first_subday_configuration)
+    monkeypatch.setattr(
+        second_subday_producer, "run_configuration", run_second_subday_configuration
+    )
+    monkeypatch.setattr(subday_producer, "_publish_latest_period", run_first_latest)
+    monkeypatch.setattr(second_subday_producer, "_publish_latest_period", run_second_latest)
+
+    latest = asyncio.create_task(
+        service.run_latest_closed_subday_periods(
+            NOW,
+            generation_keys=[subday.generation_key, second_subday.generation_key],
+        )
+    )
+    worker = None
+    try:
+        await asyncio.wait_for(first_latest_started.wait(), 1)
+        worker = asyncio.create_task(service.run_worker(now=NOW))
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(daily_started.wait(), 0.05)
+        release_first_latest.set()
+        await asyncio.wait_for(daily_started.wait(), 1)
+        assert not second_latest_started.is_set()
+        release_daily.set()
+        await asyncio.wait_for(worker, 1)
+        await asyncio.wait_for(latest, 1)
+        assert order == [
+            "first-latest-subday",
+            "daily",
+            "ordinary-first-subday",
+            "ordinary-second-subday",
+            "second-latest-subday",
+        ]
+    finally:
+        release_first_latest.set()
+        release_daily.set()
+        for task in (latest, worker):
+            if task is not None and not task.done():
+                task.cancel()
+        await service.close()
+
+
 def test_daily_priority_keeps_malformed_schedule_in_ordinary_order(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1514,6 +1699,311 @@ def test_daily_priority_includes_due_snapshot() -> None:
     assert _current_daily_due(configuration, now=NOW)
 
 
+async def _five_minute_service(
+    store: InMemoryReportingLedgerStore,
+    failures: ReportingFailurePlan,
+    *,
+    clock: Callable[[], datetime] = lambda: NOW,
+) -> tuple[ReliableReportingService, list[ReportingConfiguration], list[ScriptedReportingAdapter]]:
+    contexts: dict[str, ReportingAccountContext] = {}
+    service = ReliableReportingService(
+        store=store,
+        account_context=lambda config: contexts[config.delivery_config_id],
+        clock=clock,
+        read_jitter_window=timedelta(0),
+    )
+    raw = redacted_capabilities().model_dump(mode="json")
+    for offering in raw["offerings"]:
+        if offering["offering_id"] == SNAPSHOT_OFFERING_ID:
+            offering.update(expected_availability_lag="PT0S", worst_case_availability_lag="PT0S")
+    raw["capabilities_sha256"] = reporting_source_capabilities_sha256_v1(raw)
+    capabilities = ReportingSourceCapabilitiesV1.model_validate(raw)
+    configurations = []
+    adapters = []
+    for route in ("gam", "freewheel"):
+        config = replace(
+            _configuration(route),
+            schedule=ReportingScheduleSpec("PT5M", "PT5M", "utc"),
+            activated_at=NOW - timedelta(minutes=5),
+        )
+        public = _capability_offering(route)
+        public["schedule"] = {"period_duration": "PT5M", "delivery_sla": "PT5M", "alignment": "utc"}
+        contexts[config.delivery_config_id] = replace(
+            _account_context(config), capability_offering=public
+        )
+        adapter = ScriptedReportingAdapter(
+            capabilities, [_rows(10)], failures=failures if route == "gam" else None
+        )
+        service.sources.register(route, adapter, capability_offerings=[public])
+        await service.configure(config)
+        configurations.append(config)
+        adapters.append(adapter)
+    return service, configurations, adapters
+
+
+async def test_subday_closes_all_bindings_before_fetch_and_during_cancelled_sync_fetch() -> None:
+    store = InMemoryReportingLedgerStore()
+    failures = ReportingFailurePlan()
+    held = ReportingTestBarrier(timeout=3)
+    failures.at("fetch.before", held)
+    service, configs, adapters = await _five_minute_service(store, failures)
+    first = asyncio.create_task(service.run_latest_closed_subday_periods(NOW))
+    try:
+        await held.wait()
+        for config in configs:
+            obligations = await store.list_generation_obligations(config.generation_key)
+            assert [o.period.end for o in obligations] == [NOW]
+        first.cancel()
+        following = NOW + timedelta(minutes=5)
+        closed = await asyncio.wait_for(
+            service.run_latest_closed_subday_periods(following, publication="none"), 1
+        )
+        assert not first.done()
+        assert not closed.configuration_errors
+        for config in configs:
+            obligations = await store.list_generation_obligations(config.generation_key)
+            assert {o.period.end for o in obligations} == {NOW, following}
+            assert len(closed.configurations[config.generation_key].obligations_committed) == 1
+        assert not adapters[1].calls
+    finally:
+        held.release()
+        await asyncio.gather(first, return_exceptions=True)
+        await service.close()
+    assert first.cancelled()
+
+
+async def test_subday_background_publication_is_bounded_and_drains_at_shutdown() -> None:
+    store = InMemoryReportingLedgerStore()
+    failures = ReportingFailurePlan()
+    held = ReportingTestBarrier(timeout=3)
+    failures.at("fetch.before", held)
+    service, configs, adapters = await _five_minute_service(store, failures)
+    try:
+        first = await asyncio.wait_for(
+            service.run_latest_closed_subday_periods(NOW, publication="background"), 1
+        )
+        assert not first.latest_publication_deferred
+        await held.wait()
+        for n in (1, 2):
+            closed = await asyncio.wait_for(
+                service.run_latest_closed_subday_periods(
+                    NOW + timedelta(minutes=5 * n), publication="background"
+                ),
+                1,
+            )
+            assert closed.latest_publication_deferred
+            for config in configs:
+                assert len(await store.list_generation_obligations(config.generation_key)) == n + 1
+        assert len(adapters[0].calls) == 1
+        assert not adapters[1].calls
+        closing = asyncio.create_task(service.close())
+        await asyncio.sleep(0)
+        assert not closing.done()
+    finally:
+        held.release()
+        await service.close()
+    await closing
+    assert not store._period_leases
+    assert all(not turn.revisions_committed for turn in first.configurations.values())
+
+
+@pytest.mark.parametrize("after_commit", [False, True])
+async def test_subday_cancel_at_commit_retries_without_duplicate_or_leaked_lease(
+    after_commit: bool,
+) -> None:
+    held = ReportingTestBarrier(timeout=3)
+
+    armed = True
+
+    class Store(InMemoryReportingLedgerStore):
+        @asynccontextmanager
+        async def source_publication(
+            self, account_id: str, *, seals: Any = None
+        ) -> AsyncIterator[None]:
+            # commit_revision is nested inside this transaction. Only leaving
+            # source_publication makes its revision durable.
+            nonlocal armed
+            async with super().source_publication(account_id, seals=seals):
+                yield
+                pause = armed and bool(self._revisions)
+                if pause:
+                    armed = False
+                    if not after_commit:
+                        await held.pause()
+            if pause and after_commit:
+                await held.pause()
+
+    store = Store()
+    service, configs, _ = await _five_minute_service(store, ReportingFailurePlan())
+    config = configs[0]
+    first = asyncio.create_task(
+        service.run_latest_closed_subday_periods(NOW, generation_keys=[config.generation_key])
+    )
+    try:
+        await held.wait()
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(first, 1)
+        assert not store._period_leases
+        (obligation,) = await store.list_generation_obligations(config.generation_key)
+        revisions = await store.list_revisions(
+            account_id=config.account_id, reporting_obligation_id=obligation.reporting_obligation_id
+        )
+        assert len(revisions) == int(after_commit)
+        retried = await service.run_latest_closed_subday_periods(
+            NOW, generation_keys=[config.generation_key]
+        )
+        assert not retried.configuration_errors
+        outcome = retried.configurations[config.generation_key].latest_period
+        assert outcome is not None
+        assert outcome.state == ("already_published" if after_commit else "published")
+        assert (
+            len(
+                await store.list_revisions(
+                    account_id=config.account_id,
+                    reporting_obligation_id=obligation.reporting_obligation_id,
+                )
+            )
+            == 1
+        )
+        assert not store._period_leases
+    finally:
+        held.release()
+        await asyncio.gather(first, return_exceptions=True)
+        await service.close()
+
+
+async def test_subday_cancellation_during_period_release_settles_the_lease() -> None:
+    releasing = asyncio.Event()
+
+    class Store(InMemoryReportingLedgerStore):
+        @asynccontextmanager
+        async def lease_reporting_period(self, *args: Any, **kwargs: Any) -> AsyncIterator[bool]:
+            async with super().lease_reporting_period(*args, **kwargs) as acquired:
+                yield acquired
+                # Hold the lock as a competing writer when the real lease exits.
+                if not releasing.is_set():
+                    await self._lock.acquire()
+                    releasing.set()
+
+    store = Store()
+    service, configs, adapters = await _five_minute_service(store, ReportingFailurePlan())
+    key = configs[0].generation_key
+    first = asyncio.create_task(
+        service.run_latest_closed_subday_periods(NOW, generation_keys=[key])
+    )
+    try:
+        await asyncio.wait_for(releasing.wait(), 2)
+        assert len(store._revisions) == 1
+        first.cancel()
+        # Allow cancellation to reach the admission task while release is blocked.
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        store._lock.release()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(first, 1)
+        assert not store._period_leases
+        retried = await service.run_latest_closed_subday_periods(NOW, generation_keys=[key])
+        outcome = retried.configurations[key].latest_period
+        assert outcome is not None and outcome.state == "already_published"
+        assert len(store._revisions) == len(adapters[0].calls) == 1
+        assert not store._period_leases
+    finally:
+        if store._lock.locked():
+            store._lock.release()
+        await service.close()
+
+
+@pytest.mark.parametrize("mode", ["wait", "background"])
+async def test_subday_historical_retry_uses_dispatch_time(
+    mode: Literal["wait", "background"],
+) -> None:
+    store = InMemoryReportingLedgerStore()
+    failures = ReportingFailurePlan()
+    failures.at("fetch.before", TimeoutError("seller timeout"))
+    clock = NOW + timedelta(minutes=6)
+    service, configs, adapters = await _five_minute_service(store, failures, clock=lambda: clock)
+    key = configs[0].generation_key
+
+    async def publish() -> None:
+        turn = await service.run_latest_closed_subday_periods(
+            NOW, generation_keys=[key], publication=mode
+        )
+        assert not turn.configuration_errors
+        assert not turn.latest_publication_deferred
+        if mode == "background":
+            assert service._latest_publication is not None
+            await service._latest_publication
+
+    try:
+        await publish()
+        await publish()
+        assert len(adapters[0].calls) == 1
+        assert not store._revisions
+        clock = NOW + timedelta(hours=1)
+        await publish()
+        assert len(adapters[0].calls) == 2
+        first, retry = adapters[0].calls
+        assert first.period == retry.period
+        assert retry.deadline_at > clock
+        (obligation,) = await store.list_generation_obligations(key)
+        assert obligation.period.end == NOW
+        assert (
+            len(
+                await store.list_revisions(
+                    account_id=key.account_id,
+                    reporting_obligation_id=obligation.reporting_obligation_id,
+                )
+            )
+            == 1
+        )
+    finally:
+        await service.close()
+
+
+async def test_concurrent_subday_closes_obey_capacity_while_publisher_is_blocked() -> None:
+    class Store(InMemoryReportingLedgerStore):
+        latest_period_batch_capacity = 1
+        active = 0
+        peak = 0
+
+        async def find_obligation(self, **kwargs: Any) -> Any:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            try:
+                await asyncio.sleep(0.01)
+                return await super().find_obligation(**kwargs)
+            finally:
+                self.active -= 1
+
+    store = Store()
+    failures = ReportingFailurePlan()
+    held = ReportingTestBarrier(timeout=4)
+    failures.at("fetch.before", held)
+    service, configs, _ = await _five_minute_service(store, failures)
+    try:
+        await service.run_latest_closed_subday_periods(NOW, publication="background")
+        await held.wait()
+        following = NOW + timedelta(minutes=5)
+        turns = await asyncio.wait_for(
+            asyncio.gather(
+                *(
+                    service.run_latest_closed_subday_periods(following, publication="none")
+                    for _ in range(8)
+                )
+            ),
+            2,
+        )
+        assert all(not turn.configuration_errors for turn in turns)
+        assert store.peak == 1
+        for config in configs:
+            obligations = await store.list_generation_obligations(config.generation_key)
+            assert sorted(o.period.end for o in obligations) == [NOW, following]
+    finally:
+        held.release()
+        await service.close()
+
+
 async def test_latest_subday_service_runs_only_the_requested_generation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1532,14 +2022,11 @@ async def test_latest_subday_service_runs_only_the_requested_generation(
     unrelated = service._bindings[configurations[0].generation_key].producer
     unrelated_called = asyncio.Event()
 
-    async def block_unrelated(
-        _configuration: ReportingConfiguration, *, now: datetime
-    ) -> WorkerTurn:
+    async def block_unrelated(*args: Any, **kwargs: Any) -> None:
         unrelated_called.set()
         await asyncio.Event().wait()
-        return WorkerTurn()
 
-    monkeypatch.setattr(unrelated, "run_latest_closed_period", block_unrelated)
+    monkeypatch.setattr(unrelated, "_publish_latest_period", block_unrelated)
     try:
         stalled = asyncio.create_task(
             service.run_latest_closed_subday_periods(
@@ -1548,7 +2035,8 @@ async def test_latest_subday_service_runs_only_the_requested_generation(
         )
         await asyncio.wait_for(unrelated_called.wait(), timeout=1)
         assert (
-            await service.store.list_generation_obligations(configurations[1].generation_key) == ()
+            len(await service.store.list_generation_obligations(configurations[1].generation_key))
+            == 1
         )
         stalled.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -1557,13 +2045,17 @@ async def test_latest_subday_service_runs_only_the_requested_generation(
 
         result = await asyncio.wait_for(
             service.run_latest_closed_subday_periods(
-                NOW,
+                NOW + timedelta(hours=1),
                 definition_ids=[configurations[1].report_definition_id],
                 generation_keys=[configurations[1].generation_key],
             ),
             timeout=1,
         )
         assert not unrelated_called.is_set()
+        assert (
+            len(await service.store.list_generation_obligations(configurations[0].generation_key))
+            == 1
+        )
         assert set(result.configurations) == {configurations[1].generation_key}
         assert (
             len(result.configurations[configurations[1].generation_key].obligations_committed) == 1
@@ -1590,18 +2082,17 @@ async def test_latest_subday_service_respects_store_batch_capacity(
     active = 0
     peak = 0
 
-    async def run(_configuration: ReportingConfiguration, *, now: datetime) -> WorkerTurn:
+    async def run(*args: Any, **kwargs: Any) -> None:
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
         await asyncio.sleep(0.01)
         active -= 1
-        return WorkerTurn()
 
     try:
         for configuration in configurations:
             producer = service._bindings[configuration.generation_key].producer
-            monkeypatch.setattr(producer, "run_latest_closed_period", run)
+            monkeypatch.setattr(producer, "_publish_latest_period", run)
         turn = await service.run_latest_closed_subday_periods(NOW)
         assert set(turn.configurations) == {
             configuration.generation_key for configuration in configurations

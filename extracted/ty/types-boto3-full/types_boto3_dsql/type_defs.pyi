@@ -122,6 +122,7 @@ class MetricGroupResponseTypeDef(TypedDict):
 class MultiRegionPropertiesOutputTypeDef(TypedDict):
     witnessRegion: NotRequired[str]
     clusters: NotRequired[list[str]]
+    multiRegionEnabled: NotRequired[bool]
 
 class RecoveryDetailsTypeDef(TypedDict):
     recoveryPeriodInDays: int
@@ -203,6 +204,7 @@ class ListTagsForResourceInputTypeDef(TypedDict):
 class MultiRegionPropertiesTypeDef(TypedDict):
     witnessRegion: NotRequired[str]
     clusters: NotRequired[Sequence[str]]
+    multiRegionEnabled: NotRequired[bool]
 
 class TimespecTypeDef(TypedDict):
     seconds: int

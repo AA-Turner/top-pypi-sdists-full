@@ -47,6 +47,13 @@ class TestOnboardingV1Api(unittest.TestCase):
         """
         pass
 
+    def test_post_agent_trace_source(self) -> None:
+        """Test case for post_agent_trace_source
+
+        Get A Discovered Agent'S Trace Source
+        """
+        pass
+
     def test_post_onboarding_analysis(self) -> None:
         """Test case for post_onboarding_analysis
 

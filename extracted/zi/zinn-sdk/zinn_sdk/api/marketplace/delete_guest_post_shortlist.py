@@ -66,8 +66,6 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Delete a shortlist (its share link stops working).
 
-     ANS-132 slice 3.
-
     Args:
         shortlist_id (str):
 
@@ -97,8 +95,6 @@ def sync(
 ) -> Any | Error | None:
     """Delete a shortlist (its share link stops working).
 
-     ANS-132 slice 3.
-
     Args:
         shortlist_id (str):
 
@@ -122,8 +118,6 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
     """Delete a shortlist (its share link stops working).
-
-     ANS-132 slice 3.
 
     Args:
         shortlist_id (str):
@@ -151,8 +145,6 @@ async def asyncio(
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
     """Delete a shortlist (its share link stops working).
-
-     ANS-132 slice 3.
 
     Args:
         shortlist_id (str):

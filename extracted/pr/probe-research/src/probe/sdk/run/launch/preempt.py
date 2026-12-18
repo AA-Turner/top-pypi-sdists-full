@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from . import signal_sender as _sender
+from .signal_sender import ray_job as _ray_job
 
 
 ENV = "PROBE_SIGTERM_FLUSH_SECONDS"
@@ -90,12 +91,14 @@ class Ending:
     #: The sender's name (`signal_sender.read_name`: its command line's program, e.g. ``torchrun``) when it is this
     #: process's parent, read when the signal was handled.
     sender_name: str | None = None
+    #: `ray job stop`: Ray's job supervisor sent it to this job's driver or a process under it (`ray_job`).
+    is_ray_job_stop: bool = False
 
     @property
     def is_stopped_on_purpose(self) -> bool:
         """Another process of this user on this machine sent it
-        (`Sent.is_another_local_process`)."""
-        return self.sent is not None and self.sent.is_another_local_process()
+        (`Sent.is_another_local_process`), or `ray job stop` did (`is_ray_job_stop`)."""
+        return self.is_ray_job_stop or (self.sent is not None and self.sent.is_another_local_process())
 
     def get_status(self) -> str:
         """The run's verdict: ``canceled`` when stopped on purpose, else ``failed``."""
@@ -486,13 +489,14 @@ def _on_sigterm(signum: int, frame: Any) -> None:
         return
     deadline = time.monotonic() + st.budget
     sent, session, sender_name = _read_sender()
+    is_ray_stop = _ray_job.is_ray_job_stop(sent)
     if callable(st.previous) or composed:
         # Theirs has a stop of its own to make: the one we chain (about to
         # run), or the one that composed ours (it ran, or runs after ours).
         # Mark the run terminated and give that stop until our reserve --
         # armed BEFORE theirs runs, so a handler of theirs that never returns
         # (stuck in a C call) still ends in our close (`_close_unanswered`).
-        _grace(signum, deadline, sent, session, sender_name)
+        _grace(signum, deadline, sent, session, sender_name, is_ray_job_stop=is_ray_stop)
         _say_ending_notes()
         if callable(st.previous):
             try:
@@ -503,7 +507,7 @@ def _on_sigterm(signum: int, frame: Any) -> None:
                 st.phase = _UNWINDING
                 raise
         return
-    st.ending = Ending(signum, deadline, EXIT_CODE, sent, session, sender_name)
+    st.ending = Ending(signum, deadline, EXIT_CODE, sent, session, sender_name, is_ray_job_stop=is_ray_stop)
     _write_exit_note(st.ending)
     _say_ending_notes()
     _close_now(frame)
@@ -586,9 +590,10 @@ def _grace(
     sent: _sender.Sent | None = None,
     session: str | None = None,
     sender_name: str | None = None,
+    is_ray_job_stop: bool = False,
 ) -> None:
     st = _state
-    st.ending = Ending(signum, deadline, None, sent, session, sender_name)
+    st.ending = Ending(signum, deadline, None, sent, session, sender_name, is_ray_job_stop=is_ray_job_stop)
     _write_exit_note(st.ending)
     st.phase = _GRACE
     st.grace_handler = signal.getsignal(signal.SIGTERM)

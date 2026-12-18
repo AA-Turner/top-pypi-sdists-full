@@ -26,6 +26,9 @@ class PublicChatMessageCreate:
             never a charge.
         name (str | Unset):
         email (str | Unset):
+        relay (bool | Unset): First message only. Sent by the Zinn® Chat WordPress plugin's local mode when it opens a
+            conversation only to carry a visitor's files: the message is a note for staff, so the assistant does not answer
+            it and it is not translated. Omitted or false, nothing changes.
         attr (str | Unset): First message only: the `zinn_attr` cookie (`k=v&k=v`) or the page's query string. Only
             allow-listed campaign keys are kept (the utm_ keys, gclid, ...); shown to staff only.
     """
@@ -38,6 +41,7 @@ class PublicChatMessageCreate:
     currency: str | Unset = UNSET
     name: str | Unset = UNSET
     email: str | Unset = UNSET
+    relay: bool | Unset = UNSET
     attr: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -57,6 +61,8 @@ class PublicChatMessageCreate:
         name = self.name
 
         email = self.email
+
+        relay = self.relay
 
         attr = self.attr
 
@@ -81,6 +87,8 @@ class PublicChatMessageCreate:
             field_dict["name"] = name
         if email is not UNSET:
             field_dict["email"] = email
+        if relay is not UNSET:
+            field_dict["relay"] = relay
         if attr is not UNSET:
             field_dict["attr"] = attr
 
@@ -105,6 +113,8 @@ class PublicChatMessageCreate:
 
         email = d.pop("email", UNSET)
 
+        relay = d.pop("relay", UNSET)
+
         attr = d.pop("attr", UNSET)
 
         public_chat_message_create = cls(
@@ -116,6 +126,7 @@ class PublicChatMessageCreate:
             currency=currency,
             name=name,
             email=email,
+            relay=relay,
             attr=attr,
         )
 

@@ -21,7 +21,6 @@ from openstack.baremetal.v1 import node
 from openstack import exceptions
 from openstack import resource
 from openstack.tests.unit import base
-from openstack import utils
 
 # NOTE: Sample data from api-ref doc
 FAKE: dict[str, Any] = {
@@ -33,6 +32,7 @@ FAKE: dict[str, Any] = {
     "console_enabled": False,
     "created_at": "2016-08-18T22:28:48.643434+00:00",
     "description": "A node.",
+    "disable_power_off": False,
     "driver": "agent_ipmitool",
     "driver_info": {"ipmi_password": "******", "ipmi_username": "ADMIN"},
     "driver_internal_info": {},
@@ -52,6 +52,7 @@ FAKE: dict[str, Any] = {
     "maintenance": False,
     "maintenance_reason": None,
     "name": "test_node",
+    "network_data": {"links": [], "networks": [], "services": []},
     "network_interface": "flat",
     "owner": "4b7ed919-e4a6-4017-a081-43205c5b0b73",
     "parent_node": None,
@@ -123,7 +124,10 @@ class TestNode(base.TestCase):
         self.assertDictEqual(
             {
                 'associated': 'associated',
+                'chassis_id': 'chassis_uuid',
+                'conductor': 'conductor',
                 'conductor_group': 'conductor_group',
+                'description_contains': 'description_contains',
                 'driver': 'driver',
                 'fault': 'fault',
                 'fields': {'format': 'csv'},
@@ -131,12 +135,17 @@ class TestNode(base.TestCase):
                 'instance_id': 'instance_uuid',
                 'instance_name': 'instance_name',
                 'is_maintenance': 'maintenance',
+                'is_retired': 'retired',
+                'lessee': 'lessee',
                 'limit': 'limit',
                 'marker': 'marker',
+                'owner': 'owner',
                 'parent_node': 'parent_node',
+                'project': 'project',
                 'provision_state': 'provision_state',
                 'resource_class': 'resource_class',
                 'shard': 'shard',
+                'sharded': 'sharded',
                 'sort_dir': 'sort_dir',
                 'sort_key': 'sort_key',
             },
@@ -157,6 +166,7 @@ class TestNode(base.TestCase):
         self.assertEqual(FAKE['conductor_group'], sot.conductor_group)
         self.assertEqual(FAKE['created_at'], sot.created_at)
         self.assertEqual(FAKE['description'], sot.description)
+        self.assertEqual(FAKE['disable_power_off'], sot.disable_power_off)
         self.assertEqual(FAKE['driver'], sot.driver)
         self.assertEqual(FAKE['driver_info'], sot.driver_info)
         self.assertEqual(
@@ -165,6 +175,12 @@ class TestNode(base.TestCase):
         self.assertEqual(FAKE['extra'], sot.extra)
         self.assertEqual(FAKE['firmware_interface'], sot.firmware_interface)
         self.assertEqual(FAKE['instance_info'], sot.instance_info)
+        self.assertEqual(
+            FAKE['inspection_finished_at'], sot.inspection_finished_at
+        )
+        self.assertEqual(
+            FAKE['inspection_started_at'], sot.inspection_started_at
+        )
         self.assertEqual(FAKE['instance_name'], sot.instance_name)
         self.assertEqual(FAKE['instance_uuid'], sot.instance_id)
         self.assertEqual(FAKE['console_enabled'], sot.is_console_enabled)
@@ -175,6 +191,7 @@ class TestNode(base.TestCase):
         self.assertEqual(FAKE['maintenance_reason'], sot.maintenance_reason)
         self.assertEqual(FAKE['name'], sot.name)
         self.assertEqual(FAKE['network_interface'], sot.network_interface)
+        self.assertEqual(FAKE['network_data'], sot.network_data)
         self.assertEqual(FAKE['owner'], sot.owner)
         self.assertEqual(FAKE['parent_node'], sot.parent_node)
         self.assertEqual(FAKE['ports'], sot.ports)
@@ -182,6 +199,9 @@ class TestNode(base.TestCase):
         self.assertEqual(FAKE['power_state'], sot.power_state)
         self.assertEqual(FAKE['properties'], sot.properties)
         self.assertEqual(FAKE['provision_state'], sot.provision_state)
+        self.assertEqual(
+            FAKE['provision_updated_at'], sot.provision_updated_at
+        )
         self.assertEqual(FAKE['raid_config'], sot.raid_config)
         self.assertEqual(FAKE['reservation'], sot.reservation)
         self.assertEqual(FAKE['resource_class'], sot.resource_class)
@@ -1206,7 +1226,6 @@ class TestNodeBootDevice(base.TestCase):
         )
 
 
-@mock.patch.object(utils, 'pick_microversion', lambda session, v: v)
 @mock.patch.object(node.Node, 'fetch', lambda self, session: self)
 @mock.patch.object(exceptions, 'raise_from_response', mock.Mock())
 class TestNodeSetBootMode(base.TestCase):
@@ -1214,7 +1233,8 @@ class TestNodeSetBootMode(base.TestCase):
         super().setUp()
         self.node = node.Node(**FAKE)
         self.session = mock.Mock(
-            spec=adapter.Adapter, default_microversion='1.1'
+            spec=adapter.Adapter,
+            default_microversion=_common.CHANGE_BOOT_MODE_VERSION,
         )
 
     def test_node_set_boot_mode(self):
@@ -1223,7 +1243,7 @@ class TestNodeSetBootMode(base.TestCase):
             f'nodes/{self.node.id}/states/boot_mode',
             json={'target': 'uefi'},
             headers=mock.ANY,
-            microversion=mock.ANY,
+            microversion=_common.CHANGE_BOOT_MODE_VERSION,
             retriable_status_codes=_common.RETRIABLE_STATUS_CODES,
         )
 
@@ -1233,7 +1253,6 @@ class TestNodeSetBootMode(base.TestCase):
         )
 
 
-@mock.patch.object(utils, 'pick_microversion', lambda session, v: v)
 @mock.patch.object(node.Node, 'fetch', lambda self, session: self)
 @mock.patch.object(exceptions, 'raise_from_response', mock.Mock())
 class TestNodeSetSecureBoot(base.TestCase):
@@ -1241,7 +1260,8 @@ class TestNodeSetSecureBoot(base.TestCase):
         super().setUp()
         self.node = node.Node(**FAKE)
         self.session = mock.Mock(
-            spec=adapter.Adapter, default_microversion='1.1'
+            spec=adapter.Adapter,
+            default_microversion=_common.CHANGE_BOOT_MODE_VERSION,
         )
 
     def test_node_set_secure_boot(self):
@@ -1250,7 +1270,7 @@ class TestNodeSetSecureBoot(base.TestCase):
             f'nodes/{self.node.id}/states/secure_boot',
             json={'target': True},
             headers=mock.ANY,
-            microversion=mock.ANY,
+            microversion=_common.CHANGE_BOOT_MODE_VERSION,
             retriable_status_codes=_common.RETRIABLE_STATUS_CODES,
         )
 
@@ -1260,7 +1280,6 @@ class TestNodeSetSecureBoot(base.TestCase):
         )
 
 
-@mock.patch.object(utils, 'pick_microversion', lambda session, v: v)
 @mock.patch.object(node.Node, 'fetch', lambda self, session: self)
 @mock.patch.object(exceptions, 'raise_from_response', mock.Mock())
 class TestNodeTraits(base.TestCase):
@@ -1389,7 +1408,6 @@ class TestNodeWaitForPowerState(base.TestCase):
         )
 
 
-@mock.patch.object(utils, 'pick_microversion', lambda session, v: v)
 @mock.patch.object(node.Node, 'fetch', lambda self, session: self)
 @mock.patch.object(exceptions, 'raise_from_response', mock.Mock())
 class TestNodePassthru(base.TestCase):
@@ -1576,3 +1594,155 @@ class TestNodeFirmware(base.TestCase):
             microversion='1.86',
             retriable_status_codes=_common.RETRIABLE_STATUS_CODES,
         )
+
+
+class TestNodeTargetRaidConfig(base.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.node = node.Node(**FAKE)
+        self.session = mock.Mock(
+            spec=adapter.Adapter, default_microversion='1.12'
+        )
+        self.session.put.return_value.status_code = 204
+
+    def test_set_target_raid_config(self):
+        config = {
+            'logical_disks': [
+                {'size_gb': 100, 'raid_level': '1', 'is_root_volume': True}
+            ]
+        }
+        self.assertIsNone(
+            self.node.set_target_raid_config(self.session, config)
+        )
+        self.session.put.assert_called_once_with(
+            f'nodes/{self.node.id}/states/raid',
+            json=config,
+            headers=mock.ANY,
+            microversion='1.12',
+            retriable_status_codes=_common.RETRIABLE_STATUS_CODES,
+        )
+
+    def test_set_target_raid_config_empty(self):
+        self.node.set_target_raid_config(self.session, {})
+        self.session.put.assert_called_once_with(
+            f'nodes/{self.node.id}/states/raid',
+            json={},
+            headers=mock.ANY,
+            microversion='1.12',
+            retriable_status_codes=_common.RETRIABLE_STATUS_CODES,
+        )
+
+    def test_set_target_raid_config_unsupported(self):
+        self.session.default_microversion = '1.11'
+        self.assertRaises(
+            exceptions.NotSupported,
+            self.node.set_target_raid_config,
+            self.session,
+            {},
+        )
+        self.session.put.assert_not_called()
+
+
+class TestNodeFetchStates(base.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.node = node.Node(**FAKE)
+        self.session = mock.Mock(
+            spec=adapter.Adapter, default_microversion='1.75'
+        )
+
+    def test_fetch_states(self):
+        states = {
+            'boot_mode': 'bios',
+            'console_enabled': True,
+            'last_error': 'boom',
+            'power_state': 'power on',
+            'provision_state': 'active',
+            'provision_updated_at': '2016-08-18T22:28:49.653974+00:00',
+            'raid_config': {'logical_disks': []},
+            'secure_boot': True,
+            'target_power_state': 'power off',
+            'target_provision_state': 'deleted',
+            'target_raid_config': {'logical_disks': []},
+        }
+        self.session.get.return_value.status_code = 200
+        self.session.get.return_value.headers = {}
+        self.session.get.return_value.json.return_value = states
+
+        result = self.node.fetch_states(self.session)
+
+        self.assertIs(result, self.node)
+        self.session.get.assert_called_once_with(
+            f'nodes/{self.node.id}/states',
+            headers=mock.ANY,
+            microversion='1.75',
+            retriable_status_codes=_common.RETRIABLE_STATUS_CODES,
+        )
+        self.assertEqual('bios', result.boot_mode)
+        self.assertTrue(result.is_console_enabled)
+        self.assertEqual('boom', result.last_error)
+        self.assertEqual('power on', result.power_state)
+        self.assertEqual('active', result.provision_state)
+        self.assertEqual({'logical_disks': []}, result.raid_config)
+        self.assertTrue(result.is_secure_boot)
+        self.assertEqual('power off', result.target_power_state)
+        self.assertEqual('deleted', result.target_provision_state)
+        # Fields not returned by the states endpoint are left untouched
+        self.assertEqual(FAKE['driver'], result.driver)
+        self.assertEqual(FAKE['name'], result.name)
+
+    def test_fetch_states_keeps_pending_changes(self):
+        sot = node.Node.existing(**FAKE)
+        sot.name = 'new-name'
+        sot.power_state = 'power off'
+        self.session.get.return_value.status_code = 200
+        self.session.get.return_value.json.return_value = {
+            'power_state': 'power on',
+            'provision_state': 'active',
+        }
+
+        sot.fetch_states(self.session)
+
+        # The returned states are clean, other pending changes are kept
+        self.assertEqual('power on', sot.power_state)
+        self.assertEqual('new-name', sot.name)
+        self.assertTrue(sot.requires_commit)
+        self.assertEqual({'name': 'new-name'}, sot._body.dirty)
+        self.assertEqual(
+            [{'op': 'replace', 'path': '/name', 'value': 'new-name'}],
+            sot._prepare_request(patch=True).body,
+        )
+
+
+class TestNodeChildren(base.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.node = node.Node(**FAKE)
+        self.session = mock.Mock(
+            spec=adapter.Adapter, default_microversion='1.83'
+        )
+
+    def test_children(self):
+        children = [
+            '2f9b4a6c-1c3e-4d2a-9b7e-3a5d8c1f0e42',
+            '7c1e8d3a-5b2f-4e6a-8d9c-0f1a2b3c4d5e',
+        ]
+        self.session.get.return_value.status_code = 200
+        self.session.get.return_value.json.return_value = {
+            'children': children
+        }
+
+        self.assertEqual(children, self.node.children(self.session))
+        self.session.get.assert_called_once_with(
+            f'nodes/{self.node.id}/children',
+            headers=mock.ANY,
+            microversion='1.83',
+            retriable_status_codes=_common.RETRIABLE_STATUS_CODES,
+        )
+
+    def test_children_unsupported(self):
+        self.session.default_microversion = '1.82'
+        self.assertRaises(
+            exceptions.NotSupported, self.node.children, self.session
+        )
+        self.session.get.assert_not_called()

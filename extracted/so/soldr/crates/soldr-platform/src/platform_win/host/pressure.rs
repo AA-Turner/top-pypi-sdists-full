@@ -1,7 +1,7 @@
 //! Windows host CPU utilization and memory headroom via Win32 APIs.
 
 use super::resources::memory_headroom;
-use crate::host::pressure::{CpuTicks, HostPressure, MemoryHeadroom, Pressure};
+use crate::host::pressure::{CpuTicks, HostPressure, MemoryHeadroom, Pressure, StallTotals};
 
 pub(crate) const PRESSURE_SUPPORTED: bool = true;
 
@@ -30,6 +30,31 @@ pub(crate) fn read_cpu_ticks() -> Option<CpuTicks> {
     ticks_from_system_times(filetime_u64(idle), filetime_u64(kernel), filetime_u64(user))
 }
 
+/// No PSI on this platform (soldr#4902): callers fall back to a fixed deadline.
+/// No PSI on this platform (soldr#4902).
+/// No CFS quota on this platform (soldr#4937).
+pub(crate) fn read_cpu_quota_cpus() -> Option<f64> {
+    None
+}
+
+/// No CFS throttling counters on this platform (soldr#4937).
+pub(crate) fn read_cpu_throttle_counters() -> Option<(u64, u64)> {
+    None
+}
+
+/// No PSI stall counters on this platform (soldr#4997).
+pub(crate) fn read_stall_totals() -> Option<StallTotals> {
+    None
+}
+
+pub(crate) fn read_cpu_pressure() -> Option<Pressure> {
+    None
+}
+
+pub(crate) fn read_memory_pressure() -> Option<Pressure> {
+    None
+}
+
 pub(crate) fn read_memory_headroom() -> MemoryHeadroom {
     memory_headroom()
 }
@@ -48,6 +73,7 @@ pub(crate) fn read_pressure(previous: &mut Option<CpuTicks>) -> Option<HostPress
         available_bytes: headroom.available_bytes,
         effective_memory_limit_bytes: headroom.effective_memory_limit_bytes,
         available_is_cgroup: false,
+        cpu_throttled: None,
     })
 }
 
@@ -85,12 +111,8 @@ mod tests {
     #[test]
     fn memory_headroom_picks_tighter_of_physical_and_commit() {
         let gib = 1024 * 1024 * 1024;
-        let headroom = super::super::resources::headroom_from_status(
-            8 * gib,
-            16 * gib,
-            2 * gib,
-            20 * gib,
-        );
+        let headroom =
+            super::super::resources::headroom_from_status(8 * gib, 16 * gib, 2 * gib, 20 * gib);
         assert_eq!(headroom.available_bytes, Some(2 * gib));
         assert_eq!(headroom.effective_memory_limit_bytes, Some(16 * gib));
     }

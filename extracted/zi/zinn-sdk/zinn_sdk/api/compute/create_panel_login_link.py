@@ -97,7 +97,7 @@ def sync_detailed(
 ) -> Response[Error | PanelLoginLink]:
     """One-click login — a one-time administrative session on the panel.
 
-     ⚖️ The owner's ask of 2026-08-28, verbatim: *"one click login to the plesk panels"*.
+     ⚖️ The, verbatim: *"one click login to the plesk panels"*.
 
     ⛔⛔ **The returned `url` is a LIVE CREDENTIAL.** It is an authenticated administrative session on the
     customer's panel. It is never logged, never persisted and never emailed — it is returned to one
@@ -149,7 +149,7 @@ def sync(
 ) -> Error | PanelLoginLink | None:
     """One-click login — a one-time administrative session on the panel.
 
-     ⚖️ The owner's ask of 2026-08-28, verbatim: *"one click login to the plesk panels"*.
+     ⚖️ The, verbatim: *"one click login to the plesk panels"*.
 
     ⛔⛔ **The returned `url` is a LIVE CREDENTIAL.** It is an authenticated administrative session on the
     customer's panel. It is never logged, never persisted and never emailed — it is returned to one
@@ -196,7 +196,7 @@ async def asyncio_detailed(
 ) -> Response[Error | PanelLoginLink]:
     """One-click login — a one-time administrative session on the panel.
 
-     ⚖️ The owner's ask of 2026-08-28, verbatim: *"one click login to the plesk panels"*.
+     ⚖️ The, verbatim: *"one click login to the plesk panels"*.
 
     ⛔⛔ **The returned `url` is a LIVE CREDENTIAL.** It is an authenticated administrative session on the
     customer's panel. It is never logged, never persisted and never emailed — it is returned to one
@@ -246,7 +246,7 @@ async def asyncio(
 ) -> Error | PanelLoginLink | None:
     """One-click login — a one-time administrative session on the panel.
 
-     ⚖️ The owner's ask of 2026-08-28, verbatim: *"one click login to the plesk panels"*.
+     ⚖️ The, verbatim: *"one click login to the plesk panels"*.
 
     ⛔⛔ **The returned `url` is a LIVE CREDENTIAL.** It is an authenticated administrative session on the
     customer's panel. It is never logged, never persisted and never emailed — it is returned to one

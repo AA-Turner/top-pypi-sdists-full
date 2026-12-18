@@ -91,7 +91,7 @@ def sync_detailed(
     line is sold to prevent, so each account comes back choosable with `needs_footprint_ack: true`:
     create the site with `cdn_tier: byo`, the `cdn_account_id` and `footprint_acknowledged: true`
     (create and bulk create refuse it without the acknowledgement). `line_is_platform_managed` is
-    retired (P6e-097).
+    retired.
 
     ⭐ `changes_nameservers` is the field to render before the customer commits. A zone-owning CDN
     assigns nameservers **per account**, so choosing your own account means your registrar must be
@@ -100,7 +100,7 @@ def sync_detailed(
     With no CDN account connected, the answer carries one `kind: own` row with `account_id: null` and
     `reason: no_own_account`. The add-site form renders how to bring your own CDN from it (connect your
     own CDN account, or point the site at any other CDN afterwards with a `passthrough` move); owner CDN
-    ruling 2026-11-25, DAY-0815.
+    ruling 2026-11-25,.
 
     Advisory and read-only; the create itself re-checks everything. Requires `sites.create`.
 
@@ -147,7 +147,7 @@ def sync(
     line is sold to prevent, so each account comes back choosable with `needs_footprint_ack: true`:
     create the site with `cdn_tier: byo`, the `cdn_account_id` and `footprint_acknowledged: true`
     (create and bulk create refuse it without the acknowledgement). `line_is_platform_managed` is
-    retired (P6e-097).
+    retired.
 
     ⭐ `changes_nameservers` is the field to render before the customer commits. A zone-owning CDN
     assigns nameservers **per account**, so choosing your own account means your registrar must be
@@ -156,7 +156,7 @@ def sync(
     With no CDN account connected, the answer carries one `kind: own` row with `account_id: null` and
     `reason: no_own_account`. The add-site form renders how to bring your own CDN from it (connect your
     own CDN account, or point the site at any other CDN afterwards with a `passthrough` move); owner CDN
-    ruling 2026-11-25, DAY-0815.
+    ruling 2026-11-25,.
 
     Advisory and read-only; the create itself re-checks everything. Requires `sites.create`.
 
@@ -198,7 +198,7 @@ async def asyncio_detailed(
     line is sold to prevent, so each account comes back choosable with `needs_footprint_ack: true`:
     create the site with `cdn_tier: byo`, the `cdn_account_id` and `footprint_acknowledged: true`
     (create and bulk create refuse it without the acknowledgement). `line_is_platform_managed` is
-    retired (P6e-097).
+    retired.
 
     ⭐ `changes_nameservers` is the field to render before the customer commits. A zone-owning CDN
     assigns nameservers **per account**, so choosing your own account means your registrar must be
@@ -207,7 +207,7 @@ async def asyncio_detailed(
     With no CDN account connected, the answer carries one `kind: own` row with `account_id: null` and
     `reason: no_own_account`. The add-site form renders how to bring your own CDN from it (connect your
     own CDN account, or point the site at any other CDN afterwards with a `passthrough` move); owner CDN
-    ruling 2026-11-25, DAY-0815.
+    ruling 2026-11-25,.
 
     Advisory and read-only; the create itself re-checks everything. Requires `sites.create`.
 
@@ -252,7 +252,7 @@ async def asyncio(
     line is sold to prevent, so each account comes back choosable with `needs_footprint_ack: true`:
     create the site with `cdn_tier: byo`, the `cdn_account_id` and `footprint_acknowledged: true`
     (create and bulk create refuse it without the acknowledgement). `line_is_platform_managed` is
-    retired (P6e-097).
+    retired.
 
     ⭐ `changes_nameservers` is the field to render before the customer commits. A zone-owning CDN
     assigns nameservers **per account**, so choosing your own account means your registrar must be
@@ -261,7 +261,7 @@ async def asyncio(
     With no CDN account connected, the answer carries one `kind: own` row with `account_id: null` and
     `reason: no_own_account`. The add-site form renders how to bring your own CDN from it (connect your
     own CDN account, or point the site at any other CDN afterwards with a `passthrough` move); owner CDN
-    ruling 2026-11-25, DAY-0815.
+    ruling 2026-11-25,.
 
     Advisory and read-only; the create itself re-checks everything. Requires `sites.create`.
 

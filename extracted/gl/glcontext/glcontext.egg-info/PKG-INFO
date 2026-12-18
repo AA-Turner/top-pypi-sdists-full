@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: glcontext
-Version: 3.2.0
+Version: 3.3.0
 Summary: Portable Headless OpenGL Context
 Home-page: https://github.com/moderngl/glcontext
 Author: Szabolcs Dombi

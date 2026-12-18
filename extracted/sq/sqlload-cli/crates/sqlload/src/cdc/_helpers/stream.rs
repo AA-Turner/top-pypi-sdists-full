@@ -49,6 +49,7 @@ use crate::loader::models::{
     CdcSpec, CommitRule, LoadRun, PlanOptions, ProjectPlan, Publisher, TableLoaded, TableOutcome,
     TablePlan, WholeReason,
 };
+use crate::postgres_hosts::main::pinned_server::pinned_server;
 use crate::postgres_source::constants::DEFAULT_BATCH_BYTES;
 use crate::postgres_source::errors::PostgresError;
 use crate::postgres_source::main::connect_postgres::connect_postgres;
@@ -57,10 +58,11 @@ use crate::postgres_source::main::relay_tls::relay_tls;
 use crate::postgres_source::models::{CopyRequest, PostgresAddress, ReadColumn, SourceTable};
 use crate::project::constants::DEFAULT_DESTINATION_PATH;
 use crate::project::main::postgres_address::postgres_address;
+use crate::project::main::postgres_password::postgres_password;
 use crate::project::models::{SourceConfig, TargetConfig};
 use crate::schema_plan::constants::{CDC_LSN_COLUMN, CDC_PREFIX, CDC_UNCHANGED_COLUMN};
-use crate::session_relay::constants::APPLICATION_NAME;
 use crate::ssh_tunnel::main::tunnel_closed::tunnel_closed;
+use sqlload_auth::postgres_tls::models::{Encryption, SslMode};
 
 /// How often the replication session reports the confirmed position.
 const STATUS_INTERVAL: Duration = Duration::from_millis(100);
@@ -147,9 +149,16 @@ impl CdcSource<'_> {
         Ok(connect_postgres(self.address()?).await?.0)
     }
 
-    /// The replication session's settings, starting where the slot confirmed; over TLS through a local relay, since the replication client speaks plain text only.
+    /// The replication session's settings, starting where the slot confirmed; over TLS through a local relay, since the replication client speaks plain text only. Under `allow`, a first session tells whether the server takes plain text, which the relay can't retry.
     async fn replication_config(&self) -> Result<ReplicationConfig, LoaderError> {
-        let address = self.address()?;
+        let mut address = pinned_server(&self.address()?).await?;
+        if address.tls.mode == SslMode::Allow {
+            let (_, encryption) = connect_postgres(address.clone()).await?;
+            address.tls.mode = match encryption {
+                Encryption::None => SslMode::Disable,
+                _ => SslMode::Require,
+            };
+        }
         let relay = relay_tls(&address).await?;
         let (host, port, application_name) = match &relay {
             Some(relay) => (
@@ -157,12 +166,16 @@ impl CdcSource<'_> {
                 relay.port,
                 relay.application_name.expose(),
             ),
-            None => (address.host, address.port, APPLICATION_NAME),
+            None => (
+                address.hostaddr.unwrap_or(address.host),
+                address.port,
+                address.session.application_name(),
+            ),
         };
         Ok(ReplicationConfig::new(
             host,
             address.user,
-            address.password.unwrap_or_default(),
+            postgres_password(&address).unwrap_or_default(),
             address.database,
             self.cdc.slot.clone(),
             self.cdc.publication.clone(),
@@ -170,7 +183,7 @@ impl CdcSource<'_> {
         .with_port(port)
         .with_tls(TlsConfig::disabled())
         .with_status_interval(STATUS_INTERVAL)
-        .with_options(REPLICATION_OPTIONS)
+        .with_options(address.session.options_before(REPLICATION_OPTIONS))
         .with_application_name(application_name))
     }
 
@@ -548,7 +561,7 @@ impl CdcSource<'_> {
         Ok(Ok(unrecorded))
     }
 
-    /// Load the source: rows written per destination table name, and, when following, why it stopped to re-plan, if it did.
+    /// Load the source: rows written per destination table name, and, when following, why it stopped to re-plan, if it did. `--resnapshot` drops the slot as the login user, since a connection's `role` needn't have REPLICATION.
     pub(crate) async fn load(
         &self,
     ) -> Result<(BTreeMap<String, u64>, Option<String>), LoaderError> {
@@ -560,9 +573,17 @@ impl CdcSource<'_> {
         let mut slot = self.slot_state(&control).await?;
         if self.run.options.resnapshot && slot.is_some() {
             control
-                .execute("SELECT pg_drop_replication_slot($1)", &[&self.cdc.slot])
+                .batch_execute("SET ROLE NONE")
                 .await
                 .map_err(postgres)?;
+            let dropped = control
+                .execute("SELECT pg_drop_replication_slot($1)", &[&self.cdc.slot])
+                .await;
+            control
+                .batch_execute("RESET ROLE")
+                .await
+                .map_err(postgres)?;
+            dropped.map_err(postgres)?;
             slot = None;
         }
         let (mut stream, mut rows) = match slot {

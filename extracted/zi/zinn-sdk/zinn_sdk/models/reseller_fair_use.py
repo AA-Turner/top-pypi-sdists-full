@@ -18,13 +18,13 @@ class ResellerFairUse:
     Attributes:
         on_fair_use_tier (bool):
         grace_days (int): Days over the level before new sites are refused.
-        storage_gb (float | Unset): Storage used now over you and your clients
+        storage_gb (float | Unset): Storage used now over you and your clients, in GB.
         disk_gb_allowed (int | None | Unset): The tier's fair-use storage in GB.
         visits (int | Unset): Billable visits over the last 30 days.
         visits_allowed (int | None | Unset): The tier's fair-use visits a month.
         percent_used (int | Unset): The higher of the two percentages.
         sites (int | Unset):
-        unmeasured_sites (int | Unset): Sites with no disk reading yet (unknown
+        unmeasured_sites (int | Unset): Sites with no disk reading yet (unknown, not zero).
         over_since (datetime.datetime | None | Unset):
         new_sites_refused_from (datetime.datetime | None | Unset):
         new_sites_refused (bool | Unset):

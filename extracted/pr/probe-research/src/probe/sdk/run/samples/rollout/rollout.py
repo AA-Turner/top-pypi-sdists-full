@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .....foundation.safe_warn import safe_warn as _diagnostics
-from ....artifact.filetype import kind_to_send
+from ....artifact.filetype import kind_to_send, name_with_extension
 from ....delivery.journal.artifact_names.artifact_names import get_name_refusal, warn_skipped_name
 from ...losses import LossKind
 from .messages import build_turns
@@ -33,7 +33,9 @@ if TYPE_CHECKING:
 #: and turns on the Trials view (D9).
 ENVIRONMENT_SPAN = "environment"
 #: The fields an export carries into a generator part (`update_part`); `extras` is merged, never replaced.
-PART_FIELDS = ("turns", "turns_blob", "turn_count", "turns_source", "environment")
+PART_FIELDS = ("turns", "turns_blob", "turn_count", "turns_source", "environment", "files_to_link")
+#: Failed files named by a warning per process; later ones are counted (`run.losses`), not shown.
+MAX_NAMED_FAILURES = 3
 #: Files one sample names in `environment.logs` / `.outputs` (the contract's `MAX_TRIAL_FILES`).
 MAX_FILES = 256
 #: One segment of an artifact name, in bytes (the server's per-component cap; names here are ASCII).
@@ -225,10 +227,11 @@ class RolloutCapture:
             return None
 
     def add_files(self, files: Iterable[Mapping[str, Any]], *, failed: int = 0) -> None:
-        """Files another process attached to this rollout (`collect_files` there, e.g. verl's reward worker), and how
-        many it could not (`failed_count` there)."""
+        """Files another process attached to this rollout (`collect_files` there, e.g. verl's reward worker): landed
+        ones and ones still on their way (named to link), and how many it could not (`failed_count` there)."""
         with self._lock:
-            self._files.extend(dict(found) for found in files if isinstance(found, Mapping) and found.get("artifact_id"))
+            self._files.extend(dict(found) for found in files
+                               if isinstance(found, Mapping) and (found.get("artifact_id") or found.get("name")))
             self._failed += max(0, int(failed))
 
     @property
@@ -237,21 +240,36 @@ class RolloutCapture:
         return self._failed
 
     def collect_files(self) -> list[dict]:
-        """Every attached file that landed (each a `TrialFile` plus `is_log`), waiting for the uploads still running
-        (each up to `upload_timeout` after its upload STARTED; one still queued, up to the queue timeout after its
-        attach, `uploads.get_upload_queue_timeout`). A file that failed or is late is left out and counted."""
+        """Every attached file: each that landed as a `TrialFile` plus `is_log`, each still on its way as a
+        `FileToLink` (`name`, no `artifact_id`: the outbox holds its upload and the server links it, EL N17). Waits
+        for the uploads still running (each up to `upload_timeout` after its upload STARTED; one still queued, up to
+        the queue timeout after its attach, `uploads.get_upload_queue_timeout`); a late one is queued in the outbox,
+        never left out. A file that will never be stored from here is left out, counted and warned by name."""
         with self._lock:
             pending, self._attachments = self._attachments, []
         for attachment in pending:
-            found = attachment.wait(self.upload_timeout)
+            found = attachment.wait(self.upload_timeout) or attachment.to_link()
             if found is None:
-                with self._lock:
-                    self._failed += 1
+                self._count_unstored(attachment)
                 continue
             with self._lock:
                 self._files.append(found)
         with self._lock:
             return list(self._files)
+
+    def _count_unstored(self, attachment: Attachment) -> None:
+        """A file that will never be stored from here (refused, its source gone, nothing could queue it): counted on
+        the sample (`extras.attach_failed`) and the run's losses, and warned by name for the first few (EL N17)."""
+        with self._lock:
+            self._failed += 1
+        self._run.losses.add(LossKind.SAMPLE_FILES, detail="a sample's attached file was not stored or queued")
+        with _WARNED_LOCK:
+            named = sum(key.startswith("unstored:") for key in _WARNED)
+        if named < MAX_NAMED_FAILURES:
+            more = " Later ones are counted, not shown." if named + 1 == MAX_NAMED_FAILURES else ""
+            warn_once(f"unstored:{self.attempt_key}:{attachment.name}", f"probe: {attachment.name!r} of sample "
+                      f"{self.attempt_key!r} was not stored or queued, so the sample goes without it (counted in its "
+                      f"extras.attach_failed).{more}", stacklevel=4)  # fmt: skip
 
     # -- what the adapter records ------------------------------------------------------------------
     def set_turns(self, turns: list[Mapping[str, Any]], *, source: str | None = None) -> None:
@@ -290,9 +308,10 @@ class RolloutCapture:
     def export(self) -> dict:
         """The capture as plain JSON for the adapter's own generator part (`update_part`): the turns scrubbed by value
         (inline up to 64 KiB, else a `turns_blob` ref; inline at any size when the blob was not stored), `turns_source`,
-        the tools offered, and `environment` (span + files). Closes the span when this capture opened it or the sample names it. Seals the
-        capture: a later attach warns and is not linked (A2). Never raises; what failed is left out and counted in
-        `extras.attach_failed`, files past the cap in `extras.files_unlinked` (C-9)."""
+        the tools offered, `environment` (span + landed files) and `files_to_link` (files the outbox still holds, which the
+        server links once stored, EL N17). Closes the span when this capture opened it or the sample names it. Seals the
+        capture: a later attach warns and is not linked (A2). Never raises; a file never stored is left out and counted
+        in `extras.attach_failed`, files past the cap in `extras.files_unlinked` (C-9)."""
         with self._lock:
             self._is_sealed = True
         payload: dict[str, Any] = {}
@@ -305,7 +324,10 @@ class RolloutCapture:
             if self._tools:
                 payload["tools"] = self._tools
             if files:
-                payload["environment"] = self._to_environment(files)
+                payload["environment"], to_link = self._to_environment(files)
+                if to_link:
+                    named_at = datetime.now(timezone.utc).timestamp()
+                    payload["files_to_link"] = [{**found, "named_at": named_at} for found in to_link]
             self._close_span(is_named=bool(files))
         except Exception as exc:  # noqa: BLE001 -- fail open: the part goes without what failed
             self._record_failure("export", exc)
@@ -370,11 +392,13 @@ class RolloutCapture:
                                             meta=dict(meta or {}), step=step)  # fmt: skip
                     segment = _SAFE.sub("_", str(name))[:MAX_NAME_SEGMENT]
                     segment = "file" if segment in ("", ".", "..") else segment  # never an empty or dot path segment
-                    published = f"{self._get_span_key()}/{segment}"
+                    # `log_artifact` adds the source's extension (attached text's `.txt`): every door uses that name.
+                    published = name_with_extension(f"{self._get_span_key()}/{segment}", path)
                     problem = get_name_refusal(published)
                     if problem is not None:
                         self._failed += 1  # never queued: refused on every resend (T2); said by name below
                     else:
+                        attachment.published = published
                         attachment.queue = partial(self._queue_upload, attachment, path, published)
                         attachment.future = get_upload_pool().submit(self._upload, attachment, path, published)
                         self._attachments.append(attachment)
@@ -405,6 +429,8 @@ class RolloutCapture:
                                              strict=False, meta=self._get_file_meta(attachment),
                                              step_index=attachment.step)  # fmt: skip
             is_answered = True
+            if row is None:  # `log_artifact` queued its own copy: the link names those bytes by digest (EL N17)
+                attachment.take_source_digest(path)
             return row
         finally:
             self._settle_upload(attachment, row, is_answered)
@@ -420,20 +446,22 @@ class RolloutCapture:
         if attachment.to_file(row) is not None:
             attachment.delete_temp()
             return
+        # No row in hand: `log_artifact` queued its own copy, or journaled a pointer row; the server judges which.
+        attachment.can_land = is_answered and row is None
         if not attachment.temp_path:
-            if not is_answered and attachment.queue is not None:
-                attachment.queue()
+            if not is_answered:
+                attachment.hand_to_outbox()
             return
         meta = row.get("meta") if isinstance(row, dict) else None
         is_refused = isinstance(meta, dict) and bool(meta.get("upload_error"))
         is_unstored = (row is not None or not is_answered) and not is_refused
-        if is_unstored and attachment.queue is not None and attachment.queue():
-            attachment.delete_temp()
+        if (is_unstored and attachment.hand_to_outbox()) or attachment.is_staged:
+            attachment.delete_temp()  # the outbox holds its own copy (a late hand-over too)
 
-    def _queue_upload(self, attachment: Attachment, path: str, published: str) -> bool:
-        """S3: an upload canceled in the queue goes to the outbox instead, which retries it until stored under the
-        rollout's name and span (the sample does not name it: still a failed attach). True once the outbox holds its
-        own copy; else the file stays where it is (an attached text's temp file too), and one nothing took is counted."""
+    def _queue_upload(self, attachment: Attachment, path: str, published: str) -> dict | None:
+        """S3: a late or failed upload goes to the outbox, which retries it until stored under the rollout's name and
+        span; the sample names it to link (EL N17). The journal's answer (`op_id`, `staged`, `blob`); None when
+        nothing took it (counted), and the file stays where it is (an attached text's temp file too)."""
         journal = getattr(getattr(self._run, "_client", None), "journal", None)
         queued: dict = {}
         try:
@@ -443,15 +471,13 @@ class RolloutCapture:
                     inline_hash=True, kind=kind_to_send("file"), span_id=self.span_id,
                     meta=self._get_file_meta(attachment), step_index=attachment.step)  # fmt: skip
         except Exception as exc:  # noqa: BLE001 -- fail open: the file stays, counted below
-            self._record_failure("upload_queue", exc)  # not "attach_": the wait already counted it failed
+            self._record_failure("upload_queue", exc)  # not "attach_": `collect_files` counts it failed
         if not queued.get("op_id"):
-            self._run.losses.add(LossKind.SAMPLE_FILES, detail="a rollout's attached file not uploaded or queued: kept "
-                                                               "on disk")  # fmt: skip
-            return False
+            return None
         after_enqueue = getattr(self._run._client, "_after_enqueue", None)
         if callable(after_enqueue):
             after_enqueue()
-        return bool(queued.get("staged"))
+        return queued
 
     def _get_file_meta(self, attachment: Attachment) -> dict:
         return {**attachment.meta, "sample_file": {"attempt_key": self.attempt_key, "epoch": self.epoch,
@@ -515,21 +541,27 @@ class RolloutCapture:
             return None
         return {"sha256": blob[1], "size_bytes": blob[2]}
 
-    def _to_environment(self, files: list[dict]) -> dict:
-        logs = [_to_trial_file(found) for found in files if found.get("is_log")]
-        outputs = [_to_trial_file(found) for found in files if not found.get("is_log")]
+    def _to_environment(self, files: list[dict]) -> tuple[dict, list[dict]]:
+        """`environment` (span + landed files) and the files still on their way (`FileToLink`s), both within the
+        256-file cap per list, landed ones kept first; past it, counted in `files_unlinked`."""
+        is_on_its_way = lambda found: not found.get("artifact_id")  # noqa: E731 -- a sort key: landed first
+        logs = sorted((found for found in files if found.get("is_log")), key=is_on_its_way)
+        outputs = sorted((found for found in files if not found.get("is_log")), key=is_on_its_way)
         self._unlinked = max(0, len(logs) - MAX_FILES) + max(0, len(outputs) - MAX_FILES)
         if self._unlinked:
             self._run.losses.add(LossKind.SAMPLE_FIELDS, self._unlinked, "environment files left out: past the "
                                  "256-file cap (stored on the run, not named on the sample)")  # fmt: skip
-        logs, outputs = logs[:MAX_FILES], outputs[:MAX_FILES]
-        environment: dict[str, Any] = {"span_id": self.span_id,
-                                       "artifact_ids": [found["artifact_id"] for found in files][:64]}  # fmt: skip
+        kept = logs[:MAX_FILES] + outputs[:MAX_FILES]
+        to_link = [found for found in kept if is_on_its_way(found)]
+        logs = [_to_trial_file(found) for found in logs[:MAX_FILES] if not is_on_its_way(found)]
+        outputs = [_to_trial_file(found) for found in outputs[:MAX_FILES] if not is_on_its_way(found)]
+        environment: dict[str, Any] = {"span_id": self.span_id, "artifact_ids": [
+            found["artifact_id"] for found in files if not is_on_its_way(found)][:64]}  # fmt: skip
         if logs:
             environment["logs"] = logs
         if outputs:
             environment["outputs"] = outputs
-        return environment
+        return environment, to_link
 
     def _record_failure(self, what: str, exc: Exception) -> None:
         if isinstance(exc, _AttachRefused):

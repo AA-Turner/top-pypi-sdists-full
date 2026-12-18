@@ -88,8 +88,8 @@ def sync_detailed(
     Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest, Amazon), the conversion id per
     network and outcome kind, and WHICH server-side keys are set (never the key: it is kept only in
     Vault). `server_routes` says per network how server-side conversions travel: through a connected ad
-    account, through a key in the hub, or not at all. Every site tag (za-128) serves the hub's ids where
-    it leaves its own blank. An organisation with no hub yet answers `version: 0`.
+    account, through a key in the hub, or not at all. Every site tag serves the hub's ids where it
+    leaves its own blank. An organisation with no hub yet answers `version: 0`.
 
     Args:
         org_id (UUID | Unset):
@@ -124,8 +124,8 @@ def sync(
     Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest, Amazon), the conversion id per
     network and outcome kind, and WHICH server-side keys are set (never the key: it is kept only in
     Vault). `server_routes` says per network how server-side conversions travel: through a connected ad
-    account, through a key in the hub, or not at all. Every site tag (za-128) serves the hub's ids where
-    it leaves its own blank. An organisation with no hub yet answers `version: 0`.
+    account, through a key in the hub, or not at all. Every site tag serves the hub's ids where it
+    leaves its own blank. An organisation with no hub yet answers `version: 0`.
 
     Args:
         org_id (UUID | Unset):
@@ -155,8 +155,8 @@ async def asyncio_detailed(
     Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest, Amazon), the conversion id per
     network and outcome kind, and WHICH server-side keys are set (never the key: it is kept only in
     Vault). `server_routes` says per network how server-side conversions travel: through a connected ad
-    account, through a key in the hub, or not at all. Every site tag (za-128) serves the hub's ids where
-    it leaves its own blank. An organisation with no hub yet answers `version: 0`.
+    account, through a key in the hub, or not at all. Every site tag serves the hub's ids where it
+    leaves its own blank. An organisation with no hub yet answers `version: 0`.
 
     Args:
         org_id (UUID | Unset):
@@ -189,8 +189,8 @@ async def asyncio(
     Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest, Amazon), the conversion id per
     network and outcome kind, and WHICH server-side keys are set (never the key: it is kept only in
     Vault). `server_routes` says per network how server-side conversions travel: through a connected ad
-    account, through a key in the hub, or not at all. Every site tag (za-128) serves the hub's ids where
-    it leaves its own blank. An organisation with no hub yet answers `version: 0`.
+    account, through a key in the hub, or not at all. Every site tag serves the hub's ids where it
+    leaves its own blank. An organisation with no hub yet answers `version: 0`.
 
     Args:
         org_id (UUID | Unset):

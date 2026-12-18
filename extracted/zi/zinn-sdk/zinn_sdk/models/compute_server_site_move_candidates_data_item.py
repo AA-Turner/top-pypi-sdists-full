@@ -18,7 +18,7 @@ class ComputeServerSiteMoveCandidatesDataItem:
         primary_domain (str):
         name (str):
         stack_type (str):
-        product_line (str): P3-016. `mainstream` or `footprint_free`; both lines can move here.
+        product_line (str): `Mainstream` or `footprint_free`; both lines can move here.
     """
 
     id: UUID

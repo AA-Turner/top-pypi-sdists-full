@@ -9,9 +9,7 @@ from torch import Tensor
 
 from linear_operator.operators._linear_operator import IndexType, LinearOperator, to_dense
 from linear_operator.operators.dense_linear_operator import DenseLinearOperator, to_linear_operator
-
 from linear_operator.utils.broadcasting import _matmul_broadcast_shape
-from linear_operator.utils.deprecation import bool_compat
 from linear_operator.utils.generic import _to_helper
 from linear_operator.utils.getitem import _noop_index
 
@@ -113,8 +111,13 @@ class CatLinearOperator(LinearOperator):
             raise RuntimeError("Slicing a CatLinearOperator with a step is not currently supported!")
 
         cat_size = self.size(self.cat_dim)
-        start_idx = slice_idx.start % cat_size if slice_idx.start is not None else 0
-        stop_idx = slice_idx.stop % cat_size if slice_idx.stop is not None else cat_size
+        start_idx, stop_idx, _ = slice_idx.indices(cat_size)
+        if start_idx >= stop_idx:
+            if not cat_size:
+                return [0], [slice(0, 0, None)]
+            tensor_idx = self.idx_to_tensor_idx[min(start_idx, cat_size - 1)].item()
+            local_idx = start_idx - self.cat_dim_cum_sizes[tensor_idx].item()
+            return [tensor_idx], [slice(local_idx, local_idx, None)]
 
         first_tensor_idx = self.idx_to_tensor_idx[start_idx].item()
         last_tensor_idx = self.idx_to_tensor_idx[stop_idx - 1].item()
@@ -188,7 +191,7 @@ class CatLinearOperator(LinearOperator):
 
         # Find out for which indices we switch to different tensors
         target_tensors = self.idx_to_tensor_idx[cat_dim_indices]
-        does_switch_tensor = torch.ones(target_tensors.numel() + 1, dtype=bool_compat, device=self.device)
+        does_switch_tensor = torch.ones(target_tensors.numel() + 1, dtype=torch.bool, device=self.device)
         torch.ne(target_tensors[:-1], target_tensors[1:], out=does_switch_tensor[1:-1])
 
         # Get the LinearOperators that will comprise the new LinearOperator
@@ -258,7 +261,7 @@ class CatLinearOperator(LinearOperator):
 
             # Find out for which indices we switch to different tensors
             target_tensors = self.idx_to_tensor_idx[cat_dim_indices]
-            does_switch_tensor = torch.ones(target_tensors.numel() + 1, dtype=bool_compat, device=self.device)
+            does_switch_tensor = torch.ones(target_tensors.numel() + 1, dtype=torch.bool, device=self.device)
             torch.ne(target_tensors[:-1], target_tensors[1:], out=does_switch_tensor[1:-1])
 
             # Get the LinearOperators that will comprise the new LinearOperator
@@ -294,7 +297,7 @@ class CatLinearOperator(LinearOperator):
 
         else:
             raise RuntimeError(
-                "Unexpected index type {cat_dim_indices.__class__.__name__}. This is a bug in LinearOperator."
+                f"Unexpected index type {cat_dim_indices.__class__.__name__}. This is a bug in LinearOperator."
             )
 
         # Process the list
@@ -328,7 +331,7 @@ class CatLinearOperator(LinearOperator):
             index = [slice(None, None, None) for _ in range(rhs.ndimension())]
             for t, size, rhs in zip(self.linear_ops, self.cat_dim_sizes, rhs_):
                 index[-2] = slice(curr_idx, curr_idx + size, None)
-                res_list.append(t._matmul(rhs[index]))
+                res_list.append(t._matmul(rhs[tuple(index)]))
                 curr_idx += size
             # copy result back to output device and sum
             res_list = [x.to(output_device) for x in res_list]
@@ -425,7 +428,7 @@ class CatLinearOperator(LinearOperator):
         """
         device, dtype = _to_helper(*args, **kwargs)
 
-        new_kwargs = {**self._kwargs, "output_device": device}
+        new_kwargs = {**self._kwargs, "output_device": self.output_device if device is None else device}
         res = self.__class__(*self._args, **new_kwargs)
 
         if dtype is not None:

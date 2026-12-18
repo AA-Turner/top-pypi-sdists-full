@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsSavedViewPatch,
 ) -> Response[Error | UpdateAdsSavedViewResponse200]:
-    """Rename, re-save or schedule a saved view (za-286).
+    """Rename, re-save or schedule a saved view.
 
      Gated on `ads.view`; any e-mail field needs `ads.manage` (`422 viewMailManage`), and so does `name`,
     `params` or `chart` on a view that is e-mailed (`422 viewMailedManage`): that is what its recipients
@@ -140,7 +140,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsSavedViewPatch,
 ) -> Error | UpdateAdsSavedViewResponse200 | None:
-    """Rename, re-save or schedule a saved view (za-286).
+    """Rename, re-save or schedule a saved view.
 
      Gated on `ads.view`; any e-mail field needs `ads.manage` (`422 viewMailManage`), and so does `name`,
     `params` or `chart` on a view that is e-mailed (`422 viewMailedManage`): that is what its recipients
@@ -184,7 +184,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsSavedViewPatch,
 ) -> Response[Error | UpdateAdsSavedViewResponse200]:
-    """Rename, re-save or schedule a saved view (za-286).
+    """Rename, re-save or schedule a saved view.
 
      Gated on `ads.view`; any e-mail field needs `ads.manage` (`422 viewMailManage`), and so does `name`,
     `params` or `chart` on a view that is e-mailed (`422 viewMailedManage`): that is what its recipients
@@ -231,7 +231,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsSavedViewPatch,
 ) -> Error | UpdateAdsSavedViewResponse200 | None:
-    """Rename, re-save or schedule a saved view (za-286).
+    """Rename, re-save or schedule a saved view.
 
      Gated on `ads.view`; any e-mail field needs `ads.manage` (`422 viewMailManage`), and so does `name`,
     `params` or `chart` on a view that is e-mailed (`422 viewMailedManage`): that is what its recipients

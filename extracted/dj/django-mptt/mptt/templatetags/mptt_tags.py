@@ -25,11 +25,12 @@ class FullTreeForModelNode(template.Node):
         self.context_var = context_var
 
     def render(self, context):
-        cls = apps.get_model(*self.model.split("."))
-        if cls is None:
+        try:
+            cls = apps.get_model(self.model)
+        except (LookupError, ValueError) as e:
             raise template.TemplateSyntaxError(
                 _("full_tree_for_model tag was given an invalid model: %s") % self.model
-            )
+            ) from e
         context[self.context_var] = cls._tree_manager.all()
         return ""
 
@@ -218,9 +219,18 @@ def do_drilldown_tree_for_node(parser, token):
             cumulative=True,
             all_descendants=all_descendants,
         )
-    else:
+    elif len_bits == 4:
         return DrilldownTreeForNodeNode(
             bits[1], bits[3], all_descendants=all_descendants
+        )
+    else:
+        # Five or ten arguments are only valid with all_descendants as the
+        # fourth argument.
+        raise template.TemplateSyntaxError(
+            _(
+                "if %(count)s arguments are given, fourth argument to %(tag)s tag must be 'all_descendants'"
+            )
+            % {"count": len(bits) - 1, "tag": bits[0]}
         )
 
 

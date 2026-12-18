@@ -93,12 +93,12 @@ def sync_detailed(
 ) -> Response[Error | GetSiteCdnPassthroughReachResponse200]:
     """Check whether an edge you run yourself already answers for this site's domain.
 
-     The reading behind the confirm of a CDN move to `passthrough` ("an edge you run yourself", P6e-054).
-    `host` is validated exactly as `startSiteCdnSwap` validates `passthrough_target` (a `422` for the
-    same inputs: not a hostname, an IP address, a reserved example name, a name with no address in
-    public DNS, the site's own address or one of our edges), then fetched ONCE as `GET https://<host>/`
-    with the site's domain as the `Host` header, the request a visitor makes once the DNS has moved. TLS
-    is verified against the edge's own name. Redirects are not followed.
+     The reading behind the confirm of a CDN move to `passthrough` ("an edge you run yourself"). `host`
+    is validated exactly as `startSiteCdnSwap` validates `passthrough_target` (a `422` for the same
+    inputs: not a hostname, an IP address, a reserved example name, a name with no address in public
+    DNS, the site's own address or one of our edges), then fetched ONCE as `GET https://<host>/` with
+    the site's domain as the `Host` header, the request a visitor makes once the DNS has moved. TLS is
+    verified against the edge's own name. Redirects are not followed.
 
     The fetch goes out through the SSRF-fenced egress client: a host that resolves to any address that
     is not public is never dialled and reads `private_address`. `reading` is `serves` (2xx or 3xx),
@@ -139,12 +139,12 @@ def sync(
 ) -> Error | GetSiteCdnPassthroughReachResponse200 | None:
     """Check whether an edge you run yourself already answers for this site's domain.
 
-     The reading behind the confirm of a CDN move to `passthrough` ("an edge you run yourself", P6e-054).
-    `host` is validated exactly as `startSiteCdnSwap` validates `passthrough_target` (a `422` for the
-    same inputs: not a hostname, an IP address, a reserved example name, a name with no address in
-    public DNS, the site's own address or one of our edges), then fetched ONCE as `GET https://<host>/`
-    with the site's domain as the `Host` header, the request a visitor makes once the DNS has moved. TLS
-    is verified against the edge's own name. Redirects are not followed.
+     The reading behind the confirm of a CDN move to `passthrough` ("an edge you run yourself"). `host`
+    is validated exactly as `startSiteCdnSwap` validates `passthrough_target` (a `422` for the same
+    inputs: not a hostname, an IP address, a reserved example name, a name with no address in public
+    DNS, the site's own address or one of our edges), then fetched ONCE as `GET https://<host>/` with
+    the site's domain as the `Host` header, the request a visitor makes once the DNS has moved. TLS is
+    verified against the edge's own name. Redirects are not followed.
 
     The fetch goes out through the SSRF-fenced egress client: a host that resolves to any address that
     is not public is never dialled and reads `private_address`. `reading` is `serves` (2xx or 3xx),
@@ -180,12 +180,12 @@ async def asyncio_detailed(
 ) -> Response[Error | GetSiteCdnPassthroughReachResponse200]:
     """Check whether an edge you run yourself already answers for this site's domain.
 
-     The reading behind the confirm of a CDN move to `passthrough` ("an edge you run yourself", P6e-054).
-    `host` is validated exactly as `startSiteCdnSwap` validates `passthrough_target` (a `422` for the
-    same inputs: not a hostname, an IP address, a reserved example name, a name with no address in
-    public DNS, the site's own address or one of our edges), then fetched ONCE as `GET https://<host>/`
-    with the site's domain as the `Host` header, the request a visitor makes once the DNS has moved. TLS
-    is verified against the edge's own name. Redirects are not followed.
+     The reading behind the confirm of a CDN move to `passthrough` ("an edge you run yourself"). `host`
+    is validated exactly as `startSiteCdnSwap` validates `passthrough_target` (a `422` for the same
+    inputs: not a hostname, an IP address, a reserved example name, a name with no address in public
+    DNS, the site's own address or one of our edges), then fetched ONCE as `GET https://<host>/` with
+    the site's domain as the `Host` header, the request a visitor makes once the DNS has moved. TLS is
+    verified against the edge's own name. Redirects are not followed.
 
     The fetch goes out through the SSRF-fenced egress client: a host that resolves to any address that
     is not public is never dialled and reads `private_address`. `reading` is `serves` (2xx or 3xx),
@@ -224,12 +224,12 @@ async def asyncio(
 ) -> Error | GetSiteCdnPassthroughReachResponse200 | None:
     """Check whether an edge you run yourself already answers for this site's domain.
 
-     The reading behind the confirm of a CDN move to `passthrough` ("an edge you run yourself", P6e-054).
-    `host` is validated exactly as `startSiteCdnSwap` validates `passthrough_target` (a `422` for the
-    same inputs: not a hostname, an IP address, a reserved example name, a name with no address in
-    public DNS, the site's own address or one of our edges), then fetched ONCE as `GET https://<host>/`
-    with the site's domain as the `Host` header, the request a visitor makes once the DNS has moved. TLS
-    is verified against the edge's own name. Redirects are not followed.
+     The reading behind the confirm of a CDN move to `passthrough` ("an edge you run yourself"). `host`
+    is validated exactly as `startSiteCdnSwap` validates `passthrough_target` (a `422` for the same
+    inputs: not a hostname, an IP address, a reserved example name, a name with no address in public
+    DNS, the site's own address or one of our edges), then fetched ONCE as `GET https://<host>/` with
+    the site's domain as the `Host` header, the request a visitor makes once the DNS has moved. TLS is
+    verified against the edge's own name. Redirects are not followed.
 
     The fetch goes out through the SSRF-fenced egress client: a host that resolves to any address that
     is not public is never dialled and reads `private_address`. `reading` is `serves` (2xx or 3xx),

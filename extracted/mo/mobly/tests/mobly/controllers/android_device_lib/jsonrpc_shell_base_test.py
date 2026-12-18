@@ -20,7 +20,7 @@ from mobly.controllers import android_device
 from mobly.controllers.android_device_lib import jsonrpc_shell_base
 
 
-class JsonRpcClientBaseTest(unittest.TestCase):
+class JsonRpcShellBaseTest(unittest.TestCase):
   """Unit tests for mobly.controllers.android_device_lib.jsonrpc_shell_base."""
 
   @mock.patch.object(android_device, 'list_adb_devices')
@@ -46,6 +46,20 @@ class JsonRpcClientBaseTest(unittest.TestCase):
     json_shell = jsonrpc_shell_base.JsonRpcShellBase()
     json_shell.load_device()
     self.assertEqual(json_shell._ad, mock_device)
+
+  @mock.patch.object(android_device, 'list_adb_devices')
+  @mock.patch.object(android_device, 'get_instances')
+  @mock.patch.object(os, 'environ', new={})
+  def test_load_device_no_instance_raises_error(
+      self, mock_get_instances, mock_list_adb_devices
+  ):
+    mock_list_adb_devices.return_value = ['1234']
+    mock_get_instances.return_value = []
+    json_shell = jsonrpc_shell_base.JsonRpcShellBase()
+    with self.assertRaisesRegex(
+        jsonrpc_shell_base.Error, 'Expected exactly one device for "1234"'
+    ):
+      json_shell.load_device(serial='1234')
 
   @mock.patch.object(android_device, 'list_adb_devices')
   @mock.patch.object(android_device, 'get_instances')

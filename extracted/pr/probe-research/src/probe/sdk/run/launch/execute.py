@@ -30,6 +30,11 @@ from ....foundation.safe_warn import safe_warn as _diagnostics
 #: under `probe exec` that opens run B and hands PROBE_RUN_ID=B to a job passes
 #: this variable on too, and B has no launcher to close it.
 EXEC_FINALIZES_ENV = "PROBE_EXEC_FINALIZES"
+#: `attributes.role` on the launcher's `process` span (D1): `submitter` when it SUBMITTED its job
+#: (`finalize=False`), so the server reads its exit as the launch command's, never the run's; `job` when it
+#: ran the job, whose exit is the run's. Twin of `app/runs/findings/detectors/process.py` `SUBMITTER_ROLE`.
+SUBMITTER_ROLE = "submitter"
+JOB_ROLE = "job"
 #: How long a launch waits on its code snapshot before it says so on stderr (one line).
 SNAPSHOT_NOTICE_AFTER_S = 2.0
 
@@ -93,12 +98,16 @@ class ExecuteMixin:
                 # submits first and waits after (R2): a scheduler never waits on the capture.
                 code_snapshot.wait()
         started_at = _now()
+        # D1: the span says whether this launcher ran the job or only SUBMITTED it (finalize=False), so the
+        # server never reads a submit command's exit code as the run's. Every write carries it: a re-push
+        # replaces attributes.
+        role = {"role": JOB_ROLE if finalize else SUBMITTER_ROLE}
         span_id = self.span(
             "process",
             name=os.path.basename(argv[0]),
             status="running",
             started_at=started_at,
-            attributes={"argv": scrubbed_argv, "cwd": os.path.abspath(cwd or os.getcwd())},
+            attributes={"argv": scrubbed_argv, "cwd": os.path.abspath(cwd or os.getcwd()), **role},
         )
         # 0205. The EPOCH travels with the id. A run id names a row, not an
         # execution attempt: a stale process that still has the id would
@@ -266,7 +275,7 @@ class ExecuteMixin:
                     self._client._kick_drainer(force=True)
                 except Exception:  # noqa: BLE001
                     pass
-            failed_attributes = {"argv": scrubbed_argv, "cwd": os.path.abspath(cwd or os.getcwd())}
+            failed_attributes = {"argv": scrubbed_argv, "cwd": os.path.abspath(cwd or os.getcwd()), **role}
             if _program.is_refused_start(exc):
                 failed_attributes["error"] = str(exc)  # X3: why the program never started
             self.span(
@@ -308,6 +317,7 @@ class ExecuteMixin:
             "argv": scrubbed_argv,
             "cwd": os.path.abspath(cwd or os.getcwd()),
             "exit_code": result.returncode,
+            **role,
         }
         if stopped:
             attributes["reason"] = _preempt.STOPPED_REASON

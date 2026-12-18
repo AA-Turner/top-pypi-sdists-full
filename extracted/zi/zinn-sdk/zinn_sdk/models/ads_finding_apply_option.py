@@ -14,7 +14,7 @@ T = TypeVar("T", bound="AdsFindingApplyOption")
 
 @_attrs_define
 class AdsFindingApplyOption:
-    """BUDGETMV1 (za-186) — which option of a budget-move proposal to apply.
+    """Which option of a budget-move proposal to apply.
 
     Attributes:
         option (AdsFindingApplyOptionOption | Unset):  Default: AdsFindingApplyOptionOption.MOVE.

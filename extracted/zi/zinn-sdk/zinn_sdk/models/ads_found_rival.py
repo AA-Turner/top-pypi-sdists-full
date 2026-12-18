@@ -16,8 +16,8 @@ T = TypeVar("T", bound="AdsFoundRival")
 
 @_attrs_define
 class AdsFoundRival:
-    """za-73: a competitor this account's own searches (or a brand bidder Auction Insights named) point at, that nobody
-    added. Added, it joins the competitor list: its ad groups are proposed and no ad may name it. Dismissed, it is never
+    """A competitor this account's own searches (or a brand bidder Auction Insights named) point at, that nobody added.
+    Added, it joins the competitor list: its ad groups are proposed and no ad may name it. Dismissed, it is never
     suggested again.
 
         Attributes:

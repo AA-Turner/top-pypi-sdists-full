@@ -8,8 +8,10 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 
 class RealtimeEnd(UniversalBaseModel):
     """
-    Gracefully ends the session. The server finalizes any pending utterance
-    and closes the connection.
+    Gracefully ends the session. The server finalizes any pending utterance,
+    sends the remaining transcripts, and then sends `session.end`. The server
+    does not close the socket: close it from your client after you receive
+    `session.end`.
     """
 
     event: typing.Literal["end"] = "end"

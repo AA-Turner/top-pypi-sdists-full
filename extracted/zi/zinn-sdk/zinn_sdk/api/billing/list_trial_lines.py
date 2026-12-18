@@ -79,9 +79,7 @@ def sync_detailed(
 ) -> Response[Error | LineTrialList]:
     """Every hosting line's free trial, and this organization's state on each.
 
-     s1014 L58. ⚖️ Owner 2026-10-16: *"make it CLEAR in the app: 'Try (product) free for 14 days' on
-    every line the account has not trialled; trial status + switch option visible"*. One answer for the
-    dashboard's per-line cards, the assistants and the cross-sell sequence
+     One answer for the dashboard's per-line cards, the assistants and the cross-sell sequence
     (`engine.billing.trials.trial_lines_for_org`). Lines whose trial has no plan on sale are not listed.
     ⛔ The cross-account abuse guard is NOT applied here — a person who trialled a line on another
     account learns it when they start. X1214: our `reseller` line is not listed for a reseller's client
@@ -117,9 +115,7 @@ def sync(
 ) -> Error | LineTrialList | None:
     """Every hosting line's free trial, and this organization's state on each.
 
-     s1014 L58. ⚖️ Owner 2026-10-16: *"make it CLEAR in the app: 'Try (product) free for 14 days' on
-    every line the account has not trialled; trial status + switch option visible"*. One answer for the
-    dashboard's per-line cards, the assistants and the cross-sell sequence
+     One answer for the dashboard's per-line cards, the assistants and the cross-sell sequence
     (`engine.billing.trials.trial_lines_for_org`). Lines whose trial has no plan on sale are not listed.
     ⛔ The cross-account abuse guard is NOT applied here — a person who trialled a line on another
     account learns it when they start. X1214: our `reseller` line is not listed for a reseller's client
@@ -150,9 +146,7 @@ async def asyncio_detailed(
 ) -> Response[Error | LineTrialList]:
     """Every hosting line's free trial, and this organization's state on each.
 
-     s1014 L58. ⚖️ Owner 2026-10-16: *"make it CLEAR in the app: 'Try (product) free for 14 days' on
-    every line the account has not trialled; trial status + switch option visible"*. One answer for the
-    dashboard's per-line cards, the assistants and the cross-sell sequence
+     One answer for the dashboard's per-line cards, the assistants and the cross-sell sequence
     (`engine.billing.trials.trial_lines_for_org`). Lines whose trial has no plan on sale are not listed.
     ⛔ The cross-account abuse guard is NOT applied here — a person who trialled a line on another
     account learns it when they start. X1214: our `reseller` line is not listed for a reseller's client
@@ -186,9 +180,7 @@ async def asyncio(
 ) -> Error | LineTrialList | None:
     """Every hosting line's free trial, and this organization's state on each.
 
-     s1014 L58. ⚖️ Owner 2026-10-16: *"make it CLEAR in the app: 'Try (product) free for 14 days' on
-    every line the account has not trialled; trial status + switch option visible"*. One answer for the
-    dashboard's per-line cards, the assistants and the cross-sell sequence
+     One answer for the dashboard's per-line cards, the assistants and the cross-sell sequence
     (`engine.billing.trials.trial_lines_for_org`). Lines whose trial has no plan on sale are not listed.
     ⛔ The cross-account abuse guard is NOT applied here — a person who trialled a line on another
     account learns it when they start. X1214: our `reseller` line is not listed for a reseller's client

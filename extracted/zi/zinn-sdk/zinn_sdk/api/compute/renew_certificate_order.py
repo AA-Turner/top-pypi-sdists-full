@@ -99,9 +99,9 @@ def sync_detailed(
     impatient customer all reach this, and it returns the existing live successor rather than buying a
     second certificate. Requires `billing.payment.manage`.
 
-    ⚠️ An organisation that is not in good standing is refused **with a reason** (§2.46), never silently
-    — the existing certificate keeps working until it expires either way, and "my renew button does
-    nothing" is indistinguishable from a broken product.
+    ⚠️ An organisation that is not in good standing is refused **with a reason**, never silently — the
+    existing certificate keeps working until it expires either way, and "my renew button does nothing"
+    is indistinguishable from a broken product.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -144,9 +144,9 @@ def sync(
     impatient customer all reach this, and it returns the existing live successor rather than buying a
     second certificate. Requires `billing.payment.manage`.
 
-    ⚠️ An organisation that is not in good standing is refused **with a reason** (§2.46), never silently
-    — the existing certificate keeps working until it expires either way, and "my renew button does
-    nothing" is indistinguishable from a broken product.
+    ⚠️ An organisation that is not in good standing is refused **with a reason**, never silently — the
+    existing certificate keeps working until it expires either way, and "my renew button does nothing"
+    is indistinguishable from a broken product.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -184,9 +184,9 @@ async def asyncio_detailed(
     impatient customer all reach this, and it returns the existing live successor rather than buying a
     second certificate. Requires `billing.payment.manage`.
 
-    ⚠️ An organisation that is not in good standing is refused **with a reason** (§2.46), never silently
-    — the existing certificate keeps working until it expires either way, and "my renew button does
-    nothing" is indistinguishable from a broken product.
+    ⚠️ An organisation that is not in good standing is refused **with a reason**, never silently — the
+    existing certificate keeps working until it expires either way, and "my renew button does nothing"
+    is indistinguishable from a broken product.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -227,9 +227,9 @@ async def asyncio(
     impatient customer all reach this, and it returns the existing live successor rather than buying a
     second certificate. Requires `billing.payment.manage`.
 
-    ⚠️ An organisation that is not in good standing is refused **with a reason** (§2.46), never silently
-    — the existing certificate keeps working until it expires either way, and "my renew button does
-    nothing" is indistinguishable from a broken product.
+    ⚠️ An organisation that is not in good standing is refused **with a reason**, never silently — the
+    existing certificate keeps working until it expires either way, and "my renew button does nothing"
+    is indistinguishable from a broken product.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

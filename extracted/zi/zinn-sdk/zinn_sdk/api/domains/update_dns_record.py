@@ -123,7 +123,7 @@ def sync_detailed(
     hidden from the caller's product line (an A/AAAA on the Footprint-Free line) is indistinguishable
     from an absent one — a 404 — so it cannot be probed by id (register #93). Editing a record into a
     `CNAME` at the zone apex is refused with a 422 (`refusal.dns.apexAliasNotSupported`) unless the
-    record list's `apex_alias` is `true` for this zone's network (P6e-023).
+    record list's `apex_alias` is `true` for this zone's network.
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it
@@ -178,7 +178,7 @@ def sync(
     hidden from the caller's product line (an A/AAAA on the Footprint-Free line) is indistinguishable
     from an absent one — a 404 — so it cannot be probed by id (register #93). Editing a record into a
     `CNAME` at the zone apex is refused with a 422 (`refusal.dns.apexAliasNotSupported`) unless the
-    record list's `apex_alias` is `true` for this zone's network (P6e-023).
+    record list's `apex_alias` is `true` for this zone's network.
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it
@@ -228,7 +228,7 @@ async def asyncio_detailed(
     hidden from the caller's product line (an A/AAAA on the Footprint-Free line) is indistinguishable
     from an absent one — a 404 — so it cannot be probed by id (register #93). Editing a record into a
     `CNAME` at the zone apex is refused with a 422 (`refusal.dns.apexAliasNotSupported`) unless the
-    record list's `apex_alias` is `true` for this zone's network (P6e-023).
+    record list's `apex_alias` is `true` for this zone's network.
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it
@@ -281,7 +281,7 @@ async def asyncio(
     hidden from the caller's product line (an A/AAAA on the Footprint-Free line) is indistinguishable
     from an absent one — a 404 — so it cannot be probed by id (register #93). Editing a record into a
     `CNAME` at the zone apex is refused with a 422 (`refusal.dns.apexAliasNotSupported`) unless the
-    record list's `apex_alias` is `true` for this zone's network (P6e-023).
+    record list's `apex_alias` is `true` for this zone's network.
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it

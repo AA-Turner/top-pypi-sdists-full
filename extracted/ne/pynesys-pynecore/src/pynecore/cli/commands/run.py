@@ -560,29 +560,31 @@ def _restart_in_place() -> None:
     os.execv(sys.executable, sys.orig_argv)
 
 
-def _pin_timenow(last_bar_time: int | None) -> None:
-    """Pin ``timenow`` to the final bar of a bounded historical replay.
+def _pin_timenow(instant: int | None) -> None:
+    """Pin ``timenow`` to a fixed instant for a bounded historical replay.
 
     A backtest that reads the real clock is not reproducible: a script gating
     its entries on ``time >= timenow - N days`` measures a different bar set on
     every run, so its result changes from one day to the next and can never be
-    matched against a stored reference again. Anchoring the clock to the last
-    bar of the replayed window makes the run deterministic — the instant that
-    run's world ends. Live runs never call this and keep the system clock.
+    matched against a stored reference again. Pinning the clock makes the run
+    deterministic. ``pyne run`` pins it to the open of the window's last bar,
+    the instant that run's world ends, unless ``--timenow`` names another
+    instant (the moment a reference run computed the script, for example).
+    Live runs never call this and keep the system clock.
 
     Both channels are needed: the environment variable reaches the
     ``request.security`` subprocesses, which import ``pynecore.lib`` fresh under
     the ``spawn`` start method, while the attribute covers this process, which
     imported it long before the data window was known.
 
-    :param last_bar_time: UNIX time (ms) of the window's last bar; ``None``
+    :param instant: UNIX time (ms) ``timenow`` reads for the whole run; ``None``
         (an empty window) leaves the clock alone.
     """
-    if last_bar_time is None:
+    if instant is None:
         return
     from pynecore import lib as _lib
-    os.environ['PYNE_TIMENOW_MS'] = str(last_bar_time)
-    _lib._timenow_ms = last_bar_time
+    os.environ['PYNE_TIMENOW_MS'] = str(instant)
+    _lib._timenow_ms = instant
 
 
 def _print_data_requirements(requirements: DataRequirements, script_name: str) -> None:
@@ -1105,6 +1107,11 @@ def run(
                                             help='Security data: "TIMEFRAME=data_name" or '
                                                  '"SYMBOL:TIMEFRAME=data_name"',
                                             rich_help_panel="Security Options"),
+        timenow: int | None = Option(None, "--timenow", metavar="MS", min=1,
+                                     help="The instant `timenow` reads on a historical run, in "
+                                          "UNIX milliseconds (default: the time of the last bar). "
+                                          "Set it to the moment a reference run was computed to "
+                                          "reproduce a script that measures time back from now."),
         list_data: bool = Option(False, "--list-data",
                                  help="List the OHLCV data this script needs (from "
                                       "request.security calls) and exit without running.",
@@ -1170,6 +1177,8 @@ def run(
         option_error = history_trades_option_error()
     elif profile and (live or broker):
         option_error = profile_option_error()
+    elif timenow is not None and (live or broker):
+        option_error = InvalidOptionError(option='--timenow', why="a live run reads the clock")
     if option_error is not None:
         secho(f"Error: {option_error.report()}", err=True, fg=colors.RED)
         raise Exit(1)
@@ -1466,7 +1475,7 @@ def run(
                 lib_path_added = True
 
             if not live:
-                _pin_timenow(last_bar_time)
+                _pin_timenow(last_bar_time if timenow is None else timenow)
 
             # Show loading spinner while importing
             with Progress(

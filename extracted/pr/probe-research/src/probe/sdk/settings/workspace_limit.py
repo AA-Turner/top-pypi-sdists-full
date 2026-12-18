@@ -327,10 +327,11 @@ def list_workspaces_unlimited(base_url: str, bearer: str, *, timeout: float = 10
     import httpx
 
     from ...foundation.tls.tls import ssl_context
+    from .machine_key import LimitedKey
 
     try:
         with httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, verify=ssl_context()) as http:
-            resp = http.get("/v1/workspaces", headers={"Authorization": f"Bearer {bearer}"})
+            resp = http.get("/v1/workspaces", headers=LimitedKey(bearer, None).get_auth_headers())
     except httpx.HTTPError as exc:
         # A RosError so fail-closed callers (`headers_or_fail_closed`) catch it offline.
         raise errors.TransportError(f"could not list workspaces to resolve the workspace limit: {exc}") from exc

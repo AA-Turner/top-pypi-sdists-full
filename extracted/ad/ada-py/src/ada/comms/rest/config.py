@@ -5,6 +5,12 @@ import os
 import re
 from dataclasses import dataclass, field
 
+from .local_access import LocalAccess
+from .local_access import from_env as local_access_from_env
+
+#: Where the server listens unless ``ADA_VIEWER_HOST`` says otherwise: this machine only.
+DEFAULT_HOST = "127.0.0.1"
+
 
 @dataclass(frozen=True)
 class S3Config:
@@ -147,7 +153,9 @@ class WorkerGrantsConfig:
     #: The oldest ada-py a remote worker should run (``ADA_VIEWER_WORKER_MIN_ADA_PY``), or empty.
     min_ada_py: str = ""
     #: Opaque per-capability settings served to workers as they are
-    #: (``ADA_VIEWER_WORKER_BOOTSTRAP_EXTRA``, a JSON object). Never interpreted here.
+    #: (``ADA_VIEWER_WORKER_BOOTSTRAP_EXTRA``, a JSON object). Never interpreted here. PUBLIC: the
+    #: bootstrap route serves it to anyone, signed in or not, so keep no secret in it (a key named
+    #: ``token`` / ``password`` / ``secret`` / ``key`` is dropped from what is served, with a warning).
     bootstrap_extra: dict = field(default_factory=dict)
     #: Extra read prefixes per simulation provider id, set by the deployment
     #: (``ADA_VIEWER_WORKER_GRANT_READ_PREFIXES``, ``{"<provider id>": ["assets/x/"]}``), on top of
@@ -247,6 +255,10 @@ class Settings:
     # the frontend keeps whatever default was baked in at build time.
     # Defaulted last so existing constructors stay valid.
     ui_default: str = ""
+    # Where the in-browser Python engine loads Pyodide from (``ADA_VIEWER_PYODIDE_INDEX_URL``), for a
+    # deployment that serves it itself (an offline site, a mirror). Empty: the page uses a runtime
+    # staged next to its wheels, else the public CDN.
+    pyodide_index_url: str = ""
     # A launcher's per-launch token that enables ``POST /api/local/shutdown``
     # (see local_shutdown.py). Empty — every deployment — means no such route.
     # It also needs a loopback ``host``, so a token that leaked into a deployed
@@ -267,6 +279,15 @@ class Settings:
     #: (``ADA_DEFAULT_PROCEDURAL_ENGINE``). Empty: adapy's built-in. The
     #: ``procedural_default_engine`` app setting overrides it (procedural_default_engine.py).
     default_procedural_engine: str = ""
+    #: Whose worker this server's "worker" engine is (``ADA_VIEWER_WORKER_SCOPE``, one of
+    #: :data:`WORKER_SCOPES`): "shared" (the default; a hosted server's pool, many users) or
+    #: "own" (the user's own machine: ``ada desktop``, ``ada serve api``, ``ada dev connections``
+    #: set it). It picks the execution policy's defaults (``execution_policy.default_policy``).
+    worker_scope: str = "shared"
+    #: Host / Origin / access-token checks for a local viewer (local_access.py). Off unless
+    #: :func:`load_settings` turns it on (a loopback bind with auth off), so an app built from
+    #: hand-made settings (the tests, an embedding) is unaffected.
+    local_access: LocalAccess = field(default_factory=LocalAccess)
 
     @property
     def viewer_control_enabled(self) -> bool:
@@ -286,6 +307,31 @@ _VIEWER_CONTROL_VALUES = {
     "on": VIEWER_CONTROL_AUTO,
     "auto": VIEWER_CONTROL_AUTO,
 }
+
+
+#: ``ADA_VIEWER_WORKER_SCOPE``: whose worker this server's "worker" engine is. A SHARED worker
+#: (a hosted server, many users; the default, and what the image, the helm chart and the compose
+#: stack run) is a round trip to a pool, so the browser goes first. An OWN worker is the user's own
+#: machine running its installed Python (the launchers set it), so for the work that needs a
+#: server-side package the worker goes first and Pyodide is the fallback.
+ENV_WORKER_SCOPE = "ADA_VIEWER_WORKER_SCOPE"
+WORKER_SCOPE_SHARED, WORKER_SCOPE_OWN = "shared", "own"
+WORKER_SCOPES = (WORKER_SCOPE_SHARED, WORKER_SCOPE_OWN)
+
+
+def parse_worker_scope(raw: str | None) -> str:
+    """``ADA_VIEWER_WORKER_SCOPE`` as a scope: unset or empty -> ``"shared"``. Anything but
+    ``shared`` / ``own`` is refused rather than guessed: a typo must not move a hosted server's
+    work off its users' browsers."""
+    value = (raw or "").strip().lower()
+    if not value:
+        return WORKER_SCOPE_SHARED
+    if value not in WORKER_SCOPES:
+        raise ValueError(
+            f"{ENV_WORKER_SCOPE}={raw!r}: expected 'shared' (a hosted worker pool, the default) or "
+            "'own' (the user's own machine)"
+        )
+    return value
 
 
 def parse_viewer_control(raw: str | None) -> str:
@@ -412,7 +458,9 @@ def load_settings(*, role: str = "api") -> Settings:
         kind = worker_storage_kind()
     else:
         kind = os.environ.get("ADA_VIEWER_STORAGE_KIND", "local").strip().lower()
-    host = os.environ.get("ADA_VIEWER_HOST", "0.0.0.0")
+    # Loopback unless told otherwise: with auth off (the default) every request is an admin, and a
+    # server without a queue runs jobs in-process. A deployment binds 0.0.0.0 explicitly.
+    host = os.environ.get("ADA_VIEWER_HOST", DEFAULT_HOST).strip() or DEFAULT_HOST
     port = int(os.environ.get("ADA_VIEWER_PORT", "8080"))
     static_path = os.environ.get("ADA_VIEWER_STATIC_PATH", "").strip()
     if not static_path:
@@ -482,9 +530,12 @@ def load_settings(*, role: str = "api") -> Settings:
     # built with a default UI keeps it unless a deployment says otherwise.
     ui_default = os.environ.get("ADA_VIEWER_UI_DEFAULT", "").strip()
     local_shutdown_token = os.environ.get("ADA_VIEWER_LOCAL_SHUTDOWN_TOKEN", "").strip()
+    pyodide_index_url = os.environ.get("ADA_VIEWER_PYODIDE_INDEX_URL", "").strip()
     viewer_control = parse_viewer_control(os.environ.get("ADA_VIEWER_CONTROL"))
+    local_access = local_access_from_env(os.environ, host=host, auth_enabled=auth.enabled)
     # The engine a new procedural model gets when nobody names one (procedural_default_engine.py).
     default_procedural_engine = os.environ.get("ADA_DEFAULT_PROCEDURAL_ENGINE", "").strip()
+    worker_scope = parse_worker_scope(os.environ.get(ENV_WORKER_SCOPE))
     remote_url = os.environ.get("ADA_SIMULATION_REMOTE_URL", "").strip().rstrip("/")
     simulation_remote = (
         SimulationRemote(
@@ -518,11 +569,14 @@ def load_settings(*, role: str = "api") -> Settings:
             auth=auth,
             database_url=database_url,
             ui_default=ui_default,
+            pyodide_index_url=pyodide_index_url,
             local_shutdown_token=local_shutdown_token,
             simulation_remote=simulation_remote,
             viewer_control=viewer_control,
             worker_grants=worker_grants,
             default_procedural_engine=default_procedural_engine,
+            worker_scope=worker_scope,
+            local_access=local_access,
         )
 
     if kind == "local":
@@ -541,11 +595,14 @@ def load_settings(*, role: str = "api") -> Settings:
             auth=auth,
             database_url=database_url,
             ui_default=ui_default,
+            pyodide_index_url=pyodide_index_url,
             local_shutdown_token=local_shutdown_token,
             simulation_remote=simulation_remote,
             viewer_control=viewer_control,
             worker_grants=worker_grants,
             default_procedural_engine=default_procedural_engine,
+            worker_scope=worker_scope,
+            local_access=local_access,
         )
 
     if kind == "grants":
@@ -572,11 +629,14 @@ def load_settings(*, role: str = "api") -> Settings:
             auth=auth,
             database_url=database_url,
             ui_default=ui_default,
+            pyodide_index_url=pyodide_index_url,
             local_shutdown_token=local_shutdown_token,
             simulation_remote=simulation_remote,
             viewer_control=viewer_control,
             worker_grants=worker_grants,
             default_procedural_engine=default_procedural_engine,
+            worker_scope=worker_scope,
+            local_access=local_access,
             grant_storage=grant_storage,
         )
 

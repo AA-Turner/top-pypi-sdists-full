@@ -86,7 +86,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectLinkedInBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectLinkedInResponse200]:
-    """LinkedIn's authorize URL to connect LinkedIn ad accounts (za-41).
+    """LinkedIn's authorize URL to connect LinkedIn ad accounts.
 
      Gated on `ads.manage`. The same flow as Google's and Meta's, over LinkedIn OAuth 2 (scopes `r_ads
     r_ads_reporting`): the browser goes to `authorize_url` (`www.linkedin.com/oauth/v2/authorization`)
@@ -124,7 +124,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectLinkedInBody | Unset = UNSET,
 ) -> Error | StartAdsConnectLinkedInResponse200 | None:
-    """LinkedIn's authorize URL to connect LinkedIn ad accounts (za-41).
+    """LinkedIn's authorize URL to connect LinkedIn ad accounts.
 
      Gated on `ads.manage`. The same flow as Google's and Meta's, over LinkedIn OAuth 2 (scopes `r_ads
     r_ads_reporting`): the browser goes to `authorize_url` (`www.linkedin.com/oauth/v2/authorization`)
@@ -157,7 +157,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectLinkedInBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectLinkedInResponse200]:
-    """LinkedIn's authorize URL to connect LinkedIn ad accounts (za-41).
+    """LinkedIn's authorize URL to connect LinkedIn ad accounts.
 
      Gated on `ads.manage`. The same flow as Google's and Meta's, over LinkedIn OAuth 2 (scopes `r_ads
     r_ads_reporting`): the browser goes to `authorize_url` (`www.linkedin.com/oauth/v2/authorization`)
@@ -193,7 +193,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectLinkedInBody | Unset = UNSET,
 ) -> Error | StartAdsConnectLinkedInResponse200 | None:
-    """LinkedIn's authorize URL to connect LinkedIn ad accounts (za-41).
+    """LinkedIn's authorize URL to connect LinkedIn ad accounts.
 
      Gated on `ads.manage`. The same flow as Google's and Meta's, over LinkedIn OAuth 2 (scopes `r_ads
     r_ads_reporting`): the browser goes to `authorize_url` (`www.linkedin.com/oauth/v2/authorization`)

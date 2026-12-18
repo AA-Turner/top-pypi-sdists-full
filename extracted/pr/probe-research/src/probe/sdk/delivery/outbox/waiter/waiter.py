@@ -11,7 +11,7 @@ from typing import Any, Callable
 from probe.sdk.delivery.outbox.progress import STALL_LIMIT_SECONDS, DeliveryErrorKind
 from probe.sdk.delivery.outbox.waiter.marks import mark_waiting, touch_mark
 from probe.sdk.delivery.outbox.waiter.outcome import WaitOutcome, WaitResult
-from probe.sdk.delivery.outbox.waiter.progress_line import ProgressLine
+from probe.sdk.delivery.outbox.waiter.progress_line import ProgressLine, render_stuck_line
 from probe.sdk.delivery.status_fields import StatusField
 from probe.sdk.delivery.outbox.waiter.scan import (
     RunView,
@@ -100,6 +100,8 @@ class DeliveryWaiter:
         self._record_at: dict[str, float | None] = {}
         #: Why the queue that ended the wait as NO_SENDER found no service to take it (T2b).
         self._no_sender_why: str | None = None
+        #: The service's "its drain has not begun sending" was said (once per wait, G1b).
+        self._has_said_stuck = False
 
     # -- the wait ----------------------------------------------------------------------------
     def wait(self) -> WaitResult:
@@ -156,6 +158,7 @@ class DeliveryWaiter:
                 # Either way what is still in line is the folders' count: the records lag them (a
                 # write queued after the worker's last record), and said "0 still queued".
                 return self._result(ended, _with_counts_of(view, full) if view.updated_at is not None else full)
+            self._say_stuck()
             if now - self.started >= PROGRESS_EVERY_SECONDS and now - said_at >= PROGRESS_EVERY_SECONDS:
                 said_at = now
                 # Overlay the folders' counts when the records lag them so the line never says "0 write(s) left".
@@ -170,6 +173,19 @@ class DeliveryWaiter:
                 marked_at = now
                 touch_mark(root, self.run_ref)
             self.sleep(POLL_SECONDS)
+
+    def _say_stuck(self) -> None:
+        """One line, once: the service said a drain of the run's queues started but has not begun sending (G1b)."""
+        if self._has_said_stuck:
+            return
+        from probe.sdk.delivery.outbox.drainers.detached import get_stuck
+
+        for queue in getattr(self, "holding", None) or ():
+            stuck = get_stuck(queue.dir)
+            if stuck is not None:
+                self._has_said_stuck = True
+                self.on_progress(render_stuck_line(self.run_ref, stuck))
+                return
 
     def _poll(self) -> None:
         """``on_poll``, which may never end or change the wait."""

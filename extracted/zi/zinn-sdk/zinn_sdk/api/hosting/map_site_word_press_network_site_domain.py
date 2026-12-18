@@ -106,14 +106,14 @@ def sync_detailed(
 ) -> Response[Error | MapSiteWordPressNetworkSiteDomainResponse202]:
     """Serve a multisite sub-site on its own domain.
 
-     Gives one sub-site of the site's multisite network its own domain (ANS-060). The sub-site's address
-    and its `home`/`siteurl` move to `https://<domain>/` with one `wp eval`, the name is added to the
-    site's aliases so the web server answers on it and its certificate covers it, and a certificate run
-    starts. When the organisation's own DNS zone holds the name and it has no address record yet, an `A`
-    record is added (`dns.status: written`); when it already resolves it is left alone (`exists`);
-    otherwise `dns.status` is `customer` and `dns.value` is the address to point an `A` record at. The
-    main site (`blogId` 1), the network's own domain and a name another site uses are refused (`422`).
-    Mapping a sub-site again retires its previous name.
+     Gives one sub-site of the site's multisite network its own domain. The sub-site's address and its
+    `home`/`siteurl` move to `https://<domain>/` with one `wp eval`, the name is added to the site's
+    aliases so the web server answers on it and its certificate covers it, and a certificate run starts.
+    When the organisation's own DNS zone holds the name and it has no address record yet, an `A` record
+    is added (`dns.status: written`); when it already resolves it is left alone (`exists`); otherwise
+    `dns.status` is `customer` and `dns.value` is the address to point an `A` record at. The main site
+    (`blogId` 1), the network's own domain and a name another site uses are refused (`422`). Mapping a
+    sub-site again retires its previous name.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -151,14 +151,14 @@ def sync(
 ) -> Error | MapSiteWordPressNetworkSiteDomainResponse202 | None:
     """Serve a multisite sub-site on its own domain.
 
-     Gives one sub-site of the site's multisite network its own domain (ANS-060). The sub-site's address
-    and its `home`/`siteurl` move to `https://<domain>/` with one `wp eval`, the name is added to the
-    site's aliases so the web server answers on it and its certificate covers it, and a certificate run
-    starts. When the organisation's own DNS zone holds the name and it has no address record yet, an `A`
-    record is added (`dns.status: written`); when it already resolves it is left alone (`exists`);
-    otherwise `dns.status` is `customer` and `dns.value` is the address to point an `A` record at. The
-    main site (`blogId` 1), the network's own domain and a name another site uses are refused (`422`).
-    Mapping a sub-site again retires its previous name.
+     Gives one sub-site of the site's multisite network its own domain. The sub-site's address and its
+    `home`/`siteurl` move to `https://<domain>/` with one `wp eval`, the name is added to the site's
+    aliases so the web server answers on it and its certificate covers it, and a certificate run starts.
+    When the organisation's own DNS zone holds the name and it has no address record yet, an `A` record
+    is added (`dns.status: written`); when it already resolves it is left alone (`exists`); otherwise
+    `dns.status` is `customer` and `dns.value` is the address to point an `A` record at. The main site
+    (`blogId` 1), the network's own domain and a name another site uses are refused (`422`). Mapping a
+    sub-site again retires its previous name.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -191,14 +191,14 @@ async def asyncio_detailed(
 ) -> Response[Error | MapSiteWordPressNetworkSiteDomainResponse202]:
     """Serve a multisite sub-site on its own domain.
 
-     Gives one sub-site of the site's multisite network its own domain (ANS-060). The sub-site's address
-    and its `home`/`siteurl` move to `https://<domain>/` with one `wp eval`, the name is added to the
-    site's aliases so the web server answers on it and its certificate covers it, and a certificate run
-    starts. When the organisation's own DNS zone holds the name and it has no address record yet, an `A`
-    record is added (`dns.status: written`); when it already resolves it is left alone (`exists`);
-    otherwise `dns.status` is `customer` and `dns.value` is the address to point an `A` record at. The
-    main site (`blogId` 1), the network's own domain and a name another site uses are refused (`422`).
-    Mapping a sub-site again retires its previous name.
+     Gives one sub-site of the site's multisite network its own domain. The sub-site's address and its
+    `home`/`siteurl` move to `https://<domain>/` with one `wp eval`, the name is added to the site's
+    aliases so the web server answers on it and its certificate covers it, and a certificate run starts.
+    When the organisation's own DNS zone holds the name and it has no address record yet, an `A` record
+    is added (`dns.status: written`); when it already resolves it is left alone (`exists`); otherwise
+    `dns.status` is `customer` and `dns.value` is the address to point an `A` record at. The main site
+    (`blogId` 1), the network's own domain and a name another site uses are refused (`422`). Mapping a
+    sub-site again retires its previous name.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -234,14 +234,14 @@ async def asyncio(
 ) -> Error | MapSiteWordPressNetworkSiteDomainResponse202 | None:
     """Serve a multisite sub-site on its own domain.
 
-     Gives one sub-site of the site's multisite network its own domain (ANS-060). The sub-site's address
-    and its `home`/`siteurl` move to `https://<domain>/` with one `wp eval`, the name is added to the
-    site's aliases so the web server answers on it and its certificate covers it, and a certificate run
-    starts. When the organisation's own DNS zone holds the name and it has no address record yet, an `A`
-    record is added (`dns.status: written`); when it already resolves it is left alone (`exists`);
-    otherwise `dns.status` is `customer` and `dns.value` is the address to point an `A` record at. The
-    main site (`blogId` 1), the network's own domain and a name another site uses are refused (`422`).
-    Mapping a sub-site again retires its previous name.
+     Gives one sub-site of the site's multisite network its own domain. The sub-site's address and its
+    `home`/`siteurl` move to `https://<domain>/` with one `wp eval`, the name is added to the site's
+    aliases so the web server answers on it and its certificate covers it, and a certificate run starts.
+    When the organisation's own DNS zone holds the name and it has no address record yet, an `A` record
+    is added (`dns.status: written`); when it already resolves it is left alone (`exists`); otherwise
+    `dns.status` is `customer` and `dns.value` is the address to point an `A` record at. The main site
+    (`blogId` 1), the network's own domain and a name another site uses are refused (`422`). Mapping a
+    sub-site again retires its previous name.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

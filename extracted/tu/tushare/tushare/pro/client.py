@@ -33,14 +33,14 @@ class DataApi:
     def query(self, api_name, fields='', **kwargs):
         kwargs.setdefault('ts_type_name', self.__http_url)
         req_params = {
-            'api_name': api_name,
-            'token': self.__token,
             'params': kwargs,
             'fields': fields
         }
 
-        res = requests.post(f"{self.__http_url}/{api_name}", json=req_params, timeout=self.__timeout)
-        if res:
+        res = requests.post(f"{self.__http_url}/{api_name}", json=req_params, timeout=self.__timeout, headers={
+            "Authorization": self.__token
+        })
+        if res.status_code == 200:
             result = json.loads(res.text)
             if result['code'] != 0:
                 raise Exception(result['msg'])
@@ -49,7 +49,8 @@ class DataApi:
             items = data['items']
             return pd.DataFrame(items, columns=columns)
         else:
-            return pd.DataFrame()
+            raise Exception(res.text)
+            # return pd.DataFrame()
 
     def __getattr__(self, name):
         return partial(self.query, name)

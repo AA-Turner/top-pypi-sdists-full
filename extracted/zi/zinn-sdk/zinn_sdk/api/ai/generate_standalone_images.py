@@ -91,9 +91,9 @@ def sync_detailed(
 
     Billing is the **one AI meter** — BYO key first, then Zinn® credits, then whatever the plan
     includes; there is no separate image SKU. ⛔ A suspended account or one with no active subscription
-    is refused before anything is drawn (§2.46), with `AI_NOT_IN_GOOD_STANDING` rather than the top-up
-    message: that one is fixed by settling the account, and offering a credit button there sends the
-    customer to a screen that cannot help them.
+    is refused before anything is drawn, with `AI_NOT_IN_GOOD_STANDING` rather than the top-up message:
+    that one is fixed by settling the account, and offering a credit button there sends the customer to
+    a screen that cannot help them.
 
     The response carries `unmet` — anything the chosen provider could not honour, in words for the
     customer. Nothing is silently dropped.
@@ -137,9 +137,9 @@ def sync(
 
     Billing is the **one AI meter** — BYO key first, then Zinn® credits, then whatever the plan
     includes; there is no separate image SKU. ⛔ A suspended account or one with no active subscription
-    is refused before anything is drawn (§2.46), with `AI_NOT_IN_GOOD_STANDING` rather than the top-up
-    message: that one is fixed by settling the account, and offering a credit button there sends the
-    customer to a screen that cannot help them.
+    is refused before anything is drawn, with `AI_NOT_IN_GOOD_STANDING` rather than the top-up message:
+    that one is fixed by settling the account, and offering a credit button there sends the customer to
+    a screen that cannot help them.
 
     The response carries `unmet` — anything the chosen provider could not honour, in words for the
     customer. Nothing is silently dropped.
@@ -178,9 +178,9 @@ async def asyncio_detailed(
 
     Billing is the **one AI meter** — BYO key first, then Zinn® credits, then whatever the plan
     includes; there is no separate image SKU. ⛔ A suspended account or one with no active subscription
-    is refused before anything is drawn (§2.46), with `AI_NOT_IN_GOOD_STANDING` rather than the top-up
-    message: that one is fixed by settling the account, and offering a credit button there sends the
-    customer to a screen that cannot help them.
+    is refused before anything is drawn, with `AI_NOT_IN_GOOD_STANDING` rather than the top-up message:
+    that one is fixed by settling the account, and offering a credit button there sends the customer to
+    a screen that cannot help them.
 
     The response carries `unmet` — anything the chosen provider could not honour, in words for the
     customer. Nothing is silently dropped.
@@ -222,9 +222,9 @@ async def asyncio(
 
     Billing is the **one AI meter** — BYO key first, then Zinn® credits, then whatever the plan
     includes; there is no separate image SKU. ⛔ A suspended account or one with no active subscription
-    is refused before anything is drawn (§2.46), with `AI_NOT_IN_GOOD_STANDING` rather than the top-up
-    message: that one is fixed by settling the account, and offering a credit button there sends the
-    customer to a screen that cannot help them.
+    is refused before anything is drawn, with `AI_NOT_IN_GOOD_STANDING` rather than the top-up message:
+    that one is fixed by settling the account, and offering a credit button there sends the customer to
+    a screen that cannot help them.
 
     The response carries `unmet` — anything the chosen provider could not honour, in words for the
     customer. Nothing is silently dropped.

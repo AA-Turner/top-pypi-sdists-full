@@ -10,6 +10,10 @@ from typing import Any
 
 import pytest
 
+from shipmill import release_marks
+from shipmill.agent_marker import PAIR as AGENT
+
+from . import plans, releases, threads, verdicts
 from .test_intake_outcomes import BOT, HELD, Checkout
 from .test_intake_state import Fake, issue, opportunity, said
 
@@ -17,7 +21,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "product-intake" / "sc
 APP = ("NONE", "shipmill-app", "Bot")  # the --bot-login, as GitHub returns its author
 STRANGER = ("NONE", "stranger", "User")
 MEMBER = ("MEMBER", "maintainer", "User")
-HANDED = "Triage: **opportunity**. Handed to product intake\n<!-- shipmill:agent -->"
+HANDED = verdicts.verdict("opportunity", ". Handed to product intake\n<!-- shipmill:agent -->")
 
 
 @pytest.fixture(scope="module")
@@ -31,10 +35,15 @@ def ist() -> ModuleType:
 
 
 def request(number: int, *comments: tuple[str, str, tuple[str, str, str]]) -> dict[str, Any]:
-    """A request issue with its comments, each (body, createdAt, (association, login, typename))"""
+    """A request issue with its comments, each (body, createdAt, (association, login, typename)),
+    each person's read by a session as plans.typed reads it (spec 160 section 3)"""
     found = issue(number)
-    found["comments"]["nodes"] = [said(body, at, *who) for body, at, who in comments]
-    return found
+    nodes = [said(body, at, *who) for body, at, who in comments]
+    found["comments"]["nodes"] = [
+        {**n, threads.READ: plans.typed(n["body"])} if who[2] == "User" else n
+        for n, (_, _, who) in zip(nodes, comments, strict=True)
+    ]
+    return threads.with_readings(found, BOT, repo="o/r")
 
 
 def held(at: str, who: tuple[str, str, str] = APP, body: str = HELD) -> tuple[str, str, tuple[str, str, str]]:
@@ -103,11 +112,23 @@ def test_s101_6_a_held_row_never_makes_the_run_exit_1(tmp_path: Path) -> None:
         held("2026-11-24T10:00:00Z", STRANGER),
         held("2026-11-24T10:00:00Z", ("CONTRIBUTOR", "someone", "User")),
         held("2026-11-24T10:00:00Z", ("NONE", "other-app", "Bot")),
-        held("2026-11-24T10:00:00Z", APP, "<!-- shipmill:intake-held -->\nWaits for room."),
-        held("2026-11-24T10:00:00Z", MEMBER, "<!-- shipmill:intake-held -->\nWaits for room."),
-        held("2026-11-24T10:00:00Z", APP, "Waits for room.\n<!-- shipmill:intake-held -->\n<!-- shipmill:agent -->"),
+        held("2026-11-24T10:00:00Z", APP, f"{release_marks.held_pair()}\nWaits for room."),
+        held("2026-11-24T10:00:00Z", MEMBER, f"{release_marks.held_pair()}\nWaits for room."),
+        held("2026-11-24T10:00:00Z", APP, releases.held().replace(release_marks.held_pair(), "Waits for room.\n\n")),
+        held("2026-11-24T10:00:00Z", APP, "Waits for room.\n" + releases.held()),
+        # spec 160, D-199: the legacy spelling, its marker line under no visible line, holds none
+        held("2026-11-24T10:00:00Z", APP, "<!-- shipmill:intake-held -->\nWaits.\n\n" + AGENT),
     ],
-    ids=["stranger", "contributor", "another bot", "no agent marker", "a member's, no marker", "marker not first"],
+    ids=[
+        "stranger",
+        "contributor",
+        "another bot",
+        "no agent marker",
+        "a member's, no marker",
+        "no pair",
+        "pair not first",
+        "legacy",
+    ],
 )
 def test_s101_7_an_untrusted_or_unmarked_held_comment_holds_nothing(
     ist: ModuleType, comment: tuple[str, str, tuple[str, str, str]]

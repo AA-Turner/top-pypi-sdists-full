@@ -111,14 +111,14 @@ def sync_detailed(
     range, not a temporary failure, and a client should render the statement rather than invite a retry.
     Requires `billing.payment.manage`.
 
-    **Billing (s1014 L35, owner ruling 2026-10-23).** On a range we run on our own account, switching on
-    adds the price the `GET` shows (the range's `ComputeAddonOffer` row: the provider's cost plus its
-    markup, charm-rounded, in the machine's billing currency) to what the machine is billed: its hourly
-    rate on a pay-by-the-hour machine, its subscription from the next renewal on a monthly or yearly
-    one. Switching off takes exactly that off. `422` `refusal.compute.accountHoldBackupsSnapshots` when
-    the account is not in good standing (`…Unpaid`, with an Open Billing action, when paying lifts the
-    hold); `503` `refusal.compute.backupsSnapshotsCannotPriced` when no price can be stated. Both change
-    nothing and charge nothing.
+    **Billing.** On a range we run on our own account, switching on adds the price the `GET` shows (the
+    range's `ComputeAddonOffer` row: the provider's cost plus its markup, charm-rounded, in the
+    machine's billing currency) to what the machine is billed: its hourly rate on a pay-by-the-hour
+    machine, its subscription from the next renewal on a monthly or yearly one. Switching off takes
+    exactly that off. `422` `refusal.compute.accountHoldBackupsSnapshots` when the account is not in
+    good standing (`…Unpaid`, with an Open Billing action, when paying lifts the hold); `503`
+    `refusal.compute.backupsSnapshotsCannotPriced` when no price can be stated. Both change nothing and
+    charge nothing.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -169,14 +169,14 @@ def sync(
     range, not a temporary failure, and a client should render the statement rather than invite a retry.
     Requires `billing.payment.manage`.
 
-    **Billing (s1014 L35, owner ruling 2026-10-23).** On a range we run on our own account, switching on
-    adds the price the `GET` shows (the range's `ComputeAddonOffer` row: the provider's cost plus its
-    markup, charm-rounded, in the machine's billing currency) to what the machine is billed: its hourly
-    rate on a pay-by-the-hour machine, its subscription from the next renewal on a monthly or yearly
-    one. Switching off takes exactly that off. `422` `refusal.compute.accountHoldBackupsSnapshots` when
-    the account is not in good standing (`…Unpaid`, with an Open Billing action, when paying lifts the
-    hold); `503` `refusal.compute.backupsSnapshotsCannotPriced` when no price can be stated. Both change
-    nothing and charge nothing.
+    **Billing.** On a range we run on our own account, switching on adds the price the `GET` shows (the
+    range's `ComputeAddonOffer` row: the provider's cost plus its markup, charm-rounded, in the
+    machine's billing currency) to what the machine is billed: its hourly rate on a pay-by-the-hour
+    machine, its subscription from the next renewal on a monthly or yearly one. Switching off takes
+    exactly that off. `422` `refusal.compute.accountHoldBackupsSnapshots` when the account is not in
+    good standing (`…Unpaid`, with an Open Billing action, when paying lifts the hold); `503`
+    `refusal.compute.backupsSnapshotsCannotPriced` when no price can be stated. Both change nothing and
+    charge nothing.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -222,14 +222,14 @@ async def asyncio_detailed(
     range, not a temporary failure, and a client should render the statement rather than invite a retry.
     Requires `billing.payment.manage`.
 
-    **Billing (s1014 L35, owner ruling 2026-10-23).** On a range we run on our own account, switching on
-    adds the price the `GET` shows (the range's `ComputeAddonOffer` row: the provider's cost plus its
-    markup, charm-rounded, in the machine's billing currency) to what the machine is billed: its hourly
-    rate on a pay-by-the-hour machine, its subscription from the next renewal on a monthly or yearly
-    one. Switching off takes exactly that off. `422` `refusal.compute.accountHoldBackupsSnapshots` when
-    the account is not in good standing (`…Unpaid`, with an Open Billing action, when paying lifts the
-    hold); `503` `refusal.compute.backupsSnapshotsCannotPriced` when no price can be stated. Both change
-    nothing and charge nothing.
+    **Billing.** On a range we run on our own account, switching on adds the price the `GET` shows (the
+    range's `ComputeAddonOffer` row: the provider's cost plus its markup, charm-rounded, in the
+    machine's billing currency) to what the machine is billed: its hourly rate on a pay-by-the-hour
+    machine, its subscription from the next renewal on a monthly or yearly one. Switching off takes
+    exactly that off. `422` `refusal.compute.accountHoldBackupsSnapshots` when the account is not in
+    good standing (`…Unpaid`, with an Open Billing action, when paying lifts the hold); `503`
+    `refusal.compute.backupsSnapshotsCannotPriced` when no price can be stated. Both change nothing and
+    charge nothing.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -278,14 +278,14 @@ async def asyncio(
     range, not a temporary failure, and a client should render the statement rather than invite a retry.
     Requires `billing.payment.manage`.
 
-    **Billing (s1014 L35, owner ruling 2026-10-23).** On a range we run on our own account, switching on
-    adds the price the `GET` shows (the range's `ComputeAddonOffer` row: the provider's cost plus its
-    markup, charm-rounded, in the machine's billing currency) to what the machine is billed: its hourly
-    rate on a pay-by-the-hour machine, its subscription from the next renewal on a monthly or yearly
-    one. Switching off takes exactly that off. `422` `refusal.compute.accountHoldBackupsSnapshots` when
-    the account is not in good standing (`…Unpaid`, with an Open Billing action, when paying lifts the
-    hold); `503` `refusal.compute.backupsSnapshotsCannotPriced` when no price can be stated. Both change
-    nothing and charge nothing.
+    **Billing.** On a range we run on our own account, switching on adds the price the `GET` shows (the
+    range's `ComputeAddonOffer` row: the provider's cost plus its markup, charm-rounded, in the
+    machine's billing currency) to what the machine is billed: its hourly rate on a pay-by-the-hour
+    machine, its subscription from the next renewal on a monthly or yearly one. Switching off takes
+    exactly that off. `422` `refusal.compute.accountHoldBackupsSnapshots` when the account is not in
+    good standing (`…Unpaid`, with an Open Billing action, when paying lifts the hold); `503`
+    `refusal.compute.backupsSnapshotsCannotPriced` when no price can be stated. Both change nothing and
+    charge nothing.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

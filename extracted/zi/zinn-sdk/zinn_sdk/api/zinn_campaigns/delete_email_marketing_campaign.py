@@ -85,8 +85,8 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Delete a draft campaign (or one the gate refused before any send).
 
-     P6b-026. Gated on `email_marketing.manage`. The campaign and its translations are removed. A
-    campaign that is sending, paused or sent keeps its sending record and is refused with `409`
+     Gated on `email_marketing.manage`. The campaign and its translations are removed. A campaign that is
+    sending, paused or sent keeps its sending record and is refused with `409`
     `CAMPAIGNS_DELETESENTCAMPAIGN`. Audit action `email_marketing.campaign.delete`.
 
     Args:
@@ -122,8 +122,8 @@ def sync(
 ) -> Any | Error | None:
     """Delete a draft campaign (or one the gate refused before any send).
 
-     P6b-026. Gated on `email_marketing.manage`. The campaign and its translations are removed. A
-    campaign that is sending, paused or sent keeps its sending record and is refused with `409`
+     Gated on `email_marketing.manage`. The campaign and its translations are removed. A campaign that is
+    sending, paused or sent keeps its sending record and is refused with `409`
     `CAMPAIGNS_DELETESENTCAMPAIGN`. Audit action `email_marketing.campaign.delete`.
 
     Args:
@@ -154,8 +154,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Delete a draft campaign (or one the gate refused before any send).
 
-     P6b-026. Gated on `email_marketing.manage`. The campaign and its translations are removed. A
-    campaign that is sending, paused or sent keeps its sending record and is refused with `409`
+     Gated on `email_marketing.manage`. The campaign and its translations are removed. A campaign that is
+    sending, paused or sent keeps its sending record and is refused with `409`
     `CAMPAIGNS_DELETESENTCAMPAIGN`. Audit action `email_marketing.campaign.delete`.
 
     Args:
@@ -189,8 +189,8 @@ async def asyncio(
 ) -> Any | Error | None:
     """Delete a draft campaign (or one the gate refused before any send).
 
-     P6b-026. Gated on `email_marketing.manage`. The campaign and its translations are removed. A
-    campaign that is sending, paused or sent keeps its sending record and is refused with `409`
+     Gated on `email_marketing.manage`. The campaign and its translations are removed. A campaign that is
+    sending, paused or sent keeps its sending record and is refused with `409`
     `CAMPAIGNS_DELETESENTCAMPAIGN`. Audit action `email_marketing.campaign.delete`.
 
     Args:

@@ -19,7 +19,7 @@ class AdsBriefBriefType0:
         objective (AdsBriefBriefType0Objective):
         target (int | None):
         test_share_pct (int):
-        budget_minor (int | None): Integer minor units (§2.8).
+        budget_minor (int | None): Integer minor units.
         currency (str):
         mode (AdsBriefBriefType0Mode):
     """

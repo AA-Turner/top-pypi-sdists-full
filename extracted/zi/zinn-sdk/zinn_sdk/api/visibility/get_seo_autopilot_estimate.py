@@ -81,7 +81,7 @@ def sync_detailed(
 ) -> Response[Error | SeoAutopilotEstimate]:
     """What a custom SEO Autopilot monthly budget buys.
 
-     for `amount_minor` (USD minor units, at least $100, whole $10 steps, at most $20,000) the links it
+     For `amount_minor` (USD minor units, at least $100, whole $10 steps, at most $20,000) the links it
     buys per DR band and the expected delivery, from the MEASURED median vendor prices with our margin
     taken first (`vendor_budget_minor` is what is spent on links). An adult or gambling organisation is
     priced on the sources that accept its niche. `price_minor` / `price_currency` are the amount in
@@ -120,7 +120,7 @@ def sync(
 ) -> Error | SeoAutopilotEstimate | None:
     """What a custom SEO Autopilot monthly budget buys.
 
-     for `amount_minor` (USD minor units, at least $100, whole $10 steps, at most $20,000) the links it
+     For `amount_minor` (USD minor units, at least $100, whole $10 steps, at most $20,000) the links it
     buys per DR band and the expected delivery, from the MEASURED median vendor prices with our margin
     taken first (`vendor_budget_minor` is what is spent on links). An adult or gambling organisation is
     priced on the sources that accept its niche. `price_minor` / `price_currency` are the amount in
@@ -154,7 +154,7 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoAutopilotEstimate]:
     """What a custom SEO Autopilot monthly budget buys.
 
-     for `amount_minor` (USD minor units, at least $100, whole $10 steps, at most $20,000) the links it
+     For `amount_minor` (USD minor units, at least $100, whole $10 steps, at most $20,000) the links it
     buys per DR band and the expected delivery, from the MEASURED median vendor prices with our margin
     taken first (`vendor_budget_minor` is what is spent on links). An adult or gambling organisation is
     priced on the sources that accept its niche. `price_minor` / `price_currency` are the amount in
@@ -191,7 +191,7 @@ async def asyncio(
 ) -> Error | SeoAutopilotEstimate | None:
     """What a custom SEO Autopilot monthly budget buys.
 
-     for `amount_minor` (USD minor units, at least $100, whole $10 steps, at most $20,000) the links it
+     For `amount_minor` (USD minor units, at least $100, whole $10 steps, at most $20,000) the links it
     buys per DR band and the expected delivery, from the MEASURED median vendor prices with our margin
     taken first (`vendor_budget_minor` is what is spent on links). An adult or gambling organisation is
     priced on the sources that accept its niche. `price_minor` / `price_currency` are the amount in

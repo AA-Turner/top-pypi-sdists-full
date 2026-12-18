@@ -18,7 +18,7 @@ T = TypeVar("T", bound="AdsGeoHoldoutSettings")
 
 @_attrs_define
 class AdsGeoHoldoutSettings:
-    """The customer's geo hold-out thresholds (za-202); Recommended where never set.
+    """The customer's geo hold-out thresholds; Recommended where never set.
 
     Attributes:
         mode (AdsGeoHoldoutSettingsMode):

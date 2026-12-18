@@ -21,8 +21,8 @@ class ListAdsConnectPinterestAccountsResponse200:
     """
     Attributes:
         data (list[AdsGrantAccount]):
-        failure (None | Unset | VendorFailure): Why the list is empty when Pinterest REFUSED it (the §2.57 class, never
-            the raw vendor text). `null` when Pinterest answered.
+        failure (None | Unset | VendorFailure): Why the list is empty when Pinterest REFUSED it (the class, never the
+            raw vendor text). `null` when Pinterest answered.
     """
 
     data: list[AdsGrantAccount]

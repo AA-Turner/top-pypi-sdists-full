@@ -82,10 +82,10 @@ def sync_detailed(
      The zone's start-of-authority record as its own authoritative nameservers serve it — the provider's
     nameserver pair when it has one (`ns1`/`ns2.zinndigital.com`), else our zone's own pair as the last
     delegation reading recorded it (`expected`), and only then the domain's delegation, so the SOA comes
-    from the same zone the records list shows (P6e-064). `nameservers` names the servers asked. Read-
-    only: the provider owns the SOA and bumps its serial on every change, so it is never written through
-    the record editor. Requires `sites.view`, RLS-scoped. `soa` is `null` only when there are no
-    nameservers to ask; a read that could not be made is a `503`, never an empty answer.
+    from the same zone the records list shows. `nameservers` names the servers asked. Read-only: the
+    provider owns the SOA and bumps its serial on every change, so it is never written through the
+    record editor. Requires `sites.view`, RLS-scoped. `soa` is `null` only when there are no nameservers
+    to ask; a read that could not be made is a `503`, never an empty answer.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -120,10 +120,10 @@ def sync(
      The zone's start-of-authority record as its own authoritative nameservers serve it — the provider's
     nameserver pair when it has one (`ns1`/`ns2.zinndigital.com`), else our zone's own pair as the last
     delegation reading recorded it (`expected`), and only then the domain's delegation, so the SOA comes
-    from the same zone the records list shows (P6e-064). `nameservers` names the servers asked. Read-
-    only: the provider owns the SOA and bumps its serial on every change, so it is never written through
-    the record editor. Requires `sites.view`, RLS-scoped. `soa` is `null` only when there are no
-    nameservers to ask; a read that could not be made is a `503`, never an empty answer.
+    from the same zone the records list shows. `nameservers` names the servers asked. Read-only: the
+    provider owns the SOA and bumps its serial on every change, so it is never written through the
+    record editor. Requires `sites.view`, RLS-scoped. `soa` is `null` only when there are no nameservers
+    to ask; a read that could not be made is a `503`, never an empty answer.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -153,10 +153,10 @@ async def asyncio_detailed(
      The zone's start-of-authority record as its own authoritative nameservers serve it — the provider's
     nameserver pair when it has one (`ns1`/`ns2.zinndigital.com`), else our zone's own pair as the last
     delegation reading recorded it (`expected`), and only then the domain's delegation, so the SOA comes
-    from the same zone the records list shows (P6e-064). `nameservers` names the servers asked. Read-
-    only: the provider owns the SOA and bumps its serial on every change, so it is never written through
-    the record editor. Requires `sites.view`, RLS-scoped. `soa` is `null` only when there are no
-    nameservers to ask; a read that could not be made is a `503`, never an empty answer.
+    from the same zone the records list shows. `nameservers` names the servers asked. Read-only: the
+    provider owns the SOA and bumps its serial on every change, so it is never written through the
+    record editor. Requires `sites.view`, RLS-scoped. `soa` is `null` only when there are no nameservers
+    to ask; a read that could not be made is a `503`, never an empty answer.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -189,10 +189,10 @@ async def asyncio(
      The zone's start-of-authority record as its own authoritative nameservers serve it — the provider's
     nameserver pair when it has one (`ns1`/`ns2.zinndigital.com`), else our zone's own pair as the last
     delegation reading recorded it (`expected`), and only then the domain's delegation, so the SOA comes
-    from the same zone the records list shows (P6e-064). `nameservers` names the servers asked. Read-
-    only: the provider owns the SOA and bumps its serial on every change, so it is never written through
-    the record editor. Requires `sites.view`, RLS-scoped. `soa` is `null` only when there are no
-    nameservers to ask; a read that could not be made is a `503`, never an empty answer.
+    from the same zone the records list shows. `nameservers` names the servers asked. Read-only: the
+    provider owns the SOA and bumps its serial on every change, so it is never written through the
+    record editor. Requires `sites.view`, RLS-scoped. `soa` is `null` only when there are no nameservers
+    to ask; a read that could not be made is a `503`, never an empty answer.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

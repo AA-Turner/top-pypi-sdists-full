@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: aws-cdk-github-oidc
-Version: 5.2.0
+Version: 5.2.2
 Summary: CDK constructs to use OpenID Connect for authenticating your Github Action workflow with AWS IAM
 Home-page: https://github.com/aripalo/aws-cdk-github-oidc.git
 Author: Ari Palo<opensource@aripalo.com>

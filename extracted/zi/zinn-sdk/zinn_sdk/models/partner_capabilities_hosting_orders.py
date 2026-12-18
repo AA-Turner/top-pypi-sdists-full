@@ -42,12 +42,12 @@ class PartnerCapabilitiesHostingOrders:
             `boost_adds_nothing`, `boost_on_trial`) and `getPartnerSiteResources` / `cancelPartnerBoost`. `7` (ADR 0036): a
             customer may hold any number of plan subscriptions and no order cancels another implicitly;
             `replaces_subscription_id` on the request and the `subscriptions` block here.
-        subscriptions (PartnerCapabilitiesHostingOrdersSubscriptions): ADR 0036 (owner ruling 2026-09-28). `multiple`: a
-            customer may hold ANY number of plan subscriptions, on any product line, several on the same line included, and
-            a paid hosting order ADDS a plan — it never cancels or supersedes another. `replaces_subscription_id`: an order
-            may name the ONE live plan subscription it replaces (an upgrade or downgrade on the same product line); exactly
-            that one is cancelled when the order is fulfilled and its sites move onto the new plan. `replace_refusal_codes`
-            are the `details[0].code` values that field can be refused with.
+        subscriptions (PartnerCapabilitiesHostingOrdersSubscriptions): ADR 0036. `multiple`: a customer may hold ANY
+            number of plan subscriptions, on any product line, several on the same line included, and a paid hosting order
+            ADDS a plan — it never cancels or supersedes another. `replaces_subscription_id`: an order may name the ONE live
+            plan subscription it replaces (an upgrade or downgrade on the same product line); exactly that one is cancelled
+            when the order is fulfilled and its sites move onto the new plan. `replace_refusal_codes` are the
+            `details[0].code` values that field can be refused with.
         terms (list[int]):
         term_discount_bps (PartnerCapabilitiesHostingOrdersTermDiscountBps): Basis points off the TOTAL, by term in
             months, e.g. 3 -> 500. The 12-month entry (1666) is derived: owner D28 (2026-10-06) sells every year at exactly

@@ -28,10 +28,10 @@ class SitePlanCoverageSite:
             on a PBN plan, for instance. Surfaced rather than filtered: it is why a storage card can show two lines' numbers
             (one resource resolved from the plan, another from the site's line default), and a customer is better served
             seeing it than by a list that quietly omits most of their sites.
-        line_move_to (str | Unset): P2-113: the hosting type this site can move to (`mainstream` for a Footprint-Free
-            site), blank when its line has none. The plan page offers "move a website to another hosting type" only for a
-            site where this names one, and hands to that site's own move card (`getSiteLineMove`), which decides the rest.
-            Always sent by this engine; absent from an older one reads as blank.
+        line_move_to (str | Unset): The hosting type this site can move to (`mainstream` for a Footprint-Free site),
+            blank when its line has none. The plan page offers "move a website to another hosting type" only for a site
+            where this names one, and hands to that site's own move card (`getSiteLineMove`), which decides the rest. Always
+            sent by this engine; absent from an older one reads as blank.
     """
 
     site_id: UUID

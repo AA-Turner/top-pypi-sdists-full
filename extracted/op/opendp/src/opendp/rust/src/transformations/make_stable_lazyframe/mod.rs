@@ -1,4 +1,6 @@
 use opendp_derive::bootstrap;
+#[cfg(feature = "contrib")]
+use polars::prelude::{Expr, PlSmallStr};
 use polars::{lazy::frame::LazyFrame, prelude::DslPlan};
 use std::collections::HashSet;
 
@@ -7,8 +9,8 @@ use crate::{
     domains::{DslPlanDomain, Invariant, LazyFrameDomain, Margin},
     error::Fallible,
     metrics::{
-        Bounds, ChangeOneDistance, ChangeOneIdDistance, FrameDistance, HammingDistance,
-        SymmetricDistance, SymmetricIdDistance,
+        Bounds, ChangeOneDistance, ChangeOneIdDistance, FrameDistance, SymmetricDistance,
+        SymmetricIdDistance,
     },
     polars::get_disabled_features_message,
 };
@@ -28,6 +30,9 @@ mod group_by;
 mod h_stack;
 
 #[cfg(feature = "contrib")]
+mod permutation;
+
+#[cfg(feature = "contrib")]
 pub(crate) mod select;
 
 #[cfg(feature = "contrib")]
@@ -35,6 +40,57 @@ mod source;
 
 #[cfg(feature = "contrib")]
 mod truncate;
+
+// Reuse column-lineage checks for projections that retain or replace columns.
+#[cfg(feature = "contrib")]
+fn is_identity(expr: &Expr, name: &PlSmallStr) -> bool {
+    match expr {
+        Expr::Alias(inner, _) => is_identity(inner, name),
+        Expr::Column(column) => column == name,
+        _ => false,
+    }
+}
+
+#[cfg(feature = "contrib")]
+fn unaffected(by: &HashSet<Expr>, changed_columns: &HashSet<PlSmallStr>) -> bool {
+    if changed_columns.is_empty() {
+        return true;
+    }
+    // Selectors may depend on columns without exposing them through root_names().
+    if by
+        .iter()
+        .any(|expr| expr.clone().meta().has_multiple_outputs())
+    {
+        return false;
+    }
+    let root_names = by
+        .iter()
+        .flat_map(|expr| expr.clone().meta().root_names())
+        .collect::<HashSet<_>>();
+
+    root_names.is_disjoint(changed_columns)
+}
+
+#[cfg(feature = "contrib")]
+fn retain_margins(margins: &[Margin], changed_columns: &HashSet<PlSmallStr>) -> Vec<Margin> {
+    margins
+        .iter()
+        .filter(|m| unaffected(&m.by, changed_columns))
+        .cloned()
+        .collect()
+}
+
+#[cfg(feature = "contrib")]
+fn retain_bounds(bounds: &Bounds, changed_columns: &HashSet<PlSmallStr>) -> Bounds {
+    Bounds(
+        bounds
+            .0
+            .iter()
+            .filter(|b| unaffected(&b.by, changed_columns))
+            .cloned()
+            .collect(),
+    )
+}
 
 #[bootstrap(
     features("contrib"),
@@ -104,9 +160,10 @@ impl StableDslPlan<FrameDistance<SymmetricIdDistance>, FrameDistance<SymmetricDi
         >,
     > {
         // matching errors only when the plan unambiguously contains a mis-specified truncation
-        let truncations = truncate::match_truncations(self.clone(), &input_metric.0.identifier)?.1;
-        if !truncations.is_empty() {
-            return truncate::make_stable_truncate(input_domain, input_metric, self);
+        if let Some(matched) =
+            truncate::match_truncations(self.clone(), &input_metric.0.identifier)?
+        {
+            return truncate::make_stable_truncate(input_domain, input_metric, matched);
         }
 
         match &self {
@@ -188,52 +245,44 @@ where
     }
 }
 
-macro_rules! impl_plan_bounded_dp {
-    ($ty:ty) => {
-        impl<MO: UnboundedMetric> StableDslPlan<$ty, FrameDistance<MO>> for DslPlan
-        where
-            DslPlan: StableDslPlan<<$ty as BoundedMetric>::UnboundedMetric, FrameDistance<MO>>,
+impl<MO: UnboundedMetric> StableDslPlan<ChangeOneDistance, FrameDistance<MO>> for DslPlan
+where
+    DslPlan: StableDslPlan<SymmetricDistance, FrameDistance<MO>>,
+{
+    fn make_stable(
+        self,
+        input_domain: DslPlanDomain,
+        input_metric: ChangeOneDistance,
+    ) -> Fallible<Transformation<DslPlanDomain, ChangeOneDistance, DslPlanDomain, FrameDistance<MO>>>
+    {
+        let mut middle_domain = input_domain.clone();
+        if let Some(prev_margin) = middle_domain
+            .margins
+            .iter_mut()
+            .find(|m| m.by == HashSet::new())
         {
-            fn make_stable(
-                self,
-                input_domain: DslPlanDomain,
-                input_metric: $ty,
-            ) -> Fallible<Transformation<DslPlanDomain, $ty, DslPlanDomain, FrameDistance<MO>>>
-            {
-                let mut middle_domain = input_domain.clone();
-                if let Some(prev_margin) = middle_domain
-                    .margins
-                    .iter_mut()
-                    .find(|m| m.by == HashSet::new())
-                {
-                    prev_margin.invariant = Some(Invariant::Lengths);
-                } else {
-                    middle_domain
-                        .margins
-                        .push(Margin::select().with_invariant_lengths());
-                }
-                let middle_metric = input_metric.to_unbounded();
-
-                Transformation::new(
-                    input_domain.clone(),
-                    input_metric.clone(),
-                    middle_domain.clone(),
-                    middle_metric.clone(),
-                    Function::new(Clone::clone),
-                    StabilityMap::new_from_constant(2),
-                )? >> self.make_stable(middle_domain, middle_metric)?
-            }
+            prev_margin.invariant = Some(Invariant::Lengths);
+        } else {
+            middle_domain
+                .margins
+                .push(Margin::select().with_invariant_lengths());
         }
-    };
-}
+        let middle_metric = input_metric.to_unbounded();
 
-impl_plan_bounded_dp!(HammingDistance);
-impl_plan_bounded_dp!(ChangeOneDistance);
+        Transformation::new(
+            input_domain.clone(),
+            input_metric,
+            middle_domain.clone(),
+            middle_metric.clone(),
+            Function::new(Clone::clone),
+            StabilityMap::new_from_constant(2),
+        )? >> self.make_stable(middle_domain, middle_metric)?
+    }
+}
 
 impl<MO: UnboundedMetric> StableDslPlan<ChangeOneIdDistance, FrameDistance<MO>> for DslPlan
 where
-    DslPlan:
-        StableDslPlan<<ChangeOneIdDistance as BoundedMetric>::UnboundedMetric, FrameDistance<MO>>,
+    DslPlan: StableDslPlan<SymmetricIdDistance, FrameDistance<MO>>,
 {
     fn make_stable(
         self,

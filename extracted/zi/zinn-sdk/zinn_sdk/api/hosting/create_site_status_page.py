@@ -88,7 +88,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CreateSiteStatusPageBody | Unset = UNSET,
 ) -> Response[Error | StatusPage]:
-    """The free basic status page for one hosted site (ANS-187).
+    """The free basic status page for one hosted site.
 
      Adds the site's uptime monitor (inside the organisation's monitor allowance) and a public status
     page showing it. Free for every hosted site; the own address, incident posts and subscribers stay in
@@ -125,7 +125,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CreateSiteStatusPageBody | Unset = UNSET,
 ) -> Error | StatusPage | None:
-    """The free basic status page for one hosted site (ANS-187).
+    """The free basic status page for one hosted site.
 
      Adds the site's uptime monitor (inside the organisation's monitor allowance) and a public status
     page showing it. Free for every hosted site; the own address, incident posts and subscribers stay in
@@ -157,7 +157,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CreateSiteStatusPageBody | Unset = UNSET,
 ) -> Response[Error | StatusPage]:
-    """The free basic status page for one hosted site (ANS-187).
+    """The free basic status page for one hosted site.
 
      Adds the site's uptime monitor (inside the organisation's monitor allowance) and a public status
     page showing it. Free for every hosted site; the own address, incident posts and subscribers stay in
@@ -192,7 +192,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CreateSiteStatusPageBody | Unset = UNSET,
 ) -> Error | StatusPage | None:
-    """The free basic status page for one hosted site (ANS-187).
+    """The free basic status page for one hosted site.
 
      Adds the site's uptime monitor (inside the organisation's monitor allowance) and a public status
     page showing it. Free for every hosted site; the own address, incident posts and subscribers stay in

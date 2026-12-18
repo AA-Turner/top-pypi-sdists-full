@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsProspectingRequest,
 ) -> Response[AdsProspectingPreviewEnvelope | Error]:
-    """Start building a Prospecting campaign preview from intent groups (za-158).
+    """Start building a Prospecting campaign preview from intent groups.
 
      Gated on `ads.manage`. Validates the template and its gates from stored rows, then STARTS the
     preview workflow and answers 202 with its `preview_id`; the account read (collision replay), the ONE
@@ -138,7 +138,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsProspectingRequest,
 ) -> AdsProspectingPreviewEnvelope | Error | None:
-    """Start building a Prospecting campaign preview from intent groups (za-158).
+    """Start building a Prospecting campaign preview from intent groups.
 
      Gated on `ads.manage`. Validates the template and its gates from stored rows, then STARTS the
     preview workflow and answers 202 with its `preview_id`; the account read (collision replay), the ONE
@@ -180,7 +180,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsProspectingRequest,
 ) -> Response[AdsProspectingPreviewEnvelope | Error]:
-    """Start building a Prospecting campaign preview from intent groups (za-158).
+    """Start building a Prospecting campaign preview from intent groups.
 
      Gated on `ads.manage`. Validates the template and its gates from stored rows, then STARTS the
     preview workflow and answers 202 with its `preview_id`; the account read (collision replay), the ONE
@@ -225,7 +225,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsProspectingRequest,
 ) -> AdsProspectingPreviewEnvelope | Error | None:
-    """Start building a Prospecting campaign preview from intent groups (za-158).
+    """Start building a Prospecting campaign preview from intent groups.
 
      Gated on `ads.manage`. Validates the template and its gates from stored rows, then STARTS the
     preview workflow and answers 202 with its `preview_id`; the account read (collision replay), the ONE

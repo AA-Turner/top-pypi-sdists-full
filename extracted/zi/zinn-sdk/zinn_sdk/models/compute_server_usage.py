@@ -20,7 +20,7 @@ class ComputeServerUsage:
         period (str):
         hours (int): Started hours rated in the month.
         rated_minor (int): Whole minor units rated. A sub-unit remainder is carried, never rounded up.
-        settled_minor (int): Net of tax
+        settled_minor (int): Net of tax, paid from the balance.
         unsettled_minor (int): Rated and not yet paid.
         currency (str):
         settlements (list[ComputeUsageSettlement]):

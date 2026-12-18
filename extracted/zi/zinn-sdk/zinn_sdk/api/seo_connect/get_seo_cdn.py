@@ -62,12 +62,12 @@ def sync_detailed(
 ) -> Response[Error | SeoCdn]:
     """The Zinn® CDN for this site — offered here or not, its zone, this month, its price.
 
-     Zinn® SEO stage CDN1 (zs-658, owner decision Q182). A WordPress site hosted ELSEWHERE can serve its
-    images, CSS, JavaScript and fonts from the Zinn® CDN (a Bunny pull zone pulling from the site's own
-    https origin; the plugin rewrites static asset URLs to `zone.hostname`). `offered` is false for a
-    site hosted with us (it keeps the Premium CDN tier) and for a site not on `https://`. `price` is
-    derived from the vendor's cost at the 2x markup: USD micros per decimal GB per billing band, and the
-    monthly minimum. Free. Needs `seo.read`.
+     Zinn® SEO stage CDN1. A WordPress site hosted ELSEWHERE can serve its images, CSS, JavaScript and
+    fonts from the Zinn® CDN (a Bunny pull zone pulling from the site's own https origin; the plugin
+    rewrites static asset URLs to `zone.hostname`). `offered` is false for a site hosted with us (it
+    keeps the Premium CDN tier) and for a site not on `https://`. `price` is derived from the vendor's
+    cost at the 2x markup: USD micros per decimal GB per billing band, and the monthly minimum. Free.
+    Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -92,12 +92,12 @@ def sync(
 ) -> Error | SeoCdn | None:
     """The Zinn® CDN for this site — offered here or not, its zone, this month, its price.
 
-     Zinn® SEO stage CDN1 (zs-658, owner decision Q182). A WordPress site hosted ELSEWHERE can serve its
-    images, CSS, JavaScript and fonts from the Zinn® CDN (a Bunny pull zone pulling from the site's own
-    https origin; the plugin rewrites static asset URLs to `zone.hostname`). `offered` is false for a
-    site hosted with us (it keeps the Premium CDN tier) and for a site not on `https://`. `price` is
-    derived from the vendor's cost at the 2x markup: USD micros per decimal GB per billing band, and the
-    monthly minimum. Free. Needs `seo.read`.
+     Zinn® SEO stage CDN1. A WordPress site hosted ELSEWHERE can serve its images, CSS, JavaScript and
+    fonts from the Zinn® CDN (a Bunny pull zone pulling from the site's own https origin; the plugin
+    rewrites static asset URLs to `zone.hostname`). `offered` is false for a site hosted with us (it
+    keeps the Premium CDN tier) and for a site not on `https://`. `price` is derived from the vendor's
+    cost at the 2x markup: USD micros per decimal GB per billing band, and the monthly minimum. Free.
+    Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -118,12 +118,12 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoCdn]:
     """The Zinn® CDN for this site — offered here or not, its zone, this month, its price.
 
-     Zinn® SEO stage CDN1 (zs-658, owner decision Q182). A WordPress site hosted ELSEWHERE can serve its
-    images, CSS, JavaScript and fonts from the Zinn® CDN (a Bunny pull zone pulling from the site's own
-    https origin; the plugin rewrites static asset URLs to `zone.hostname`). `offered` is false for a
-    site hosted with us (it keeps the Premium CDN tier) and for a site not on `https://`. `price` is
-    derived from the vendor's cost at the 2x markup: USD micros per decimal GB per billing band, and the
-    monthly minimum. Free. Needs `seo.read`.
+     Zinn® SEO stage CDN1. A WordPress site hosted ELSEWHERE can serve its images, CSS, JavaScript and
+    fonts from the Zinn® CDN (a Bunny pull zone pulling from the site's own https origin; the plugin
+    rewrites static asset URLs to `zone.hostname`). `offered` is false for a site hosted with us (it
+    keeps the Premium CDN tier) and for a site not on `https://`. `price` is derived from the vendor's
+    cost at the 2x markup: USD micros per decimal GB per billing band, and the monthly minimum. Free.
+    Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -146,12 +146,12 @@ async def asyncio(
 ) -> Error | SeoCdn | None:
     """The Zinn® CDN for this site — offered here or not, its zone, this month, its price.
 
-     Zinn® SEO stage CDN1 (zs-658, owner decision Q182). A WordPress site hosted ELSEWHERE can serve its
-    images, CSS, JavaScript and fonts from the Zinn® CDN (a Bunny pull zone pulling from the site's own
-    https origin; the plugin rewrites static asset URLs to `zone.hostname`). `offered` is false for a
-    site hosted with us (it keeps the Premium CDN tier) and for a site not on `https://`. `price` is
-    derived from the vendor's cost at the 2x markup: USD micros per decimal GB per billing band, and the
-    monthly minimum. Free. Needs `seo.read`.
+     Zinn® SEO stage CDN1. A WordPress site hosted ELSEWHERE can serve its images, CSS, JavaScript and
+    fonts from the Zinn® CDN (a Bunny pull zone pulling from the site's own https origin; the plugin
+    rewrites static asset URLs to `zone.hostname`). `offered` is false for a site hosted with us (it
+    keeps the Premium CDN tier) and for a site not on `https://`. `price` is derived from the vendor's
+    cost at the 2x markup: USD micros per decimal GB per billing band, and the monthly minimum. Free.
+    Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

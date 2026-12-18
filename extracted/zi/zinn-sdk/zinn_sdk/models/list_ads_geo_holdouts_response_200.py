@@ -19,7 +19,7 @@ class ListAdsGeoHoldoutsResponse200:
     """
     Attributes:
         data (list[AdsGeoHoldout]):
-        settings (AdsGeoHoldoutSettings): The customer's geo hold-out thresholds (za-202); Recommended where never set.
+        settings (AdsGeoHoldoutSettings): The customer's geo hold-out thresholds; Recommended where never set.
     """
 
     data: list[AdsGeoHoldout]

@@ -564,6 +564,53 @@ class TestBareMetalNodeListFirmware(base.BaseBaremetalTest):
         self.assertEqual({'firmware': []}, result)
 
 
+class TestBareMetalNodeStates(base.BaseBaremetalTest):
+    def test_node_states(self):
+        node = self.create_node()
+        result = self.operator_cloud.baremetal.fetch_node_states(node.id)
+        self.assertEqual(node.id, result.id)
+        self.assertEqual(node.provision_state, result.provision_state)
+        self.assertEqual(node.power_state, result.power_state)
+        self.assertEqual(node.last_error, result.last_error)
+
+
+class TestBareMetalNodeTargetRaidConfig(base.BaseBaremetalTest):
+    # 1.31 is needed to select the fake RAID interface on create
+    min_microversion = '1.31'
+
+    def test_target_raid_config(self):
+        node = self.create_node(raid_interface='fake')
+        config = {
+            'logical_disks': [
+                {'size_gb': 10, 'raid_level': '1', 'is_root_volume': True}
+            ]
+        }
+
+        self.operator_cloud.baremetal.set_node_target_raid_config(node, config)
+        node = self.operator_cloud.baremetal.get_node(node.id)
+        self.assertEqual(config, node.target_raid_config)
+
+        self.operator_cloud.baremetal.set_node_target_raid_config(node, {})
+        node = self.operator_cloud.baremetal.get_node(node.id)
+        self.assertEqual({}, node.target_raid_config)
+
+
+class TestBareMetalNodeChildren(base.BaseBaremetalTest):
+    min_microversion = '1.83'
+
+    def test_node_children(self):
+        parent = self.create_node()
+        child = self.create_node(parent_node=parent.id)
+        # A node without children returns an empty list
+        self.assertEqual(
+            [], self.operator_cloud.baremetal.node_children(child)
+        )
+        self.assertEqual(
+            [child.id],
+            self.operator_cloud.baremetal.node_children(parent),
+        )
+
+
 class TestBareMetalNodeInstanceName(base.BaseBaremetalTest):
     min_microversion = '1.104'
 

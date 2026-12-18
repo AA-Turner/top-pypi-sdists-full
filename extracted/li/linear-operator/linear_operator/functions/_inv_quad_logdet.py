@@ -88,7 +88,7 @@ class InvQuadLogdet(Function):
 
                 warnings.warn(
                     "The deterministic probes feature is now deprecated. "
-                    "See https://github.com/cornellius-gp/linear_operator/pull/1836.",
+                    "See https://github.com/cornellius-gp/gpytorch/pull/1836.",
                     DeprecationWarning,
                 )
                 base_samples = settings.deterministic_probes.probe_vectors
@@ -106,7 +106,7 @@ class InvQuadLogdet(Function):
             else:
                 probe_vectors = precond_lt.zero_mean_mvn_samples(num_random_probes)
             probe_vectors = probe_vectors.unsqueeze(-2).transpose(0, -2).squeeze(0).mT.contiguous()
-            probe_vector_norms = torch.norm(probe_vectors, p=2, dim=-2, keepdim=True)
+            probe_vector_norms = torch.linalg.vector_norm(probe_vectors, ord=2, dim=-2, keepdim=True)
             probe_vectors = probe_vectors.div(probe_vector_norms)
 
         # Probe vectors

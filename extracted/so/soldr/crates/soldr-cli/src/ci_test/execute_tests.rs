@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::CommandEnvExt as _;
 use std::collections::BTreeMap;
 
 fn test_stage(name: &str) -> Stage {
@@ -23,14 +24,11 @@ fn shell_child(script: &str, fixture_dir: Option<&std::path::Path>) -> Child {
     let mut command = Command::new("sh");
     command.args(["-c", script]);
     if let Some(directory) = fixture_dir {
-        command.env("FIXTURE_DIR", directory);
+        command.env_key(crate::core::EnvKey::FixtureDir, directory);
     }
     crate::cargo_front_door::configure_cargo_child_for_timeout(&mut command);
     command
-        .env(
-            crate::cargo_front_door::INHERIT_PARENT_PROCESS_GROUP_ENV,
-            "1",
-        )
+        .env_key(crate::core::EnvKey::SoldrInternalInheritProcessGroup, "1")
         .spawn()
         .expect("spawn process fixture")
 }
@@ -117,8 +115,8 @@ fn dylint_tool_path_keeps_the_exact_toolchain_path() {
     let tool_bin = PathBuf::from("managed-dylint-bin");
     let nightly_bin = PathBuf::from("exact-nightly-bin");
     let mut command = Command::new("unused");
-    command.env(
-        "PATH",
+    command.env_key(
+        crate::core::EnvKey::Path,
         std::env::join_paths([nightly_bin.as_path()]).expect("nightly path"),
     );
 
@@ -136,11 +134,8 @@ fn dylint_tool_path_keeps_the_exact_toolchain_path() {
 #[test]
 fn stage_children_cannot_checkpoint_the_shared_ci_test_daemon() {
     let mut command = Command::new("unused");
-    command.env(crate::zccache::SOLDR_CACHE_LIFECYCLE_ENV_VAR, "command");
-    command.env(
-        crate::zccache::SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS_ENV_VAR,
-        "30",
-    );
+    command.env_key(crate::core::EnvKey::SoldrCacheLifecycle, "command");
+    command.env_key(crate::core::EnvKey::SoldrCacheShutdownTimeoutSecs, "30");
 
     configure_stage_cache_lifecycle(&mut command);
 
@@ -228,9 +223,9 @@ fn only_nextest_execution_receives_the_memory_admission_controls() {
     };
     let execution = admission_keys("nextest");
     for key in [
-        super::super::test_pressure::ADMISSION_DIR_ENV,
-        super::super::test_pressure::SUMMARY_ENV,
-        super::super::test_pressure::CEILING_ENV,
+        super::super::test_pressure::ADMISSION_DIR_ENV.name(),
+        super::super::test_pressure::SUMMARY_ENV.name(),
+        super::super::test_pressure::CEILING_ENV.name(),
     ] {
         assert!(
             execution.iter().any(|seen| seen == key),
@@ -996,6 +991,79 @@ fn report_summary_groups_repeated_normalized_identities() {
 }
 
 #[test]
+fn report_summary_tracks_stages_and_cache_outcomes_in_json_and_warnings() {
+    let directory = kernal_api::fs::TemporaryDirectory::new().expect("report directory");
+    let path = directory.path().join("events.jsonl");
+    std::fs::write(
+        &path,
+        concat!(
+            "{\"stage\":\"dylint-library\",\"cache_outcome\":2,\"identity\":{\"digest\":\"probe\",\"compiler\":\"rustc\",\"crate_name\":\"rustix\"}}\n",
+            "{\"stage\":\"dylint-cook\",\"cache_outcome\":1,\"identity\":{\"digest\":\"probe\",\"compiler\":\"rustc\",\"crate_name\":\"rustix\"}}\n",
+            "{\"stage\":\"nextest-compile\",\"cache_outcome\":1,\"identity\":{\"digest\":\"unique\",\"compiler\":\"/usr/bin/cc\",\"source\":\"src/a.c\"}}\n",
+            "{\"stage\":\"clippy\",\"cache_outcome\":3,\"identity\":{\"digest\":\"probe\",\"compiler\":\"rustc\",\"crate_name\":\"rustix\"}}\n"
+        ),
+    )
+    .expect("write report");
+
+    let report = summarize_compiler_report(&path).expect("read report");
+    assert_eq!(report.compiler_executions, 4);
+    assert_eq!(report.unique_identities, 2);
+    assert_eq!(report.duplicate_executions, 2);
+    assert_eq!(report.cache_outcomes.hits, 2);
+    assert_eq!(report.cache_outcomes.misses, 1);
+    assert_eq!(report.cache_outcomes.errors, 1);
+    assert_eq!(report.cache_outcomes.unknown, 0);
+
+    let duplicate = &report.duplicates[0];
+    assert_eq!(duplicate.identity.digest, "probe");
+    assert_eq!(duplicate.executions, 3);
+    assert_eq!(
+        duplicate.stages,
+        vec!["dylint-library", "dylint-cook", "clippy"]
+    );
+    assert_eq!(duplicate.cache_outcomes.hits, 1);
+    assert_eq!(duplicate.cache_outcomes.misses, 1);
+    assert_eq!(duplicate.cache_outcomes.errors, 1);
+    assert_eq!(duplicate.stage_cache_outcomes["dylint-library"].misses, 1);
+    assert_eq!(duplicate.stage_cache_outcomes["dylint-cook"].hits, 1);
+    assert_eq!(duplicate.stage_cache_outcomes["clippy"].errors, 1);
+
+    let warning = format_duplicate_warning(duplicate);
+    assert!(
+        warning.contains("duplicate compiler identity probe executed 3 times"),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("cache: hits=1, misses=1, errors=1"),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("dylint-cook(hits=1, misses=0)"),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("dylint-library(hits=0, misses=1)"),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("clippy(hits=0, misses=0, errors=1)"),
+        "{warning}"
+    );
+
+    let summary_path = directory.path().join("events.summary.json");
+    write_compiler_run_report(&summary_path, &report).expect("write summary");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&summary_path).expect("read summary"))
+            .expect("valid summary json");
+    assert_eq!(parsed["duplicates"][0]["cache_outcomes"]["hits"], 1);
+    assert_eq!(parsed["duplicates"][0]["cache_outcomes"]["misses"], 1);
+    assert_eq!(
+        parsed["duplicates"][0]["stage_cache_outcomes"]["dylint-cook"]["hits"],
+        1
+    );
+}
+
+#[test]
 fn material_artifacts_skip_bookkeeping_and_list_real_files_in_order() {
     let root = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
     let target = root.path().join("target");
@@ -1036,4 +1104,16 @@ fn material_artifacts_skip_bookkeeping_and_list_real_files_in_order() {
             .len(),
         1
     );
+}
+
+/// The build-dir layout (pinned nightly) has no `debug/deps`; dependency
+/// artifacts live under `debug/build`. Both must count as a populated tree.
+#[test]
+fn tree_populated_sees_either_cargo_layout() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+    let debug = temp.path().join("debug");
+    assert!(!super::tree_populated(&debug.join("deps")));
+    std::fs::create_dir_all(debug.join("build/dep/0123456789abcdef/out")).expect("build tree");
+    assert!(super::tree_populated(&debug.join("build")));
+    assert!(!super::tree_populated(&debug.join("deps")));
 }

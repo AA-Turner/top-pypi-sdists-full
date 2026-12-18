@@ -74,11 +74,10 @@ def sync_detailed(
 
      Every data centre a new site may be placed in: the regions of our own fleet that currently have a
     worker able to take the site — active, accepting deploys, not full, serving the line, in the pool
-    its sites are placed in. ⚖️ Owner ruling 2026-09-22: only regions with real fleet capacity are
-    offered, so the managed-range (resold) locations this endpoint also returned until then are no
-    longer offered. The same list, with city and name key, is `listHostingRegions`. The answer carries
-    no tenant scope; it is authenticated only because it describes our estate rather than being
-    marketing copy.
+    its sites are placed in. Only regions with real fleet capacity are offered, so the managed-range
+    (resold) locations this endpoint also returned until then are no longer offered. The same list, with
+    city and name key, is `listHostingRegions`. The answer carries no tenant scope; it is authenticated
+    only because it describes our estate rather than being marketing copy.
 
     An empty list is a real answer, not an error: nothing is activated and no fleet worker can take the
     site, a managed-range location could not be pinned with the configuration present, or the line is
@@ -123,11 +122,10 @@ def sync(
 
      Every data centre a new site may be placed in: the regions of our own fleet that currently have a
     worker able to take the site — active, accepting deploys, not full, serving the line, in the pool
-    its sites are placed in. ⚖️ Owner ruling 2026-09-22: only regions with real fleet capacity are
-    offered, so the managed-range (resold) locations this endpoint also returned until then are no
-    longer offered. The same list, with city and name key, is `listHostingRegions`. The answer carries
-    no tenant scope; it is authenticated only because it describes our estate rather than being
-    marketing copy.
+    its sites are placed in. Only regions with real fleet capacity are offered, so the managed-range
+    (resold) locations this endpoint also returned until then are no longer offered. The same list, with
+    city and name key, is `listHostingRegions`. The answer carries no tenant scope; it is authenticated
+    only because it describes our estate rather than being marketing copy.
 
     An empty list is a real answer, not an error: nothing is activated and no fleet worker can take the
     site, a managed-range location could not be pinned with the configuration present, or the line is
@@ -167,11 +165,10 @@ async def asyncio_detailed(
 
      Every data centre a new site may be placed in: the regions of our own fleet that currently have a
     worker able to take the site — active, accepting deploys, not full, serving the line, in the pool
-    its sites are placed in. ⚖️ Owner ruling 2026-09-22: only regions with real fleet capacity are
-    offered, so the managed-range (resold) locations this endpoint also returned until then are no
-    longer offered. The same list, with city and name key, is `listHostingRegions`. The answer carries
-    no tenant scope; it is authenticated only because it describes our estate rather than being
-    marketing copy.
+    its sites are placed in. Only regions with real fleet capacity are offered, so the managed-range
+    (resold) locations this endpoint also returned until then are no longer offered. The same list, with
+    city and name key, is `listHostingRegions`. The answer carries no tenant scope; it is authenticated
+    only because it describes our estate rather than being marketing copy.
 
     An empty list is a real answer, not an error: nothing is activated and no fleet worker can take the
     site, a managed-range location could not be pinned with the configuration present, or the line is
@@ -214,11 +211,10 @@ async def asyncio(
 
      Every data centre a new site may be placed in: the regions of our own fleet that currently have a
     worker able to take the site — active, accepting deploys, not full, serving the line, in the pool
-    its sites are placed in. ⚖️ Owner ruling 2026-09-22: only regions with real fleet capacity are
-    offered, so the managed-range (resold) locations this endpoint also returned until then are no
-    longer offered. The same list, with city and name key, is `listHostingRegions`. The answer carries
-    no tenant scope; it is authenticated only because it describes our estate rather than being
-    marketing copy.
+    its sites are placed in. Only regions with real fleet capacity are offered, so the managed-range
+    (resold) locations this endpoint also returned until then are no longer offered. The same list, with
+    city and name key, is `listHostingRegions`. The answer carries no tenant scope; it is authenticated
+    only because it describes our estate rather than being marketing copy.
 
     An empty list is a real answer, not an error: nothing is activated and no fleet worker can take the
     site, a managed-range location could not be pinned with the configuration present, or the line is

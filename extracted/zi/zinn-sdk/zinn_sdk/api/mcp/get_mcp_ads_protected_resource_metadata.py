@@ -48,7 +48,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[OAuthProtectedResourceMetadata]:
-    """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728 §3.1).
+    """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728).
 
      The document a `401` from `/v1/mcp/ads` points at. Its `resource` is `…/v1/mcp/ads` and
     `scopes_supported` lists only the permissions a Zinn® Ads tool needs. Unauthenticated.
@@ -74,7 +74,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> OAuthProtectedResourceMetadata | None:
-    """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728 §3.1).
+    """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728).
 
      The document a `401` from `/v1/mcp/ads` points at. Its `resource` is `…/v1/mcp/ads` and
     `scopes_supported` lists only the permissions a Zinn® Ads tool needs. Unauthenticated.
@@ -96,7 +96,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[OAuthProtectedResourceMetadata]:
-    """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728 §3.1).
+    """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728).
 
      The document a `401` from `/v1/mcp/ads` points at. Its `resource` is `…/v1/mcp/ads` and
     `scopes_supported` lists only the permissions a Zinn® Ads tool needs. Unauthenticated.
@@ -120,7 +120,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> OAuthProtectedResourceMetadata | None:
-    """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728 §3.1).
+    """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728).
 
      The document a `401` from `/v1/mcp/ads` points at. Its `resource` is `…/v1/mcp/ads` and
     `scopes_supported` lists only the permissions a Zinn® Ads tool needs. Unauthenticated.

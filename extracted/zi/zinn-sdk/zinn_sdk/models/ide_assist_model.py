@@ -20,8 +20,8 @@ class IdeAssistModel:
         Attributes:
             model (str):
             priced (bool): Always `true`. Kept so an older editor build that reads it keeps working, and because a field
-                that is now an invariant is worth stating: **an unpriced model is not offered.** Owner ruling 2026-09-09 — *"it
-                can never say unknown!"* — after 33 of the 45 verified models on production had no price and the picker said so.
+                that is now an invariant is worth stating: **an unpriced model is not offered.** — after 33 of the 45 verified
+                models on production had no price and the picker said so.
             default (bool): Whether this is the automatic choice — the cheapest that can do the job.
             input_usd_per_mtok (str): USD per 1,000,000 prompt tokens. A **string**, not a number: an exact decimal to six
                 places, and JSON has one number type, which is a float.

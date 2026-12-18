@@ -14,9 +14,9 @@ T = TypeVar("T", bound="SiteSiteModeType0")
 
 @_attrs_define
 class SiteSiteModeType0:
-    """P3-136: the site is showing its coming-soon or maintenance page instead of the site. `null` when the site is live
-    (and on responses that do not compute it, such as create). Filled for a whole list page in one query. The full
-    settings are `GET /v1/sites/{siteId}/site-mode`.
+    """The site is showing its coming-soon or maintenance page instead of the site. `null` when the site is live (and on
+    responses that do not compute it, such as create). Filled for a whole list page in one query. The full settings are
+    `GET /v1/sites/{siteId}/site-mode`.
 
         Attributes:
             mode (SiteSiteModeType0Mode):

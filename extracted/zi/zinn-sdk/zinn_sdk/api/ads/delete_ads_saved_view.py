@@ -75,7 +75,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Remove a saved view (za-286).
+    """Remove a saved view.
 
      Gated on `ads.view`; a view with a scheduled e-mail needs `ads.manage` (`422 viewMailManage`;
     removing it stops the e-mail). Audit action `ads.saved_view.delete`.
@@ -107,7 +107,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Remove a saved view (za-286).
+    """Remove a saved view.
 
      Gated on `ads.view`; a view with a scheduled e-mail needs `ads.manage` (`422 viewMailManage`;
     removing it stops the e-mail). Audit action `ads.saved_view.delete`.
@@ -134,7 +134,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Remove a saved view (za-286).
+    """Remove a saved view.
 
      Gated on `ads.view`; a view with a scheduled e-mail needs `ads.manage` (`422 viewMailManage`;
     removing it stops the e-mail). Audit action `ads.saved_view.delete`.
@@ -164,7 +164,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Remove a saved view (za-286).
+    """Remove a saved view.
 
      Gated on `ads.view`; a view with a scheduled e-mail needs `ads.manage` (`422 viewMailManage`;
     removing it stops the e-mail). Audit action `ads.saved_view.delete`.

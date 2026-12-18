@@ -17,7 +17,7 @@ T = TypeVar("T", bound="ConnectAdsWordPressZarazResponse201")
 class ConnectAdsWordPressZarazResponse201:
     """
     Attributes:
-        data (AdsZarazConnection): A Cloudflare zone connected for Zaraz (za-131). The token is in Vault, never here;
+        data (AdsZarazConnection): A Cloudflare zone connected for Zaraz. The token is in Vault, never here;
             `token_hint` is its last four characters.
     """
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: langchain-mongodb
-Version: 0.12.1
+Version: 0.12.2
 Summary: An integration package connecting MongoDB and LangChain
 License-File: LICENSE
 Requires-Python: >=3.11
@@ -13,7 +13,7 @@ Requires-Dist: numpy>=1.26; python_version < '3.14'
 Requires-Dist: numpy>=2.3.2; python_version >= '3.14'
 Requires-Dist: pydantic>=2.13.0
 Requires-Dist: pymongo-search-utils>=0.3.1
-Requires-Dist: pymongo>=4.6.1
+Requires-Dist: pymongo>=4.18.2
 Provides-Extra: viz
 Requires-Dist: holoviews>=1.19; extra == 'viz'
 Requires-Dist: networkx>=3.0; extra == 'viz'

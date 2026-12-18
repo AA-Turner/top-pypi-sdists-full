@@ -1,5 +1,13 @@
 pub const PROGRAMMATIC_ACCESS_TOKEN: &str = "PROGRAMMATIC_ACCESS_TOKEN";
 pub const KEYPAIR_JWT: &str = "KEYPAIR_JWT";
+/// The driver-protocol `AUTHENTICATOR` of a key-pair login.
+pub const SNOWFLAKE_JWT: &str = "SNOWFLAKE_JWT";
+/// The PEM label of an encrypted PKCS#8 key.
+pub const ENCRYPTED_PKCS8_LABEL: &str = "BEGIN ENCRYPTED PRIVATE KEY";
+/// The header of a PEM key encrypted in OpenSSL's old format.
+pub const LEGACY_ENCRYPTED_PEM_MARK: &str = "Proc-Type: 4,ENCRYPTED";
+/// The OAuth scope that asks for a role, as the Snowflake connector writes it when none is given.
+pub const ROLE_SCOPE_PREFIX: &str = "session:role:";
 /// Snowflake accepts key-pair JWTs for at most one hour.
 pub const JWT_LIFETIME_SECS: u64 = 3540;
 pub const JWT_REFRESH_MARGIN_SECS: u64 = 300;
@@ -21,6 +29,10 @@ pub const SIGN_IN_FAILED_PAGE: &str = "<!doctype html><title>SQLLoad</title><p>T
 /// Where the browser sign-in redirects to: SQLLoad listens there.
 pub const LOOPBACK_HOST: &str = "127.0.0.1";
 pub const LOOPBACK_SCHEME: &str = "http";
+/// The scheme a token endpoint off this machine must use, so the client secret never crosses the network in clear text.
+pub const SECURE_SCHEME: &str = "https";
+/// The host name of this machine.
+pub const LOCALHOST: &str = "localhost";
 /// How long the browser sign-in may take before SQLLoad stops waiting.
 pub const SIGN_IN_TIMEOUT_SECS: u64 = 300;
 /// How long one connection to the sign-in listener may take to send its request.
@@ -48,3 +60,9 @@ pub const INVALID_GRANT: &str = "invalid_grant";
 pub const DEFAULT_GOOGLE_TOKEN_SECS: u64 = 3600;
 /// The most of a Google token endpoint's error text an error shows.
 pub const GOOGLE_ERROR_CHARS: usize = 300;
+/// What the token cache keys an MFA token by, after the account URL and user.
+pub const MFA_TOKEN_CACHE_KEY: &str = "MFA";
+/// How long Snowflake honours an MFA token.
+pub const MFA_TOKEN_LIFETIME_SECS: u64 = 4 * 60 * 60;
+/// Why a password sign-in can't call Snowflake's REST APIs.
+pub const PASSWORD_HAS_NO_BEARER: &str = "a password sign-in works only over a driver session, not Snowflake's SQL API, Snowpipe or Snowpipe Streaming";

@@ -61,14 +61,13 @@ def sync_detailed(
 ) -> Response[Error | SeoOfferCatalogue]:
     """What Zinn® sells inside the plugin, each product priced from its live row.
 
-     Every offer the plugin can show beside a finding (stage C3, zs-601 … zs-616): link placements,
-    domains, Wayback restore hosting, domain vetting, reputation monitoring, local citations, uptime
-    monitoring, hosting and migration, the footprint check, security clean-up and backups, expert
-    services (the audit, monthly SEO and the done-for-you move from another SEO plugin, `experts` →
-    `migration`, Q348), the referral programme and the SEO tool bundle. Each product carries the price
-    read from its catalogue row now; a product whose row is missing, switched off or cannot be fulfilled
-    comes back `available: false` with no price, and an offer with no available product is not shown.
-    Spends nothing.
+     Every offer the plugin can show beside a finding (stage C3): link placements, domains, Wayback
+    restore hosting, domain vetting, reputation monitoring, local citations, uptime monitoring, hosting
+    and migration, the footprint check, security clean-up and backups, expert services (the audit,
+    monthly SEO and the done-for-you move from another SEO plugin, `experts` → `migration`, Q348), the
+    referral programme and the SEO tool bundle. Each product carries the price read from its catalogue
+    row now; a product whose row is missing, switched off or cannot be fulfilled comes back `available:
+    false` with no price, and an offer with no available product is not shown. Spends nothing.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -93,14 +92,13 @@ def sync(
 ) -> Error | SeoOfferCatalogue | None:
     """What Zinn® sells inside the plugin, each product priced from its live row.
 
-     Every offer the plugin can show beside a finding (stage C3, zs-601 … zs-616): link placements,
-    domains, Wayback restore hosting, domain vetting, reputation monitoring, local citations, uptime
-    monitoring, hosting and migration, the footprint check, security clean-up and backups, expert
-    services (the audit, monthly SEO and the done-for-you move from another SEO plugin, `experts` →
-    `migration`, Q348), the referral programme and the SEO tool bundle. Each product carries the price
-    read from its catalogue row now; a product whose row is missing, switched off or cannot be fulfilled
-    comes back `available: false` with no price, and an offer with no available product is not shown.
-    Spends nothing.
+     Every offer the plugin can show beside a finding (stage C3): link placements, domains, Wayback
+    restore hosting, domain vetting, reputation monitoring, local citations, uptime monitoring, hosting
+    and migration, the footprint check, security clean-up and backups, expert services (the audit,
+    monthly SEO and the done-for-you move from another SEO plugin, `experts` → `migration`, Q348), the
+    referral programme and the SEO tool bundle. Each product carries the price read from its catalogue
+    row now; a product whose row is missing, switched off or cannot be fulfilled comes back `available:
+    false` with no price, and an offer with no available product is not shown. Spends nothing.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -121,14 +119,13 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoOfferCatalogue]:
     """What Zinn® sells inside the plugin, each product priced from its live row.
 
-     Every offer the plugin can show beside a finding (stage C3, zs-601 … zs-616): link placements,
-    domains, Wayback restore hosting, domain vetting, reputation monitoring, local citations, uptime
-    monitoring, hosting and migration, the footprint check, security clean-up and backups, expert
-    services (the audit, monthly SEO and the done-for-you move from another SEO plugin, `experts` →
-    `migration`, Q348), the referral programme and the SEO tool bundle. Each product carries the price
-    read from its catalogue row now; a product whose row is missing, switched off or cannot be fulfilled
-    comes back `available: false` with no price, and an offer with no available product is not shown.
-    Spends nothing.
+     Every offer the plugin can show beside a finding (stage C3): link placements, domains, Wayback
+    restore hosting, domain vetting, reputation monitoring, local citations, uptime monitoring, hosting
+    and migration, the footprint check, security clean-up and backups, expert services (the audit,
+    monthly SEO and the done-for-you move from another SEO plugin, `experts` → `migration`, Q348), the
+    referral programme and the SEO tool bundle. Each product carries the price read from its catalogue
+    row now; a product whose row is missing, switched off or cannot be fulfilled comes back `available:
+    false` with no price, and an offer with no available product is not shown. Spends nothing.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -151,14 +148,13 @@ async def asyncio(
 ) -> Error | SeoOfferCatalogue | None:
     """What Zinn® sells inside the plugin, each product priced from its live row.
 
-     Every offer the plugin can show beside a finding (stage C3, zs-601 … zs-616): link placements,
-    domains, Wayback restore hosting, domain vetting, reputation monitoring, local citations, uptime
-    monitoring, hosting and migration, the footprint check, security clean-up and backups, expert
-    services (the audit, monthly SEO and the done-for-you move from another SEO plugin, `experts` →
-    `migration`, Q348), the referral programme and the SEO tool bundle. Each product carries the price
-    read from its catalogue row now; a product whose row is missing, switched off or cannot be fulfilled
-    comes back `available: false` with no price, and an offer with no available product is not shown.
-    Spends nothing.
+     Every offer the plugin can show beside a finding (stage C3): link placements, domains, Wayback
+    restore hosting, domain vetting, reputation monitoring, local citations, uptime monitoring, hosting
+    and migration, the footprint check, security clean-up and backups, expert services (the audit,
+    monthly SEO and the done-for-you move from another SEO plugin, `experts` → `migration`, Q348), the
+    referral programme and the SEO tool bundle. Each product carries the price read from its catalogue
+    row now; a product whose row is missing, switched off or cannot be fulfilled comes back `available:
+    false` with no price, and an offer with no available product is not shown. Spends nothing.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

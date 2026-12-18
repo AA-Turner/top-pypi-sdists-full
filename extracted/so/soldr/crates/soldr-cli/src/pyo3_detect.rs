@@ -5,6 +5,7 @@
 //! from process inspection so every soldr entry point can consume the same
 //! plan and the complete decision table stays unit-testable.
 
+use crate::core::CommandEnvExt as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -95,12 +96,28 @@ pub struct Pyo3BuildPlan {
 }
 
 impl Pyo3BuildPlan {
-    pub fn apply_to_command(&self, command: &mut Command) {
-        for (key, value) in &self.env {
-            if std::env::var_os(key).is_none() {
-                command.env(key, value);
+    pub fn apply_to_command(&self, command: &mut Command) -> Result<(), crate::core::SoldrError> {
+        use crate::core::{CommandEnvExt as _, EnvKey};
+        for (name, value) in &self.env {
+            let key = match EnvKey::from_name(name) {
+                Some(
+                    key @ (EnvKey::Pyo3Cross
+                    | EnvKey::PyO3CrossLibDir
+                    | EnvKey::Pyo3CrossPythonImplementation
+                    | EnvKey::Pyo3CrossPythonVersion
+                    | EnvKey::Pyo3NoPython),
+                ) => key,
+                _ => {
+                    return Err(crate::core::SoldrError::Other(format!(
+                        "unexpected PyO3 plan key {name:?}"
+                    )))
+                }
+            };
+            if key.get_os().is_none() {
+                command.env_key(key, value);
             }
         }
+        Ok(())
     }
 
     pub fn emit_diagnostic(&self) {
@@ -359,7 +376,8 @@ fn resolve_for_target(
             };
         }
     };
-    let compatibility_sysroot = std::env::var(COMPATIBILITY_ENV_VAR)
+    let compatibility_sysroot = crate::core::EnvKey::SoldrPyo3Compatibility
+        .var()
         .ok()
         .is_some_and(|value| {
             matches!(
@@ -367,7 +385,8 @@ fn resolve_for_target(
                 "1" | "true" | "yes" | "sysroot"
             )
         });
-    let raw_dylib_disabled = std::env::var("PYO3_USE_RAW_DYLIB")
+    let raw_dylib_disabled = crate::core::EnvKey::Pyo3UseRawDylib
+        .var()
         .ok()
         .is_some_and(|value| crate::core::is_off_value(&value));
     let mut detected = detected;
@@ -387,7 +406,8 @@ fn resolve_for_target(
 }
 
 fn build_kind_override() -> Option<BuildShape> {
-    match std::env::var(BUILD_KIND_ENV_VAR)
+    match crate::core::EnvKey::SoldrPyo3BuildKind
+        .var()
         .ok()?
         .trim()
         .to_ascii_lowercase()
@@ -401,7 +421,7 @@ fn build_kind_override() -> Option<BuildShape> {
 
 /// Whether the caller supplies a setting that takes precedence over Cargo-front-door planning.
 pub(crate) fn caller_configures_pyo3() -> bool {
-    std::env::vars_os().any(|(name, value)| {
+    crate::core::snapshot_vars_os().any(|(name, value)| {
         name.to_str()
             .is_some_and(|name| CALLER_CONFIG_VARS.contains(&name))
             && value.to_str().is_some()
@@ -409,7 +429,7 @@ pub(crate) fn caller_configures_pyo3() -> bool {
 }
 
 fn caller_pyo3_env() -> BTreeMap<String, String> {
-    std::env::vars()
+    crate::core::snapshot_vars()
         .filter(|(key, _)| key.starts_with("PYO3_"))
         .collect()
 }
@@ -417,7 +437,7 @@ fn caller_pyo3_env() -> BTreeMap<String, String> {
 pub fn resolve_build_target(args: &[String], workspace_root: &Path) -> String {
     choose_build_target(
         args,
-        std::env::var("CARGO_BUILD_TARGET").ok().as_deref(),
+        crate::core::EnvKey::CargoBuildTarget.var().ok().as_deref(),
         project_maturin_target(workspace_root).as_deref(),
         host_triple(),
     )
@@ -563,13 +583,13 @@ fn detect_workspace_pyo3(
     // Pin RUSTC to the resolved cargo's sibling, exactly as the maturin
     // dispatch does for the same failure class; an explicit caller RUSTC
     // always wins.
-    if std::env::var_os("RUSTC").is_none() {
+    if crate::core::EnvKey::Rustc.get_os().is_none() {
         if let Some(sibling) = cargo
             .parent()
             .map(|dir| dir.join(crate::platform::executable::name::native("rustc")))
             .filter(|path| path.is_file())
         {
-            command.env("RUSTC", sibling);
+            command.env_key(crate::core::EnvKey::Rustc, sibling);
         }
     }
     // Cargo metadata may invoke rustc through a rustup proxy. In managed CI
@@ -578,8 +598,8 @@ fn detect_workspace_pyo3(
     // the eventual cargo child does. Without it rustup reports that no
     // default toolchain is configured and PyO3 detection becomes lossy.
     crate::toolchain_dir_name::carry_toolchain_into_probe(&mut command, workspace_root);
-    command.env_remove("RUSTC_WRAPPER");
-    command.env_remove("RUSTC_WORKSPACE_WRAPPER");
+    command.env_remove_key(crate::core::EnvKey::RustcWrapper);
+    command.env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper);
     if !target.is_empty() {
         command.args(["--filter-platform", target]);
     }

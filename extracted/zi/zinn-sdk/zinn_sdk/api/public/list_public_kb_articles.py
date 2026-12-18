@@ -87,9 +87,9 @@ def sync_detailed(
     """Browse or search the knowledge base.
 
      **Anonymous** — no credential, no tenant. This is what the marketing site server-renders and what an
-    AI answer engine crawls (§2.18), so it must work with no authentication at all. Published articles
-    only, and that filter lives in every queryset rather than in a serializer so a new field or endpoint
-    cannot leak a draft. `locale` names what the reader wants; the payload's `locale` reports what they
+    AI answer engine crawls, so it must work with no authentication at all. Published articles only, and
+    that filter lives in every queryset rather than in a serializer so a new field or endpoint cannot
+    leak a draft. `locale` names what the reader wants; the payload's `locale` reports what they
     actually got, field by field, with English as the floor.
 
     Args:
@@ -134,9 +134,9 @@ def sync(
     """Browse or search the knowledge base.
 
      **Anonymous** — no credential, no tenant. This is what the marketing site server-renders and what an
-    AI answer engine crawls (§2.18), so it must work with no authentication at all. Published articles
-    only, and that filter lives in every queryset rather than in a serializer so a new field or endpoint
-    cannot leak a draft. `locale` names what the reader wants; the payload's `locale` reports what they
+    AI answer engine crawls, so it must work with no authentication at all. Published articles only, and
+    that filter lives in every queryset rather than in a serializer so a new field or endpoint cannot
+    leak a draft. `locale` names what the reader wants; the payload's `locale` reports what they
     actually got, field by field, with English as the floor.
 
     Args:
@@ -176,9 +176,9 @@ async def asyncio_detailed(
     """Browse or search the knowledge base.
 
      **Anonymous** — no credential, no tenant. This is what the marketing site server-renders and what an
-    AI answer engine crawls (§2.18), so it must work with no authentication at all. Published articles
-    only, and that filter lives in every queryset rather than in a serializer so a new field or endpoint
-    cannot leak a draft. `locale` names what the reader wants; the payload's `locale` reports what they
+    AI answer engine crawls, so it must work with no authentication at all. Published articles only, and
+    that filter lives in every queryset rather than in a serializer so a new field or endpoint cannot
+    leak a draft. `locale` names what the reader wants; the payload's `locale` reports what they
     actually got, field by field, with English as the floor.
 
     Args:
@@ -221,9 +221,9 @@ async def asyncio(
     """Browse or search the knowledge base.
 
      **Anonymous** — no credential, no tenant. This is what the marketing site server-renders and what an
-    AI answer engine crawls (§2.18), so it must work with no authentication at all. Published articles
-    only, and that filter lives in every queryset rather than in a serializer so a new field or endpoint
-    cannot leak a draft. `locale` names what the reader wants; the payload's `locale` reports what they
+    AI answer engine crawls, so it must work with no authentication at all. Published articles only, and
+    that filter lives in every queryset rather than in a serializer so a new field or endpoint cannot
+    leak a draft. `locale` names what the reader wants; the payload's `locale` reports what they
     actually got, field by field, with English as the floor.
 
     Args:

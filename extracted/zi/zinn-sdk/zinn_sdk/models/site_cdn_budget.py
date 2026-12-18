@@ -29,8 +29,8 @@ class SiteCdnBudget:
             ⛔ **Absent entirely when `metered` is `false`**, rather than sent as `false`. A site on the free or included
             tier has no credit account by design, so a `false` here would tell a customer their working CDN is off because
             they are not paying for a product they never bought. Absence means not applicable.
-        currency (str | Unset): ISO code denominating `cap_minor` and `spent_period_minor` (§2.8). ⛔ Absent when the org
-            has not opened metered credit, because minor units without an exponent are unreadable: a zero-decimal currency
+        currency (str | Unset): ISO code denominating `cap_minor` and `spent_period_minor`. ⛔ Absent when the org has
+            not opened metered credit, because minor units without an exponent are unreadable: a zero-decimal currency
             seeded into an amount field on an assumed exponent of 2 comes back a hundredfold wrong on the next save.
     """
 

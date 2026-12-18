@@ -70,7 +70,7 @@
 //! commands queued behind an in-flight flush, along with the rows ahead of
 //! them, are folded into the next write, so one write answers all of them.
 
-use crate::cache_lib::state_store::{open_state_db, StateDbHandle};
+use crate::cache_lib::state_store::{open_events_db, StateDbHandle};
 use crate::daemon::db::{Event, EventKind};
 use crate::daemon::wire::{self, prost_tagged_bytes};
 use crate::platform::sync::Mutex;
@@ -109,7 +109,7 @@ const CHANNEL_CAPACITY: usize = 4096;
 /// (wrapper killed mid-build) cannot grow the map without bound. On
 /// overflow the entry with the oldest last-observed timestamp is
 /// evicted; its finalization then falls back to the state-DB scan.
-const MAX_TRACKED_SESSIONS: usize = 128;
+pub(crate) const MAX_TRACKED_SESSIONS: usize = 128;
 
 /// Upper bound on per-unit compile events (`CompileStart` / `CompileEnd`) kept
 /// in the daemon's in-memory diagnostic ring buffer (soldr#4703).
@@ -249,18 +249,13 @@ impl BatchSink for PersistentWriter {
         let handle = match self.conn.take() {
             Some(handle) => handle,
             None => {
-                let handle = open_state_db(db_path)?;
+                let handle = open_events_db(db_path)?;
                 self.stats.opens.fetch_add(1, Ordering::Relaxed);
                 handle
             }
         };
         write_batch_on(&handle, batch)?;
-        // soldr#4704: when leased from `DaemonExclusiveGuard`, release the
-        // lease immediately so sibling daemon tasks can share the single
-        // exclusive connection without waiting for `WRITER_IDLE_CLOSE`.
-        if !handle.is_daemon_exclusive() {
-            self.conn = Some(handle);
-        }
+        self.conn = Some(handle);
         Ok(())
     }
 
@@ -273,22 +268,22 @@ impl BatchSink for PersistentWriter {
             if !db_path.try_exists()? {
                 return Ok(());
             }
-            self.conn = Some(open_state_db(db_path)?);
+            self.conn = Some(open_events_db(db_path)?);
         }
         let conn = self.conn.as_ref().expect("checkpoint connection open");
-        let busy: i32 = conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        // soldr#5081: use non-blocking PASSIVE checkpoint so concurrent WAL
+        // readers (`logs show`, `BuildLogInputs`) are never stalled waiting for
+        // a TRUNCATE exclusive lock.
+        let (busy, _log_frames, _checkpointed): (i32, i32, i32) = conn
+            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
             .map_err(std::io::Error::other)?;
         if busy != 0 {
-            if conn.is_daemon_exclusive() {
-                self.conn = None;
-            }
-            return Err(std::io::Error::other(
-                "state database WAL checkpoint was blocked",
-            ));
-        }
-        if conn.is_daemon_exclusive() {
-            self.conn = None;
+            kernal_api::log::tracing::debug!(
+                db = %db_path.display(),
+                "PASSIVE WAL checkpoint yielded to an active reader"
+            );
         }
         soldr_platform::durability::record_published(db_path);
         Ok(())
@@ -860,7 +855,7 @@ fn settle_flush(
 /// `pub(crate)` so tests (soldr#1536 finalization-scaling guards) can
 /// seed large event histories in a single transaction.
 pub(crate) fn write_batch(db_path: &Path, buf: &[Event]) -> std::io::Result<()> {
-    write_batch_on(&open_state_db(db_path)?, buf)
+    write_batch_on(&open_events_db(db_path)?, buf)
 }
 
 /// [`write_batch`] on an already open connection: the writer thread's
@@ -877,36 +872,39 @@ fn write_batch_on(handle: &StateDbHandle, buf: &[Event]) -> std::io::Result<()> 
             crate::cache_lib::state_store::describe_sqlite_error(&e)
         ))
     };
-    let tx = handle.unchecked_transaction().map_err(sql_io)?;
-    // Allocate `count` consecutive IDs in one daemon_meta write.
-    let current: i64 = tx
-        .query_row(
-            "SELECT value FROM daemon_meta WHERE key = ?1",
-            params![META_NEXT_EVENT_ID],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(sql_io)?
-        .unwrap_or(1);
-    let start_id = current as u64;
-    let next = start_id.saturating_add(buf.len() as u64);
-    tx.execute(
-        "INSERT INTO daemon_meta(key, value) VALUES(?1, ?2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![META_NEXT_EVENT_ID, next as i64],
+    crate::cache_lib::sqlite_open::retry_write_txn(
+        handle,
+        crate::cache_lib::sqlite_open::DEFAULT_BUSY_TIMEOUT,
+        |tx| {
+            // Allocate `count` consecutive IDs in one daemon_meta write.
+            let current: i64 = tx
+                .query_row(
+                    "SELECT value FROM daemon_meta WHERE key = ?1",
+                    params![META_NEXT_EVENT_ID],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(1);
+            let start_id = current as u64;
+            let next = start_id.saturating_add(buf.len() as u64);
+            tx.execute(
+                "INSERT INTO daemon_meta(key, value) VALUES(?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![META_NEXT_EVENT_ID, next as i64],
+            )?;
+            for (i, event) in buf.iter().enumerate() {
+                let id = start_id.saturating_add(i as u64);
+                let bytes = prost_tagged_bytes(&wire::event_to_wire(event));
+                tx.execute(
+                    "INSERT INTO daemon_events(key, value, session_id) VALUES(?1, ?2, ?3)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value, session_id = excluded.session_id",
+                    params![id as i64, bytes, crate::daemon::db::event_session_column(event)],
+                )?;
+            }
+            Ok(())
+        },
     )
     .map_err(sql_io)?;
-    for (i, event) in buf.iter().enumerate() {
-        let id = start_id.saturating_add(i as u64);
-        let bytes = prost_tagged_bytes(&wire::event_to_wire(event));
-        tx.execute(
-            "INSERT INTO daemon_events(key, value, session_id) VALUES(?1, ?2, ?3)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value, session_id = excluded.session_id",
-            params![id as i64, bytes, crate::daemon::db::event_session_column(event)],
-        )
-        .map_err(sql_io)?;
-    }
-    tx.commit().map_err(sql_io)?;
     Ok(())
 }
 

@@ -17,7 +17,7 @@ T = TypeVar("T", bound="OrgSso")
 
 @_attrs_define
 class OrgSso:
-    """An org's SAML sign-on and the service-provider URLs to register (DAY-1005).
+    """An org's SAML sign-on and the service-provider URLs to register.
 
     Attributes:
         configured (bool):

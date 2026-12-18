@@ -16,11 +16,11 @@ from typing import Any, Protocol
 
 from shipmill import veto
 from shipmill.config import CONFIG_PATH, Table, read
-from shipmill.credit import MARKER as QUESTION_MARKER
 from shipmill.environments import OperateConfig
 from shipmill.errors import ReleaseError
 from shipmill.github import IssueComment, Missing
 from shipmill.gitrepo import REMOTE, Git
+from shipmill.question_family import is_decided, is_question
 
 KINDS = ("reverts", "settled_decisions", "incidents", "open_pull_requests")  # the pack's order (S-073-5)
 NAMES = {
@@ -58,7 +58,7 @@ NAMED = re.compile(r"#([1-9][0-9]*)\b")  # a pull request a revert's title names
 OPENING = re.compile(r"^(?:`?@[\w-]+(?:\[bot\])?`?[,:]?\s+)*(?:(?:Decision needed|Decided without waiting):\s*)?")
 SENTENCE = re.compile(r"^.*?[.?!](?=\s|$)")
 LABEL = re.compile(r"(?:Decision needed|Decided without waiting):")
-HIDDEN_LINE = re.compile(r"<!--.*?-->")  # a zone, relay-refused, or head line
+HIDDEN_LINE = re.compile(r"<!--.*?-->")  # a marker line, the needs-decision, relay-refused, decided or agent one
 
 
 @dataclass(frozen=True, slots=True)
@@ -444,11 +444,16 @@ def _commenter(comment: IssueComment) -> Author:
 
 
 def _sentence(body: str) -> str:
-    """The first sentence of a question or a decided comment, past its marker line, the hidden
-    lines under it (a zone or relay-refused line), anything before the line carrying its
+    """The first sentence of a question or a decided comment, past its markers, each a hidden
+    line and the visible line right above it (spec 160), anything before the line carrying its
     label (a `Relay not counted:` line), and the mention and label it opens with
     (needs-decision.md)"""
-    lines = [line for line in body.strip().splitlines()[1:] if not HIDDEN_LINE.fullmatch(line.strip())]
+    lines: list[str] = []
+    for line in body.strip().splitlines():
+        if HIDDEN_LINE.fullmatch(line.strip()) is None:
+            lines.append(line)
+        elif lines:
+            lines.pop()  # the marker's visible line
     start = next((i for i, line in enumerate(lines) if LABEL.search(line)), 0)
     text = OPENING.sub("", " ".join(" ".join(lines[start:]).split()))
     found = SENTENCE.match(text)
@@ -466,7 +471,7 @@ def _answer(later: Sequence[IssueComment], trust: Trust) -> IssueComment | None:
     MEMBER, or COLLABORATOR, not a bot, without the agent marker, D-62) that isn't a question
     itself, before the next trusted question; None while it waits"""
     for comment in later:
-        asks = veto.first_line(comment.body) == QUESTION_MARKER
+        asks = is_question(comment.body)
         if asks and trust(_commenter(comment)):
             return None
         if not asks and veto.by_person(comment):
@@ -494,21 +499,22 @@ def settled(
         if pull is None:
             continue
         comments = [c for c in pull.comments if c.created_at < window.end]
+        read = veto.readings_of(pull.comments, lambda c: trust(_commenter(c)))
         title = pull.title if trust(pull.author) else UNTRUSTED
         for i, comment in enumerate(comments):
-            line = veto.first_line(comment.body)
             if not trust(_commenter(comment)):
                 continue
             later = comments[i + 1 :]
+            after = read[i + 1 : len(comments)]
             decision: dict[str, Any]
-            if line == QUESTION_MARKER:
+            if is_question(comment.body):
                 answer = _answer(later, trust)
                 if answer is None:
                     continue
                 decision = {"decision": "question", "answer": _cut(answer.body), "vetoed": None}
                 author, date = answer.author, answer.created_at
-            elif veto.DECIDED.fullmatch(line):
-                vetoed = any(veto.by_person(c) and veto.VETO.match(veto.first_line(c.body)) for c in later)
+            elif is_decided(comment.body):
+                vetoed = any(veto.vetoes(c, r) for c, r in zip(later, after, strict=True))
                 decision = {"decision": "decided", "answer": None, "vetoed": vetoed}
                 author, date = comment.author, comment.created_at
             else:
@@ -751,7 +757,7 @@ _OPEN_QUERY = (
     f" nodes {{ number title headRefName createdAt {_AUTHOR}"
     f" files(first: {FILES_PER_PULL}) {{ totalCount nodes {{ path }} }} }} }} }} }}"
 )
-_COMMENTS = f"pageInfo {{ hasNextPage endCursor }} nodes {{ body createdAt {_AUTHOR} }}"
+_COMMENTS = f"pageInfo {{ hasNextPage endCursor }} nodes {{ databaseId body createdAt lastEditedAt {_AUTHOR} }}"
 _PULL_FIELDS = f"number title body merged {_AUTHOR} comments(first: {COMMENTS_PER_PAGE}) {{ {_COMMENTS} }}"
 _MORE_COMMENTS = (
     "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {"
@@ -791,9 +797,12 @@ def parse_comments(connection: Any, number: int) -> tuple[list[IssueComment], st
             raise _refuse(f"a comment of #{number} without its body", node)
         author = _author(node)
         login = GHOST if author.login is None else author.login
-        comments.append(
-            IssueComment(login, author.bot, author.association, _time(node.get("createdAt"), node), node["body"])
-        )
+        cid, edited = node.get("databaseId"), node.get("lastEditedAt")
+        if cid is not None and type(cid) is not int:
+            raise _refuse(f"a comment of #{number} with no databaseId GitHub gives", node)
+        at = _time(node.get("createdAt"), node)
+        when = None if edited is None else _time(edited, node)
+        comments.append(IssueComment(login, author.bot, author.association, at, node["body"], cid, when))
     return comments, cursor
 
 

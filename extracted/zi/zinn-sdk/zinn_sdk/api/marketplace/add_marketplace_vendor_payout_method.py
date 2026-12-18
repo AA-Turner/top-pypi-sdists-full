@@ -86,9 +86,9 @@ def sync_detailed(
     and then only after the 48-hour cooling-off.
 
     ⛔⛔ **A change of destination is a new row, never an edit** — there is deliberately no endpoint that
-    changes `destination` on an existing one. §7c: *"Change of payout details is the account-takeover
-    cash-out route, and must be treated as one."* Editing a verified row would keep its verified state
-    and its long-expired hold while pointing the money somewhere nobody looked at.
+    changes `destination` on an existing one.: *"Change of payout details is the account-takeover cash-
+    out route, and must be treated as one."* Editing a verified row would keep its verified state and
+    its long-expired hold while pointing the money somewhere nobody looked at.
 
     ⭐ Re-adding a destination the seller already has returns the existing row rather than minting a
     second one — otherwise "change it and change it back" resets the cooling-off clock in two requests.
@@ -130,9 +130,9 @@ def sync(
     and then only after the 48-hour cooling-off.
 
     ⛔⛔ **A change of destination is a new row, never an edit** — there is deliberately no endpoint that
-    changes `destination` on an existing one. §7c: *"Change of payout details is the account-takeover
-    cash-out route, and must be treated as one."* Editing a verified row would keep its verified state
-    and its long-expired hold while pointing the money somewhere nobody looked at.
+    changes `destination` on an existing one.: *"Change of payout details is the account-takeover cash-
+    out route, and must be treated as one."* Editing a verified row would keep its verified state and
+    its long-expired hold while pointing the money somewhere nobody looked at.
 
     ⭐ Re-adding a destination the seller already has returns the existing row rather than minting a
     second one — otherwise "change it and change it back" resets the cooling-off clock in two requests.
@@ -169,9 +169,9 @@ async def asyncio_detailed(
     and then only after the 48-hour cooling-off.
 
     ⛔⛔ **A change of destination is a new row, never an edit** — there is deliberately no endpoint that
-    changes `destination` on an existing one. §7c: *"Change of payout details is the account-takeover
-    cash-out route, and must be treated as one."* Editing a verified row would keep its verified state
-    and its long-expired hold while pointing the money somewhere nobody looked at.
+    changes `destination` on an existing one.: *"Change of payout details is the account-takeover cash-
+    out route, and must be treated as one."* Editing a verified row would keep its verified state and
+    its long-expired hold while pointing the money somewhere nobody looked at.
 
     ⭐ Re-adding a destination the seller already has returns the existing row rather than minting a
     second one — otherwise "change it and change it back" resets the cooling-off clock in two requests.
@@ -211,9 +211,9 @@ async def asyncio(
     and then only after the 48-hour cooling-off.
 
     ⛔⛔ **A change of destination is a new row, never an edit** — there is deliberately no endpoint that
-    changes `destination` on an existing one. §7c: *"Change of payout details is the account-takeover
-    cash-out route, and must be treated as one."* Editing a verified row would keep its verified state
-    and its long-expired hold while pointing the money somewhere nobody looked at.
+    changes `destination` on an existing one.: *"Change of payout details is the account-takeover cash-
+    out route, and must be treated as one."* Editing a verified row would keep its verified state and
+    its long-expired hold while pointing the money somewhere nobody looked at.
 
     ⭐ Re-adding a destination the seller already has returns the existing row rather than minting a
     second one — otherwise "change it and change it back" resets the cooling-off clock in two requests.

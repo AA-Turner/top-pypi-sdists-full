@@ -15,6 +15,7 @@ from unittest import mock
 
 from openstack.baremetal.v1 import _proxy
 from openstack.baremetal.v1 import allocation
+from openstack.baremetal.v1 import bios
 from openstack.baremetal.v1 import chassis
 from openstack.baremetal.v1 import conductor
 from openstack.baremetal.v1 import deploy_templates
@@ -25,11 +26,13 @@ from openstack.baremetal.v1 import node
 from openstack.baremetal.v1 import port
 from openstack.baremetal.v1 import port_group
 from openstack.baremetal.v1 import runbooks
+from openstack.baremetal.v1 import shard
 from openstack.baremetal.v1 import volume_connector
 from openstack.baremetal.v1 import volume_target
 from openstack import exceptions
 from openstack.tests.unit import base
 from openstack.tests.unit import test_proxy_base
+from openstack import utils
 
 
 _MOCK_METHOD = 'openstack.baremetal.v1._proxy.Proxy._get_with_fields'
@@ -65,12 +68,10 @@ class TestPatch(TestBaremetalProxy):
             ),
         ):
             with self.subTest(method=method.__name__):
-                self._verify(
-                    'openstack.proxy.Proxy._patch',
+                self.verify_patch(
                     method,
+                    resource_type,
                     method_args=['resource_id', _PATCH],
-                    expected_args=[resource_type, 'resource_id', _PATCH],
-                    expected_result='result',
                 )
 
 
@@ -88,6 +89,22 @@ class TestDrivers(TestBaremetalProxy):
 
     def test_get_driver(self):
         self.verify_get(self.proxy.get_driver, driver.Driver)
+
+    @mock.patch.object(driver.Driver, 'get_properties', autospec=True)
+    def test_get_driver_properties(self, mock_props):
+        result = self.proxy.get_driver_properties('ipmi')
+        mock_props.assert_called_once_with(mock.ANY, self.proxy)
+        self.assertEqual('ipmi', mock_props.call_args.args[0].id)
+        self.assertIs(result, mock_props.return_value)
+
+    @mock.patch.object(
+        driver.Driver, 'get_raid_logical_disk_properties', autospec=True
+    )
+    def test_get_driver_raid_logical_disk_properties(self, mock_props):
+        result = self.proxy.get_driver_raid_logical_disk_properties('ipmi')
+        mock_props.assert_called_once_with(mock.ANY, self.proxy)
+        self.assertEqual('ipmi', mock_props.call_args.args[0].id)
+        self.assertIs(result, mock_props.return_value)
 
     @mock.patch.object(_proxy.Proxy, 'get_driver', autospec=True)
     def test_list_driver_vendor_passthru(self, mock_get):
@@ -495,6 +512,29 @@ class TestNode(TestBaremetalProxy):
     @mock.patch.object(node.Node, 'list_firmware', autospec=True)
     def test_list_node_firmware(self, mock_list):
         result = self.proxy.list_node_firmware('uuid')
+        self.assertIs(result, mock_list.return_value)
+        mock_list.assert_called_once_with(mock.ANY, self.proxy)
+        self.assertEqual('uuid', mock_list.call_args[0][0].id)
+
+    @mock.patch.object(node.Node, 'set_target_raid_config', autospec=True)
+    def test_set_node_target_raid_config(self, mock_set):
+        config = {'logical_disks': [{'size_gb': 100, 'raid_level': '1'}]}
+        self.assertIsNone(
+            self.proxy.set_node_target_raid_config('uuid', config)
+        )
+        mock_set.assert_called_once_with(mock.ANY, self.proxy, config)
+        self.assertEqual('uuid', mock_set.call_args[0][0].id)
+
+    @mock.patch.object(node.Node, 'fetch_states', autospec=True)
+    def test_fetch_node_states(self, mock_get):
+        result = self.proxy.fetch_node_states('uuid')
+        self.assertIs(result, mock_get.return_value)
+        mock_get.assert_called_once_with(mock.ANY, self.proxy)
+        self.assertEqual('uuid', mock_get.call_args[0][0].id)
+
+    @mock.patch.object(node.Node, 'children', autospec=True)
+    def test_node_children(self, mock_list):
+        result = self.proxy.node_children('uuid')
         self.assertIs(result, mock_list.return_value)
         mock_list.assert_called_once_with(mock.ANY, self.proxy)
         self.assertEqual('uuid', mock_list.call_args[0][0].id)
@@ -1009,6 +1049,16 @@ class TestConductor(TestBaremetalProxy):
         )
 
 
+class TestShard(TestBaremetalProxy):
+    @mock.patch.object(shard.Shard, 'list')
+    def test_shards(self, mock_list):
+        result = self.proxy.shards()
+        self.assertIs(result, mock_list.return_value)
+        mock_list.assert_called_once_with(
+            self.proxy, paginated=False, base_path=None
+        )
+
+
 class TestWait(TestBaremetalProxy):
     def test_wait_for_status(self):
         value = node.Node(id='uuid')
@@ -1226,6 +1276,80 @@ class TestInspectionRules(TestBaremetalProxy):
             self.proxy.delete_inspection_rule,
             inspection_rules.InspectionRule,
             True,
+        )
+
+
+class TestBios(TestBaremetalProxy):
+    def test_bios_settings(self):
+        self.verify_list(
+            self.proxy.bios_settings,
+            bios.BiosSetting,
+            method_args=["87654321-4321-8765-4321-876543218765"],
+            expected_args=[],
+            expected_kwargs={
+                "node_id": "87654321-4321-8765-4321-876543218765",
+            },
+        )
+
+    @mock.patch.object(
+        utils, 'supports_microversion', autospec=True, return_value=True
+    )
+    def test_bios_settings_detailed(self, mock_supports):
+        self.verify_list(
+            self.proxy.bios_settings,
+            bios.BiosSetting,
+            method_args=["87654321-4321-8765-4321-876543218765"],
+            method_kwargs={"details": True},
+            expected_args=[],
+            expected_kwargs={
+                "node_id": "87654321-4321-8765-4321-876543218765",
+                "detail": True,
+            },
+        )
+        mock_supports.assert_called_once_with(self.proxy, '1.74')
+
+    @mock.patch.object(
+        utils, 'supports_microversion', autospec=True, return_value=False
+    )
+    @mock.patch.object(_proxy.Proxy, '_list', autospec=True)
+    def test_bios_settings_detailed_unsupported(
+        self, mock_list, mock_supports
+    ):
+        self.assertRaises(
+            exceptions.NotSupported,
+            self.proxy.bios_settings,
+            "87654321-4321-8765-4321-876543218765",
+            details=True,
+        )
+        mock_supports.assert_called_once_with(self.proxy, '1.74')
+        mock_list.assert_not_called()
+
+    @mock.patch.object(
+        utils, 'supports_microversion', autospec=True, return_value=False
+    )
+    @mock.patch.object(_proxy.Proxy, '_list', autospec=True)
+    def test_bios_settings_fields_unsupported(self, mock_list, mock_supports):
+        self.assertRaises(
+            exceptions.NotSupported,
+            self.proxy.bios_settings,
+            "87654321-4321-8765-4321-876543218765",
+            fields=['name', 'value'],
+        )
+        mock_supports.assert_called_once_with(self.proxy, '1.74')
+        mock_list.assert_not_called()
+
+    def test_get_bios_setting(self):
+        self.verify_get(
+            self.proxy.get_bios_setting,
+            bios.BiosSetting,
+            method_args=[
+                "87654321-4321-8765-4321-876543218765",
+                "ProcVirtualization",
+            ],
+            expected_args=["ProcVirtualization"],
+            expected_kwargs={
+                "node_id": "87654321-4321-8765-4321-876543218765",
+            },
         )
 
 

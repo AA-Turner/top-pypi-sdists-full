@@ -90,7 +90,7 @@ def sync_detailed(
 
      The extensions (Joomla) or modules (Drupal) the application itself reports, read from the app, with
     which ones may be removed (never core). Needs `sites.panel_access`. 404 for an application with no
-    extensions surface. P3-112.
+    extensions surface..
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -124,7 +124,7 @@ def sync(
 
      The extensions (Joomla) or modules (Drupal) the application itself reports, read from the app, with
     which ones may be removed (never core). Needs `sites.panel_access`. 404 for an application with no
-    extensions surface. P3-112.
+    extensions surface..
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -153,7 +153,7 @@ async def asyncio_detailed(
 
      The extensions (Joomla) or modules (Drupal) the application itself reports, read from the app, with
     which ones may be removed (never core). Needs `sites.panel_access`. 404 for an application with no
-    extensions surface. P3-112.
+    extensions surface..
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -185,7 +185,7 @@ async def asyncio(
 
      The extensions (Joomla) or modules (Drupal) the application itself reports, read from the app, with
     which ones may be removed (never core). Needs `sites.panel_access`. 404 for an application with no
-    extensions surface. P3-112.
+    extensions surface..
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

@@ -15,7 +15,7 @@ T = TypeVar("T", bound="PaymentFailure")
 @_attrs_define
 class PaymentFailure:
     """Why the latest payment attempt on an UNPAID order failed, so every surface that shows the order can say what
-    happened and what to do (owner 2026-11-08, row 1108#29).
+    happened and what to do (row 1108#29).
 
         Attributes:
             decline_class (PaymentDeclineClass): Why a payment did not go through, named for what the customer can do about

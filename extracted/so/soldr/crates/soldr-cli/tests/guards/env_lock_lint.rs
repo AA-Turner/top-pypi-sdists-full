@@ -130,6 +130,35 @@ fn barrier_of(text: &str) -> Barrier {
 /// segment so `USE_LEGACY_XWIN_ENV_VAR` and
 /// `crate::blessed_build::USE_LEGACY_XWIN_ENV_VAR` compare equal —
 /// missing that is precisely how the original overlap stayed hidden.
+/// Env name for a typed `EnvKey::<Symbol>` reference, so typed mutations
+/// (`EnvKey::X.set_var(..)`, `Guard::set(EnvKey::X, ..)`) are tracked under
+/// the same name as their raw spellings (soldr#4856).
+fn typed_env_name(symbol: &str) -> Option<&'static str> {
+    soldr_cli::core::EnvKey::ALL
+        .iter()
+        .find(|key| key.symbol() == symbol)
+        .map(|key| key.name())
+}
+
+/// `EnvKey::X.set_var(..)` / `EnvKey::X.remove_var()`: the key precedes the
+/// method, so take the symbol just before the `.`.
+fn typed_method_receiver(before: &str) -> Option<&'static str> {
+    let receiver = before.trim_end().strip_suffix('.')?.trim_end();
+    let symbol: String = receiver
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    receiver
+        .strip_suffix(symbol.as_str())?
+        .ends_with("EnvKey::")
+        .then(|| typed_env_name(&symbol))
+        .flatten()
+}
+
 fn mutated_vars(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     // `.set("NAME", ..)` catches guard helpers whose own `set_var(key, ..)`
@@ -138,6 +167,18 @@ fn mutated_vars(text: &str) -> Vec<String> {
     for marker in ["set_var(", "remove_var(", ".set("] {
         let mut rest = text;
         while let Some(idx) = rest.find(marker) {
+            if marker != ".set(" {
+                if let Some(name) = typed_method_receiver(&rest[..idx]) {
+                    found.push(name.to_string());
+                    rest = &rest[idx + marker.len()..];
+                    continue;
+                }
+                if rest[..idx].trim_end().ends_with('.') {
+                    // Some other receiver's method, not a process env write.
+                    rest = &rest[idx + marker.len()..];
+                    continue;
+                }
+            }
             rest = &rest[idx + marker.len()..];
             let arg: String = rest
                 .chars()
@@ -147,7 +188,8 @@ fn mutated_vars(text: &str) -> Vec<String> {
                 .trim_matches('"')
                 .trim_start_matches('&')
                 .to_string();
-            let name = arg.rsplit("::").next().unwrap_or(&arg).to_string();
+            let tail = arg.rsplit("::").next().unwrap_or(&arg);
+            let name = typed_env_name(tail).map_or_else(|| tail.to_string(), str::to_string);
             let looks_like_a_name = !name.is_empty()
                 && name
                     .chars()
@@ -176,7 +218,7 @@ const PRODUCTION_ENV_WRITERS: &[(&str, &str)] = &[
         "prepend_path_dirs_to_env rewrites PATH for the child process",
     ),
     (
-        "crates/soldr-cli/src/msvc_host.rs",
+        "crates/soldr-cli-build/src/msvc_host.rs",
         "exports the discovered MSVC environment (PATH/INCLUDE/LIB) for the build",
     ),
     (
@@ -198,12 +240,23 @@ const PRODUCTION_ENV_WRITERS: &[(&str, &str)] = &[
          cli_args_tests.rs left the production write correctly bare",
     ),
     (
+        "crates/soldr-cli/src/toolchain_ensure.rs",
+        "soldr#4845: `soldr toolchain ensure --channel` exports the channel as \
+         RUSTUP_TOOLCHAIN at startup so every resolver and rustup child in the run follows \
+         it. Flag-into-environment translation on the command path, not a test mutating \
+         shared state",
+    ),
+    (
         "crates/soldr-cli/src/dylint_cook_tree.rs",
         "soldr#3042: a `--tree tests` cook must compile under the same environment the \
          later Dylint UI-test stage reuses the artifacts under. `ci_test/execute.rs` sets \
          that environment per stage with `Command::env`, but `soldr dylint cook` spawns its \
          child cargo from the current process, so the equivalent is `set_var` here. \
          Production child-process setup, not a test mutating ambient state",
+    ),
+    (
+        "crates/soldr-cli/src/codegen.rs",
+        "The production rustc wrapper sets crate-scoped bootstrap and its assembler driver before compiler dispatch. Tests live in codegen_tests.rs.",
     ),
     (
         "crates/soldr-cli/src/cook.rs",

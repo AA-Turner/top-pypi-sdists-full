@@ -103,11 +103,10 @@ def sync_detailed(
 
     Args:
         connection_id (UUID):
-        body (AdsConnectionSettingsUpdate): One connected account's autopilot settings (UI1,
-            za-18). Only what is sent changes. Plan rules: `auto` in `modes`, `hold_until_sale` and
-            `roas_target_pct` need autopilot (Starter and above); more than one language in `markets`
-            and turning `competitor_automation` on need Pro and above. Turning a thing off is never
-            refused.
+        body (AdsConnectionSettingsUpdate): One connected account's autopilot settings. Only what
+            is sent changes. Plan rules: `auto` in `modes`, `hold_until_sale` and `roas_target_pct`
+            need autopilot (Starter and above); more than one language in `markets` and turning
+            `competitor_automation` on need Pro and above. Turning a thing off is never refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -147,11 +146,10 @@ def sync(
 
     Args:
         connection_id (UUID):
-        body (AdsConnectionSettingsUpdate): One connected account's autopilot settings (UI1,
-            za-18). Only what is sent changes. Plan rules: `auto` in `modes`, `hold_until_sale` and
-            `roas_target_pct` need autopilot (Starter and above); more than one language in `markets`
-            and turning `competitor_automation` on need Pro and above. Turning a thing off is never
-            refused.
+        body (AdsConnectionSettingsUpdate): One connected account's autopilot settings. Only what
+            is sent changes. Plan rules: `auto` in `modes`, `hold_until_sale` and `roas_target_pct`
+            need autopilot (Starter and above); more than one language in `markets` and turning
+            `competitor_automation` on need Pro and above. Turning a thing off is never refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -186,11 +184,10 @@ async def asyncio_detailed(
 
     Args:
         connection_id (UUID):
-        body (AdsConnectionSettingsUpdate): One connected account's autopilot settings (UI1,
-            za-18). Only what is sent changes. Plan rules: `auto` in `modes`, `hold_until_sale` and
-            `roas_target_pct` need autopilot (Starter and above); more than one language in `markets`
-            and turning `competitor_automation` on need Pro and above. Turning a thing off is never
-            refused.
+        body (AdsConnectionSettingsUpdate): One connected account's autopilot settings. Only what
+            is sent changes. Plan rules: `auto` in `modes`, `hold_until_sale` and `roas_target_pct`
+            need autopilot (Starter and above); more than one language in `markets` and turning
+            `competitor_automation` on need Pro and above. Turning a thing off is never refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -228,11 +225,10 @@ async def asyncio(
 
     Args:
         connection_id (UUID):
-        body (AdsConnectionSettingsUpdate): One connected account's autopilot settings (UI1,
-            za-18). Only what is sent changes. Plan rules: `auto` in `modes`, `hold_until_sale` and
-            `roas_target_pct` need autopilot (Starter and above); more than one language in `markets`
-            and turning `competitor_automation` on need Pro and above. Turning a thing off is never
-            refused.
+        body (AdsConnectionSettingsUpdate): One connected account's autopilot settings. Only what
+            is sent changes. Plan rules: `auto` in `modes`, `hold_until_sale` and `roas_target_pct`
+            need autopilot (Starter and above); more than one language in `markets` and turning
+            `competitor_automation` on need Pro and above. Turning a thing off is never refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

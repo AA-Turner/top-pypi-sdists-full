@@ -257,19 +257,6 @@ def add_v3_user(
     # Load clone-from (may not be needed)
     (zeroDotZero,) = mibBuilder.import_symbols("SNMPv2-SMI", "zeroDotZero")  # type: ignore
 
-    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables(
-        (usmUserEntry.name + (13,) + tblIdx1, "destroy"), **dict(snmpEngine=snmpEngine)
-    )
-    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables(
-        (usmUserEntry.name + (2,) + tblIdx1, userName),
-        (usmUserEntry.name + (3,) + tblIdx1, securityName),
-        (usmUserEntry.name + (4,) + tblIdx1, zeroDotZero.name),
-        (usmUserEntry.name + (5,) + tblIdx1, authProtocol),
-        (usmUserEntry.name + (8,) + tblIdx1, privProtocol),
-        (usmUserEntry.name + (13,) + tblIdx1, "createAndGo"),
-        **dict(snmpEngine=snmpEngine),
-    )
-
     if authProtocol not in AUTH_SERVICES:
         raise error.PySnmpError(f"Unknown auth protocol {authProtocol}")
 
@@ -313,6 +300,23 @@ def add_v3_user(
         localPrivKey = PRIV_SERVICES[privProtocol].localize_key(
             authProtocol, masterPrivKey, securityEngineId
         )
+
+    # Only a user whose keys are fine gets a row
+
+    __delete_derived_users(snmpEngine, usmUserEntry, tblIdx1)
+
+    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables(
+        (usmUserEntry.name + (13,) + tblIdx1, "destroy"), **dict(snmpEngine=snmpEngine)
+    )
+    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables(
+        (usmUserEntry.name + (2,) + tblIdx1, userName),
+        (usmUserEntry.name + (3,) + tblIdx1, securityName),
+        (usmUserEntry.name + (4,) + tblIdx1, zeroDotZero.name),
+        (usmUserEntry.name + (5,) + tblIdx1, authProtocol),
+        (usmUserEntry.name + (8,) + tblIdx1, privProtocol),
+        (usmUserEntry.name + (13,) + tblIdx1, "createAndGo"),
+        **dict(snmpEngine=snmpEngine),
+    )
 
     # Commit only the keys we have
 
@@ -372,12 +376,12 @@ def add_v3_user(
             securityName,
             authProtocol,
             privProtocol,
-            localAuthKey and localAuthKey.prettyPrint(),
-            localPrivKey and localPrivKey.prettyPrint(),
-            masterAuthKey and masterAuthKey.prettyPrint(),
-            masterPrivKey and masterPrivKey.prettyPrint(),
-            authKey and authKey.prettyPrint(),
-            privKey and privKey.prettyPrint(),
+            debug.hidden(localAuthKey),
+            debug.hidden(localPrivKey),
+            debug.hidden(masterAuthKey),
+            debug.hidden(masterPrivKey),
+            debug.hidden(authKey),
+            debug.hidden(privKey),
             securityName,
             securityEngineId.prettyPrint(),
         )
@@ -413,26 +417,31 @@ def delete_v3_user(
         '"%s"' % (userName, securityEngineId.prettyPrint())
     )
 
-    # Drop all derived rows
-    varBinds = initialVarBinds = (
-        (usmUserEntry.name + (1,), None),  # usmUserEngineID
-        (usmUserEntry.name + (2,), None),  # usmUserName
-        (usmUserEntry.name + (4,), None),  # usmUserCloneFrom
-    )
+    __delete_derived_users(snmpEngine, usmUserEntry, tblIdx1)
 
-    while varBinds:
-        varBinds = (
+
+def __delete_derived_users(snmpEngine: SnmpEngine, usmUserEntry, tblIdx):
+    """Drop the rows made from this one to talk to other SNMP engines."""
+    usmUserCloneFrom = usmUserEntry.name + (4,)
+    derived = []
+    name = usmUserCloneFrom
+
+    while True:
+        ((name, value),) = (
             snmpEngine.message_dispatcher.mib_instrum_controller.read_next_variables(
-                *varBinds, **dict(snmpEngine=snmpEngine)
+                (name, None), **dict(snmpEngine=snmpEngine)
             )
         )
-        if varBinds[0][1].isSameTypeWith(rfc1905.endOfMibView):
+        if value.isSameTypeWith(rfc1905.endOfMibView):
             break
-        if varBinds[0][0][: len(initialVarBinds[0][0])] != initialVarBinds[0][0]:
+        if name[: len(usmUserCloneFrom)] != usmUserCloneFrom:
             break
-        elif varBinds[2][1] == tblIdx1:  # cloned from this entry
-            delete_v3_user(snmpEngine, varBinds[1][1], varBinds[0][1])
-            varBinds = initialVarBinds
+        if value == tblIdx:
+            derived.append(name[len(usmUserCloneFrom) :])
+
+    for instId in derived:
+        securityEngineId, userName = usmUserEntry.getIndicesFromInstId(instId)
+        delete_v3_user(snmpEngine, userName, securityEngineId)
 
 
 def __cook_target_parameters_info(snmpEngine: SnmpEngine, name):
@@ -781,8 +790,9 @@ def add_vacm_view(snmpEngine: SnmpEngine, viewName, viewType, subTree, subTreeMa
         snmpEngine, viewName, subTree
     )
 
-    # Allow bitmask specification in form of an OID
-    if rfc1902.OctetString(".").asOctets() in rfc1902.OctetString(subTreeMask):
+    # Allow bitmask specification in form of an OID. In a string of octets a
+    # dot is a part of the bitmask.
+    if isinstance(subTreeMask, str) and "." in subTreeMask:
         subTreeMask = rfc1902.ObjectIdentifier(subTreeMask)
 
     if isinstance(subTreeMask, rfc1902.ObjectIdentifier):

@@ -537,6 +537,7 @@ async def get_config():
             "system": ENABLE_SYSTEM_PROMPT,
             "git": shutil.which("git") is not None,
             "events": True,
+            "search_sort": True,
             "agents": bool(agent_sessions.PROVIDERS),
             "browser": ENABLE_BROWSER and browser_available(),
             "desktop": ENABLE_DESKTOP and desktop_available(),
@@ -897,6 +898,24 @@ async def git_connect(http_request: Request, payload: GitAccountRequest, fs: Use
 async def git_disconnect(http_request: Request, payload: GitAccountRequest, fs: UserFS = Depends(get_filesystem)):
     cwd = _get_session_cwd(http_request.headers.get("x-session-id"), fs)
     return await GitRepository(fs, payload.root, cwd).disconnect(payload.host)
+
+
+class GitIdentityRequest(BaseModel):
+    root: str = "."
+    name: str = ""
+    email: str = ""
+
+
+@app.get("/git/identity", dependencies=[Depends(verify_api_key)], include_in_schema=False)
+async def git_identity(http_request: Request, root: str = ".", fs: UserFS = Depends(get_filesystem)):
+    cwd = _get_session_cwd(http_request.headers.get("x-session-id"), fs)
+    return await GitRepository(fs, root, cwd).identity()
+
+
+@app.post("/git/identity", dependencies=[Depends(verify_api_key)], include_in_schema=False)
+async def git_set_identity(http_request: Request, payload: GitIdentityRequest, fs: UserFS = Depends(get_filesystem)):
+    cwd = _get_session_cwd(http_request.headers.get("x-session-id"), fs)
+    return await GitRepository(fs, payload.root, cwd).set_identity(payload.name, payload.email)
 
 
 class GitActionRequest(BaseModel):
@@ -1443,7 +1462,7 @@ async def match_files(
     "/files/search",
     operation_id="search_files",
     summary="Search files by name",
-    description="Search for files and subdirectories by ranked filename match.",
+    description="Search for files and subdirectories by ranked filename match, or list the most recently modified ones.",
     dependencies=[Depends(verify_api_key)],
     responses={
         404: {"description": "Search directory not found."},
@@ -1461,6 +1480,11 @@ async def search_files(
         pattern="^(file|directory|any)$",
     ),
     show_hidden: bool = Query(False, description="Include hidden dotfiles and dot-directories."),
+    sort: str = Query(
+        "name",
+        description="Order: 'name' for the best filename match, or 'modified' for the newest first.",
+        pattern="^(name|modified)$",
+    ),
     fs: UserFS = Depends(get_filesystem),
 ):
     session_id = http_request.headers.get("x-session-id")
@@ -1484,7 +1508,8 @@ async def search_files(
                     info = os.stat(full_path)
                 except OSError:
                     continue
-                yield (rank, len(name), os.path.relpath(full_path, target).lower(), {
+                order = (-info.st_mtime, 0) if sort == "modified" else (rank, len(name))
+                yield (*order, os.path.relpath(full_path, target).lower(), {
                     "path": full_path, "name": name, "type": entry_type, "size": info.st_size, "modified": info.st_mtime,
                 })
         return [item[3] for item in heapq.nsmallest(limit, candidates(), key=lambda item: item[:3])]

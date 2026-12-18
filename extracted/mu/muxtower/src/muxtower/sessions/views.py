@@ -9,6 +9,8 @@ from muxtower.sessions.merged import deeper
 from muxtower.sessions.models import Capabilities, Session
 from muxtower.sessions.naming import as_seen, chosen
 from muxtower.sessions.ports import SessionRecord, SessionSource
+from muxtower.side_chat.adapters import ADAPTERS
+from muxtower.side_chat.identity import side_key
 
 if TYPE_CHECKING:
     from muxtower.runtimes.spec import Runtime
@@ -30,6 +32,7 @@ def session_view(svc: "SessionService", record: SessionRecord) -> Session:
     pending = eff.pending
     if pending is not None and live.trust_note and eff.state == AgentState.NEEDS_TRUST:
         pending = pending.model_copy(update={"note": live.trust_note})
+    activity = record.activity_at or record.created_at
     return Session(
         id=record.id,
         name=chosen(record, live.title, as_seen(record, live.title, live.title_origin))[0],
@@ -69,6 +72,7 @@ def session_view(svc: "SessionService", record: SessionRecord) -> Session:
             remote_control=live.remote_id is not None and not (runtime and runtime.config.linked_thread),
             # its TOML steps, or a linked server's own abort while its link is up
             interrupt=bool(runtime and (runtime.config.interrupt or (live.linked and runtime.config.server))),
+            side_chat=side_key(record) if runtime and runtime.config.side_fork in ADAPTERS else None,
             fresh_start=bool(svc.fresh_starts and svc.fresh_starts.offered(record)),
         ),  # fmt: skip
         fresh_start=svc.fresh_starts.phase(record.id) if svc.fresh_starts else None,
@@ -81,7 +85,7 @@ def session_view(svc: "SessionService", record: SessionRecord) -> Session:
         auto_approve=record.auto_approve,
         can_auto_approve=bool(runtime and runtime.config.auto_approve_states),
         created_at=record.created_at,
-        updated_at=live.updated_at,
+        updated_at=max(activity, live.updated_at or activity),
         conversed_at=record.conversed_at,
     )
 

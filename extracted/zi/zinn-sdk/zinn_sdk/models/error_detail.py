@@ -41,8 +41,8 @@ class ErrorDetail:
             endpoint: the later credit found (`<ledger>:<id>`, ledger `account_credit` or `client_float`).
         credit_at (datetime.datetime | Unset): Only beside `credit_id`: when that credit was given.
         amount_minor (str | Unset): Only on an `included_domain_locked` or `free_transfer_locked` detail of a site
-            transfer preview or refusal (P1-102, P6d-035): the free domain's release price in minor units, as a decimal
-            string. The sender may pay it from Zinn® credit to release the domain before `until`. Example: 1299.
+            transfer preview or refusal: the free domain's release price in minor units, as a decimal string. The sender may
+            pay it from Zinn® credit to release the domain before `until`. Example: 1299.
         currency (str | Unset): Only beside `amount_minor`, the ISO 4217 code of the release price. Example: USD.
         until (datetime.date | Unset): Only on an `included_domain_locked` or `free_transfer_locked` detail: the date
             (UTC) the free domain's (or free transfer's) stay term ends; after it the domain moves free. Example:

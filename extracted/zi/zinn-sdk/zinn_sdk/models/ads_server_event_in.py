@@ -31,7 +31,7 @@ class AdsServerEventIn:
         fbclid (str | Unset): Meta's click id (the `fbclid` query parameter).
         twclid (str | Unset): X's click id (the `twclid` query parameter).
         email (str | Unset): Hashed at the door (SHA-256 of the normalised address); never stored.
-        email_hash (str | Unset): SHA-256 of the lower-cased
+        email_hash (str | Unset): SHA-256 of the lower-cased, trimmed address, if you hash it yourself.
         consent (AdsServerEventInConsent | Unset):
     """
 

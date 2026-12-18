@@ -32,10 +32,10 @@ class SiteOwnDomainProgress:
             next_check_at (datetime.datetime | None):
             watching (bool):
             live_since (datetime.datetime | None):
-            timeline (list[SiteOwnDomainProgressTimelineItem] | Unset): P4-030: the customer-facing add-a-domain timeline,
-                in order: name accepted, how it will be pointed, the DNS records, checking your DNS, the HTTPS certificate, the
-                site answering over HTTPS, and the mail records step only when the domain has a mail service. Empty while the
-                site is on its free address. Derived from the step; the ladder is unchanged.
+            timeline (list[SiteOwnDomainProgressTimelineItem] | Unset): The customer-facing add-a-domain timeline, in order:
+                name accepted, how it will be pointed, the DNS records, checking your DNS, the HTTPS certificate, the site
+                answering over HTTPS, and the mail records step only when the domain has a mail service. Empty while the site is
+                on its free address. Derived from the step; the ladder is unchanged.
             gave_up_at (datetime.datetime | None | Unset):
     """
 

@@ -19,7 +19,7 @@ class LaunchNetworkCardNewestItem:
         name (str):
         tagline (str):
         url (str): The launch page (https).
-        logo (str): An https logo URL
+        logo (str): An https logo URL, or empty.
         went_live_at (datetime.datetime | None | Unset):
     """
 

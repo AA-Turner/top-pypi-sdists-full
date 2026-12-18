@@ -3,7 +3,7 @@ use test_case::test_case;
 mod support;
 
 use astral_yaml_dev::diagnostic_snapshot;
-use astral_yaml_serde::{Error, Tagged, Value, from_str, to_string};
+use astral_yaml_serde::{Error, ErrorKind, Tagged, Value, from_str, to_string};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::ser::{self, SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize};
@@ -38,12 +38,10 @@ fn every_integer_width_checks_its_boundaries() {
 #[test]
 fn numeric_and_type_errors_are_located() {
     from_str::<()>("!!null null").unwrap();
-    assert_eq!(from_str::<f64>("0o10").unwrap().to_bits(), 8.0f64.to_bits());
 
     // The core schema recognizes hexadecimal integers and decimal floats.
     // https://yaml.org/spec/1.2.2/#1032-tag-resolution
-    let overflowing_integer = format!("0x{}", "f".repeat(257));
-    let errors = ["text", "[]", "!!float 0xff", &overflowing_integer].map(|source| {
+    let errors = ["text", "[]", "!!float 0xff", "!!float '1e999'"].map(|source| {
         let error = from_str::<f64>(source).unwrap_err();
         diagnostic_snapshot(source, error)
     });
@@ -58,29 +56,30 @@ fn numeric_and_type_errors_are_located() {
 
       |
     1 | !!float 0xff
-      |         ^^^^ $: invalid float
+      |         ^^^^ scalar does not match its tag
 
       |
-    1 | 0xffffffffffffffffffffffffffffffffffff...ffffffffffffffffffffffffffffffffffffff
-      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^...^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ $: float out of range
+    1 | !!float '1e999'
+      |         ^^^^^^^ float out of range
     ");
-
-    let source = "{340282366920938463463374607431768211456: null}";
-    let error = from_str::<de::IgnoredAny>(source).unwrap_err();
-    assert_eq!(error.message, "integer key out of range");
 
     assert!(from_str::<Vec<u8>>("1").is_err());
     assert!(from_str::<BTreeMap<String, u8>>("1").is_err());
+    assert!(from_str::<f32>("'1.0'").is_err());
+}
 
-    for value in [0.0f32, -0.0, 42.0, f32::INFINITY, f32::NEG_INFINITY] {
-        assert_eq!(
-            from_str::<f32>(&to_string(&value).unwrap())
-                .unwrap()
-                .to_bits(),
-            value.to_bits()
-        );
-    }
+#[test_case(0.0)]
+#[test_case(-0.0)]
+#[test_case(42.0)]
+#[test_case(f32::INFINITY)]
+#[test_case(f32::NEG_INFINITY)]
+fn float32_round_trip(value: f32) {
+    let source = to_string(&value).unwrap();
+    assert_eq!(from_str::<f32>(&source).unwrap().to_bits(), value.to_bits());
+}
 
+#[test]
+fn float32_nan_round_trip() {
     assert!(
         from_str::<f32>(&to_string(&f32::NAN).unwrap())
             .unwrap()
@@ -127,25 +126,32 @@ impl<'de> Deserialize<'de> for Bytes {
     }
 }
 
+fn from_str_in_visits<'de, T: Deserialize<'de>>(source: &'de str, visits: usize) -> T {
+    let budget = astral_yaml::Budget::new(visits);
+    let stream = astral_yaml::parse(source).unwrap();
+    let value = astral_yaml_serde::from_stream_with_work_budget(&stream, &budget).unwrap();
+    assert_eq!(budget.remaining(), 0);
+    value
+}
+
+#[test_case("abc", 1; "plain")]
+#[test_case("'abc'", 1; "quoted")]
+#[test_case("\"a\\u0062c\"", 1; "escaped")]
+#[test_case("[97, 98, 99]", 4; "sequence")]
+#[test_case("!!str abc", 1; "explicit string")]
+#[test_case("!!seq [97, 98, 99]", 4; "explicit sequence")]
+#[test_case("! abc", 1; "non-specific tag")]
+fn byte_representations_visit_each_node_once(source: &str, visits: usize) {
+    let bytes = from_str_in_visits::<Bytes>(source, visits);
+    assert_eq!(bytes, Bytes(b"abc".to_vec()));
+    let tree = from_str::<Value>(source).unwrap();
+    assert_eq!(Bytes::deserialize(&tree).unwrap(), bytes);
+}
+
 #[test]
 fn bytes_borrow_or_decode_as_needed() {
-    for source in [
-        "abc",
-        "'abc'",
-        "\"a\\u0062c\"",
-        "[97, 98, 99]",
-        "!!str abc",
-        "!!seq [97, 98, 99]",
-        "! abc",
-    ] {
-        let bytes = from_str::<Bytes>(source).unwrap();
-        assert_eq!(bytes, Bytes(b"abc".to_vec()));
-        let tree = from_str::<Value>(source).unwrap();
-        assert_eq!(Bytes::deserialize(&tree).unwrap(), bytes);
-    }
-
     assert_eq!(
-        from_str::<Tagged<Bytes>>("!Bytes 7").unwrap().value,
+        from_str_in_visits::<Tagged<Bytes>>("!Bytes 7", 2).value,
         Bytes(b"7".to_vec())
     );
 
@@ -176,22 +182,19 @@ struct Known {
     known: u8,
 }
 
-// The YAML numeric tags cover values outside the native destination ranges.
-// https://yaml.org/spec/1.2.2/#10213-integer
-// https://yaml.org/spec/1.2.2/#10214-floating-point
-#[test_case("340282366920938463463374607431768211456"; "unsigned integer")]
-#[test_case("-170141183460469231731687303715884105729"; "signed integer")]
-#[test_case("1e309"; "float")]
-#[test_case("!!int '0x100000000000000000000000000000000'"; "tagged radix integer")]
-#[test_case("[&n !!float '-1e309', *n]"; "alias to tagged float")]
-fn ignored_fields_accept_numbers_outside_native_ranges(extra: &str) {
+#[test_case("0x100000000000000000000000000000000"; "plain integer value")]
+#[test_case("{[1e309]: a}"; "float in a mapping key")]
+fn ignored_fields_reject_numbers_outside_parser_limits(extra: &str) {
     let source = format!("known: 1\nextra: {extra}\n");
-    assert_eq!(from_str::<Known>(&source).unwrap(), Known { known: 1 });
+    let error = from_str::<Known>(&source).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Syntax);
+    assert_eq!(error.path, None);
 
     #[cfg(feature = "editable")]
     {
-        let document = astral_yaml_serde::EditableYaml::parse(&source).unwrap();
-        assert_eq!(document.source(), source);
+        let editable_error = astral_yaml_serde::EditableYaml::parse(&source).unwrap_err();
+        assert_eq!(editable_error.kind, error.kind);
+        assert_eq!(editable_error.location, error.location);
     }
 }
 
@@ -230,7 +233,11 @@ fn enum_payloads_and_aliases() {
         support::from_tag::<Variant>("{Unit: null}").unwrap(),
         Variant::Unit
     );
-    assert_eq!(from_str::<Variant>("! Unit").unwrap(), Variant::Unit);
+    assert_eq!(from_str_in_visits::<Variant>("Unit", 1), Variant::Unit);
+    assert_eq!(
+        from_str_in_visits::<Variant>("{Tuple: [1, 2]}", 5),
+        Variant::Tuple(1, 2)
+    );
     // https://yaml.org/spec/1.2.2/#71-alias-nodes
     assert_eq!(
         from_str::<Vec<YamlTag<Variant>>>("[&a !Unit, *a]").unwrap(),
@@ -369,18 +376,15 @@ impl<'de> Deserialize<'de> for ProtocolMap {
     ");
     "wrong type"
 )]
-// https://yaml.org/spec/1.2.2/#3213-node-comparison
-#[test_case(
-    "{a: 1, a: 2}"
-    => with |result| insta::assert_snapshot!(Result::unwrap_err(result), @"
-      |
-    1 | {a: 1, a: 2}
-      |        ^ $.key_at(1): duplicate mapping key
-    ");
-    "duplicate key"
-)]
 fn map_visitors_must_follow_the_protocol(source: &str) -> Result<(), String> {
-    from_str::<ProtocolMap>(source)
+    let direct = from_str::<ProtocolMap>(source);
+    let value = from_str::<Value>(source).unwrap();
+    let stored = ProtocolMap::deserialize(&value);
+    assert_eq!(
+        stored.as_ref().err().map(|error| &error.message),
+        direct.as_ref().err().map(|error| &error.message),
+    );
+    direct
         .map(|_| ())
         .map_err(|error| diagnostic_snapshot(source, error))
 }

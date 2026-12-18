@@ -4,7 +4,10 @@ Provides integration with Ultralytics YOLO models for object detection,
 instance segmentation, and oriented bounding box detection.
 """
 
-from typing import Any
+from collections.abc import Callable
+from contextlib import nullcontext
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
@@ -13,7 +16,10 @@ from sahi.logger import logger
 from sahi.models.base import DetectionModel
 from sahi.prediction import ObjectPrediction
 from sahi.utils.compatibility import fix_full_shape_list, fix_shift_amount_list
-from sahi.utils.cv import get_coco_segmentation_from_bool_mask
+from sahi.utils.cv import get_coco_segmentation_from_bool_mask, rgb_to_bgr
+
+if TYPE_CHECKING:
+    from sahi.slicing import SlicedImage
 
 
 class UltralyticsDetectionModel(DetectionModel):
@@ -23,7 +29,17 @@ class UltralyticsDetectionModel(DetectionModel):
     NCNN (.param or _ncnn_model/), and TorchScript (.torchscript) models.
     """
 
-    def __init__(self, *args: object, fuse: bool = False, task: str | None = None, **kwargs: object) -> None:
+    requires_contiguous_input: bool = False
+
+    def __init__(
+        self,
+        *args: Any,
+        fuse: bool = False,
+        task: str | None = None,
+        half: bool = False,
+        compile: bool | str = False,
+        **kwargs: Any,
+    ) -> None:
         """Initialize the Ultralytics detection model.
 
         Accepts all arguments from ``DetectionModel.__init__`` plus the
@@ -36,13 +52,26 @@ class UltralyticsDetectionModel(DetectionModel):
             task: Ultralytics task type (e.g. ``"detect"``, ``"segment"``,
                 ``"obb"``). When None, the task is inferred from the model.
                 Default: None.
+            half: If True, run PyTorch weights in FP16 on CUDA, with channels last
+                memory layout. Faster than FP32 on most NVIDIA GPUs, mostly on large
+                images. Scores and boxes can shift slightly. Default: False.
+            compile: Compile the network with ``torch.compile``: True, or a mode such
+                as ``"reduce-overhead"``. For detection it only applies to slice
+                batches cut on a CUDA device (``image_size`` equal to the slice size
+                and ``batch_size`` above 1) and does nothing otherwise. Other tasks
+                pass it to Ultralytics. The first calls take longer while it compiles.
+                Default: False.
             **kwargs: Arbitrary keyword arguments passed to DetectionModel.
         """
         self.fuse: bool = fuse
         self.task: str | None = task
+        self.half: bool = half
+        self.compile: bool | str = compile
+        self._compiled_batch = 0
+        self._compiled: Any = None
         existing_packages = getattr(self, "required_packages", None) or []
         self.required_packages = [*list(existing_packages), "ultralytics"]
-        super().__init__(*args, **kwargs)  # type: ignore[misc, arg-type]
+        super().__init__(*args, **kwargs)
 
     def load_model(self) -> None:
         """Detection model is initialized and set to self.model."""
@@ -139,22 +168,162 @@ class UltralyticsDetectionModel(DetectionModel):
             images: list[np.ndarray]
                 List of numpy arrays (H, W, C) in RGB order.
         """
+        self._predict([rgb_to_bgr(img) for img in images], [img.shape for img in images])
+
+    def _tensor_slice_predictor(self, tile_shape: tuple[int, ...]) -> Callable | None:
+        """Use tensor input only for PyTorch or TensorRT YOLO tiles that need no letterbox or channel conversion."""
+        from ultralytics import YOLO
+
+        predictor = getattr(self.model, "predictor", None)
+        if (
+            type(self) is UltralyticsDetectionModel
+            and type(self.model) is YOLO
+            and predictor is not None
+            and self.model.task in ("detect", "segment", "obb")
+            and getattr(predictor.model, "format", None) in ("pt", "engine")
+            and self.config_path is None
+            and predictor.imgsz == list(tile_shape[:2])
+            and tile_shape == (self.image_size, self.image_size, 3)
+            and tile_shape[0] % max(32, int(predictor.model.stride)) == 0
+            and getattr(predictor.model, "channels", 3) == 3
+            and not any(self.model.overrides.get(key) for key in ("tile", "visualize", "embed"))
+            and all(
+                getattr(callback, "__module__", "").startswith("ultralytics.utils.")
+                for event, callbacks in self.model.callbacks.items()
+                if event.startswith("on_predict")
+                for callback in callbacks
+            )
+        ):
+            from sahi.models._ultralytics_tiles import tile_predictor
+
+            standard = self.model.task_map[self.model.task]["predictor"]
+            prepared = tile_predictor(standard)
+            if type(predictor) in (standard, prepared):
+                if self.model.task == "detect" and not predictor.args.augment:
+                    # Short batches are padded to the first batch of this call, not of an earlier one
+                    self._compiled_batch = 0
+                    return partial(self._detect_tensor_tiles, predictor=predictor)
+                return partial(self._predict_tensor_tiles, predictor=prepared)
+        return None
+
+    def _detect_tensor_tiles(self, tiles: list, slices: list["SlicedImage"], *, predictor: Any) -> None:
+        """Run the predictor's network and NMS on CUDA tiles without its per-batch source, timing and Results steps.
+
+        The network, NMS arguments and box clipping are the ones the detection predictor uses, so the boxes match
+        its output, while each batch avoids the predictor's device syncs and result objects.
+        """
+        import torch
+        from ultralytics.utils import nms, ops
+
+        from sahi.models._ultralytics_tiles import tile_batch
+
+        backend = predictor.model
+        args = predictor.args
+        count = len(tiles)
+        network = self._tile_network(backend)
+        if network is not backend and count < self._compiled_batch:
+            # A compiled network keeps one input shape, so a short last batch is filled with blank tiles
+            tiles = tiles + [torch.zeros_like(tiles[0])] * (self._compiled_batch - count)
+        else:
+            self._compiled_batch = count
+        with getattr(predictor, "_lock", nullcontext()), torch.inference_mode():
+            batch = tile_batch(
+                tiles,
+                torch.float16 if getattr(backend, "fp16", False) else torch.float32,
+                channels_last=backend.format == "pt",
+            )
+            try:
+                preds = network(batch)
+            except Exception as error:  # a compiler or toolchain problem must not stop inference
+                if network is backend:
+                    raise
+                logger.warning(f"torch.compile failed, running the network uncompiled: {error}")
+                self._compiled = False
+                preds = backend(batch)
+            if len(tiles) > count:
+                preds = preds[0][:count] if isinstance(preds, (list, tuple)) else preds[:count]
+            detections = nms.non_max_suppression(
+                preds,
+                self.confidence_threshold,
+                args.iou,
+                args.classes,
+                args.agnostic_nms,
+                max_det=args.max_det,
+                nc=0,
+                end2end=getattr(backend, "end2end", False),
+            )
+            shapes = [tile.image.shape for tile in slices]
+            for detection, shape in zip(detections, shapes):
+                detection[:, :4] = ops.scale_boxes((batch.shape[2], batch.shape[3]), detection[:, :4], shape)
+        self._original_predictions = [detection[:, :6] for detection in detections]
+        self._original_shapes = shapes
+
+    def _predict_tensor_tiles(self, tiles: list, slices: list["SlicedImage"], *, predictor: type) -> None:
+        """Pass both the CUDA pixels and the original host views to the native task predictor."""
+        import torch
+
+        from sahi.models._ultralytics_tiles import TileSource
+
+        backend = self.model.predictor.model
+        source = TileSource(
+            [tile.image[..., ::-1] for tile in slices],
+            tiles,
+            torch.float16 if getattr(backend, "fp16", False) else torch.float32,
+            # TensorRT reads the input buffer directly, so it needs the dense layout
+            channels_last=backend.format == "pt",
+        )
+        self._predict(
+            source,
+            [tile.image.shape for tile in slices],
+            predictor=predictor,
+        )
+
+    def _predict(self, images: Any, shapes: list[tuple[int, ...]], *, predictor: type | None = None) -> None:
+        """Run the configured predictor and retain the original HWC shapes."""
         if self.model is None:
             raise ValueError("Model is not loaded, load it by calling .load_model()")
 
-        kwargs = {"verbose": False, "conf": self.confidence_threshold, "device": self.device}
+        kwargs: dict[str, Any] = {"verbose": False, "conf": self.confidence_threshold, "device": self.device}
+        if predictor is not None:
+            kwargs["predictor"] = predictor
         if self.config_path is not None:
             kwargs["cfg"] = self.config_path
 
         if self.image_size is not None:
             kwargs = {"imgsz": self.image_size, **kwargs}
+        kwargs.update(self._speed_overrides())
 
-        # YOLO expects BGR -- convert each image and pass the list for native batch inference
-        images_bgr = [img[:, :, ::-1] for img in images]
-        prediction_result = self.model(images_bgr, **kwargs)
+        self._original_predictions = self._extract_predictions(self.model(images, **kwargs))
+        self._original_shapes = shapes
 
-        self._original_predictions = self._extract_predictions(prediction_result)
-        self._original_shapes = [img.shape for img in images]
+    def _speed_overrides(self) -> dict[str, Any]:
+        """Predictor arguments for FP16, channels last and compiling, in the names this Ultralytics release uses."""
+        from ultralytics.cfg import DEFAULT_CFG_DICT
+
+        overrides: dict[str, Any] = {}
+        if self.half and str(self.device).startswith("cuda"):
+            if "quantize" in DEFAULT_CFG_DICT:
+                overrides["quantize"] = 16
+            else:
+                overrides["half"] = True
+            if "channels_last" in DEFAULT_CFG_DICT:
+                overrides["channels_last"] = True
+        # Detection tiles compile the network in SAHI as one static graph; other tasks use Ultralytics' compile
+        if self.compile and "compile" in DEFAULT_CFG_DICT and getattr(self.model, "task", None) != "detect":
+            overrides["compile"] = self.compile
+        return overrides
+
+    def _tile_network(self, backend: Any) -> Callable:
+        """The network that runs detection tiles: the PyTorch model compiled once with static shapes, if asked."""
+        if not self.compile or backend.format != "pt" or self._compiled is False:
+            return backend
+        net = backend.backend.model
+        if self._compiled is None or self._compiled[0] is not net:
+            import torch
+
+            mode = "default" if self.compile is True else self.compile
+            self._compiled = (net, torch.compile(net, mode=mode, dynamic=False))
+        return self._compiled[1]
 
     @property
     def category_names(self) -> list:
@@ -247,38 +416,43 @@ class UltralyticsDetectionModel(DetectionModel):
         full_shape_list_typed: list[list[int | float]] | None = fix_full_shape_list(full_shape_list)
 
         # handle all predictions
-        object_prediction_list_per_image = []
+        has_mask = self.has_mask
+        is_obb = self.is_obb
+        category_mapping = self.category_mapping
+        assert category_mapping is not None
+        object_prediction_list_per_image: list[list[ObjectPrediction]] = []
 
         for image_ind, image_predictions in enumerate(original_predictions):
+            box_tensor = image_predictions[0] if (has_mask or is_obb) else image_predictions.data
+            if hasattr(box_tensor, "shape") and not box_tensor.shape[0]:
+                object_prediction_list_per_image.append([])
+                continue
+
+            boxes = box_tensor.cpu().detach().numpy()
+            masks_or_points = image_predictions[1].cpu().detach().numpy() if (has_mask or is_obb) else None
             shift_amount = [int(x) for x in shift_amount_list_typed[image_ind]]
             full_shape = None if full_shape_list_typed is None else [int(x) for x in full_shape_list_typed[image_ind]]
+            max_h, max_w = full_shape if full_shape is not None else (None, None)
             image_shape = self._original_shapes[image_ind]
-            object_prediction_list = []
-
-            # Extract boxes and optional masks/obb
-            if self.has_mask or self.is_obb:
-                boxes = image_predictions[0].cpu().detach().numpy()
-                masks_or_points = image_predictions[1].cpu().detach().numpy()
-            else:
-                boxes = image_predictions.data.cpu().detach().numpy()
-                masks_or_points = None
+            object_prediction_list: list[ObjectPrediction] = []
 
             # Process each prediction
-            for pred_ind, prediction in enumerate(boxes):
-                # Get bbox coordinates
-                bbox = prediction[:4].tolist()
+            for pred_ind, prediction in enumerate(boxes.tolist()):
+                x1, y1, x2, y2 = prediction[:4]
                 score = prediction[4]
                 category_id = int(prediction[5])
-                assert self.category_mapping is not None
-                category_name = self.category_mapping[str(category_id)]
+                category_name = category_mapping[str(category_id)]
 
                 # Fix box coordinates
-                bbox = [max(0, coord) for coord in bbox]
-                if full_shape is not None:
-                    bbox[0] = min(full_shape[1], bbox[0])
-                    bbox[1] = min(full_shape[0], bbox[1])
-                    bbox[2] = min(full_shape[1], bbox[2])
-                    bbox[3] = min(full_shape[0], bbox[3])
+                if max_w is not None and max_h is not None:
+                    bbox = [
+                        min(max_w, max(0, x1)),
+                        min(max_h, max(0, y1)),
+                        min(max_w, max(0, x2)),
+                        min(max_h, max(0, y2)),
+                    ]
+                else:
+                    bbox = [max(0, x1), max(0, y1), max(0, x2), max(0, y2)]
 
                 # Ignore invalid predictions
                 if not (bbox[0] < bbox[2]) or not (bbox[1] < bbox[3]):
@@ -288,7 +462,7 @@ class UltralyticsDetectionModel(DetectionModel):
                 # Get segmentation or OBB points
                 segmentation = None
                 if masks_or_points is not None:
-                    if self.has_mask:
+                    if has_mask:
                         bool_mask = masks_or_points[pred_ind]
                         # The mask is in the letterboxed model input frame, cut the padding off first
                         mask_height, mask_width = bool_mask.shape[:2]

@@ -70,7 +70,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Disconnect the product analytics project (za-190).
+    """Disconnect the product analytics project.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_disconnected`. Forgets the key in Vault
     and stops the sync; outcomes already measured stay.
@@ -102,7 +102,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Disconnect the product analytics project (za-190).
+    """Disconnect the product analytics project.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_disconnected`. Forgets the key in Vault
     and stops the sync; outcomes already measured stay.
@@ -129,7 +129,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Disconnect the product analytics project (za-190).
+    """Disconnect the product analytics project.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_disconnected`. Forgets the key in Vault
     and stops the sync; outcomes already measured stay.
@@ -159,7 +159,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Disconnect the product analytics project (za-190).
+    """Disconnect the product analytics project.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_disconnected`. Forgets the key in Vault
     and stops the sync; outcomes already measured stay.

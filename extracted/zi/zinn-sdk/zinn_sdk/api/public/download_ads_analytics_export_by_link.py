@@ -65,7 +65,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
 ) -> Response[Error | str]:
     """One analytics table as CSV or XLSX from the signed download link the ads_analytics_export MCP tool
-    returns (za-286).
+    returns.
 
      Auth model: no session and no bearer header (`security: []`) - the path `token` IS the credential, a
     signed single-use capability. The view enforces `ads.view` by proxy: the `ads_analytics_export` MCP
@@ -115,7 +115,7 @@ def sync(
     client: AuthenticatedClient | Client,
 ) -> Error | str | None:
     """One analytics table as CSV or XLSX from the signed download link the ads_analytics_export MCP tool
-    returns (za-286).
+    returns.
 
      Auth model: no session and no bearer header (`security: []`) - the path `token` IS the credential, a
     signed single-use capability. The view enforces `ads.view` by proxy: the `ads_analytics_export` MCP
@@ -160,7 +160,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
 ) -> Response[Error | str]:
     """One analytics table as CSV or XLSX from the signed download link the ads_analytics_export MCP tool
-    returns (za-286).
+    returns.
 
      Auth model: no session and no bearer header (`security: []`) - the path `token` IS the credential, a
     signed single-use capability. The view enforces `ads.view` by proxy: the `ads_analytics_export` MCP
@@ -208,7 +208,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
 ) -> Error | str | None:
     """One analytics table as CSV or XLSX from the signed download link the ads_analytics_export MCP tool
-    returns (za-286).
+    returns.
 
      Auth model: no session and no bearer header (`security: []`) - the path `token` IS the credential, a
     signed single-use capability. The view enforces `ads.view` by proxy: the `ads_analytics_export` MCP

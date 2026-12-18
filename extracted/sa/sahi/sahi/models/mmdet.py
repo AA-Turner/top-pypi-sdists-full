@@ -12,7 +12,7 @@ from sahi.logger import logger
 from sahi.models.base import DetectionModel
 from sahi.prediction import ObjectPrediction
 from sahi.utils.compatibility import fix_full_shape_list, fix_shift_amount_list
-from sahi.utils.cv import get_bbox_from_bool_mask, get_coco_segmentation_from_bool_mask
+from sahi.utils.cv import get_bbox_from_bool_mask, get_coco_segmentation_from_bool_mask, rgb_to_bgr
 from sahi.utils.import_utils import check_requirements
 
 check_requirements(["torch", "mmdet", "mmcv", "mmengine"])
@@ -166,7 +166,7 @@ class MmdetDetectionModel(DetectionModel):
         # perform inference
         if isinstance(image, np.ndarray):
             # https://github.com/obss/sahi/issues/265
-            image = image[:, :, ::-1]
+            image = rgb_to_bgr(image)
         prediction_result = self.model([image])
 
         self._original_predictions = prediction_result["predictions"]
@@ -200,13 +200,13 @@ class MmdetDetectionModel(DetectionModel):
             )
 
         # Access the dataset from the configuration
-        dataset_config = self.model.cfg["train_dataloader"]["dataset"]  # type: ignore[attr-defined]
+        dataset_config = self.model.cfg["train_dataloader"]["dataset"]
         return check_dataset_for_mask(dataset_config)
 
     @property
     def category_names(self) -> tuple | list:
         """Return category names from model metadata."""
-        classes = self.model.model.dataset_meta["classes"]  # type: ignore[attr-defined]
+        classes = self.model.model.dataset_meta["classes"]
         if isinstance(classes, str):
             # https://github.com/open-mmlab/mmdetection/pull/4973
             return (classes,)

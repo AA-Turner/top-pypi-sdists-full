@@ -236,7 +236,6 @@ class MigrationOperationsOutputPriceTierTypedDict(TypedDict):
     additional_currencies: NotRequired[
         List[MigrationOperationsOutputTierAdditionalCurrencyTypedDict]
     ]
-    feature_amounts: NotRequired[Dict[str, float]]
 
 
 class MigrationOperationsOutputPriceTier(BaseModel):
@@ -250,13 +249,9 @@ class MigrationOperationsOutputPriceTier(BaseModel):
         List[MigrationOperationsOutputTierAdditionalCurrency]
     ] = None
 
-    feature_amounts: Optional[Dict[str, float]] = None
-
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(
-            ["flat_amount", "additional_currencies", "feature_amounts"]
-        )
+        optional_fields = set(["flat_amount", "additional_currencies"])
         serialized = handler(self)
         m = {}
 
@@ -334,6 +329,99 @@ class MigrationOperationsOutputVolumeDiscount(BaseModel):
     tiers: List[MigrationOperationsOutputVolumeDiscountTier]
 
 
+MigrationOperationsOutputMeasure = Union[
+    Literal[
+        "spend",
+        "units",
+    ],
+    UnrecognizedStr,
+]
+
+
+class MigrationOperationsOutputBasedOnTypedDict(TypedDict):
+    feature_ids: NotRequired[List[str]]
+    measure: NotRequired[MigrationOperationsOutputMeasure]
+
+
+class MigrationOperationsOutputBasedOn(BaseModel):
+    feature_ids: Optional[List[str]] = None
+
+    measure: Optional[MigrationOperationsOutputMeasure] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids", "measure"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+MigrationOperationsOutputDiscountsToTypedDict = TypeAliasType(
+    "MigrationOperationsOutputDiscountsToTypedDict", Union[float, str]
+)
+
+
+MigrationOperationsOutputDiscountsTo = TypeAliasType(
+    "MigrationOperationsOutputDiscountsTo", Union[float, str]
+)
+
+
+class MigrationOperationsOutputDiscountsTierTypedDict(TypedDict):
+    to: MigrationOperationsOutputDiscountsToTypedDict
+    percent_off: float
+
+
+class MigrationOperationsOutputDiscountsTier(BaseModel):
+    to: MigrationOperationsOutputDiscountsTo
+
+    percent_off: float
+
+
+class MigrationOperationsOutputDiscountsTypedDict(TypedDict):
+    id: str
+    tiers: List[MigrationOperationsOutputDiscountsTierTypedDict]
+    name: NotRequired[str]
+    applies_to: NotRequired[List[str]]
+    based_on: NotRequired[MigrationOperationsOutputBasedOnTypedDict]
+
+
+class MigrationOperationsOutputDiscounts(BaseModel):
+    id: str
+
+    tiers: List[MigrationOperationsOutputDiscountsTier]
+
+    name: Optional[str] = None
+
+    applies_to: Optional[List[str]] = None
+
+    based_on: Optional[MigrationOperationsOutputBasedOn] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["name", "applies_to", "based_on"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 class MigrationOperationsOutputPriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -363,6 +451,8 @@ class MigrationOperationsOutputPriceTypedDict(TypedDict):
         Nullable[MigrationOperationsOutputVolumeDiscountTypedDict]
     ]
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+    discounts: NotRequired[Nullable[List[MigrationOperationsOutputDiscountsTypedDict]]]
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
 
 
 class MigrationOperationsOutputPrice(BaseModel):
@@ -408,6 +498,9 @@ class MigrationOperationsOutputPrice(BaseModel):
     ] = UNSET
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
+    discounts: OptionalNullable[List[MigrationOperationsOutputDiscounts]] = UNSET
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -421,9 +514,12 @@ class MigrationOperationsOutputPrice(BaseModel):
                 "max_purchase",
                 "group_by",
                 "volume_discount",
+                "discounts",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
+        nullable_fields = set(
+            ["max_purchase", "group_by", "volume_discount", "discounts"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1573,7 +1669,6 @@ class MigrationOperationsOutputUpsertLicensePriceTierTypedDict(TypedDict):
     additional_currencies: NotRequired[
         List[MigrationOperationsOutputUpsertLicenseTierAdditionalCurrencyTypedDict]
     ]
-    feature_amounts: NotRequired[Dict[str, float]]
 
 
 class MigrationOperationsOutputUpsertLicensePriceTier(BaseModel):
@@ -1587,13 +1682,9 @@ class MigrationOperationsOutputUpsertLicensePriceTier(BaseModel):
         List[MigrationOperationsOutputUpsertLicenseTierAdditionalCurrency]
     ] = None
 
-    feature_amounts: Optional[Dict[str, float]] = None
-
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(
-            ["flat_amount", "additional_currencies", "feature_amounts"]
-        )
+        optional_fields = set(["flat_amount", "additional_currencies"])
         serialized = handler(self)
         m = {}
 
@@ -1671,6 +1762,99 @@ class MigrationOperationsOutputUpsertLicenseVolumeDiscount(BaseModel):
     tiers: List[MigrationOperationsOutputVolumeDiscountUpsertLicenseTier]
 
 
+MigrationOperationsOutputUpsertLicenseMeasure = Union[
+    Literal[
+        "spend",
+        "units",
+    ],
+    UnrecognizedStr,
+]
+
+
+class MigrationOperationsOutputUpsertLicenseBasedOnTypedDict(TypedDict):
+    feature_ids: NotRequired[List[str]]
+    measure: NotRequired[MigrationOperationsOutputUpsertLicenseMeasure]
+
+
+class MigrationOperationsOutputUpsertLicenseBasedOn(BaseModel):
+    feature_ids: Optional[List[str]] = None
+
+    measure: Optional[MigrationOperationsOutputUpsertLicenseMeasure] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids", "measure"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+MigrationOperationsOutputDiscountsUpsertLicenseToTypedDict = TypeAliasType(
+    "MigrationOperationsOutputDiscountsUpsertLicenseToTypedDict", Union[float, str]
+)
+
+
+MigrationOperationsOutputDiscountsUpsertLicenseTo = TypeAliasType(
+    "MigrationOperationsOutputDiscountsUpsertLicenseTo", Union[float, str]
+)
+
+
+class MigrationOperationsOutputDiscountsUpsertLicenseTierTypedDict(TypedDict):
+    to: MigrationOperationsOutputDiscountsUpsertLicenseToTypedDict
+    percent_off: float
+
+
+class MigrationOperationsOutputDiscountsUpsertLicenseTier(BaseModel):
+    to: MigrationOperationsOutputDiscountsUpsertLicenseTo
+
+    percent_off: float
+
+
+class MigrationOperationsOutputUpsertLicenseDiscountsTypedDict(TypedDict):
+    id: str
+    tiers: List[MigrationOperationsOutputDiscountsUpsertLicenseTierTypedDict]
+    name: NotRequired[str]
+    applies_to: NotRequired[List[str]]
+    based_on: NotRequired[MigrationOperationsOutputUpsertLicenseBasedOnTypedDict]
+
+
+class MigrationOperationsOutputUpsertLicenseDiscounts(BaseModel):
+    id: str
+
+    tiers: List[MigrationOperationsOutputDiscountsUpsertLicenseTier]
+
+    name: Optional[str] = None
+
+    applies_to: Optional[List[str]] = None
+
+    based_on: Optional[MigrationOperationsOutputUpsertLicenseBasedOn] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["name", "applies_to", "based_on"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 class MigrationOperationsOutputUpsertLicensePriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -1700,6 +1884,10 @@ class MigrationOperationsOutputUpsertLicensePriceTypedDict(TypedDict):
         Nullable[MigrationOperationsOutputUpsertLicenseVolumeDiscountTypedDict]
     ]
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+    discounts: NotRequired[
+        Nullable[List[MigrationOperationsOutputUpsertLicenseDiscountsTypedDict]]
+    ]
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
 
 
 class MigrationOperationsOutputUpsertLicensePrice(BaseModel):
@@ -1745,6 +1933,11 @@ class MigrationOperationsOutputUpsertLicensePrice(BaseModel):
     ] = UNSET
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
+    discounts: OptionalNullable[
+        List[MigrationOperationsOutputUpsertLicenseDiscounts]
+    ] = UNSET
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -1758,9 +1951,12 @@ class MigrationOperationsOutputUpsertLicensePrice(BaseModel):
                 "max_purchase",
                 "group_by",
                 "volume_discount",
+                "discounts",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
+        nullable_fields = set(
+            ["max_purchase", "group_by", "volume_discount", "discounts"]
+        )
         serialized = handler(self)
         m = {}
 

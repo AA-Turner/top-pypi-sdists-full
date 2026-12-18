@@ -101,9 +101,9 @@ def sync_detailed(
      Images the machine's disk as it is right now, so the customer has a point to come back to before an
     upgrade or a risky change.
 
-    **Billing (s1014 L35).** On a range we run on our own account the snapshot is charged for its stored
-    size, per month, once the provider has measured it (minutes after the call), until it is deleted:
-    the provider's per-GB cost plus the range's snapshot markup, charm-rounded. The same `422` and `503`
+    **Billing.** On a range we run on our own account the snapshot is charged for its stored size, per
+    month, once the provider has measured it (minutes after the call), until it is deleted: the
+    provider's per-GB cost plus the range's snapshot markup, charm-rounded. The same `422` and `503`
     refusals as switching backups on apply, before anything is taken.
 
     ⛔ **It bills for storage until it is deleted.** It is not destructive — snapshotting a running
@@ -150,9 +150,9 @@ def sync(
      Images the machine's disk as it is right now, so the customer has a point to come back to before an
     upgrade or a risky change.
 
-    **Billing (s1014 L35).** On a range we run on our own account the snapshot is charged for its stored
-    size, per month, once the provider has measured it (minutes after the call), until it is deleted:
-    the provider's per-GB cost plus the range's snapshot markup, charm-rounded. The same `422` and `503`
+    **Billing.** On a range we run on our own account the snapshot is charged for its stored size, per
+    month, once the provider has measured it (minutes after the call), until it is deleted: the
+    provider's per-GB cost plus the range's snapshot markup, charm-rounded. The same `422` and `503`
     refusals as switching backups on apply, before anything is taken.
 
     ⛔ **It bills for storage until it is deleted.** It is not destructive — snapshotting a running
@@ -194,9 +194,9 @@ async def asyncio_detailed(
      Images the machine's disk as it is right now, so the customer has a point to come back to before an
     upgrade or a risky change.
 
-    **Billing (s1014 L35).** On a range we run on our own account the snapshot is charged for its stored
-    size, per month, once the provider has measured it (minutes after the call), until it is deleted:
-    the provider's per-GB cost plus the range's snapshot markup, charm-rounded. The same `422` and `503`
+    **Billing.** On a range we run on our own account the snapshot is charged for its stored size, per
+    month, once the provider has measured it (minutes after the call), until it is deleted: the
+    provider's per-GB cost plus the range's snapshot markup, charm-rounded. The same `422` and `503`
     refusals as switching backups on apply, before anything is taken.
 
     ⛔ **It bills for storage until it is deleted.** It is not destructive — snapshotting a running
@@ -241,9 +241,9 @@ async def asyncio(
      Images the machine's disk as it is right now, so the customer has a point to come back to before an
     upgrade or a risky change.
 
-    **Billing (s1014 L35).** On a range we run on our own account the snapshot is charged for its stored
-    size, per month, once the provider has measured it (minutes after the call), until it is deleted:
-    the provider's per-GB cost plus the range's snapshot markup, charm-rounded. The same `422` and `503`
+    **Billing.** On a range we run on our own account the snapshot is charged for its stored size, per
+    month, once the provider has measured it (minutes after the call), until it is deleted: the
+    provider's per-GB cost plus the range's snapshot markup, charm-rounded. The same `422` and `503`
     refusals as switching backups on apply, before anything is taken.
 
     ⛔ **It bills for storage until it is deleted.** It is not destructive — snapshotting a running

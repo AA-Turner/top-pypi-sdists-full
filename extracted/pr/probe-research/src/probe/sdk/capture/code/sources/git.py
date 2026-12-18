@@ -205,6 +205,7 @@ def capture_manifest(
     # An untracked outbox or state folder in the repo (XDG_STATE_HOME inside
     # it, a dotfiles repo at $HOME): one report per folder, never its files.
     own = _owndirs.current().within(os.path.realpath(cwd))
+    queues = _owndirs.OutboxQueues(cwd)  # another run's outbox, by its layout (D6)
     own_tops: set[str] = set()
     # A build folder `.gitignore` does not cover (a cargo `target/` under a repo
     # with no `/target` line): one report per folder, never its files. Tracked
@@ -214,11 +215,11 @@ def capture_manifest(
     caches = TaggedCaches(cwd)
     cache_tops: set[str] = set()
     for path in paths:
-        if own is not None:
-            top = own.top(path)
-            if top is not None:
-                own_tops.add(top)
-                continue
+        top = own.top(path) if own is not None else None
+        top = top if top is not None else queues.find_top(path)
+        if top is not None:
+            own_tops.add(top)
+            continue
         full = os.path.join(cwd, path)
         cache_top = caches.top(path)
         if cache_top is not None:

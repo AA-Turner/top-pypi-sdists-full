@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsVideoResponse | Error]:
-    """The account's Video and Demand Gen reading and its YouTube channel (za-201).
+    """The account's Video and Demand Gen reading and its YouTube channel.
 
      Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
     request: each enabled Video and Demand Gen campaign with the people it reached and how often each
@@ -113,7 +113,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsVideoResponse | Error | None:
-    """The account's Video and Demand Gen reading and its YouTube channel (za-201).
+    """The account's Video and Demand Gen reading and its YouTube channel.
 
      Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
     request: each enabled Video and Demand Gen campaign with the people it reached and how often each
@@ -145,7 +145,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsVideoResponse | Error]:
-    """The account's Video and Demand Gen reading and its YouTube channel (za-201).
+    """The account's Video and Demand Gen reading and its YouTube channel.
 
      Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
     request: each enabled Video and Demand Gen campaign with the people it reached and how often each
@@ -180,7 +180,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsVideoResponse | Error | None:
-    """The account's Video and Demand Gen reading and its YouTube channel (za-201).
+    """The account's Video and Demand Gen reading and its YouTube channel.
 
      Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
     request: each enabled Video and Demand Gen campaign with the people it reached and how often each

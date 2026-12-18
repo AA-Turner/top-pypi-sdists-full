@@ -104,6 +104,44 @@ class KeptKey:
             return None
         return None if _is_proven_dead(self.folder) else env
 
+    def has_sendable_write(self, env: dict) -> bool:
+        """Whether ``env`` (this queue's usable kept key, `load_usable`) sends one of its queued writes, its receipt
+        namespace's included: a key holds one token, so a job with both keeps its personal one and its `/ingest`
+        writes need the ingest token it never kept (`op_credential`). Reads up to the first write it sends, however
+        many it cannot come first; the answer is kept until the queue changes (`_get_queue_marks`)."""
+        from probe.sdk.delivery.outbox.drain.credentials import credential_fingerprint
+
+        keys = {False: credential_fingerprint(env.get("PROBE_TOKEN"), None),
+                True: credential_fingerprint(None, env.get("PROBE_INGEST_TOKEN"))}
+        marks = (_get_queue_marks(self.folder), tuple(sorted(keys.items())))
+        known = _SENDABLE_LOOKS.get(str(self.folder))
+        if known is not None and known[0] == marks:
+            return known[1]
+        answer = self._find_sendable_write(keys)
+        if len(_SENDABLE_LOOKS) >= _SENDABLE_LOOKS_MAX:
+            _SENDABLE_LOOKS.clear()
+        _SENDABLE_LOOKS[str(self.folder)] = (marks, answer)
+        return answer
+
+    def _find_sendable_write(self, keys: dict) -> bool:
+        """`has_sendable_write`'s read of the queued writes, oldest first, up to the first ``keys`` send."""
+        from probe.sdk.delivery.ops.ops import DELIVERY_NAMESPACE
+        from probe.sdk.delivery.outbox.drain.credentials import op_credential
+
+        for ops in (self.folder / "ops", self.folder / DELIVERY_NAMESPACE / "ops"):
+            try:
+                names = sorted(name for name in os.listdir(ops) if name.endswith(".json"))
+            except OSError:
+                continue
+            for name in names:
+                try:
+                    fingerprint, is_ingest = op_credential(json.loads((ops / name).read_text()))
+                except (OSError, ValueError):
+                    continue
+                if fingerprint is None or fingerprint == keys[is_ingest]:
+                    return True
+        return False
+
     def clear(self) -> bool:
         """Delete the kept key, and any temp copy a crash left mid-save, whatever the queue holds (an uninstall, an
         adoption). Whether none is left."""
@@ -150,6 +188,33 @@ class KeptKey:
         except OSError:  # a busy lock (`AppendLockBusy`, a TimeoutError) or the disk: kept for the next pass
             return False
         return True
+
+
+#: Queue folder -> (its marks and the key's fingerprints, whether that key sends a queued write): `has_sendable_write`'s
+#: answers, so a queue of writes its key cannot send is read again only once it changed (the service looks each 60 s).
+_SENDABLE_LOOKS: dict[str, tuple[tuple, bool]] = {}
+#: Past this many folders the answers start over: a long-lived service sees many queues come and go.
+_SENDABLE_LOOKS_MAX = 512
+
+
+def _get_queue_marks(folder: Path) -> tuple:
+    """What changes when a write is queued, sent or set aside in ``folder`` or its receipt namespace: each `.seq`
+    and the `ops/` folder's change time. Read before the writes, so one queued meanwhile reads as a change."""
+    from probe.sdk.delivery.ops.ops import DELIVERY_NAMESPACE
+
+    marks = []
+    for namespace in (folder, folder / DELIVERY_NAMESPACE):
+        try:
+            seq = (namespace / ".seq").read_text()
+        except (OSError, UnicodeDecodeError):
+            seq = None
+        try:
+            info = os.stat(namespace / "ops")
+            ops = (info.st_mtime_ns, info.st_ctime_ns)
+        except OSError:
+            ops = None
+        marks.append((seq, ops))
+    return tuple(marks)
 
 
 def pick_own_variables(fingerprint: str, env: dict) -> dict | None:
@@ -236,14 +301,14 @@ def _get_stored_tokens() -> set | None:
         contexts = load_file().get(CONTEXTS_KEY)
     except Exception:  # noqa: BLE001 -- an unreadable config: `keep_key_while_queued` keeps no key
         return None
+    from probe.foundation.machine_slot import MACHINES_KEY
+
     keys = (TOKEN_KEY, INGEST_TOKEN_KEY, SERVICE_TOKEN_KEY, MCP_TOKEN_KEY, "companion_token")
-    return {
-        context.get(key)
-        for context in (contexts.values() if isinstance(contexts, dict) else [])
-        if isinstance(context, dict)
-        for key in keys
-        if isinstance(context.get(key), str)
-    }
+    rows = [context for context in (contexts.values() if isinstance(contexts, dict) else []) if isinstance(context, dict)]
+    # Each computer's slot on a shared home too (F1 D22): no kept key outlives that computer's `probe logout`.
+    rows += [slot for context in rows if isinstance(context.get(MACHINES_KEY), dict)
+             for slot in context[MACHINES_KEY].values() if isinstance(slot, dict)]
+    return {row.get(key) for row in rows for key in keys if isinstance(row.get(key), str)}
 
 
 def _is_daemon_child() -> bool:
@@ -330,6 +395,19 @@ def list_kept_key_queues(root: str | Path) -> list[Path]:
     from probe.sdk.delivery.journal.paths import credential_queue_dirs
 
     return [folder for folder in credential_queue_dirs(Path(root)) if os.path.lexists(folder / KEY_FILE)]
+
+
+def list_unheld_kept_key_queues(root: str | Path) -> list[Path]:
+    """The credential queues under the outbox ``root`` that keep a usable key (`KeptKey.load_usable`) this process's
+    environment does not hold: no live process of their own is left to ask for their drains (D6.2, T9b)."""
+    from probe.sdk.delivery.outbox import env_fingerprints
+
+    held = env_fingerprints()
+    try:
+        folders = list_kept_key_queues(root)
+    except OSError:
+        return []
+    return [folder for folder in folders if folder.name not in held and KeptKey(folder).load_usable() is not None]
 
 
 def clear_kept_keys(roots: list) -> int:

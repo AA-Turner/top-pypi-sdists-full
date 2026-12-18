@@ -15,7 +15,7 @@ T = TypeVar("T", bound="SerpHistoryPage")
 
 @_attrs_define
 class SerpHistoryPage:
-    """A tracked keyword's search-result history (ANS-121).
+    """A tracked keyword's search-result history.
 
     Attributes:
         key (str):

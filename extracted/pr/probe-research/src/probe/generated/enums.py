@@ -142,6 +142,7 @@ class Signal(StrEnum):
     node_idle = 'node_idle'
     gpus_idle = 'gpus_idle'
     burst_node_idle = 'burst_node_idle'
+    gpus_stalled = 'gpus_stalled'
     session_idle = 'session_idle'
     session_crashed = 'session_crashed'
 
@@ -167,6 +168,7 @@ class Signals1Enum(StrEnum):
     node_idle = 'node_idle'
     gpus_idle = 'gpus_idle'
     burst_node_idle = 'burst_node_idle'
+    gpus_stalled = 'gpus_stalled'
     session_idle = 'session_idle'
     session_crashed = 'session_crashed'
 
@@ -180,6 +182,7 @@ class Id1(StrEnum):
     run_finished = 'run_finished'
     agent_stopped = 'agent_stopped'
     gpus_idle = 'gpus_idle'
+    gpus_stalled = 'gpus_stalled'
     machine_offline = 'machine_offline'
 
 
@@ -377,6 +380,14 @@ class CursorParameter(StrEnum):
     runs_cursor = 'runs_cursor'
 
 
+class BundleInclude(StrEnum):
+    """
+    `GET /v1/runs/{id}/bundle?include=`: a part of the bundle, read alone.
+    """
+
+    metrics = 'metrics'
+
+
 class BundleKind(StrEnum):
     logs = 'logs'
     tokens = 'tokens'
@@ -469,11 +480,33 @@ class CaptureReasonCode(StrEnum):
     batch_refused = 'batch_refused'
     adapter_hooks_missing = 'adapter_hooks_missing'
     files_not_stored = 'files_not_stored'
+    turns_missing = 'turns_missing'
+    conflicting_deliveries = 'conflicting_deliveries'
 
 
 class CaptureStatus(StrEnum):
     ok = 'ok'
     rejected = 'rejected'
+    unknown = 'unknown'
+
+
+class CaptureSwitch(StrEnum):
+    """
+    Whether this machine uploads one agent's transcripts.
+    """
+
+    on = 'on'
+    off = 'off'
+
+
+class ChangedBy(StrEnum):
+    """
+    Who flipped the switch, as the client says. `unknown`: the backfill and the legacy key doors.
+    """
+
+    person = 'person'
+    agent = 'agent'
+    app = 'app'
     unknown = 'unknown'
 
 
@@ -526,6 +559,15 @@ class ToolChoice(StrEnum):
     none = 'none'
     auto = 'auto'
     required = 'required'
+
+
+class CheckoutPlan(StrEnum):
+    """
+    What `POST /v1/billing/checkout` sells.
+    """
+
+    pro = 'pro'
+    storage = 'storage'
 
 
 class ClaimDecision(StrEnum):
@@ -805,6 +847,7 @@ class Role2(StrEnum):
     api = 'api'
     mcp = 'mcp'
     companion = 'companion'
+    machine = 'machine'
 
 
 class DecisionActorKind(StrEnum):
@@ -1021,13 +1064,23 @@ class Dtype(StrEnum):
 
 class EditActorKind(StrEnum):
     """
-    Who made an edit: a person in the dashboard or CLI, a coding agent, the SDK (config, rewind), an import.
+    Who made an edit: a person in the dashboard or CLI, a coding agent, the SDK (config, rewind), an import, or
+    Probe itself (a generated title or description).
     """
 
     person = 'person'
     agent = 'agent'
     sdk = 'sdk'
     import_ = 'import'
+    probe = 'probe'
+
+
+class EditListInclude(StrEnum):
+    """
+    What a run's edit list adds on request (`?include=`).
+    """
+
+    display = 'display'
 
 
 class EditOp(StrEnum):
@@ -1043,6 +1096,7 @@ class EditOp(StrEnum):
     move_series = 'move_series'
     set_config = 'set_config'
     set_pass_mark = 'set_pass_mark'
+    set_display = 'set_display'
     revert = 'revert'
 
 
@@ -1284,6 +1338,7 @@ class FailureEvidence(StrEnum):
     """
 
     exception = 'exception'
+    memory = 'memory'
     log_tail = 'log_tail'
     exit_code = 'exit_code'
     none = 'none'
@@ -1425,6 +1480,7 @@ class Grant(StrEnum):
     capture = 'capture'
     companion = 'companion'
     team_key = 'team_key'
+    machine = 'machine'
 
 
 class GrantLevel(StrEnum):
@@ -1574,6 +1630,27 @@ class Role4(StrEnum):
     member = 'member'
 
 
+class InviteBatchStatus(StrEnum):
+    """
+    What became of one email in a batch.
+    """
+
+    sent = 'sent'
+    held = 'held'
+    already_member = 'already_member'
+    invalid = 'invalid'
+    failed = 'failed'
+
+
+class InviteStatus(StrEnum):
+    """
+    An open invite in the team's own list: emailed (`pending`) or saved past the cap (`held`).
+    """
+
+    pending = 'pending'
+    held = 'held'
+
+
 class JobPhase(StrEnum):
     """
     Where a queued job is, in the one vocabulary every scheduler maps onto.
@@ -1585,6 +1662,18 @@ class JobPhase(StrEnum):
     failed = 'failed'
     ended = 'ended'
     unknown = 'unknown'
+
+
+class JobRunMatch(StrEnum):
+    """
+    What the job's key names: one run the caller may read, no run, several (no record: Probe can't tell), or a
+    run the caller may not read.
+    """
+
+    found = 'found'
+    none = 'none'
+    ambiguous = 'ambiguous'
+    hidden = 'hidden'
 
 
 class JobState(StrEnum):
@@ -1802,6 +1891,15 @@ class LiveState(StrEnum):
     auth_required = 'auth_required'
 
 
+class LockReason(StrEnum):
+    """
+    Why a team's stored files are locked (overview `storage.lock_reason`, `/auth/me`).
+    """
+
+    payment_failed = 'payment_failed'
+    plan_ended = 'plan_ended'
+
+
 class LogSource(StrEnum):
     bundle = 'bundle'
     trial_files = 'trial_files'
@@ -1836,6 +1934,7 @@ class MachineSource(StrEnum):
     kubernetes = 'kubernetes'
     slurm = 'slurm'
     skypilot = 'skypilot'
+    ray = 'ray'
 
 
 class MachineStatus(StrEnum):
@@ -1871,6 +1970,7 @@ class MatchRule(StrEnum):
     pod = 'pod'
     container = 'container'
     slurm = 'slurm'
+    ray = 'ray'
     none = 'none'
 
 
@@ -1899,6 +1999,7 @@ class MessageCode(StrEnum):
     workspace_required = 'workspace_required'
     data_refused = 'data_refused'
     ingest_backlog = 'ingest_backlog'
+    credential_ended = 'credential_ended'
     update_recommended = 'update_recommended'
     maintenance = 'maintenance'
     incident = 'incident'
@@ -2257,6 +2358,7 @@ class PaneCheckState(StrEnum):
     empty = 'empty'
     live = 'live'
     controls = 'controls'
+    step = 'step'
     preview = 'preview'
 
 
@@ -2280,6 +2382,8 @@ class PaneErrorCode(StrEnum):
     run_not_found = 'run_not_found'
     too_many_panes = 'too_many_panes'
     pane_refused = 'pane_refused'
+    pane_version_not_found = 'pane_version_not_found'
+    pane_version_not_restorable = 'pane_version_not_restorable'
     each_run_on_run = 'each_run_on_run'
 
 
@@ -2325,6 +2429,11 @@ class PaneRule(StrEnum):
     read_without_entry = 'read_without_entry'
     read_of_other_source = 'read_of_other_source'
     entry_never_read = 'entry_never_read'
+    too_many_visuals = 'too_many_visuals'
+    pane_has_headings = 'pane_has_headings'
+    too_many_words = 'too_many_words'
+    title_too_long = 'title_too_long'
+    too_complex = 'too_complex'
     run_not_found = 'run_not_found'
     too_many_panes = 'too_many_panes'
     failed_in_browser = 'failed_in_browser'
@@ -2336,6 +2445,7 @@ class PaneRule(StrEnum):
     preview_chosen = 'preview_chosen'
     pane_taken = 'pane_taken'
     preview_slug = 'preview_slug'
+    preview_each_run = 'preview_each_run'
     preview_shape = 'preview_shape'
     text_small = 'text_small'
 
@@ -2480,6 +2590,7 @@ class PinKind(StrEnum):
 
 
 class PingEvent(StrEnum):
+    filed = 'filed'
     asked = 'asked'
     ended = 'ended'
     injected = 'injected'
@@ -2843,6 +2954,40 @@ class Relayout(StrEnum):
     all = 'all'
 
 
+class ReleaseSkip(StrEnum):
+    """
+    Why a release call changed nothing (`ReleaseOut.skipped`). The CLI says the record was skipped, nothing else.
+    """
+
+    replaced = 'replaced'
+    ended = 'ended'
+    confirmed = 'confirmed'
+    no_intent = 'no_intent'
+    not_released = 'not_released'
+    mirrored = 'mirrored'
+
+
+class ReleaseStage(StrEnum):
+    """
+    The release CLI's steps for one job (`POST /v1/runs/{run}/releases`, DESIGN.md "A release is evidence too").
+    """
+
+    stopping = 'stopping'
+    withdrawn = 'withdrawn'
+    gone = 'gone'
+    requeued = 'requeued'
+
+
+class ReleaseState(StrEnum):
+    """
+    `run_interruptions.release_state`: the newest stage the row keeps.
+    """
+
+    intent = 'intent'
+    withdrawn = 'withdrawn'
+    gone = 'gone'
+
+
 class Representation(StrEnum):
     legacy = 'legacy'
     source_backed = 'source_backed'
@@ -2900,6 +3045,7 @@ class TriggerId(StrEnum):
     run_finished = 'run_finished'
     agent_stopped = 'agent_stopped'
     gpus_idle = 'gpus_idle'
+    gpus_stalled = 'gpus_stalled'
     machine_offline = 'machine_offline'
 
 
@@ -3105,6 +3251,7 @@ class SchedulerKind(StrEnum):
     slurm = 'slurm'
     kubernetes = 'kubernetes'
     skypilot = 'skypilot'
+    ray = 'ray'
 
 
 class ScopeModel(StrEnum):
@@ -3271,6 +3418,7 @@ class SignalModel(StrEnum):
     node_idle = 'node_idle'
     gpus_idle = 'gpus_idle'
     burst_node_idle = 'burst_node_idle'
+    gpus_stalled = 'gpus_stalled'
     session_idle = 'session_idle'
     session_crashed = 'session_crashed'
 
@@ -3443,7 +3591,7 @@ class SyncState(StrEnum):
     error = 'error'
 
 
-class Role7(StrEnum):
+class Role8(StrEnum):
     system = 'system'
     developer = 'developer'
 
@@ -3464,18 +3612,18 @@ class Trend(StrEnum):
     fixed = 'fixed'
 
 
-class Role8(StrEnum):
+class Role9(StrEnum):
     owner = 'owner'
     admin = 'admin'
     member = 'member'
 
 
-class Role9(StrEnum):
+class Role10(StrEnum):
     admin = 'admin'
     member = 'member'
 
 
-class Role10(StrEnum):
+class Role11(StrEnum):
     owner = 'owner'
     admin = 'admin'
     member = 'member'
@@ -3483,7 +3631,7 @@ class Role10(StrEnum):
 
 class TemplateModel(StrEnum):
     """
-    Which defaults an agent started from (app/agents/episodic/templates.py).
+    Which defaults an agent started from.
     """
 
     night_shift = 'night_shift'
@@ -3675,6 +3823,22 @@ class UpdateLevel(StrEnum):
     update = 'update'
     rank = 'rank'
     micro_batch = 'micro_batch'
+
+
+class UpgradeCheckoutStatus(StrEnum):
+    processing = 'processing'
+    upgraded = 'upgraded'
+    payment_failed = 'payment_failed'
+    unavailable = 'unavailable'
+
+
+class UsageKind(StrEnum):
+    """
+    What a warning is about.
+    """
+
+    credits = 'credits'
+    storage = 'storage'
 
 
 class UseProvenance(StrEnum):

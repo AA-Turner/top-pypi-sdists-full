@@ -29,11 +29,11 @@ class CrawlerEnforcement:
                 rule on a server. `pending` is what a save answers on a supported platform: the policy is stored and a
                 background workflow is writing it to the server now; re-read the policy until the reason changes to `""`
                 (enforced) or to the failure the workflow recorded. A save never waits for the server.
-            plugin_blocked (list[str] | Unset): P2c-083: the crawler keys the site's Zinn® Footprint WordPress plugin blocks
-                ITSELF (its own crawler-block region of the `.htaccess`), read on the last apply that reached the server; empty
-                when there is no such block or it has never been read. The plugin refuses these crawlers with a 403 whatever
-                this policy says. It is the customer's choice in the plugin and is never overridden: a client names it and
-                points to the plugin's settings.
+            plugin_blocked (list[str] | Unset): The crawler keys the site's Zinn® Footprint WordPress plugin blocks ITSELF
+                (its own crawler-block region of the `.htaccess`), read on the last apply that reached the server; empty when
+                there is no such block or it has never been read. The plugin refuses these crawlers with a 403 whatever this
+                policy says. It is the customer's choice in the plugin and is never overridden: a client names it and points to
+                the plugin's settings.
     """
 
     supported: bool

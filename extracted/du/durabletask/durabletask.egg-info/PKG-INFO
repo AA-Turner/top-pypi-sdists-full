@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: durabletask
-Version: 1.13.0
+Version: 1.14.0
 Summary: A Durable Task Client SDK for Python
 License:     MIT License
         
@@ -77,12 +77,72 @@ The Azure Functions Durable provider requires Python 3.13 or later.
 
 - [Supported Patterns](./docs/supported-patterns.md)
 - [Available Features](./docs/features.md)
+- [Serialization and Replay](./docs/serialization.md)
 - [Getting Started](./docs/getting-started.md)
 - [Development Guide](./docs/development.md)
 - [Azure Functions Durable 2.x](./azure-functions-durable/README.md)
 - [Contributing Guide](./CONTRIBUTING.md)
 
 ## Optional Features
+
+### Orchestration ID Reuse
+
+Use `OrchestrationIdReusePolicy` from `durabletask.client` to select which
+existing-instance statuses reject duplicate IDs. Omission preserves backend
+defaults; an explicit empty deduplication list permits replacement in every
+stable status, subject to backend support. See the
+[policy documentation](./docs/features.md#orchestration-id-reuse).
+
+### Async Orchestrators
+
+> [!NOTE]
+> Async orchestrators are in preview. Their API and replay behavior may change
+> before general availability.
+
+All three packages support `async def` orchestrators and nested async helpers.
+Existing generator orchestrators continue to work.
+
+```python
+import asyncio
+
+from durabletask import task
+
+
+async def sequence(ctx: task.AsyncOrchestrationContext, value: int) -> list[int]:
+    first = await ctx.call_activity("plus_one", input=value, return_type=int)
+    async with asyncio.TaskGroup() as group:
+        left = group.create_task(ctx.call_activity("plus_one", input=first, return_type=int))
+        right = group.create_task(ctx.call_activity("plus_one", input=value, return_type=int))
+    return [left.result(), right.result()]
+```
+
+Register the function with `TaskHubGrpcWorker`, `DurableTaskSchedulerWorker`,
+or the Azure Functions `orchestration_trigger` decorator as usual. All three
+packages use this two-argument shape for async orchestrators. Async
+orchestrators automatically receive cold coroutine operations accepted by
+`create_task` and task groups.
+Generator orchestrators keep their eager, reusable durable handles. For
+interoperability, `ctx.as_task_context()` exposes the eager context and
+`handle.wait()` creates an independently cancellable borrower.
+
+> [!WARNING]
+> This is replay-driven await syntax, not general-purpose asyncio execution.
+> Compose durable work with `asyncio.gather`, local tasks/task groups, and
+> durable `asyncio.sleep` / timeouts within the
+> [supported contract](docs/async-orchestrators.md).
+> Perform network, storage, and other nondeterministic I/O in activities.
+> Completed foreign awaitables and synchronous side effects cannot reliably be
+> detected by the replay engine.
+> Python `finally` blocks and async context-manager exits can run at ordinary
+> dispatch suspension; they are not workflow-lifetime compensation scopes.
+
+An async helper is not a durable sub-orchestration: use
+`await ctx.call_sub_orchestrator(...)` for a separate orchestration instance.
+An `async def` function containing `yield` is an async generator, not a supported
+orchestrator. Converting an existing orchestrator must preserve durable action
+order and payloads for replay compatibility.
+See the contract for cancellation, per-dispatch async cleanup, unsupported
+ordering-sensitive APIs and framework adapters.
 
 ### Task Hub Query Filters
 
@@ -118,6 +178,9 @@ Azure Functions uses its own shared codec rather than this converter.
 > of recorded JSON arrays. Enabling it for existing orchestrations can change
 > replay behavior. Iteration over reconstructed sets is not replay-safe; sort
 > values explicitly before using their order to schedule durable work.
+
+See [serialization and replay](./docs/serialization.md) for supported types,
+custom converters, and compatibility guidance.
 
 ### Entity IDs
 

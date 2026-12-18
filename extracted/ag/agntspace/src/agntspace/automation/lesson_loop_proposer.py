@@ -37,6 +37,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,23 @@ _KINDS = (KIND_GAP, KIND_GUARD)
 DECISIONS = ("acknowledged", "dismissed")
 EXPECTED = "expected"  # a lesson-gap only: the check works as meant; kept when the failure happens again
 DEFAULT_LESSONS_AT = "tasks/lessons.md"  # where a new lesson goes when the repository's layout is not known
+
+
+@dataclass(frozen=True)
+class _LessonsHome:
+    """Where a repository's next lesson goes, as the lesson-gap card links to it."""
+
+    path: str
+    kept: bool = True
+    default_branch: str = ""
+
+    def payload(self) -> dict[str, str]:
+        """The card's link values: ``lessons_at`` opens a lessons file or folder that exists; ``lessons_start``
+        with ``default_branch`` starts one. A repository with no lessons never gets ``lessons_at``, so the
+        card cannot link to a file that is not there."""
+        if self.kept:
+            return {"lessons_at": self.path, "lessons_start": "", "default_branch": ""}
+        return {"lessons_at": "", "lessons_start": self.path, "default_branch": self.default_branch}
 
 
 def _decisions_file(vault_dir: Path) -> Path:
@@ -168,11 +186,12 @@ class LessonLoopProposer:
     # entry point ------------------------------------------------------------
 
     async def consider(self, repo: str, items: list[dict], classes: list[dict], *, force: bool = False,
-                       lessons_at: str = "") -> dict[str, Any]:
+                       lessons_at: str = "", lessons_kept: bool = True, default_branch: str = "") -> dict[str, Any]:
         """Propose what this repository's failures and lessons show is missing. Never raises.
 
         ``lessons_at``: where this repository keeps its lessons (``tasks/lessons.md`` or ``docs/lessons``),
-        for the card's link to the place the drafted lesson goes.
+        for the card's link to the place the drafted lesson goes. ``lessons_kept`` False: the repository
+        keeps no lessons yet, so the link starts ``lessons_at`` on ``default_branch`` instead of opening it.
         """
         if not self.enabled:
             return {"ran": False, "reason": "disabled"}
@@ -181,12 +200,14 @@ class LessonLoopProposer:
             return {"ran": False, "reason": "cadence"}
         self._last[repo] = now
         try:
-            return await asyncio.to_thread(self._consider, repo, items, classes, lessons_at or DEFAULT_LESSONS_AT)
+            home = _LessonsHome(lessons_at or DEFAULT_LESSONS_AT, lessons_kept, default_branch)
+            return await asyncio.to_thread(self._consider, repo, items, classes, home)
         except Exception:  # noqa: BLE001
             log.warning("lesson-loop: proposing failed for %s", repo, exc_info=True)
             return {"ran": False, "reason": "error"}
 
-    def _consider(self, repo: str, items: list[dict], classes: list[dict], lessons_at: str = DEFAULT_LESSONS_AT) -> dict[str, Any]:
+    def _consider(self, repo: str, items: list[dict], classes: list[dict], home: _LessonsHome | None = None) -> dict[str, Any]:
+        home = home or _LessonsHome(DEFAULT_LESSONS_AT)
         decisions = load_decisions(self._vault_dir)
         today = self._today()
         day = today.isoformat()
@@ -236,7 +257,7 @@ class LessonLoopProposer:
                 continue
             if target not in open_now[KIND_GAP] and len(open_now[KIND_GAP]) >= self.max_gap_proposals:
                 continue
-            if self._write_gap(repo, it, target, mark, day, lessons_at):
+            if self._write_gap(repo, it, target, mark, day, home):
                 written[KIND_GAP] += 1
             open_now[KIND_GAP].add(target)
 
@@ -262,12 +283,15 @@ class LessonLoopProposer:
 
     # writers ----------------------------------------------------------------
 
-    def _write_gap(self, repo: str, it: dict, target: str, mark: str, day: str, lessons_at: str = DEFAULT_LESSONS_AT) -> bool:
+    def _write_gap(self, repo: str, it: dict, target: str, mark: str, day: str, home: _LessonsHome | None = None) -> bool:
+        home = home or _LessonsHome(DEFAULT_LESSONS_AT)
         pid = stable_proposal_id(KIND_GAP, target)
         existing = get_proposal(self._vault_dir, KIND_GAP, pid)
         runs, days = int(it.get("runs") or 0), int(it.get("days") or 0)
         before = (existing.payload or {}) if existing is not None else {}
-        same = existing is not None and (before.get("mark"), before.get("runs"), before.get("lessons_at")) == (mark, runs, lessons_at)
+        where = home.payload()
+        same = existing is not None and (before.get("mark"), before.get("runs")) == (mark, runs) and all(
+            before.get(k, "") == v for k, v in where.items())
         if same and draft_path(self._vault_dir, pid).is_file():
             return False  # the same evidence is already on a card
         error = (it.get("error") or "").strip()
@@ -299,8 +323,9 @@ class LessonLoopProposer:
                 "job": it.get("job"), "step": step, "error": error, "runs": runs, "days": days,
                 "first": it.get("first"), "last": it.get("last"), "url": it.get("url"),
                 "local": bool(it.get("local")), "preview_path": draft_logical_path(pid),
-                # Where the drafted lesson goes in the repository: the card's button opens it.
-                "lessons_at": lessons_at,
+                # Where the drafted lesson goes in the repository: the card's button opens it, or starts
+                # the lessons file when the repository keeps none yet.
+                **where,
             },
         )
         if proposal is None:

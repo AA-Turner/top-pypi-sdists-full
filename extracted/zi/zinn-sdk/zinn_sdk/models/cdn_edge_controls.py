@@ -11,10 +11,9 @@ T = TypeVar("T", bound="CdnEdgeControls")
 
 @_attrs_define
 class CdnEdgeControls:
-    """⚖️ **Owner ruling 2026-08-27: hide what the line cannot use** — *"no dead controls anywhere"*. Each flag names a
-    **card**, not an endpoint, deliberately: the endpoints already answered `supported: false` or `404` politely, and
-    the customer went on staring at eleven cards. A polite refusal is not the same control as a card that is not on the
-    page.
+    """Hide what the line cannot use** — *"no dead controls anywhere"*. Each flag names a **card**, not an endpoint,
+    deliberately: the endpoints already answered `supported: false` or `404` politely, and the customer went on staring
+    at eleven cards. A polite refusal is not the same control as a card that is not on the page.
 
         Attributes:
             tier_picker (bool): The off/free/premium/BYO picker. Only where we own the edge.

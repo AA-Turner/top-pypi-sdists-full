@@ -81,7 +81,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsImportedAccountResponse200]:
-    """The connected Google Ads account's whole structure as last read (za-262).
+    """The connected Google Ads account's whole structure as last read.
 
      Gated on `ads.view`. Read on Temporal when the account is connected, on Refresh and weekly by the
     daily audit — never Google in the request. `state` is `notRead` until the first read, `ok` with
@@ -90,12 +90,12 @@ def sync_detailed(
     strategy and its target, Google's bidding-strategy status, ad groups, keywords by match type, ads,
     negatives, location targets), its conversion actions and totals. Read only: nothing is written to
     the account. A connection on another network is a `422` `refusal.adsconnect.platformNotSupported`.
-    `history` (za-263) is the account's OWN history read back month by month to the retention edge (400
-    days) after the first read — `null` until it starts; its figures are the ad-group totals now stored.
-    `plan` (za-265) is the optimisation plan built from that history once it is read (and at most weekly
-    after) — `null` until then: what WORKS (kept and protected from automatic pauses), the measured
-    waste and the structural steps, every write a PENDING change in the approvals queue (`change_id`),
-    never applied by itself.
+    `history` is the account's OWN history read back month by month to the retention edge (400 days)
+    after the first read — `null` until it starts; its figures are the ad-group totals now stored.
+    `plan` is the optimisation plan built from that history once it is read (and at most weekly after) —
+    `null` until then: what WORKS (kept and protected from automatic pauses), the measured waste and the
+    structural steps, every write a PENDING change in the approvals queue (`change_id`), never applied
+    by itself.
 
     Args:
         connection_id (UUID):
@@ -124,7 +124,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsImportedAccountResponse200 | None:
-    """The connected Google Ads account's whole structure as last read (za-262).
+    """The connected Google Ads account's whole structure as last read.
 
      Gated on `ads.view`. Read on Temporal when the account is connected, on Refresh and weekly by the
     daily audit — never Google in the request. `state` is `notRead` until the first read, `ok` with
@@ -133,12 +133,12 @@ def sync(
     strategy and its target, Google's bidding-strategy status, ad groups, keywords by match type, ads,
     negatives, location targets), its conversion actions and totals. Read only: nothing is written to
     the account. A connection on another network is a `422` `refusal.adsconnect.platformNotSupported`.
-    `history` (za-263) is the account's OWN history read back month by month to the retention edge (400
-    days) after the first read — `null` until it starts; its figures are the ad-group totals now stored.
-    `plan` (za-265) is the optimisation plan built from that history once it is read (and at most weekly
-    after) — `null` until then: what WORKS (kept and protected from automatic pauses), the measured
-    waste and the structural steps, every write a PENDING change in the approvals queue (`change_id`),
-    never applied by itself.
+    `history` is the account's OWN history read back month by month to the retention edge (400 days)
+    after the first read — `null` until it starts; its figures are the ad-group totals now stored.
+    `plan` is the optimisation plan built from that history once it is read (and at most weekly after) —
+    `null` until then: what WORKS (kept and protected from automatic pauses), the measured waste and the
+    structural steps, every write a PENDING change in the approvals queue (`change_id`), never applied
+    by itself.
 
     Args:
         connection_id (UUID):
@@ -162,7 +162,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsImportedAccountResponse200]:
-    """The connected Google Ads account's whole structure as last read (za-262).
+    """The connected Google Ads account's whole structure as last read.
 
      Gated on `ads.view`. Read on Temporal when the account is connected, on Refresh and weekly by the
     daily audit — never Google in the request. `state` is `notRead` until the first read, `ok` with
@@ -171,12 +171,12 @@ async def asyncio_detailed(
     strategy and its target, Google's bidding-strategy status, ad groups, keywords by match type, ads,
     negatives, location targets), its conversion actions and totals. Read only: nothing is written to
     the account. A connection on another network is a `422` `refusal.adsconnect.platformNotSupported`.
-    `history` (za-263) is the account's OWN history read back month by month to the retention edge (400
-    days) after the first read — `null` until it starts; its figures are the ad-group totals now stored.
-    `plan` (za-265) is the optimisation plan built from that history once it is read (and at most weekly
-    after) — `null` until then: what WORKS (kept and protected from automatic pauses), the measured
-    waste and the structural steps, every write a PENDING change in the approvals queue (`change_id`),
-    never applied by itself.
+    `history` is the account's OWN history read back month by month to the retention edge (400 days)
+    after the first read — `null` until it starts; its figures are the ad-group totals now stored.
+    `plan` is the optimisation plan built from that history once it is read (and at most weekly after) —
+    `null` until then: what WORKS (kept and protected from automatic pauses), the measured waste and the
+    structural steps, every write a PENDING change in the approvals queue (`change_id`), never applied
+    by itself.
 
     Args:
         connection_id (UUID):
@@ -203,7 +203,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsImportedAccountResponse200 | None:
-    """The connected Google Ads account's whole structure as last read (za-262).
+    """The connected Google Ads account's whole structure as last read.
 
      Gated on `ads.view`. Read on Temporal when the account is connected, on Refresh and weekly by the
     daily audit — never Google in the request. `state` is `notRead` until the first read, `ok` with
@@ -212,12 +212,12 @@ async def asyncio(
     strategy and its target, Google's bidding-strategy status, ad groups, keywords by match type, ads,
     negatives, location targets), its conversion actions and totals. Read only: nothing is written to
     the account. A connection on another network is a `422` `refusal.adsconnect.platformNotSupported`.
-    `history` (za-263) is the account's OWN history read back month by month to the retention edge (400
-    days) after the first read — `null` until it starts; its figures are the ad-group totals now stored.
-    `plan` (za-265) is the optimisation plan built from that history once it is read (and at most weekly
-    after) — `null` until then: what WORKS (kept and protected from automatic pauses), the measured
-    waste and the structural steps, every write a PENDING change in the approvals queue (`change_id`),
-    never applied by itself.
+    `history` is the account's OWN history read back month by month to the retention edge (400 days)
+    after the first read — `null` until it starts; its figures are the ad-group totals now stored.
+    `plan` is the optimisation plan built from that history once it is read (and at most weekly after) —
+    `null` until then: what WORKS (kept and protected from automatic pauses), the measured waste and the
+    structural steps, every write a PENDING change in the approvals queue (`change_id`), never applied
+    by itself.
 
     Args:
         connection_id (UUID):

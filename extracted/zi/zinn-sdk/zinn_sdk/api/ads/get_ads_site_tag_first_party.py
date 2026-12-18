@@ -71,7 +71,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsSiteTagFirstParty | Error]:
-    """First-party tracking for this site on the customer's own Cloudflare (za-123).
+    """First-party tracking for this site on the customer's own Cloudflare.
 
      Gated on `ads.view`. `status` is `off` until a token is connected, then `ok`, `needs_token` (the
     customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the first-party
@@ -105,7 +105,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsSiteTagFirstParty | Error | None:
-    """First-party tracking for this site on the customer's own Cloudflare (za-123).
+    """First-party tracking for this site on the customer's own Cloudflare.
 
      Gated on `ads.view`. `status` is `off` until a token is connected, then `ok`, `needs_token` (the
     customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the first-party
@@ -134,7 +134,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsSiteTagFirstParty | Error]:
-    """First-party tracking for this site on the customer's own Cloudflare (za-123).
+    """First-party tracking for this site on the customer's own Cloudflare.
 
      Gated on `ads.view`. `status` is `off` until a token is connected, then `ok`, `needs_token` (the
     customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the first-party
@@ -166,7 +166,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsSiteTagFirstParty | Error | None:
-    """First-party tracking for this site on the customer's own Cloudflare (za-123).
+    """First-party tracking for this site on the customer's own Cloudflare.
 
      Gated on `ads.view`. `status` is `off` until a token is connected, then `ok`, `needs_token` (the
     customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the first-party

@@ -16,7 +16,7 @@ class SiteOptinWording:
         version (str): Series + locale + sha256 prefix of the exact text.
         locale (str):
         category (str):
-        text (str): The box's label
+        text (str): The box's label, localised, category filled in.
         privacy_label (str):
         privacy_url (str):
     """

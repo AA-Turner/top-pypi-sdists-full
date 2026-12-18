@@ -643,7 +643,7 @@ class DevOpsAgentServiceClient(BaseClient):
         self, **kwargs: Unpack[ListTagsForResourceRequestTypeDef]
     ) -> ListTagsForResourceResponseTypeDef:
         """
-        Lists tags for the specified AWS DevOps Agent resource.
+        Lists tags for the specified AWS Ops Agent resource.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/devops-agent/client/list_tags_for_resource.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_devops_agent/client/#list_tags_for_resource)
@@ -692,7 +692,7 @@ class DevOpsAgentServiceClient(BaseClient):
 
     def tag_resource(self, **kwargs: Unpack[TagResourceRequestTypeDef]) -> dict[str, Any]:
         """
-        Adds or overwrites tags for the specified AWS DevOps Agent resource.
+        Adds or overwrites tags for the specified AWS Ops Agent resource.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/devops-agent/client/tag_resource.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_devops_agent/client/#tag_resource)
@@ -700,7 +700,7 @@ class DevOpsAgentServiceClient(BaseClient):
 
     def untag_resource(self, **kwargs: Unpack[UntagResourceRequestTypeDef]) -> dict[str, Any]:
         """
-        Removes tags from the specified AWS DevOps Agent resource.
+        Removes tags from the specified AWS Ops Agent resource.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/devops-agent/client/untag_resource.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_devops_agent/client/#untag_resource)

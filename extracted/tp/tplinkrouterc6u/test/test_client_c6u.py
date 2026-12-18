@@ -1342,7 +1342,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(mesh_nodes[2].device_type, 'RangeExtender')
 
         wired = mesh_nodes[3]
-        self.assertEqual(wired.connect_type, 'wire')
+        self.assertEqual(wired.connect_type, 'wired')
         self.assertEqual(wired.status, 'disconnected')
         self.assertFalse(wired.support_reboot)
         # location is optional and absent for this node
@@ -1412,7 +1412,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(len(mesh_nodes), 3)
         self.assertTrue(mesh_nodes[0].is_main_router)
         self.assertEqual(mesh_nodes[1].parent_macaddr, '24-00-00-00-00-18')
-        self.assertEqual(mesh_nodes[1].connect_type, 'wire')
+        self.assertEqual(mesh_nodes[1].connect_type, 'wired')
         self.assertEqual(mesh_nodes[2].device_type, 'RangeExtender')
         for node in mesh_nodes:
             self.assertIsNone(node.signal_level)
@@ -3237,7 +3237,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result.lan_macaddr, '00-00-00-00-00-00')
         self.assertEqual(result.lan_ipv4_ipaddr, '0.0.0.0')
         self.assertEqual(result.lan_ipv4_netmask, '0.0.0.0')
-        self.assertEqual(result.lan_ipv4_dhcp_enable, False)
+        self.assertIsNone(result.lan_ipv4_dhcp_enable)
         self.assertEqual(result.remote, None)
 
     def test_get_ipv6_status(self) -> None:

@@ -1,4 +1,4 @@
-"""join_keys: where this process runs, for the writer lease beat (`join_keys.py`; twin: app/compute)."""
+"""join_keys: where this process runs, for the writer lease and its beat (`join_keys.py`; twin: app/compute)."""
 
 from .join_keys import (
     FIELDS,
@@ -6,6 +6,7 @@ from .join_keys import (
     collect_join_keys,
     forget_join_keys,
     get_beat_join_keys,
+    get_lease_join_keys,
     mark_join_keys_sent,
     read_gpu_uuids,
     read_local_keys,
@@ -19,6 +20,7 @@ __all__ = [
     "collect_join_keys",
     "forget_join_keys",
     "get_beat_join_keys",
+    "get_lease_join_keys",
     "mark_join_keys_sent",
     "read_gpu_uuids",
     "read_local_keys",

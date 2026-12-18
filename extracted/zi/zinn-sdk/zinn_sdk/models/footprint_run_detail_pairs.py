@@ -18,7 +18,7 @@ T = TypeVar("T", bound="FootprintRunDetailPairs")
 class FootprintRunDetailPairs:
     """
     Attributes:
-        total (int): Every linked pair
+        total (int): Every linked pair, not only those listed.
         pairs (list[FootprintPair]):
         account_wide (list[FootprintRunDetailPairsAccountWideItem]): Findings so wide every pair of sites shares them.
     """

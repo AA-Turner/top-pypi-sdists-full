@@ -97,8 +97,8 @@ def _names() -> list:
 def _own(tid: int, store=None) -> list:
     """This task's own files: its working folder (origin.stranger_dir) - its stranger file lives there (R25) - and the
     attachments of ITS messages - not another task's."""
-    from .origin import stranger_path
-    fs = [a['Path'] for m in (store.list_messages(tid) if store else []) for a in store.list_attachments(m['MessageId']) if a.get('Path')]
+    from .origin import heard, stranger_path
+    fs = [a['Path'] for m in (heard(store, tid) if store else []) for a in store.list_attachments(m['MessageId']) if a.get('Path')]     # ...never a held line's
     # the working folder sits in the shared temp, where someone else could plant a link: only its own NAME is let in,
     # never what that name resolves to (origin.stranger_dir refuses a planted one at launch). The system temp folder itself
     # is resolved - TEMP is often a short 8.3 name and the CLI writes the long one - but nothing below it is.
@@ -181,7 +181,7 @@ _SCRIPT_MARKS = re.compile(r'\bunset\s[^\n;|&]*\btaskuary_|^\s*(?:export\s+|set\
 _PS_MARKS = re.compile(_SCRIPT_MARKS.pattern + '|' + _WIPE, re.I | re.M)
 # cli.STRANGER_ACTS and the options that go with them (test_floor_wave_b keeps the two in step)
 TASKUARY_OK = frozenset({'--reply', '--reply-file', '--draft', '--draft-file', '--attach', '--item', '--tick', '--untick', '--note', '--waiting-on', '--reply-not-needed', '--withdraw-draft'})
-_TASKUARY_WITH = frozenset({'--slot', '--to', '--subject', '--result', '--overlap', '--settled', '--propose', '--kind', '--follow-up', '--answers', '--only', '--cc', '--why', '--why-to', '--then'})
+_TASKUARY_WITH = frozenset({'--slot', '--to', '--subject', '--result', '--overlap', '--settled', '--propose', '--kind', '--follow-up', '--answers', '--only', '--reply-all', '--cc', '--why', '--why-to', '--then'})
 _TASKUARY_ASK = frozenset({'--help', '-h', '--version'})
 def _segments(text: str) -> list: return sp.split(text, quotes=False)       # ...a quote in a script's text may be its code's: every separator cuts
 

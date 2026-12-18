@@ -14,8 +14,8 @@ class SiteWordPressPlugin:
 
     Attributes:
         name (str): The plugin's slug, as WordPress knows it. Example: woocommerce.
-        title (str): The plugin header's Plugin Name as plain one-line text (P3-092), or `""` when the platform does not
-            report it; a screen then shows the slug. Example: WooCommerce.
+        title (str): The plugin header's Plugin Name as plain one-line text, or `""` when the platform does not report
+            it; a screen then shows the slug. Example: WooCommerce.
         author (str): The plugin header's Author as plain text (tags stripped), or `""`. Example: Automattic.
         description (str): The plugin header's Description folded to one line (tags stripped, clamped to 200
             characters), or `""`. Example: An ecommerce toolkit that helps you sell anything..

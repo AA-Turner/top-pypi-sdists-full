@@ -22,11 +22,11 @@ class ReportConnectedServerBody:
         os_name (str | Unset):
         kernel (str | Unset):
         panel_access_revoked (bool | Unset): The agent removed our panel account, both key files and the sudo entry.
-        usage (ConnectedServerUsage | Unset): The newest usage reading a connected server's reporter sent (DAY-0780).
-            Only the keys it sent, each a non-negative number; empty for a reporter installed before usage existed.
-        existing (ConnectedServerExisting | Unset): ANS-049. What the agent READ on the machine (nothing is changed):
-            the web sites its own web server serves and any control panel installed. Bounded and cleaned by the engine;
-            unknown panels, bad domains and bad paths are dropped.
+        usage (ConnectedServerUsage | Unset): The newest usage reading a connected server's reporter sent. Only the keys
+            it sent, each a non-negative number; empty for a reporter installed before usage existed.
+        existing (ConnectedServerExisting | Unset): What the agent READ on the machine (nothing is changed): the web
+            sites its own web server serves and any control panel installed. Bounded and cleaned by the engine; unknown
+            panels, bad domains and bad paths are dropped.
     """
 
     os_name: str | Unset = UNSET

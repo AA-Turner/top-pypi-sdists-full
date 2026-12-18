@@ -28,8 +28,10 @@ class _Profile(object):  # pylint: disable=R0902,R0903
                  switches=(), catches=(), gotos=(), ignore=(),
                  jumps=('break', 'continue'), ternary=True,
                  paren_heads=True, newline_ends_statement=False,
-                 nullable_types=False, rvalue_refs=False, lambda_style=None,
-                 case_insensitive=False, nesting=True):
+                 nullable_types=False, lambda_style=None,
+                 case_insensitive=False, nesting=True,
+                 nested_functions=False, reserved_structures=False,
+                 optional_chaining=False, tagged_colons=False):
         # Structures the reader does not list; completed in ``for_reader``.
         self.ifs = frozenset(ifs)
         self.else_ifs = frozenset(else_ifs)
@@ -50,13 +52,19 @@ class _Profile(object):  # pylint: disable=R0902,R0903
         self.newline_ends_statement = newline_ends_statement
         # ``T? x`` nullable type syntax competes with the ternary operator.
         self.nullable_types = nullable_types
-        # C++ ``T&& x`` rvalue references compete with logical and.
-        self.rvalue_refs = rvalue_refs
         # 'cpp': ``[...](...) {``;  'arrow': ``-> {`` or ``=> {``.
         self.lambda_style = lambda_style
         self.case_insensitive = case_insensitive
         # False: blocks are not brace-delimited, nesting is not tracked.
         self.nesting = nesting
+        # The reader starts a nested function in the middle of an expression
+        # of the enclosing one (JavaScript callbacks).
+        self.nested_functions = nested_functions
+        # A structure word is never a call, even in a function of that name:
+        # `catch (e)` in a JavaScript method named `catch`.
+        self.reserved_structures = reserved_structures
+        self.optional_chaining = optional_chaining
+        self.tagged_colons = tagged_colons    # reader marks ternary ``:``
 
     def for_reader(self, reader):
         """A copy with the roles of the reader's control-flow keywords added."""
@@ -74,17 +82,26 @@ _C_LIKE = {'switches': ('switch',), 'do_likes': ('do',), 'gotos': ('goto',)}
 # Blocks are not brace-delimited: increments without nesting penalty.
 _FLAT = {'nesting': False, 'ternary': False, 'jumps': ()}
 
+# C-like, without goto: JavaScript has no goto statement, and
+# `page.goto(url)` is a call. reserved_structures: `{ if: a }` / method
+# names like catch are not control-flow structures.
+_JS_LIKE = {'switches': ('switch',), 'do_likes': ('do',),
+            'newline_ends_statement': True, 'nested_functions': True,
+            'reserved_structures': True, 'optional_chaining': True,
+            'tagged_colons': True}
+
 _PROFILES = {
     'cpp': _Profile(loops=('foreach',),         # Qt
-                    rvalue_refs=True, lambda_style='cpp', **_C_LIKE),
-    'objectivec': _Profile(loops=('foreach',), rvalue_refs=True, **_C_LIKE),
+                    lambda_style='cpp', **_C_LIKE),
+    'objectivec': _Profile(loops=('foreach',), **_C_LIKE),
     'java': _Profile(lambda_style='arrow', **_C_LIKE),
     'csharp': _Profile(loops=('foreach',), lambda_style='arrow',
                        nullable_types=True, **_C_LIKE),
-    'javascript': _Profile(newline_ends_statement=True, **_C_LIKE),
-    'typescript': _Profile(newline_ends_statement=True, **_C_LIKE),
-    'tsx': _Profile(newline_ends_statement=True, **_C_LIKE),
-    'vue': _Profile(newline_ends_statement=True, **_C_LIKE),
+    'javascript': _Profile(**_JS_LIKE),
+    'typescript': _Profile(**_JS_LIKE),
+    'tsx': _Profile(**_JS_LIKE),
+    'vue': _Profile(**_JS_LIKE),
+    'svelte': _Profile(**_JS_LIKE),
     'php': _Profile(**_C_LIKE),
     'ttcn': _Profile(**_C_LIKE),
     'solidity': _Profile(catches=('catch',), **_C_LIKE),
@@ -99,11 +116,12 @@ _PROFILES = {
     'rust': _Profile(switches=('match',), do_likes=('loop',),
                      ternary=False, paren_heads=False),
     'scala': _Profile(switches=('match',), newline_ends_statement=True),
+    'groovy': _Profile(newline_ends_statement=True, **_C_LIKE),
     'perl': _Profile(catches=('catch',),         # Try::Tiny
                      gotos=('goto',), jumps=('last', 'next', 'redo')),
     'r': _Profile(ternary=False),               # ``switch()`` is a function
     'zig': _Profile(switches=('switch',), ternary=False),
-    'ruby': _Profile(ifs=('unless',), switches=('case',), **_FLAT),
+    'ruby': _Profile(switches=('case',), **_FLAT),
     'lua': _Profile(do_likes=('repeat',), gotos=('goto',), ignore=('until',),
                     **_FLAT),
     'erlang': _Profile(switches=('case', 'receive'), **_FLAT),
@@ -113,6 +131,7 @@ _PROFILES = {
                       case_insensitive=True, **_FLAT),
     'st': _Profile(switches=('case',), case_insensitive=True, **_FLAT),
     'tnsdl': _Profile(**_FLAT),
+    'twig': _Profile(jumps=()),                # no ``break``/``continue`` tags
 }
 
 _PYTHON = _Profile(switches=('match',))

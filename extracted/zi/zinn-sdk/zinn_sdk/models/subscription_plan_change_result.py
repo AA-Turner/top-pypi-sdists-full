@@ -46,21 +46,21 @@ class SubscriptionPlanChangeResult:
             slots_after (int | None): The site allowance it holds now.
             slots_before_unlimited (bool): The old plan sold unlimited sites, so `slots_before` is null by design.
             slots_after_unlimited (bool): The new plan sells unlimited sites, so `slots_after` is null by design.
-            quote (SitePlanQuote): What a plan change costs, to the minor unit. ⛔ Every field is an integer in minor units
-                (§2.8) — never a float, never a formatted string. `total_minor` is what will be taken and `credit_minor` is what
-                will be returned as account balance; **at most one of them is ever non-zero**. They are reported separately
-                rather than as one signed number because a screen that renders a negative total as a charge is a screen that
-                took money for a refund.
-            pay_order_id (str | Unset): P1-087: when this downgrade replaced an unpaid renewal, the unpaid order at the
-                cheaper price to pay now (`POST /v1/orders/{id}/pay`); `""` otherwise. The subscription stays past due and its
-                dunning ladder carries over unchanged (same past-due start, same rungs already climbed), so a downgrade never
-                postpones a suspension.
-            paypal_approval_url (str | Unset): P1-085: on a PayPal-billed subscription the change cancels the PayPal
-                agreement FIRST (a refused cancel changes nothing: `refusal.planChange.paypalNotStopped`), supersedes, then
-                opens a new agreement at the new price starting at the new period end. This is the PayPal page where the
-                customer approves it; open it in the same tab. `""` when the subscription was not on PayPal or no agreement
-                could be opened (it then renews by invoice). Abandoned, the replacement renews by invoice at the period end; it
-                is never billed twice.
+            quote (SitePlanQuote): What a plan change costs, to the minor unit. ⛔ Every field is an integer in minor units —
+                never a float, never a formatted string. `total_minor` is what will be taken and `credit_minor` is what will be
+                returned as account balance; **at most one of them is ever non-zero**. They are reported separately rather than
+                as one signed number because a screen that renders a negative total as a charge is a screen that took money for
+                a refund.
+            pay_order_id (str | Unset): When this downgrade replaced an unpaid renewal, the unpaid order at the cheaper
+                price to pay now (`POST /v1/orders/{id}/pay`); `""` otherwise. The subscription stays past due and its dunning
+                ladder carries over unchanged (same past-due start, same rungs already climbed), so a downgrade never postpones
+                a suspension.
+            paypal_approval_url (str | Unset): On a PayPal-billed subscription the change cancels the PayPal agreement FIRST
+                (a refused cancel changes nothing: `refusal.planChange.paypalNotStopped`), supersedes, then opens a new
+                agreement at the new price starting at the new period end. This is the PayPal page where the customer approves
+                it; open it in the same tab. `""` when the subscription was not on PayPal or no agreement could be opened (it
+                then renews by invoice). Abandoned, the replacement renews by invoice at the period end; it is never billed
+                twice.
     """
 
     plan_code: str

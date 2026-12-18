@@ -61,11 +61,11 @@ def sync_detailed(
 ) -> Response[Error | MeSignInSecurity]:
     """Whether this person has a second sign-in step (authenticator app or passkey).
 
-     P1-059. Read from the identity provider (never changed here) and cached per person. `checked` is
-    false when the identity provider could not be asked; the dashboard then shows nothing. `nudge` is
-    true only when `checked`, there is no second step, and one of the person's own organisations has a
-    site or a paid invoice (a prompt after first value, never a wall). An API key or an impersonating
-    operator gets 403.
+     Read from the identity provider (never changed here) and cached per person. `checked` is false when
+    the identity provider could not be asked; the dashboard then shows nothing. `nudge` is true only
+    when `checked`, there is no second step, and one of the person's own organisations has a site or a
+    paid invoice (a prompt after first value, never a wall). An API key or an impersonating operator
+    gets 403.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -90,11 +90,11 @@ def sync(
 ) -> Error | MeSignInSecurity | None:
     """Whether this person has a second sign-in step (authenticator app or passkey).
 
-     P1-059. Read from the identity provider (never changed here) and cached per person. `checked` is
-    false when the identity provider could not be asked; the dashboard then shows nothing. `nudge` is
-    true only when `checked`, there is no second step, and one of the person's own organisations has a
-    site or a paid invoice (a prompt after first value, never a wall). An API key or an impersonating
-    operator gets 403.
+     Read from the identity provider (never changed here) and cached per person. `checked` is false when
+    the identity provider could not be asked; the dashboard then shows nothing. `nudge` is true only
+    when `checked`, there is no second step, and one of the person's own organisations has a site or a
+    paid invoice (a prompt after first value, never a wall). An API key or an impersonating operator
+    gets 403.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -115,11 +115,11 @@ async def asyncio_detailed(
 ) -> Response[Error | MeSignInSecurity]:
     """Whether this person has a second sign-in step (authenticator app or passkey).
 
-     P1-059. Read from the identity provider (never changed here) and cached per person. `checked` is
-    false when the identity provider could not be asked; the dashboard then shows nothing. `nudge` is
-    true only when `checked`, there is no second step, and one of the person's own organisations has a
-    site or a paid invoice (a prompt after first value, never a wall). An API key or an impersonating
-    operator gets 403.
+     Read from the identity provider (never changed here) and cached per person. `checked` is false when
+    the identity provider could not be asked; the dashboard then shows nothing. `nudge` is true only
+    when `checked`, there is no second step, and one of the person's own organisations has a site or a
+    paid invoice (a prompt after first value, never a wall). An API key or an impersonating operator
+    gets 403.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,11 +142,11 @@ async def asyncio(
 ) -> Error | MeSignInSecurity | None:
     """Whether this person has a second sign-in step (authenticator app or passkey).
 
-     P1-059. Read from the identity provider (never changed here) and cached per person. `checked` is
-    false when the identity provider could not be asked; the dashboard then shows nothing. `nudge` is
-    true only when `checked`, there is no second step, and one of the person's own organisations has a
-    site or a paid invoice (a prompt after first value, never a wall). An API key or an impersonating
-    operator gets 403.
+     Read from the identity provider (never changed here) and cached per person. `checked` is false when
+    the identity provider could not be asked; the dashboard then shows nothing. `nudge` is true only
+    when `checked`, there is no second step, and one of the person's own organisations has a site or a
+    paid invoice (a prompt after first value, never a wall). An API key or an impersonating operator
+    gets 403.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

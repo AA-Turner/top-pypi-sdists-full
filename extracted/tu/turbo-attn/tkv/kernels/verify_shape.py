@@ -82,9 +82,26 @@ def pick_max_seqlen_k(live: int, block_m: int) -> int:
     return d.max_seqlen_k if d is not None and d.max_seqlen_k > 0 else int(live)
 
 
+#: The widest chain verify a mixed step runs beside its prompt rows.
+MIXED_VERIFY_MAX_WIDTH = 8
+
+
+def mixed_verify_oscar_outs(
+    fuse_oscar_out: bool, block_m: int, *, relbias: bool
+) -> tuple[bool, ...]:
+    """The OSCAR output fusions a split-K MTP verify of ``block_m`` rows is launched with: the
+    layer's own, and none where a mixed step can run it beside prompt rows (unfused). What a bake
+    builds for the width."""
+    if fuse_oscar_out and 2 <= int(block_m) <= MIXED_VERIFY_MAX_WIDTH and not relbias:
+        return (True, False)
+    return (bool(fuse_oscar_out),)
+
+
 __all__ = [
+    "MIXED_VERIFY_MAX_WIDTH",
     "VerifyShape",
     "declared_verify_shape",
+    "mixed_verify_oscar_outs",
     "pick_max_seqlen_k",
     "pick_num_seqs",
     "verify_shape_scope",

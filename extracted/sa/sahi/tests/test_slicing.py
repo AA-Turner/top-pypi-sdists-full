@@ -1,6 +1,7 @@
 """Tests for image slicing functionality."""
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -8,6 +9,7 @@ from PIL import Image
 
 from sahi.slicing import (
     _slice_file_suffix,
+    get_slice_bboxes,
     process_coco_annotations,
     shift_bboxes,
     shift_masks,
@@ -52,7 +54,7 @@ class TestSlicing:
         assert slice_image_result.coco_images[15].annotations[1].bbox == [17, 186, 48, 152]
         assert isinstance(slice_image_result[0], dict)
         assert slice_image_result[0]["image"].shape == (512, 512, 3)
-        assert slice_image_result[3]["starting_pixel"] == [924, 0]  # type: ignore[call-overload]
+        assert slice_image_result[3]["starting_pixel"] == [924, 0]
         assert isinstance(slice_image_result[0:4], list)
         assert len(slice_image_result[0:4]) == 4
 
@@ -98,14 +100,37 @@ class TestSlicing:
         assert slice_image_result.coco_images[15].annotations[1].area == 7296
         assert slice_image_result.coco_images[15].annotations[1].bbox == [17, 186, 48, 152]
 
-    def test_slice_coco(self) -> None:
-        """Test slicing COCO annotations and images."""
-        import shutil
+    @pytest.mark.parametrize("ratio", [-0.5, -0.01, 1.0, 1.5])
+    @pytest.mark.parametrize("on_height", [True, False], ids=["height", "width"])
+    def test_get_slice_bboxes_rejects_overlap_ratio_out_of_range(self, on_height: bool, ratio: float) -> None:
+        """A negative ratio would leave gaps between slices, and 1.0 or more would never advance."""
+        height_ratio, width_ratio = (ratio, 0.2) if on_height else (0.2, ratio)
+        with pytest.raises(ValueError, match="Overlap ratio must be"):
+            get_slice_bboxes(
+                100,
+                100,
+                slice_height=40,
+                slice_width=40,
+                overlap_height_ratio=height_ratio,
+                overlap_width_ratio=width_ratio,
+            )
 
+    @pytest.mark.parametrize("ratio", [0.0, 0.2, 0.99])
+    def test_get_slice_bboxes_covers_every_pixel(self, ratio: float) -> None:
+        """Ratios in [0, 1) cover the whole image."""
+        covered = np.zeros((100, 100), dtype=bool)
+        for x_min, y_min, x_max, y_max in get_slice_bboxes(
+            100, 100, slice_height=40, slice_width=40, overlap_height_ratio=ratio, overlap_width_ratio=ratio
+        ):
+            covered[y_min:y_max, x_min:x_max] = True
+        assert covered.all()
+
+    def test_slice_coco(self, tmp_path: Path) -> None:
+        """Test slicing COCO annotations and images."""
         coco_annotation_file_path = "tests/data/coco_utils/terrain1_coco.json"
         image_dir = "tests/data/coco_utils/"
         output_coco_annotation_file_name = "test_out"
-        output_dir = "tests/data/coco_utils/test_out/"
+        output_dir = str(tmp_path / "positive")
         ignore_negative_samples = True
         coco_dict, _ = slice_coco(
             coco_annotation_file_path=coco_annotation_file_path,
@@ -132,12 +157,12 @@ class TestSlicing:
         assert coco_dict["annotations"][2]["area"] == 12483
         assert coco_dict["annotations"][2]["bbox"] == [340, 204, 73, 171]
 
-        shutil.rmtree(output_dir, ignore_errors=True)
+        assert {p.name for p in Path(output_dir).glob("*.png")} == {im["file_name"] for im in coco_dict["images"]}
 
         coco_annotation_file_path = "tests/data/coco_utils/terrain1_coco.json"
         image_dir = "tests/data/coco_utils/"
         output_coco_annotation_file_name = "test_out"
-        output_dir = "tests/data/coco_utils/test_out/"
+        output_dir = str(tmp_path / "all")
         ignore_negative_samples = False
         coco_dict, _ = slice_coco(
             coco_annotation_file_path=coco_annotation_file_path,
@@ -164,7 +189,7 @@ class TestSlicing:
         assert coco_dict["annotations"][2]["area"] == 12483
         assert coco_dict["annotations"][2]["bbox"] == [340, 204, 73, 171]
 
-        shutil.rmtree(output_dir, ignore_errors=True)
+        assert {p.name for p in Path(output_dir).glob("*.png")} == {im["file_name"] for im in coco_dict["images"]}
 
     @pytest.mark.parametrize(
         "degenerate_annotation",
@@ -228,12 +253,12 @@ class TestSlicing:
     def test_slice_image_from_path_matches_array_input(self) -> None:
         """Slicing a path gives the same slices, and the same png export suffix, as slicing its array."""
         image_path = "tests/data/coco_utils/terrain1.jpg"
-        kwargs = dict(
+        kwargs: dict[str, Any] = dict(
             slice_height=512, slice_width=512, overlap_height_ratio=0.2, overlap_width_ratio=0.2, verbose=False
         )
 
-        from_path = slice_image(image=image_path, **kwargs)  # type: ignore[arg-type]
-        from_array = slice_image(image=read_image(image_path), **kwargs)  # type: ignore[arg-type]
+        from_path = slice_image(image=image_path, **kwargs)
+        from_array = slice_image(image=read_image(image_path), **kwargs)
 
         assert len(from_path) == len(from_array)
         for path_slice, array_slice in zip(from_path.images, from_array.images):
@@ -264,3 +289,59 @@ class TestSlicing:
         expected = np.zeros((2, 100, 100), dtype=bool)
         expected[:, shift_y : shift_y + 30, shift_x : shift_x + 30] = masks
         np.testing.assert_array_equal(shifted_masks, expected)
+
+    def test_shift_masks_empty_batch(self) -> None:
+        """A tile without detections still has a batch dimension."""
+        shifted = shift_masks(np.empty((0, 8, 12), dtype=bool), [3, 4], [20, 30])
+        assert shifted.shape == (0, 20, 30)
+        assert shifted.dtype == np.bool_
+
+    @pytest.mark.parametrize("offset", [(2, 1), (-2, -1), (7, 5), (-7, -5)])
+    def test_shift_masks_clips_to_image(self, offset: tuple[int, int]) -> None:
+        """Only pixels inside the destination image should survive translation."""
+        masks = np.eye(5, 7, dtype=bool)[None, :, :]
+        shifted = shift_masks(masks, offset, [5, 7])
+        x, y = offset
+        expected = np.zeros_like(masks)
+        for i in range(5):
+            if 0 <= i + y < 5 and 0 <= i + x < 7:
+                expected[0, i + y, i + x] = True
+        np.testing.assert_array_equal(shifted, expected)
+
+    def test_shift_masks_float_offset_and_list_input(self) -> None:
+        """Float offsets and shapes and a list of 2D masks give the same result as int inputs."""
+        masks = np.eye(5, 7, dtype=bool)[None, :, :]
+        expected = shift_masks(masks, [3, 2], [20, 30])
+        shifted = shift_masks([masks[0]], [3.0, 2.0], [20.0, 30.0])
+        assert shifted.shape == (1, 20, 30)
+        np.testing.assert_array_equal(shifted, expected)
+
+    def test_slice_image_empty_annotations(self, tmp_path: Path) -> None:
+        """Distinguish an empty annotation list from unlabeled inference input."""
+        image = np.zeros((8, 8, 3), dtype=np.uint8)
+
+        result = slice_image(
+            image,
+            coco_annotation_list=[],
+            output_file_name="empty",
+            output_dir=str(tmp_path),
+            slice_height=4,
+            slice_width=4,
+            ignore_negative_samples=True,
+        )
+
+        assert len(result) == 0
+
+        assert not list(tmp_path.iterdir())
+
+        assert (
+            len(
+                slice_image(
+                    image,
+                    slice_height=4,
+                    slice_width=4,
+                    ignore_negative_samples=True,
+                )
+            )
+            == 4
+        )

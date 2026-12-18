@@ -86,10 +86,10 @@ def sync_detailed(
 ) -> Response[AssistantConversationsDeleted | Error]:
     """Delete all of your own conversations in one organization.
 
-     "Delete all" (P4-129). ⛔ Removes only **your own** conversations in **one** organization: a
-    colleague's threads and your threads in other organizations are kept. The organization resolves as
-    it does for `POST`: `org_id` is required when you can act in more than one, and an `org_id` you
-    cannot act in is refused. A real delete, cascading to the turns; it cannot be undone. One audit row
+     "Delete all". ⛔ Removes only **your own** conversations in **one** organization: a colleague's
+    threads and your threads in other organizations are kept. The organization resolves as it does for
+    `POST`: `org_id` is required when you can act in more than one, and an `org_id` you cannot act in is
+    refused. A real delete, cascading to the turns; it cannot be undone. One audit row
     (`assistant.conversations_deleted`) names every conversation removed. Requires `tickets.reply`.
 
     Args:
@@ -122,10 +122,10 @@ def sync(
 ) -> AssistantConversationsDeleted | Error | None:
     """Delete all of your own conversations in one organization.
 
-     "Delete all" (P4-129). ⛔ Removes only **your own** conversations in **one** organization: a
-    colleague's threads and your threads in other organizations are kept. The organization resolves as
-    it does for `POST`: `org_id` is required when you can act in more than one, and an `org_id` you
-    cannot act in is refused. A real delete, cascading to the turns; it cannot be undone. One audit row
+     "Delete all". ⛔ Removes only **your own** conversations in **one** organization: a colleague's
+    threads and your threads in other organizations are kept. The organization resolves as it does for
+    `POST`: `org_id` is required when you can act in more than one, and an `org_id` you cannot act in is
+    refused. A real delete, cascading to the turns; it cannot be undone. One audit row
     (`assistant.conversations_deleted`) names every conversation removed. Requires `tickets.reply`.
 
     Args:
@@ -153,10 +153,10 @@ async def asyncio_detailed(
 ) -> Response[AssistantConversationsDeleted | Error]:
     """Delete all of your own conversations in one organization.
 
-     "Delete all" (P4-129). ⛔ Removes only **your own** conversations in **one** organization: a
-    colleague's threads and your threads in other organizations are kept. The organization resolves as
-    it does for `POST`: `org_id` is required when you can act in more than one, and an `org_id` you
-    cannot act in is refused. A real delete, cascading to the turns; it cannot be undone. One audit row
+     "Delete all". ⛔ Removes only **your own** conversations in **one** organization: a colleague's
+    threads and your threads in other organizations are kept. The organization resolves as it does for
+    `POST`: `org_id` is required when you can act in more than one, and an `org_id` you cannot act in is
+    refused. A real delete, cascading to the turns; it cannot be undone. One audit row
     (`assistant.conversations_deleted`) names every conversation removed. Requires `tickets.reply`.
 
     Args:
@@ -187,10 +187,10 @@ async def asyncio(
 ) -> AssistantConversationsDeleted | Error | None:
     """Delete all of your own conversations in one organization.
 
-     "Delete all" (P4-129). ⛔ Removes only **your own** conversations in **one** organization: a
-    colleague's threads and your threads in other organizations are kept. The organization resolves as
-    it does for `POST`: `org_id` is required when you can act in more than one, and an `org_id` you
-    cannot act in is refused. A real delete, cascading to the turns; it cannot be undone. One audit row
+     "Delete all". ⛔ Removes only **your own** conversations in **one** organization: a colleague's
+    threads and your threads in other organizations are kept. The organization resolves as it does for
+    `POST`: `org_id` is required when you can act in more than one, and an `org_id` you cannot act in is
+    refused. A real delete, cascading to the turns; it cannot be undone. One audit row
     (`assistant.conversations_deleted`) names every conversation removed. Requires `tickets.reply`.
 
     Args:

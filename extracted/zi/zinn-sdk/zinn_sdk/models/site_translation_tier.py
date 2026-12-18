@@ -16,8 +16,8 @@ class SiteTranslationTier:
         code (str):  Example: site_translation_standard.
         label (str):  Example: Standard site.
         max_words (int): Fair-use ceiling on translatable words across the whole site.
-        price_minor (int): Monthly price in minor units of `currency` (§2.8 — never a float), converted server-side for
-            the caller.
+        price_minor (int): Monthly price in minor units of `currency` (— never a float), converted server-side for the
+            caller.
         currency (str): The currency `price_minor` is in — **the caller's**, not the stored USD. ⛔ This field returned a
             hardcoded `USD`, while `GET /v1/extras` quoted the same three products converted, so one console showed one
             product at two prices in two currencies (measured on production: `$19.00` on the site's Translation tab against

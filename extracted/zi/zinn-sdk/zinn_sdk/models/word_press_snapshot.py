@@ -57,7 +57,7 @@ class WordPressSnapshot:
                 date and no verdict, and rendering the first as the age of the second dates an assessment that was never made.
             health_findings (list[WordPressHealthFinding]): Every finding, both severities, in the order they were produced.
                 ⛔ `code` is a machine code and never a sentence — the client renders it through its own catalogue in the
-                reader's language (§2.19). ⭐ Warnings appear here on a site whose `health_status` is `healthy`; that is not a
+                reader's language. ⭐ Warnings appear here on a site whose `health_status` is `healthy`; that is not a
                 contradiction, it is the point.
             database_ok (bool | None): WordPress's own database integrity check. ⛔⛔ **Tri-state, and null is the common
                 case.** Null is *"this site's platform does not permit the check"* — most vendor packages do not sell
@@ -76,8 +76,8 @@ class WordPressSnapshot:
             platform_plugin_expected (str): The version this build of the platform ships. ⛔ Blank when the running image did
                 not ship the plugin at all, in which case **no comparison is made** — otherwise every site in the estate would
                 report the plugin as outdated because of how the image was built.
-            hardening_passed (int | None | Unset): P3-073: how many Security card measures were in place at the last read of
-                the site's card. `null` = never read, which is not the same as `0`.
+            hardening_passed (int | None | Unset): How many Security card measures were in place at the last read of the
+                site's card. `null` = never read, which is not the same as `0`.
             hardening_total (int | None | Unset): How many measures the Security card checked at that read; `null` = never
                 read.
             hardening_fixable (int | None | Unset): How many more the one-click fixes could still apply; `null` = never

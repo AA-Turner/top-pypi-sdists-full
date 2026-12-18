@@ -42,7 +42,7 @@ class GoogleFlightsCalendarInput(TypedDict, total=False):
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
-    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     tripLengthDays: NotRequired[int]
     """For a round trip, the number of days between departure and return (1-30, e.g. 7): each date is then priced as a round trip returning that many days later. Omit it for one way. Range: 1 to 30."""
 
@@ -94,7 +94,7 @@ class GoogleFlightsSearchInput(TypedDict, total=False):
     ]
     """Result order: top_flights (Google's best flights first, the default), cheapest, departure_time, arrival_time, duration or emissions. Default: top_flights."""
     source: NotRequired[list[str]]
-    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
 
 
 class GoogleFlightsCalendarData(BaseModel):
@@ -295,7 +295,7 @@ class GoogleFlightsNamespace:
         total for all passengers; dates with no fare are left out.
 
         Example:
-            res = client.google_flights.calendar(departureDateFrom="2027-01-16", departureDateTo="2027-02-14", destination="LHR", origin="JFK")
+            res = client.google_flights.calendar(departureDateFrom="2027-01-17", departureDateTo="2027-02-15", destination="LHR", origin="JFK")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.calendar", dict(input), options
@@ -321,7 +321,7 @@ class GoogleFlightsNamespace:
         are not included.
 
         Example:
-            res = client.google_flights.search(departureDate="2027-01-16", destination="LHR", origin="JFK")
+            res = client.google_flights.search(departureDate="2027-01-17", destination="LHR", origin="JFK")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.search", dict(input), options
@@ -351,7 +351,7 @@ class AsyncGoogleFlightsNamespace:
         total for all passengers; dates with no fare are left out.
 
         Example:
-            res = client.google_flights.calendar(departureDateFrom="2027-01-16", departureDateTo="2027-02-14", destination="LHR", origin="JFK")
+            res = client.google_flights.calendar(departureDateFrom="2027-01-17", departureDateTo="2027-02-15", destination="LHR", origin="JFK")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.calendar", dict(input), options
@@ -377,7 +377,7 @@ class AsyncGoogleFlightsNamespace:
         are not included.
 
         Example:
-            res = client.google_flights.search(departureDate="2027-01-16", destination="LHR", origin="JFK")
+            res = client.google_flights.search(departureDate="2027-01-17", destination="LHR", origin="JFK")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.search", dict(input), options

@@ -874,7 +874,6 @@ async fn fake_github(
 
 impl DelegatedFixture {
     async fn start() -> Self {
-        use base64::{engine::general_purpose::STANDARD, Engine};
         use kernal_api::http::Limits;
         use tokio_rustls::rustls::{
             pki_types::{CertificateDer, PrivatePkcs8KeyDer},
@@ -882,7 +881,8 @@ impl DelegatedFixture {
         };
 
         // Archived tests run against the source checkout remapped by Nextest.
-        let workspace = std::env::var_os("SOLDR_TEST_WORKSPACE_ROOT")
+        let workspace = soldr_core::core::EnvKey::SoldrTestWorkspaceRoot
+            .get_os()
             .map(std::path::PathBuf::from)
             .or_else(|| {
                 std::env::current_dir().ok().and_then(|cwd| {
@@ -899,7 +899,9 @@ impl DelegatedFixture {
         let fixtures = workspace.join("crates/soldr-fetch/tests/fixtures/actions-cache-tls");
         let cert = fs::read_to_string(fixtures.join("localhost.cert.b64")).unwrap();
         let key = fs::read_to_string(fixtures.join("localhost.key.b64")).unwrap();
-        let decode = |input: &str| STANDARD.decode(input.lines().collect::<String>()).unwrap();
+        let decode = |input: &str| {
+            kernal_api::encoding::base64_decode(&input.lines().collect::<String>()).unwrap()
+        };
         let tls = tokio_rustls::TlsAcceptor::from(Arc::new(
             ServerConfig::builder()
                 .with_no_client_auth()

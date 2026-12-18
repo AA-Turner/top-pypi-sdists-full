@@ -113,7 +113,7 @@ def sync_detailed(
     switching, so the working address never breaks. A name on our preview domain starts at once; a name
     more than one label under a domain we own (`www.<name>.<preview domain>`) is refused with `422` and
     `refusal.rename.nameTooDeepForFreeAddress`, because no certificate on the estate can serve it. A
-    name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`, ...) is
+    name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
     refused with `422` and `refusal.site.hostedPlatformDomain` (the same code `HOSTED_PLATFORM_DOMAIN`
     `createSite` returns), unless the site runs on that platform. A name another site already holds
     (another account's, or one of the caller's own other sites) is refused with `409` `DOMAIN_IN_USE`
@@ -123,15 +123,15 @@ def sync_detailed(
     `refusal.rename.domainInOtherDnsAccountUnchanged` before any run starts, while the name still does
     not reach the site AND that DNS provider still positively refuses the zone; once either changes (the
     name is pointed, or its zone was deleted from the other account) the retry starts. An unknown answer
-    from the provider never blocks (P4-006). A name whose registry says it is NOT registered (RDAP 404
-    for its registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
+    from the provider never blocks. A name whose registry says it is NOT registered (RDAP 404 for its
+    registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
     `refusal.rename.domainNotRegistered` (param `domain`) before any run starts, so the dashboard can
     offer to register it; a registry with no RDAP service, a timeout or any failure never refuses
     (SIGNUP422 r8). A different name while it waits retargets that run (its prepared zones are undone);
     `in_progress` means a run already past its DNS wait finishes first. A name in a zone the SAME org
     holds on our DNS, delegated to us, whose target carries only the holder page needs no record: the
     saga points it itself (apex and `www`) through that domain's own DNS placement, and its undo puts
-    the holder page back (s1014 F10).
+    the holder page back.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -176,7 +176,7 @@ def sync(
     switching, so the working address never breaks. A name on our preview domain starts at once; a name
     more than one label under a domain we own (`www.<name>.<preview domain>`) is refused with `422` and
     `refusal.rename.nameTooDeepForFreeAddress`, because no certificate on the estate can serve it. A
-    name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`, ...) is
+    name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
     refused with `422` and `refusal.site.hostedPlatformDomain` (the same code `HOSTED_PLATFORM_DOMAIN`
     `createSite` returns), unless the site runs on that platform. A name another site already holds
     (another account's, or one of the caller's own other sites) is refused with `409` `DOMAIN_IN_USE`
@@ -186,15 +186,15 @@ def sync(
     `refusal.rename.domainInOtherDnsAccountUnchanged` before any run starts, while the name still does
     not reach the site AND that DNS provider still positively refuses the zone; once either changes (the
     name is pointed, or its zone was deleted from the other account) the retry starts. An unknown answer
-    from the provider never blocks (P4-006). A name whose registry says it is NOT registered (RDAP 404
-    for its registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
+    from the provider never blocks. A name whose registry says it is NOT registered (RDAP 404 for its
+    registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
     `refusal.rename.domainNotRegistered` (param `domain`) before any run starts, so the dashboard can
     offer to register it; a registry with no RDAP service, a timeout or any failure never refuses
     (SIGNUP422 r8). A different name while it waits retargets that run (its prepared zones are undone);
     `in_progress` means a run already past its DNS wait finishes first. A name in a zone the SAME org
     holds on our DNS, delegated to us, whose target carries only the holder page needs no record: the
     saga points it itself (apex and `www`) through that domain's own DNS placement, and its undo puts
-    the holder page back (s1014 F10).
+    the holder page back.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -234,7 +234,7 @@ async def asyncio_detailed(
     switching, so the working address never breaks. A name on our preview domain starts at once; a name
     more than one label under a domain we own (`www.<name>.<preview domain>`) is refused with `422` and
     `refusal.rename.nameTooDeepForFreeAddress`, because no certificate on the estate can serve it. A
-    name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`, ...) is
+    name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
     refused with `422` and `refusal.site.hostedPlatformDomain` (the same code `HOSTED_PLATFORM_DOMAIN`
     `createSite` returns), unless the site runs on that platform. A name another site already holds
     (another account's, or one of the caller's own other sites) is refused with `409` `DOMAIN_IN_USE`
@@ -244,15 +244,15 @@ async def asyncio_detailed(
     `refusal.rename.domainInOtherDnsAccountUnchanged` before any run starts, while the name still does
     not reach the site AND that DNS provider still positively refuses the zone; once either changes (the
     name is pointed, or its zone was deleted from the other account) the retry starts. An unknown answer
-    from the provider never blocks (P4-006). A name whose registry says it is NOT registered (RDAP 404
-    for its registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
+    from the provider never blocks. A name whose registry says it is NOT registered (RDAP 404 for its
+    registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
     `refusal.rename.domainNotRegistered` (param `domain`) before any run starts, so the dashboard can
     offer to register it; a registry with no RDAP service, a timeout or any failure never refuses
     (SIGNUP422 r8). A different name while it waits retargets that run (its prepared zones are undone);
     `in_progress` means a run already past its DNS wait finishes first. A name in a zone the SAME org
     holds on our DNS, delegated to us, whose target carries only the holder page needs no record: the
     saga points it itself (apex and `www`) through that domain's own DNS placement, and its undo puts
-    the holder page back (s1014 F10).
+    the holder page back.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -295,7 +295,7 @@ async def asyncio(
     switching, so the working address never breaks. A name on our preview domain starts at once; a name
     more than one label under a domain we own (`www.<name>.<preview domain>`) is refused with `422` and
     `refusal.rename.nameTooDeepForFreeAddress`, because no certificate on the estate can serve it. A
-    name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`, ...) is
+    name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
     refused with `422` and `refusal.site.hostedPlatformDomain` (the same code `HOSTED_PLATFORM_DOMAIN`
     `createSite` returns), unless the site runs on that platform. A name another site already holds
     (another account's, or one of the caller's own other sites) is refused with `409` `DOMAIN_IN_USE`
@@ -305,15 +305,15 @@ async def asyncio(
     `refusal.rename.domainInOtherDnsAccountUnchanged` before any run starts, while the name still does
     not reach the site AND that DNS provider still positively refuses the zone; once either changes (the
     name is pointed, or its zone was deleted from the other account) the retry starts. An unknown answer
-    from the provider never blocks (P4-006). A name whose registry says it is NOT registered (RDAP 404
-    for its registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
+    from the provider never blocks. A name whose registry says it is NOT registered (RDAP 404 for its
+    registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
     `refusal.rename.domainNotRegistered` (param `domain`) before any run starts, so the dashboard can
     offer to register it; a registry with no RDAP service, a timeout or any failure never refuses
     (SIGNUP422 r8). A different name while it waits retargets that run (its prepared zones are undone);
     `in_progress` means a run already past its DNS wait finishes first. A name in a zone the SAME org
     holds on our DNS, delegated to us, whose target carries only the holder page needs no record: the
     saga points it itself (apex and `www`) through that domain's own DNS placement, and its undo puts
-    the holder page back (s1014 F10).
+    the holder page back.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

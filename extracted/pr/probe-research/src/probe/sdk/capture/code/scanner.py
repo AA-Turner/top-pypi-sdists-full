@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Protocol
 
 from ....foundation.compat.compat import StrEnum
+from ....foundation.transcripts.credential_scan import _character_classes
 from ....foundation.transcripts.credential_scan.credential_scan import Finding
 from .scanners.patterns import PatternScanner
 from .scanners.quick import QuickScanner
@@ -38,6 +39,11 @@ _SCANNERS: dict[ScanDepth, SecretScanner] = {
 def get_scanner(depth: ScanDepth) -> SecretScanner:
     """The one scanner for `depth`."""
     return _SCANNERS[depth]
+
+
+def count_character_classes(value: str) -> int:
+    """How many of lowercase, uppercase and digits ``value`` uses: the shared rules' test for machine-made keys."""
+    return _character_classes(value)
 
 
 def get_rules_folder() -> Path:

@@ -17,9 +17,9 @@ class PluginUpdateCheck:
     without shipping a new plugin first.
 
         Attributes:
-            slug (str): The plugin asking
+            slug (str): The plugin asking, e.g. `zinn-cache`.
             version (str): The version currently installed.
-            site (str | Unset): The site's own home URL
+            site (str | Unset): The site's own home URL, for our logs.
     """
 
     slug: str

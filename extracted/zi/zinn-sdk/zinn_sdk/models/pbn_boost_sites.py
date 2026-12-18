@@ -14,8 +14,8 @@ class PbnBoostSites:
     Attributes:
         boosted (int): Active PBN sites whose server has room — they run at the boosted limits.
         waiting_for_room (int): Active PBN sites whose server is busy or unmeasured; they keep plan limits until it has
-            room
-        not_on_our_servers (int): Sites on a server we do not run
+            room, and are counted in the price.
+        not_on_our_servers (int): Sites on a server we do not run, which the boost cannot reach.
     """
 
     boosted: int

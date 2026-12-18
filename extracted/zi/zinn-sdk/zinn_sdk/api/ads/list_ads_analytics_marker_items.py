@@ -185,7 +185,7 @@ def sync_detailed(
     offset: int | Unset = 0,
     limit: int | Unset = 25,
 ) -> Response[Error | ListAdsAnalyticsMarkerItemsResponse200]:
-    """The changes behind a chart marker, newest first, paged, each with its Undo state (za-284).
+    """The changes behind a chart marker, newest first, paged, each with its Undo state.
 
      The changes applied (`changes`) and the changes Google made by itself (`google`) in
     `marker_first`..`marker_last` (UTC days; default the screen's window), each list paged by the same
@@ -275,7 +275,7 @@ def sync(
     offset: int | Unset = 0,
     limit: int | Unset = 25,
 ) -> Error | ListAdsAnalyticsMarkerItemsResponse200 | None:
-    """The changes behind a chart marker, newest first, paged, each with its Undo state (za-284).
+    """The changes behind a chart marker, newest first, paged, each with its Undo state.
 
      The changes applied (`changes`) and the changes Google made by itself (`google`) in
     `marker_first`..`marker_last` (UTC days; default the screen's window), each list paged by the same
@@ -360,7 +360,7 @@ async def asyncio_detailed(
     offset: int | Unset = 0,
     limit: int | Unset = 25,
 ) -> Response[Error | ListAdsAnalyticsMarkerItemsResponse200]:
-    """The changes behind a chart marker, newest first, paged, each with its Undo state (za-284).
+    """The changes behind a chart marker, newest first, paged, each with its Undo state.
 
      The changes applied (`changes`) and the changes Google made by itself (`google`) in
     `marker_first`..`marker_last` (UTC days; default the screen's window), each list paged by the same
@@ -448,7 +448,7 @@ async def asyncio(
     offset: int | Unset = 0,
     limit: int | Unset = 25,
 ) -> Error | ListAdsAnalyticsMarkerItemsResponse200 | None:
-    """The changes behind a chart marker, newest first, paged, each with its Undo state (za-284).
+    """The changes behind a chart marker, newest first, paged, each with its Undo state.
 
      The changes applied (`changes`) and the changes Google made by itself (`google`) in
     `marker_first`..`marker_last` (UTC days; default the screen's window), each list paged by the same

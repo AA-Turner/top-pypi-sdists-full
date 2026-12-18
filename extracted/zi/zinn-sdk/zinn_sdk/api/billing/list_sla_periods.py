@@ -79,8 +79,8 @@ def sync_detailed(
     not serve is the uptime product's whole purpose. ⛔⛔ `verdict` has **three** values and they must not
     be folded into a boolean — `met`, `missed`, and `unadjudicable` when our own coverage was too thin
     to decide. Reading `unadjudicable` as `met` is the convenient fold and it is the one that saves us
-    money, so it is refused here (§2.44). `uptime_percent` is **null** when no check was made: zero
-    checks is not zero uptime. Gated on `billing.view`.
+    money, so it is refused here. `uptime_percent` is **null** when no check was made: zero checks is
+    not zero uptime. Gated on `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -116,8 +116,8 @@ def sync(
     not serve is the uptime product's whole purpose. ⛔⛔ `verdict` has **three** values and they must not
     be folded into a boolean — `met`, `missed`, and `unadjudicable` when our own coverage was too thin
     to decide. Reading `unadjudicable` as `met` is the convenient fold and it is the one that saves us
-    money, so it is refused here (§2.44). `uptime_percent` is **null** when no check was made: zero
-    checks is not zero uptime. Gated on `billing.view`.
+    money, so it is refused here. `uptime_percent` is **null** when no check was made: zero checks is
+    not zero uptime. Gated on `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -148,8 +148,8 @@ async def asyncio_detailed(
     not serve is the uptime product's whole purpose. ⛔⛔ `verdict` has **three** values and they must not
     be folded into a boolean — `met`, `missed`, and `unadjudicable` when our own coverage was too thin
     to decide. Reading `unadjudicable` as `met` is the convenient fold and it is the one that saves us
-    money, so it is refused here (§2.44). `uptime_percent` is **null** when no check was made: zero
-    checks is not zero uptime. Gated on `billing.view`.
+    money, so it is refused here. `uptime_percent` is **null** when no check was made: zero checks is
+    not zero uptime. Gated on `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -183,8 +183,8 @@ async def asyncio(
     not serve is the uptime product's whole purpose. ⛔⛔ `verdict` has **three** values and they must not
     be folded into a boolean — `met`, `missed`, and `unadjudicable` when our own coverage was too thin
     to decide. Reading `unadjudicable` as `met` is the convenient fold and it is the one that saves us
-    money, so it is refused here (§2.44). `uptime_percent` is **null** when no check was made: zero
-    checks is not zero uptime. Gated on `billing.view`.
+    money, so it is refused here. `uptime_percent` is **null** when no check was made: zero checks is
+    not zero uptime. Gated on `billing.view`.
 
     Args:
         org_id (UUID | Unset):

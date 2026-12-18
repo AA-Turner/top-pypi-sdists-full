@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 import re
@@ -33,8 +34,6 @@ _HTTP_STATUS_CLASS_WIDTH = 100
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from sarj_python_lint._file_context import PythonFileContext
     from sarj_python_lint.rule_base import DiagnosticSeverity
 
@@ -427,15 +426,10 @@ class _ParameterContract:
             self.findings.append(
                 _Finding(parameter, f"[parameter] Path `{parameter.arg}` must be required and non-nullable.")
             )
-        literal_paths = [route.path for route in self.routes if route.path is not None]
         contract_name = alias.value if isinstance(alias, ast.Constant) and isinstance(alias.value, str) else None
         if alias is None:
             contract_name = parameter.arg
-        if (
-            contract_name is not None
-            and literal_paths
-            and any(contract_name not in _path_parameters(path) for path in literal_paths)
-        ):
+        if contract_name is not None and any(_path_excludes_parameter(route, contract_name) for route in self.routes):
             self.findings.append(
                 _Finding(parameter, f"[parameter] Path `{contract_name}` is not present in route path.")
             )
@@ -453,6 +447,15 @@ class _ParameterContract:
                     self.findings.append(
                         _Finding(node, f"[parameter] route path `{path_name}` requires a Path marker.")
                     )
+
+
+def _path_excludes_parameter(route: Route, name: str) -> bool:
+    if route.path is None or name in _path_parameters(route.path):
+        return False
+    prefix = route.inherited_prefix
+    if isinstance(prefix, ast.Constant) and isinstance(prefix.value, str):
+        return name not in _path_parameters(prefix.value)
+    return prefix is None and not route.inherited_has_unpack
 
 
 def _keyword(call: ast.Call, name: str) -> ast.expr | None:
@@ -535,6 +538,7 @@ def _slice_items(node: ast.expr) -> tuple[ast.expr, ...]:
 
 @dataclass(frozen=True, slots=True)
 class _ReturnContract:
+    function: ast.FunctionDef | ast.AsyncFunctionDef
     annotation: ast.expr
     erases_schema: bool
     is_response: bool
@@ -551,6 +555,7 @@ def _check_return(
         return _check_inferred_return(function, routes, index)
     problems: set[str] = set()
     contract = _ReturnContract(
+        function,
         annotation,
         _schema_erasing(annotation, index),
         index.is_response(annotation),
@@ -631,12 +636,17 @@ def _check_response_body(route: Route, contract: _ReturnContract, index: Fastapi
     response_class_is_unresolved = (response_class is not None and (not class_name or proven_class_name is None)) or (
         response_class is None and (route.inherited_has_unpack or not index.response_classes_are_stable)
     )
-    has_documented_body = (
+    response_body_is_accounted_for = (
         _concrete_response_model(response_model, index)
         or any(_documents_response_content(node, status, index) for node in _route_response_nodes(route))
         or class_name in _SELF_DOCUMENTING_RESPONSE_CLASSES
         or proven_class_name in _SELF_DOCUMENTING_RESPONSE_CLASSES
         or response_class_is_unresolved
+        or (
+            proven_class_name == "Response"
+            and proven_status is not None
+            and _returns_empty_native_response(contract.function, proven_status, index)
+        )
     )
     if (
         response_name not in {"", "Response"}
@@ -646,10 +656,45 @@ def _check_response_body(route: Route, contract: _ReturnContract, index: Fastapi
     ):
         problems.add(f"return type {response_name} conflicts with response_class={class_name}")
     body_status_is_known = proven_status is not None and proven_status not in NO_BODY_STATUSES
-    if contract.is_response and status not in _NO_CONTENT_STATUSES and body_status_is_known and not has_documented_body:
+    if (
+        contract.is_response
+        and status not in _NO_CONTENT_STATUSES
+        and body_status_is_known
+        and not response_body_is_accounted_for
+    ):
         problems.add("direct Response return requires a concrete response_model or responses content schema")
     elif not contract.is_response and not contract.is_none and response_model_none:
         problems.add("response_model=None suppresses the declared response schema")
+
+
+def _returns_empty_native_response(
+    function: ast.FunctionDef | ast.AsyncFunctionDef, status: int, index: FastapiIndex
+) -> bool:
+    has_return = False
+    pending: list[ast.AST] = list(function.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Return):
+            if not _is_empty_native_response(node.value, status, index):
+                return False
+            has_return = True
+        elif isinstance(node, ast.Raise) and any(
+            code == status for _, code in _direct_statuses(node, index, catches_http_exception=False)
+        ):
+            return False
+        pending.extend(children(node))
+    return has_return
+
+
+def _is_empty_native_response(value: ast.expr | None, status: int, index: FastapiIndex) -> bool:
+    if not isinstance(value, ast.Call) or value.args or index.response_class_name(value.func) != "Response":
+        return False
+    return (
+        all(keyword.arg in {"status_code", "headers", "background"} for keyword in value.keywords)
+        and index.status_code(_keyword(value, "status_code")) == status
+    )
 
 
 def _is_none_annotation(node: ast.expr, index: FastapiIndex) -> bool:
@@ -783,7 +828,7 @@ def _check_direct_responses(
     return findings
 
 
-def _undocumented_direct_statuses(route: Route, statuses: set[int], index: FastapiIndex) -> list[int]:
+def _undocumented_direct_statuses(route: Route, statuses: frozenset[int], index: FastapiIndex) -> list[int]:
     if route.has_unpack or (route.inherited_has_unpack and route.inherited_responses is None):
         return []
     proven_primary = index.operation_status_code(route)
@@ -802,8 +847,8 @@ def _undocumented_direct_statuses(route: Route, statuses: set[int], index: Fasta
 
 @dataclass(frozen=True, slots=True)
 class _DirectResponseStatuses:
-    statuses: set[int]
-    invalid: dict[int, ast.Call]
+    statuses: frozenset[int]
+    invalid: Mapping[int, ast.Call]
 
 
 def _direct_response_statuses(
@@ -827,7 +872,7 @@ def _direct_response_statuses(
             else:
                 invalid.setdefault(status, call)
         stack.extend((child, catches_http_exception) for child in children(current))
-    return _DirectResponseStatuses(statuses=statuses, invalid=invalid)
+    return _DirectResponseStatuses(statuses=frozenset(statuses), invalid=invalid)
 
 
 def _extend_response_try(
@@ -949,7 +994,7 @@ def _function_scopes(tree: ast.Module) -> dict[int, int]:
     return scopes
 
 
-def _check_route_conflicts(routes: list[tuple[int, Route]], parents: Mapping[ast.AST, ast.AST]) -> list[_Finding]:
+def _check_route_conflicts(routes: Sequence[tuple[int, Route]], parents: Mapping[ast.AST, ast.AST]) -> list[_Finding]:
     findings: list[_Finding] = []
     seen: dict[tuple[int, str, str, str], Route] = {}
     dynamic: dict[tuple[int, str, str], list[tuple[Route, re.Pattern[str]]]] = {}
@@ -981,7 +1026,7 @@ def _check_route_conflicts(routes: list[tuple[int, Route]], parents: Mapping[ast
     return findings
 
 
-def _check_operation_ids(routes: list[tuple[int, Route]], parents: Mapping[ast.AST, ast.AST]) -> list[_Finding]:
+def _check_operation_ids(routes: Sequence[tuple[int, Route]], parents: Mapping[ast.AST, ast.AST]) -> list[_Finding]:
     findings: list[_Finding] = []
     seen: dict[tuple[int, str, str], Route] = {}
     reported: set[int] = set()

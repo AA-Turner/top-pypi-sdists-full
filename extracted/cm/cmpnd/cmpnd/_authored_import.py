@@ -325,9 +325,14 @@ def _check_optimize(request: dict[str, Any]) -> dict[str, Any]:
     from . import lm_configuration, optimization, packaging
 
     ask = request["optimize"]
+    optimizer = ask["optimizer"]
     authored_limits = _configured(request)
     with _staged(request) as root, _built_lms(root) as built:
         module = _import_member(str(ask["entry"]))
+        if optimizer != "gepa":
+            for key in ("checkset", "dataset_metric"):
+                if hasattr(module, key):
+                    raise ValueError(f"{optimizer} does not support {key}")
         declared_lms: dict[str, Any] | None = None
         if hasattr(module, "lms"):
             lms_config: dict[str, Any] = {}
@@ -347,7 +352,7 @@ def _check_optimize(request: dict[str, Any]) -> dict[str, Any]:
                 "so nothing can score a rollout with it."
             )
         try:
-            optimization._check_metric_call(metric, root=root)
+            optimization._check_metric_call(metric, root=root, optimizer=optimizer)
         except (TypeError, ValueError) as refused:
             raise MetricRefused(str(refused)) from None
 
@@ -377,12 +382,16 @@ def _check_optimize(request: dict[str, Any]) -> dict[str, Any]:
 
         proposer_entrypoint = str(ask["proposer_entrypoint"])
         declared_proposer = getattr(module, proposer_entrypoint, None)
+        if optimizer == "reanchor" and declared_proposer is not None:
+            raise ValueError("reanchor does not use a proposer")
         found_proposer: str | None = None
         # A DSPy InstructionProposer travels as its settings, not as an entrypoint: the
         # kernel builds its own from them, so the manifest names no proposer.
         proposer_settings = optimization.instruction_proposer_settings(declared_proposer)
+        if optimizer == "side_questions" and proposer_settings is not None:
+            raise ValueError("side_questions does not support GEPA's InstructionProposer")
         if declared_proposer is not None and proposer_settings is None:
-            optimization._check_proposer_call(declared_proposer)
+            optimization._check_proposer_call(declared_proposer, optimizer=optimizer)
             found_proposer = proposer_entrypoint
 
         bindings = dict(getattr(module, "lms", None) or {})
@@ -394,7 +403,7 @@ def _check_optimize(request: dict[str, Any]) -> dict[str, Any]:
 
         work = Path(request["work_dir"])
         trainset = _rows(module, "trainset")
-        valset = _rows(module, "valset")
+        valset = [] if optimizer != "gepa" and getattr(module, "valset", None) is None else _rows(module, "valset")
         (work / "trainset.ndjson").write_text(_ndjson(trainset, "trainset"))
         (work / "valset.ndjson").write_text(_ndjson(valset, "valset"))
         if proposer_settings is not None:

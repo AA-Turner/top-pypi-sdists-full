@@ -8,6 +8,7 @@ It also includes robust caching and locking mechanisms for handling remote data
 efficiently and safely in multi-process and multi-threaded environments.
 """
 import contextlib
+import contextvars
 import functools
 import importlib
 import json
@@ -31,7 +32,7 @@ from siliconcompiler.package.cache import PathCache, DataRootResolutionError, \
     PermanentResolutionError
 from siliconcompiler.utils import ConfigCommand, default_tokens_file, get_plugins, \
     tarfile_module
-from siliconcompiler.utils.paths import cwdirsafe, datarootdir
+from siliconcompiler.utils.paths import cwdirsafe, datarootdir, expand_env
 from siliconcompiler.utils.multiprocessing import MPManager, FileLockTimeout, \
     get_file_lock
 
@@ -64,6 +65,27 @@ if TYPE_CHECKING:
 #: :func:`urllib.parse.urlparse` only recognises a scheme that starts with a
 #: letter, so no source URI can ever resolve to this key.
 _RESOLVERS_POPULATED: str = "__populated__"
+
+_TASK_ENV: "contextvars.ContextVar[Dict[str, str]]" = contextvars.ContextVar("_TASK_ENV")
+
+
+@contextlib.contextmanager
+def task_environment(env: Dict[str, str]):
+    """
+    Resolves paths on this thread with a task's own variables on top of
+    [option,env], as the task's process will see them.
+
+    A context variable, not os.environ: every thread in the process shares
+    os.environ, and another thread can be resolving a different task's paths.
+
+    Args:
+        env (dict): The task's variables.
+    """
+    token = _TASK_ENV.set(env)
+    try:
+        yield
+    finally:
+        _TASK_ENV.reset(token)
 
 
 class Resolver:
@@ -656,20 +678,15 @@ class Resolver:
 
     def __resolve_env(self, path: str) -> str:
         """Expands environment variables and user home directory in a path."""
-        env_save = os.environ.copy()
+        schema_env = {}
+        if self.root and self.root.valid("option", "env"):
+            for env in self.root.getkeys('option', 'env'):
+                value = self.root.get('option', 'env', env)
+                if value is not None:
+                    schema_env[env] = value
+        schema_env.update(_TASK_ENV.get({}))
 
-        if self.root:
-            schema_env = {}
-            if self.root.valid("option", "env"):
-                for env in self.root.getkeys('option', 'env'):
-                    schema_env[env] = self.root.get('option', 'env', env)
-            os.environ.update(schema_env)
-
-        path = os.path.expandvars(path)
-        path = os.path.expanduser(path)
-        os.environ.clear()
-        os.environ.update(env_save)
-        return path
+        return expand_env(path, schema_env)
 
 
 class RemoteResolver(Resolver):
@@ -1533,8 +1550,11 @@ class DatarootResolver(Resolver):
         path: str = datarootstore.get("dataroot", find_root, "path")
         tag: Optional[str] = datarootstore.get("dataroot", find_root, "tag")
 
+        # Under the target's own name, as a direct lookup would: a remote
+        # resolver names its cache directory after it, so every alias of one
+        # source shares one download
         resolver = Resolver.find_resolver(path)
-        resolver_instance = resolver(self.name, self.schema, path, tag)
+        resolver_instance = resolver(find_root, self.schema, path, tag)
 
         # If the next resolver is also a DatarootResolver, pass the visited set to it
         if isinstance(resolver_instance, DatarootResolver):

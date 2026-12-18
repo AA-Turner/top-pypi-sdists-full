@@ -10,15 +10,10 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import (
     Derivation,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildFilterItem,
-    BuildWhereClause,
-    get_concept_arguments,
-)
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept, get_concept_arguments
+from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
 )
@@ -106,8 +101,13 @@ def _merge_origin_intermediates(
     emitted = {c.address for c in outputs}
     found: list[BuildConcept] = []
     stack = [c for c in outputs if c.address in primary_addrs and c.lineage]
+    # lineage is a DAG: expanding a shared arg per path is exponential
+    seen: set[str] = set()
     while stack:
         concept = stack.pop()
+        if concept.address in seen:
+            continue
+        seen.add(concept.address)
         assert concept.lineage is not None
         for arg in concept.lineage.concept_arguments:
             if arg.lineage is not None:

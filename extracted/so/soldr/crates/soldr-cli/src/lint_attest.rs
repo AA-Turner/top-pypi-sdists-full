@@ -1,4 +1,5 @@
 //! Workspace capability declarations and tree-bound lint evidence.
+use crate::core::CommandEnvExt as _;
 use crate::core::{SoldrError, SoldrPaths};
 use crate::lint_steps::{self, PlannedStep};
 use crate::lint_steps_parallel::{self, AttestationChild, ParallelStepResult, WaveMode};
@@ -98,6 +99,8 @@ struct Evidence {
     results: Vec<ResultRow>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     python: Vec<PythonResult>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    checks: Vec<crate::lint_checks::CheckAttestRow>,
     autofixed: Vec<String>,
 }
 
@@ -354,7 +357,7 @@ fn resolve_destination(path: &Path) -> Result<PathBuf, SoldrError> {
 }
 
 fn evidence_dir(root: &Path) -> Result<PathBuf, SoldrError> {
-    let home = match std::env::var_os("SOLDR_HOME") {
+    let home = match crate::core::EnvKey::SoldrHome.get_os() {
         Some(home) if !home.is_empty() => PathBuf::from(home),
         _ => SoldrPaths::new()?.root,
     };
@@ -398,9 +401,14 @@ fn aggregate(results: &[ResultRow], normal: i32) -> i32 {
 pub(crate) async fn run(args: &[String], cache: bool, trust: bool) -> Result<i32, SoldrError> {
     let mut options = args.iter().skip(1).map(String::as_str);
     let mut valid = args.first().map(String::as_str) == Some("rust");
+    let mut no_cache = false;
     while let Some(option) = options.next() {
         valid &= match option {
             "--attest" | "--check" | "--format=json" => true,
+            "--no-cache" => {
+                no_cache = true;
+                true
+            }
             "--format" => options.next() == Some("json"),
             _ => false,
         };
@@ -410,10 +418,10 @@ pub(crate) async fn run(args: &[String], cache: bool, trust: bool) -> Result<i32
         return Ok(2);
     }
     let cwd = std::env::current_dir().map_err(error)?;
-    run_at(&cwd, cache, trust).await
+    run_at(&cwd, cache, trust, no_cache).await
 }
 
-async fn run_at(cwd: &Path, cache: bool, trust: bool) -> Result<i32, SoldrError> {
+async fn run_at(cwd: &Path, cache: bool, trust: bool, no_cache: bool) -> Result<i32, SoldrError> {
     let (root, work) = match load(cwd) {
         Ok(value) => value,
         Err(err) => {
@@ -453,18 +461,24 @@ async fn run_at(cwd: &Path, cache: bool, trust: bool) -> Result<i32, SoldrError>
         tree,
         &dir,
         &soldr,
-        (cache, trust),
+        (cache, trust, no_cache),
     )
 }
 
 fn offline_child(command: &mut Command) {
     command
-        .env("CARGO_NET_OFFLINE", "true")
-        .env("SOLDR_ATTEST_OFFLINE", "1")
-        .env("SOLDR_NO_AUTO_COMPONENT", "1")
-        .env("RUSTUP_DIST_SERVER", "file:///soldr-offline")
-        .env("RUSTUP_UPDATE_ROOT", "file:///soldr-offline")
-        .env_remove("SOLDR_ATTEST_KEY_FILE");
+        .env_key(crate::core::EnvKey::CargoNetOffline, "true")
+        .env_key(crate::core::EnvKey::SoldrAttestOffline, "1")
+        .env_key(crate::core::EnvKey::SoldrNoAutoComponent, "1")
+        .env_key(
+            crate::core::EnvKey::RustupDistServer,
+            "file:///soldr-offline",
+        )
+        .env_key(
+            crate::core::EnvKey::RustupUpdateRoot,
+            "file:///soldr-offline",
+        )
+        .env_remove_key(crate::core::EnvKey::SoldrAttestKeyFile);
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -513,6 +527,7 @@ impl AttestationJobs {
             PlannedStep::Extra(extra) | PlannedStep::Python(extra) => {
                 lint_steps::extra_command(extra)
             }
+            PlannedStep::Check(check) => lint_steps::extra_command(&check.command),
         };
         command.current_dir(root);
         crate::cargo_front_door::porcelain_lint::scrub_child_env(&mut command);
@@ -548,7 +563,10 @@ fn run_serial_extras(
             let child = &mut children[index];
             child
                 .command
-                .env("SOLDR_ATTEST_KEY_FILE", child.key_file.path())
+                .env_key(
+                    crate::core::EnvKey::SoldrAttestKeyFile,
+                    child.key_file.path(),
+                )
                 .stdout(std::process::Stdio::from(std::io::stderr()));
             normal_code = wait(&mut child.command)?;
         }
@@ -556,40 +574,32 @@ fn run_serial_extras(
     Ok(normal_code)
 }
 
-fn write_evidence(dir: &Path, tree: &str, evidence: &Evidence) -> Result<(), SoldrError> {
-    let json = serde_json::to_string(evidence).map_err(error)?;
-    let mut temp = kernal_api::fs::TemporaryFile::new_in(dir).map_err(error)?;
-    writeln!(temp, "{json}").map_err(error)?;
-    temp.persist(dir.join(format!("{tree}.json")))
-        .map_err(error)?;
-    println!("{json}");
-    Ok(())
+fn run_declared_checks_for_attest(
+    root: &Path,
+    dir: &Path,
+    tree: &str,
+    declared_checks: &[crate::lint_checks::DeclaredCheck],
+    no_cache: bool,
+    normal_code: &mut i32,
+) -> Result<Vec<crate::lint_checks::CheckAttestRow>, SoldrError> {
+    let refs: Vec<&crate::lint_checks::DeclaredCheck> = declared_checks.iter().collect();
+    let (checks, checks_code) =
+        crate::lint_checks::execute_checks_for_attest(root, dir, tree, &refs, no_cache)?;
+    if *normal_code == 0 && checks_code != 0 {
+        *normal_code = checks_code;
+    }
+    Ok(checks)
 }
 
-fn execute(
-    root: &Path,
-    normal_steps: Vec<crate::lint_steps::PlannedStep>,
+fn collect_consumer_jobs(
+    jobs: &mut AttestationJobs,
     work: Vec<Work>,
-    tree: String,
+    host: &str,
+    root: &Path,
     dir: &Path,
     soldr: &Path,
     flags: (bool, bool),
-) -> Result<i32, SoldrError> {
-    let (mut normal, mut extras, mut python_indices) = (Vec::new(), Vec::new(), Vec::new());
-    let mut jobs = AttestationJobs::default();
-    for step in normal_steps {
-        if matches!(step, PlannedStep::Extra(_)) {
-            extras.push(step);
-        } else {
-            let py_label = matches!(step, PlannedStep::Python(_)).then(|| step.label().to_owned());
-            let idx = jobs.add(step, root, dir, soldr, flags)?;
-            normal.push(idx);
-            if let Some(label) = py_label {
-                python_indices.push((label, idx));
-            }
-        }
-    }
-    let host = crate::pyo3_detect::host_triple();
+) -> Result<Vec<(String, Option<usize>)>, SoldrError> {
     let mut consumers = Vec::with_capacity(work.len());
     for item in work {
         let id = item.check.id;
@@ -613,10 +623,53 @@ fn execute(
             .transpose()?;
         consumers.push((id, index));
     }
+    Ok(consumers)
+}
+
+fn write_evidence(dir: &Path, tree: &str, evidence: &Evidence) -> Result<(), SoldrError> {
+    let json = serde_json::to_string(evidence).map_err(error)?;
+    let mut temp = kernal_api::fs::TemporaryFile::new_in(dir).map_err(error)?;
+    writeln!(temp, "{json}").map_err(error)?;
+    temp.persist(dir.join(format!("{tree}.json")))
+        .map_err(error)?;
+    println!("{json}");
+    Ok(())
+}
+
+fn execute(
+    root: &Path,
+    normal_steps: Vec<crate::lint_steps::PlannedStep>,
+    work: Vec<Work>,
+    tree: String,
+    dir: &Path,
+    soldr: &Path,
+    flags: (bool, bool, bool),
+) -> Result<i32, SoldrError> {
+    let (cache, trust, no_cache) = flags;
+    let (mut normal, mut extras, mut python_indices, mut declared_checks) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut jobs = AttestationJobs::default();
+    for step in normal_steps {
+        match step {
+            PlannedStep::Extra(_) => extras.push(step),
+            PlannedStep::Check(check) => declared_checks.push(check),
+            other => {
+                let py_label =
+                    matches!(other, PlannedStep::Python(_)).then(|| other.label().to_owned());
+                let idx = jobs.add(other, root, dir, soldr, (cache, trust))?;
+                normal.push(idx);
+                if let Some(label) = py_label {
+                    python_indices.push((label, idx));
+                }
+            }
+        }
+    }
+    let host = crate::pyo3_detect::host_triple();
+    let consumers = collect_consumer_jobs(&mut jobs, work, host, root, dir, soldr, (cache, trust))?;
     let cargo_count = jobs.steps.len();
     let extras = extras
         .into_iter()
-        .map(|step| jobs.add(step, root, dir, soldr, flags))
+        .map(|step| jobs.add(step, root, dir, soldr, (cache, trust)))
         .collect::<Result<Vec<_>, _>>()?;
 
     let wave: Vec<_> = jobs.steps[..cargo_count].iter().collect();
@@ -624,8 +677,8 @@ fn execute(
         &wave,
         soldr,
         root,
-        flags.0,
-        flags.1,
+        cache,
+        trust,
         lint_steps_parallel::resolve_lint_parallelism(wave.len()),
         WaveMode::Attestation(&mut jobs.children[..cargo_count]),
     )?;
@@ -639,7 +692,15 @@ fn execute(
         .min_by_key(|&code| code == 75)
         .unwrap_or_default();
     // Repository extras retain their serial order after the Rust checks.
-    let normal_code = run_serial_extras(normal_code, extras, &outcome, &mut jobs.children)?;
+    let mut normal_code = run_serial_extras(normal_code, extras, &outcome, &mut jobs.children)?;
+    let checks = run_declared_checks_for_attest(
+        root,
+        dir,
+        &tree,
+        &declared_checks,
+        no_cache,
+        &mut normal_code,
+    )?;
     let python: Vec<PythonResult> = python_indices
         .into_iter()
         .map(|(check, index)| PythonResult {
@@ -664,6 +725,7 @@ fn execute(
         soldr: env!("CARGO_PKG_VERSION"),
         results,
         python,
+        checks,
         autofixed: Vec::new(),
     };
     write_evidence(dir, &tree, &evidence)?;

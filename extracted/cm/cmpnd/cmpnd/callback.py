@@ -1906,7 +1906,9 @@ class _LMMixin(_CallbackBase):
 
             # Capture response outputs (truncated)
             if outputs and self._capture_outputs:
-                span.set_outputs(helpers.truncate_outputs(outputs, self._max_output_field_size))
+                span.set_outputs(
+                    helpers.truncate_outputs(helpers.without_request_echo(outputs), self._max_output_field_size)
+                )
 
         context.pop_span()
         closed = span.close(at=ended_at, error=exception)

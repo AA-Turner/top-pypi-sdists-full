@@ -22,12 +22,14 @@ import time
 import unittest
 from unittest import mock
 
+from mobly import asserts
 from mobly import base_suite
 from mobly import base_test
 from mobly import records
 from mobly import suite_runner
 from mobly import test_runner
 from mobly import utils
+from tests.lib import dynamic_repeat_retry_test
 from tests.lib import integration2_test
 from tests.lib import integration_test
 from tests.lib import integration_test_suite
@@ -126,6 +128,28 @@ class SuiteRunnerTest(unittest.TestCase):
         [integration_test.IntegrationTest], argv=['-c', tmp_file_path]
     )
     mock_exit.assert_not_called()
+
+  @mock.patch('sys.exit')
+  def test_run_suite_with_dynamic_repeat_and_retry(self, mock_exit):
+    tmp_file_path = os.path.join(self.tmp_dir, 'config.yml')
+    with io.open(tmp_file_path, 'w', encoding='utf-8') as f:
+      f.write(
+          """
+        TestBeds:
+          - Name: SampleTestBed
+            Controllers:
+              MagicDevice: '*'
+            TestParams:
+              repeat_key: 4
+              retry_key: 3
+      """
+      )
+    suite_runner.run_suite(
+        [dynamic_repeat_retry_test.DynamicTest], argv=['-c', tmp_file_path]
+    )
+    mock_exit.assert_not_called()
+    self.assertEqual(dynamic_repeat_retry_test.DynamicTest.repeat_counter, 4)
+    self.assertEqual(dynamic_repeat_retry_test.DynamicTest.retry_counter, 3)
 
   @mock.patch('sys.exit')
   def test_run_suite_with_failures(self, mock_exit):
@@ -405,21 +429,38 @@ class SuiteRunnerTest(unittest.TestCase):
     ]
     mock_print.assert_has_calls(calls)
 
-  def test_print_test_names(self):
-    mock_test_class = mock.MagicMock()
-    mock_cls_instance = mock.MagicMock()
-    mock_test_class.return_value = mock_cls_instance
-    suite_runner._print_test_names([mock_test_class])
-    mock_cls_instance._pre_run.assert_called_once()
-    mock_cls_instance._clean_up.assert_called_once()
+  @mock.patch('builtins.print')
+  def test_print_test_names_for_suites_with_regex_selector(self, mock_print):
+    class FakeTestSuite(base_suite.BaseSuite):
+
+      def setup_suite(self, config):
+        self.add_test_class(FakeTest1, tests=['re:test_.*'])
+
+    suite_runner._print_test_names_for_suite(FakeTestSuite)
+    mock_print.assert_has_calls(
+        [
+            mock.call('==========> FakeTest1 <=========='),
+            mock.call('FakeTest1.test_a'),
+        ]
+    )
+
+  @mock.patch('builtins.print')
+  def test_print_test_names(self, mock_print):
+    suite_runner._print_test_names([FakeTest1])
+    self.assertEqual(
+        mock_print.call_args_list,
+        [
+            mock.call('==========> FakeTest1 <=========='),
+            mock.call('FakeTest1.test_a'),
+        ],
+    )
 
   def test_print_test_names_with_exception(self):
     mock_test_class = mock.MagicMock()
-    mock_cls_instance = mock.MagicMock()
-    mock_test_class.return_value = mock_cls_instance
+    mock_cls_instance = mock_test_class.return_value
+    mock_cls_instance._list_test_names.side_effect = Exception('Some error.')
     suite_runner._print_test_names([mock_test_class])
-    mock_cls_instance._pre_run.side_effect = Exception('Something went wrong.')
-    mock_cls_instance._clean_up.assert_called_once()
+    mock_cls_instance._list_test_names.assert_called_once_with()
 
   def test_convert_suite_info_record_to_dict(self):
     suite_class_name = 'FakeTestSuite'
@@ -464,6 +505,102 @@ class SuiteRunnerTest(unittest.TestCase):
       """
       )
     return tmp_file_path
+
+  @mock.patch('sys.exit')
+  def test_run_suite_with_abort_all_clean_run(self, mock_sys_exit):
+    class CleanAbortSuiteTest(base_test.BaseTestClass):
+
+      def setup_class(self):
+        asserts.abort_all('Intentional clean abort in suite.')
+
+      def test_1(self):
+        pass
+
+    tmp_file_path = self._gen_tmp_config_file()
+    suite_runner.run_suite(
+        [CleanAbortSuiteTest],
+        argv=['-c', tmp_file_path, '-tb', 'SampleTestBed'],
+    )
+    mock_sys_exit.assert_not_called()
+
+  @mock.patch('sys.exit')
+  def test_run_suite_with_abort_all_failing_run(self, mock_sys_exit):
+    class FailingAbortSuiteTest(base_test.BaseTestClass):
+
+      def setup_class(self):
+        asserts.fail('Setup failed.')
+
+      def on_fail(self, record):
+        asserts.abort_all('Abort after failure.')
+
+      def test_1(self):
+        pass
+
+    tmp_file_path = self._gen_tmp_config_file()
+    suite_runner.run_suite(
+        [FailingAbortSuiteTest],
+        argv=['-c', tmp_file_path, '-tb', 'SampleTestBed'],
+    )
+    mock_sys_exit.assert_called_once_with(1)
+
+  @mock.patch('sys.exit')
+  def test_run_suite_class_with_abort_all_clean_run(self, mock_sys_exit):
+    class CleanAbortTest(base_test.BaseTestClass):
+
+      def setup_class(self):
+        asserts.abort_all('Intentional clean abort in suite class.')
+
+      def test_1(self):
+        pass
+
+    class CleanTestSuite(base_suite.BaseSuite):
+
+      def setup_suite(self, config):
+        self.add_test_class(CleanAbortTest)
+
+    tmp_file_path = self._gen_tmp_config_file()
+    mock_cli_args = ['test_binary', f'--config={tmp_file_path}']
+    sys.modules['__main__'].__dict__[CleanTestSuite.__name__] = CleanTestSuite
+
+    with mock.patch.object(sys, 'argv', new=mock_cli_args):
+      try:
+        suite_runner.run_suite_class()
+      finally:
+        del sys.modules['__main__'].__dict__[CleanTestSuite.__name__]
+
+    mock_sys_exit.assert_not_called()
+
+  @mock.patch('sys.exit')
+  def test_run_suite_class_with_abort_all_failing_run(self, mock_sys_exit):
+    class FailingAbortTest(base_test.BaseTestClass):
+
+      def setup_class(self):
+        asserts.fail('Setup failed in suite class.')
+
+      def on_fail(self, record):
+        asserts.abort_all('Abort after failure.')
+
+      def test_1(self):
+        pass
+
+    class FailingTestSuite(base_suite.BaseSuite):
+
+      def setup_suite(self, config):
+        self.add_test_class(FailingAbortTest)
+
+    tmp_file_path = self._gen_tmp_config_file()
+    mock_cli_args = ['test_binary', f'--config={tmp_file_path}']
+    sys.modules['__main__'].__dict__[
+        FailingTestSuite.__name__
+    ] = FailingTestSuite
+
+    with mock.patch.object(sys, 'argv', new=mock_cli_args):
+      try:
+        suite_runner.run_suite_class()
+      finally:
+        del sys.modules['__main__'].__dict__[FailingTestSuite.__name__]
+
+    mock_sys_exit.assert_called_once_with(1)
 
 
 if __name__ == '__main__':

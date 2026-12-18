@@ -14,7 +14,7 @@ T = TypeVar("T", bound="CdnSettingsCarryReport")
 
 @_attrs_define
 class CdnSettingsCarryReport:
-    """P6e-033. What the move's settings carry did, per setting: the source zone's values were read before anything moved
+    """What the move's settings carry did, per setting: the source zone's values were read before anything moved
     (`source_read`), then written onto `target` (`destination` after the move, `source` after a move back). `applied`
     took, `cannot_move` the new network cannot hold (the setting or that value), `failed` the network refused; `skipped`
     names why nothing was written (`nothing_read`, `shared_zone`, `no_account`). Empty before the move reads the source.

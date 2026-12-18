@@ -56,10 +56,10 @@ mod template;
 mod watcher;
 mod workflow;
 
-use compat::mkdocs::plugin::{meta, optimize};
+use compat::mkdocs::plugin::{jupyter, meta, optimize};
 use config::Config;
 use path::SourcePath;
-use server::{create_server, ServeOptions};
+use server::{create_server, PreviewServer, ServeOptions};
 use watcher::{Batch, Message, Watcher};
 use workflow::{create_workflow, Configuration, Input, SourcesReady};
 
@@ -274,14 +274,12 @@ fn run(config_file: &PathBuf, mode: Mode) -> PyResult<bool> {
     // Create channel for reload notifications
     let (sender, receiver) = unbounded();
 
-    // If site should be served, create HTTP server - note that we must assign
-    // the agent to a variable right now or it's dropped and will automatically
-    // terminate. This is a temporary workaround until we could better integrate
-    // the scheduler with the agent.
-    let waker = match &mode {
+    // Keep the server alive for this run. Dropping it joins its thread so a
+    // configuration or dependency change can safely bind the address again.
+    let server = match &mode {
         Mode::Build(_) => None,
         Mode::Serve(options, seq) => {
-            let (waker, addrs) =
+            let (server, addrs) =
                 create_server(&config, receiver, options.clone());
             if *seq == 0 {
                 for addr in addrs {
@@ -290,9 +288,10 @@ fn run(config_file: &PathBuf, mode: Mode) -> PyResult<bool> {
             } else {
                 println!("Reloading...");
             }
-            Some(waker)
+            Some(server)
         }
     };
+    let waker = server.as_ref().map(PreviewServer::waker);
 
     let serve = matches!(mode, Mode::Serve(_, _));
     let mut watcher = Watcher::new(&config, serve, sender, waker.clone())?;
@@ -398,9 +397,21 @@ fn run(config_file: &PathBuf, mode: Mode) -> PyResult<bool> {
                     })?;
                     report_failures(&runner)?;
                 }
+                if serve && let Some(plugin) = &config.project.plugins.jupyter {
+                    jupyter::finalize(plugin, config.docs_root().as_path())
+                        .map_err(|err| {
+                            PyRuntimeError::new_err(err.to_string())
+                        })?;
+                }
             }
             None => {}
             Some(Message::Finished) => {
+                if let Some(plugin) = &config.project.plugins.jupyter {
+                    jupyter::finalize(plugin, config.docs_root().as_path())
+                        .map_err(|err| {
+                            PyRuntimeError::new_err(err.to_string())
+                        })?;
+                }
                 optimize.report().map_err(|error| {
                     PyRuntimeError::new_err(format!("{error:#}"))
                 })?;
@@ -409,10 +420,6 @@ fn run(config_file: &PathBuf, mode: Mode) -> PyResult<bool> {
                 break;
             }
             Some(Message::Restart) => {
-                // Wake the server
-                if let Some(waker) = &waker {
-                    waker.wake()?;
-                }
                 return Ok(true);
             }
         }

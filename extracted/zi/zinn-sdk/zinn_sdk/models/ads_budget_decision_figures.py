@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AdsBudgetDecisionFigures")
 
 @_attrs_define
 class AdsBudgetDecisionFigures:
-    """One campaign's stored figures over a window (za-84).
+    """One campaign's stored figures over a window.
 
     Attributes:
         clicks (int):

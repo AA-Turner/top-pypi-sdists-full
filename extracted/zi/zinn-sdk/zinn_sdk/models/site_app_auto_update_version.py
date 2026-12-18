@@ -11,8 +11,8 @@ T = TypeVar("T", bound="SiteAppAutoUpdateVersion")
 
 @_attrs_define
 class SiteAppAutoUpdateVersion:
-    """P3-111: the app's installed release and whether a newer one is out, from the last `checkSiteAppVersion` run on the
-    site's own server.
+    """The app's installed release and whether a newer one is out, from the last `checkSiteAppVersion` run on the site's
+    own server.
 
         Attributes:
             supported (bool): Whether the engine can read this app's version.

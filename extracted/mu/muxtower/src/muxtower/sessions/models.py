@@ -203,6 +203,10 @@ class Capabilities(BaseModel):
         description="a Remote Control session only (the Claude app's, claude.ai's) that can be continued in a "
         "muxtower terminal on its machine (POST /continue); when not now, `Session.continue_blocked` says why",
     )
+    side_chat: str | None = Field(
+        default=None,
+        description="Opaque current thread key for /side-chat, absent if unavailable",
+    )
 
 
 class ResumeBlock(BaseModel):
@@ -589,6 +593,10 @@ class MediaRef(BaseModel):
         default=None,
         description="file: as the conversation wrote it (absolute, ~/…, or relative to the session's folder); "
         "sent back as is",
+    )
+    inline_id: str | None = Field(
+        default=None,
+        description="When present, use the identified inline media route with this opaque ID, never the index alone.",
     )
     index: int | None = Field(default=None, description="inline: its place among the item's inline images, from 0")
     media_type: str | None = Field(default=None, description="inline: as the content says, e.g. image/png")

@@ -72,14 +72,13 @@ def sync_detailed(
 ) -> Response[BulkUpsertListingsResponse200 | Error]:
     """Create or update up to 200 per-site guest-post listings in one call.
 
-     s1006 (owner D41). Guest posts are listed one per SITE. The dashboard parses the seller's CSV
-    (template at `/v1/marketplace/listings/bulk/template.csv`) and sends it in batches of at most 200
-    rows. Each row is created — or UPDATED when this seller already lists that site under that type
-    (never duplicated) — and published through the ordinary path (measured metrics, content scan, review
-    queue / automatic publish). A bad row is reported with its line and reason and never stops the
-    batch. Requires an approved seller account. Translation of each live listing's copy starts in a
-    background workflow after the call returns (ANTHSPEND1114), so the response never waits on language
-    detection.
+     Guest posts are listed one per SITE. The dashboard parses the seller's CSV (template at
+    `/v1/marketplace/listings/bulk/template.csv`) and sends it in batches of at most 200 rows. Each row
+    is created — or UPDATED when this seller already lists that site under that type (never duplicated)
+    — and published through the ordinary path (measured metrics, content scan, review queue / automatic
+    publish). A bad row is reported with its line and reason and never stops the batch. Requires an
+    approved seller account. Translation of each live listing's copy starts in a background workflow
+    after the call returns (ANTHSPEND1114), so the response never waits on language detection.
 
     Args:
         body (BulkUpsertListingsBody):
@@ -110,14 +109,13 @@ def sync(
 ) -> BulkUpsertListingsResponse200 | Error | None:
     """Create or update up to 200 per-site guest-post listings in one call.
 
-     s1006 (owner D41). Guest posts are listed one per SITE. The dashboard parses the seller's CSV
-    (template at `/v1/marketplace/listings/bulk/template.csv`) and sends it in batches of at most 200
-    rows. Each row is created — or UPDATED when this seller already lists that site under that type
-    (never duplicated) — and published through the ordinary path (measured metrics, content scan, review
-    queue / automatic publish). A bad row is reported with its line and reason and never stops the
-    batch. Requires an approved seller account. Translation of each live listing's copy starts in a
-    background workflow after the call returns (ANTHSPEND1114), so the response never waits on language
-    detection.
+     Guest posts are listed one per SITE. The dashboard parses the seller's CSV (template at
+    `/v1/marketplace/listings/bulk/template.csv`) and sends it in batches of at most 200 rows. Each row
+    is created — or UPDATED when this seller already lists that site under that type (never duplicated)
+    — and published through the ordinary path (measured metrics, content scan, review queue / automatic
+    publish). A bad row is reported with its line and reason and never stops the batch. Requires an
+    approved seller account. Translation of each live listing's copy starts in a background workflow
+    after the call returns (ANTHSPEND1114), so the response never waits on language detection.
 
     Args:
         body (BulkUpsertListingsBody):
@@ -143,14 +141,13 @@ async def asyncio_detailed(
 ) -> Response[BulkUpsertListingsResponse200 | Error]:
     """Create or update up to 200 per-site guest-post listings in one call.
 
-     s1006 (owner D41). Guest posts are listed one per SITE. The dashboard parses the seller's CSV
-    (template at `/v1/marketplace/listings/bulk/template.csv`) and sends it in batches of at most 200
-    rows. Each row is created — or UPDATED when this seller already lists that site under that type
-    (never duplicated) — and published through the ordinary path (measured metrics, content scan, review
-    queue / automatic publish). A bad row is reported with its line and reason and never stops the
-    batch. Requires an approved seller account. Translation of each live listing's copy starts in a
-    background workflow after the call returns (ANTHSPEND1114), so the response never waits on language
-    detection.
+     Guest posts are listed one per SITE. The dashboard parses the seller's CSV (template at
+    `/v1/marketplace/listings/bulk/template.csv`) and sends it in batches of at most 200 rows. Each row
+    is created — or UPDATED when this seller already lists that site under that type (never duplicated)
+    — and published through the ordinary path (measured metrics, content scan, review queue / automatic
+    publish). A bad row is reported with its line and reason and never stops the batch. Requires an
+    approved seller account. Translation of each live listing's copy starts in a background workflow
+    after the call returns (ANTHSPEND1114), so the response never waits on language detection.
 
     Args:
         body (BulkUpsertListingsBody):
@@ -179,14 +176,13 @@ async def asyncio(
 ) -> BulkUpsertListingsResponse200 | Error | None:
     """Create or update up to 200 per-site guest-post listings in one call.
 
-     s1006 (owner D41). Guest posts are listed one per SITE. The dashboard parses the seller's CSV
-    (template at `/v1/marketplace/listings/bulk/template.csv`) and sends it in batches of at most 200
-    rows. Each row is created — or UPDATED when this seller already lists that site under that type
-    (never duplicated) — and published through the ordinary path (measured metrics, content scan, review
-    queue / automatic publish). A bad row is reported with its line and reason and never stops the
-    batch. Requires an approved seller account. Translation of each live listing's copy starts in a
-    background workflow after the call returns (ANTHSPEND1114), so the response never waits on language
-    detection.
+     Guest posts are listed one per SITE. The dashboard parses the seller's CSV (template at
+    `/v1/marketplace/listings/bulk/template.csv`) and sends it in batches of at most 200 rows. Each row
+    is created — or UPDATED when this seller already lists that site under that type (never duplicated)
+    — and published through the ordinary path (measured metrics, content scan, review queue / automatic
+    publish). A bad row is reported with its line and reason and never stops the batch. Requires an
+    approved seller account. Translation of each live listing's copy starts in a background workflow
+    after the call returns (ANTHSPEND1114), so the response never waits on language detection.
 
     Args:
         body (BulkUpsertListingsBody):

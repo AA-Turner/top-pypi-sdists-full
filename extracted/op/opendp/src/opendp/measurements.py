@@ -42,7 +42,6 @@ __all__ = [
     "make_randomized_response",
     "make_randomized_response_bitvec",
     "make_randomized_response_bool",
-    "make_report_noisy_max_gumbel",
     "make_user_measurement",
     "then_alp_queryable",
     "then_canonical_noise",
@@ -59,7 +58,6 @@ __all__ = [
     "then_private_lazyframe",
     "then_private_quantile",
     "then_randomized_response_bitvec",
-    "then_report_noisy_max_gumbel",
     "then_user_measurement"
 ]
 
@@ -76,7 +74,7 @@ def debias_randomized_response_bitvec(
 
     Required features: `contrib`
 
-    [debias_randomized_response_bitvec in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.debias_randomized_response_bitvec.html)
+    [debias_randomized_response_bitvec in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.debias_randomized_response_bitvec.html)
 
     .. end-markdown
 
@@ -100,16 +98,6 @@ def debias_randomized_response_bitvec(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_answers, c_f), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'debias_randomized_response_bitvec',
-            '__module__': 'measurements',
-            '__kwargs__': {
-                'answers': answers, 'f': f
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -134,7 +122,7 @@ def make_alp_queryable(
 
     Required features: `contrib`
 
-    [make_alp_queryable in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_alp_queryable.html)
+    [make_alp_queryable in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_alp_queryable.html)
 
     **Citations:**
 
@@ -201,12 +189,12 @@ def then_alp_queryable(
     value_limit = None,
     size_factor = 50,
     alpha = 4
-):  
+):
     r"""Partial constructor of `make_alp_queryable`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_alp_queryable`
 
     :param scale: Privacy loss parameter. This is equal to epsilon/sensitivity.
@@ -248,7 +236,7 @@ def make_canonical_noise(
 
     Required features: `contrib`
 
-    [make_canonical_noise in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_canonical_noise.html)
+    [make_canonical_noise in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_canonical_noise.html)
 
     **Citations:**
 
@@ -263,7 +251,7 @@ def make_canonical_noise(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/measurements/canonical_noise/make_canonical_noise.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/measurements/canonical_noise/make_canonical_noise.pdf)
 
     .. end-markdown
 
@@ -309,12 +297,12 @@ def make_canonical_noise(
 def then_canonical_noise(
     d_in: float,
     d_out: tuple[Any, Any]
-):  
+):
     r"""Partial constructor of `make_canonical_noise`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_canonical_noise`
 
     :param d_in: Sensitivity
@@ -357,7 +345,7 @@ def make_gaussian(
 
     Required features: `contrib`
 
-    [make_gaussian in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_gaussian.html)
+    [make_gaussian in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_gaussian.html)
 
     **Supporting Elements:**
 
@@ -368,7 +356,7 @@ def make_gaussian(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/measurements/noise/distribution/gaussian/make_gaussian.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/measurements/noise/distribution/gaussian/make_gaussian.pdf)
 
     .. end-markdown
 
@@ -398,6 +386,7 @@ def make_gaussian(
         >>> gaussian = input_space >> dp.m.then_gaussian(scale=1.0)
         >>> print('100?', gaussian(100.0))
         100? ...
+
 
     """
     assert_features("contrib")
@@ -434,12 +423,12 @@ def then_gaussian(
     scale: float,
     k = None,
     MO: RuntimeTypeDescriptor = "ZeroConcentratedDivergence"
-):  
+):
     r"""Partial constructor of `make_gaussian`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_gaussian`
 
     :param scale: Noise scale parameter for the gaussian distribution. ``scale`` == standard_deviation.
@@ -482,7 +471,7 @@ def make_gaussian_threshold(
 
     Required features: `contrib`
 
-    [make_gaussian_threshold in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_gaussian_threshold.html)
+    [make_gaussian_threshold in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_gaussian_threshold.html)
 
     **Citations:**
 
@@ -498,7 +487,7 @@ def make_gaussian_threshold(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/measurements/noise_threshold/distribution/gaussian/make_gaussian_threshold.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/measurements/noise_threshold/distribution/gaussian/make_gaussian_threshold.pdf)
 
     .. end-markdown
 
@@ -508,7 +497,7 @@ def make_gaussian_threshold(
     :type input_metric: Metric
     :param scale: Noise scale parameter for the laplace distribution. ``scale`` == standard_deviation / sqrt(2).
     :type scale: float
-    :param threshold: Exclude pairs with values whose distance from zero exceeds this value.
+    :param threshold: Release noisy values strictly beyond this threshold in its signed direction.
     :param k: The noise granularity in terms of 2^k.
     :param MO: Output Measure.
     :type MO: :py:ref:`RuntimeTypeDescriptor`
@@ -554,17 +543,17 @@ def then_gaussian_threshold(
     threshold,
     k = None,
     MO: RuntimeTypeDescriptor = "Approximate<ZeroConcentratedDivergence>"
-):  
+):
     r"""Partial constructor of `make_gaussian_threshold`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_gaussian_threshold`
 
     :param scale: Noise scale parameter for the laplace distribution. ``scale`` == standard_deviation / sqrt(2).
     :type scale: float
-    :param threshold: Exclude pairs with values whose distance from zero exceeds this value.
+    :param threshold: Release noisy values strictly beyond this threshold in its signed direction.
     :param k: The noise granularity in terms of 2^k.
     :param MO: Output Measure.
     :type MO: :py:ref:`RuntimeTypeDescriptor`
@@ -600,7 +589,7 @@ def make_geometric(
 
     Required features: `contrib`
 
-    [make_geometric in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_geometric.html)
+    [make_geometric in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_geometric.html)
 
     **Citations:**
 
@@ -615,7 +604,7 @@ def make_geometric(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/measurements/noise/distribution/geometric/make_geometric.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/measurements/noise/distribution/geometric/make_geometric.pdf)
 
     .. end-markdown
 
@@ -645,6 +634,7 @@ def make_geometric(
         >>> geometric = input_space >> dp.m.then_geometric(scale=1.0)
         >>> print('100?', geometric(100))
         100? ...
+
 
     """
     assert_features("contrib")
@@ -684,12 +674,12 @@ def then_geometric(
     scale: float,
     bounds = None,
     MO: RuntimeTypeDescriptor = "MaxDivergence"
-):  
+):
     r"""Partial constructor of `make_geometric`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_geometric`
 
     :param scale: Noise scale parameter for the distribution. ``scale`` == standard_deviation / sqrt(2).
@@ -736,7 +726,7 @@ def make_laplace(
 
     Required features: `contrib`
 
-    [make_laplace in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_laplace.html)
+    [make_laplace in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_laplace.html)
 
     **Citations:**
 
@@ -752,7 +742,7 @@ def make_laplace(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/measurements/noise/distribution/laplace/make_laplace.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/measurements/noise/distribution/laplace/make_laplace.pdf)
 
     .. end-markdown
 
@@ -783,6 +773,7 @@ def make_laplace(
         >>> laplace = input_space >> dp.m.then_laplace(scale=1.0)
         >>> print('100?', laplace(100.0))
         100? ...
+
 
     """
     assert_features("contrib")
@@ -819,12 +810,12 @@ def then_laplace(
     scale: float,
     k = None,
     MO: RuntimeTypeDescriptor = "MaxDivergence"
-):  
+):
     r"""Partial constructor of `make_laplace`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_laplace`
 
     :param scale: Noise scale parameter for the Laplace distribution. ``scale`` == standard_deviation / sqrt(2).
@@ -867,7 +858,7 @@ def make_laplace_threshold(
 
     Required features: `contrib`
 
-    [make_laplace_threshold in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_laplace_threshold.html)
+    [make_laplace_threshold in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_laplace_threshold.html)
 
     **Citations:**
 
@@ -883,7 +874,7 @@ def make_laplace_threshold(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/measurements/noise_threshold/distribution/laplace/make_laplace_threshold.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/measurements/noise_threshold/distribution/laplace/make_laplace_threshold.pdf)
 
     .. end-markdown
 
@@ -893,7 +884,7 @@ def make_laplace_threshold(
     :type input_metric: Metric
     :param scale: Noise scale parameter for the laplace distribution. ``scale`` == standard_deviation / sqrt(2).
     :type scale: float
-    :param threshold: Exclude counts that are less than this minimum value.
+    :param threshold: Release noisy counts strictly greater than this value (or strictly less when negative).
     :param k: The noise granularity in terms of 2^k.
     :param MO: Output Measure.
     :type MO: :py:ref:`RuntimeTypeDescriptor`
@@ -939,17 +930,17 @@ def then_laplace_threshold(
     threshold,
     k = None,
     MO: RuntimeTypeDescriptor = "Approximate<MaxDivergence>"
-):  
+):
     r"""Partial constructor of `make_laplace_threshold`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_laplace_threshold`
 
     :param scale: Noise scale parameter for the laplace distribution. ``scale`` == standard_deviation / sqrt(2).
     :type scale: float
-    :param threshold: Exclude counts that are less than this minimum value.
+    :param threshold: Release noisy counts strictly greater than this value (or strictly less when negative).
     :param k: The noise granularity in terms of 2^k.
     :param MO: Output Measure.
     :type MO: :py:ref:`RuntimeTypeDescriptor`
@@ -991,7 +982,7 @@ def make_noise(
 
     Required features: `contrib`
 
-    [make_noise in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_noise.html)
+    [make_noise in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_noise.html)
 
     **Supporting Elements:**
 
@@ -1047,12 +1038,12 @@ def then_noise(
     output_measure: Measure,
     scale: float,
     k = None
-):  
+):
     r"""Partial constructor of `make_noise`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_noise`
 
     :param output_measure: Privacy measure. Either ``MaxDivergence`` or ``ZeroConcentratedDivergence``.
@@ -1095,7 +1086,7 @@ def make_noise_threshold(
 
     Required features: `contrib`
 
-    [make_noise_threshold in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_noise_threshold.html)
+    [make_noise_threshold in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_noise_threshold.html)
 
     **Citations:**
 
@@ -1161,12 +1152,12 @@ def then_noise_threshold(
     scale: float,
     threshold,
     k = None
-):  
+):
     r"""Partial constructor of `make_noise_threshold`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_noise_threshold`
 
     :param output_measure: Privacy measure. Either ``MaxDivergence`` or ``ZeroConcentratedDivergence``.
@@ -1206,7 +1197,7 @@ def make_noisy_max(
 
     Required features: `contrib`
 
-    [make_noisy_max in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_noisy_max.html)
+    [make_noisy_max in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_noisy_max.html)
 
     **Citations:**
 
@@ -1249,6 +1240,7 @@ def make_noisy_max(
         >>> print('2?', select_index([1, 2, 3, 2, 1]))
         2? ...
 
+
     """
     assert_features("contrib")
 
@@ -1282,12 +1274,12 @@ def then_noisy_max(
     output_measure: Measure,
     scale: float,
     negate: bool = False
-):  
+):
     r"""Partial constructor of `make_noisy_max`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_noisy_max`
 
     :param output_measure: One of ``MaxDivergence``, ``ZeroConcentratedDivergence``
@@ -1327,7 +1319,7 @@ def make_noisy_top_k(
 
     Required features: `contrib`
 
-    [make_noisy_top_k in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_noisy_top_k.html)
+    [make_noisy_top_k in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_noisy_top_k.html)
 
     **Citations:**
 
@@ -1342,7 +1334,7 @@ def make_noisy_top_k(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/measurements/noisy_top_k/make_noisy_top_k.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/measurements/noisy_top_k/make_noisy_top_k.pdf)
 
     .. end-markdown
 
@@ -1396,12 +1388,12 @@ def then_noisy_top_k(
     k: int,
     scale: float,
     negate: bool = False
-):  
+):
     r"""Partial constructor of `make_noisy_top_k`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_noisy_top_k`
 
     :param output_measure: One of ``MaxDivergence`` or ``ZeroConcentratedDivergence``
@@ -1443,7 +1435,7 @@ def make_private_expr(
 
     Required features: `contrib`, `honest-but-curious`
 
-    [make_private_expr in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_private_expr.html)
+    [make_private_expr in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_private_expr.html)
 
     **Why honest-but-curious?:**
 
@@ -1506,12 +1498,12 @@ def then_private_expr(
     output_measure: Measure,
     expr,
     global_scale = None
-):  
+):
     r"""Partial constructor of `make_private_expr`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_private_expr`
 
     :param output_measure: How to measure privacy loss.
@@ -1552,7 +1544,7 @@ def make_private_lazyframe(
 
     Required features: `contrib`
 
-    [make_private_lazyframe in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_private_lazyframe.html)
+    [make_private_lazyframe in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_private_lazyframe.html)
 
     **Citations:**
 
@@ -1594,7 +1586,7 @@ def make_private_lazyframe(
         >>> import polars as pl
 
         We'll imagine an elementary school is taking a pet census.
-        The private census data will have two columns: 
+        The private census data will have two columns:
 
         >>> lf_domain = dp.lazyframe_domain([
         ...     dp.series_domain("grade", dp.atom_domain(T=dp.i32)),
@@ -1609,7 +1601,7 @@ def make_private_lazyframe(
         ...         invariant="keys",
         ...         max_length=50))
 
-        With that in place, we can plan the Polars computation, using the ``dp`` plugin. 
+        With that in place, we can plan the Polars computation, using the ``dp`` plugin.
 
         >>> plan = (
         ...     pl.LazyFrame(schema={'grade': pl.Int32, 'pet_count': pl.Int32})
@@ -1654,6 +1646,7 @@ def make_private_lazyframe(
         │ 2     ┆ ...       │
         └───────┴───────────┘
 
+
     """
     assert_features("contrib")
 
@@ -1689,12 +1682,12 @@ def then_private_lazyframe(
     lazyframe,
     global_scale = None,
     threshold = None
-):  
+):
     r"""Partial constructor of `make_private_lazyframe`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_private_lazyframe`
 
     :param output_measure: How to measure privacy loss.
@@ -1734,7 +1727,7 @@ def make_private_quantile(
 
     Required features: `contrib`
 
-    [make_private_quantile in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_private_quantile.html)
+    [make_private_quantile in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_private_quantile.html)
 
     **Citations:**
 
@@ -1801,12 +1794,12 @@ def then_private_quantile(
     candidates,
     alpha: float,
     scale: float
-):  
+):
     r"""Partial constructor of `make_private_quantile`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_private_quantile`
 
     :param output_measure: Either MaxDivergence or ZeroConcentratedDivergence.
@@ -1845,7 +1838,7 @@ def make_randomized_response(
 
     Required features: `contrib`
 
-    [make_randomized_response in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_randomized_response.html)
+    [make_randomized_response in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_randomized_response.html)
 
     **Citations:**
 
@@ -1860,7 +1853,7 @@ def make_randomized_response(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/measurements/randomized_response/make_randomized_response.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/measurements/randomized_response/make_randomized_response.pdf)
 
     .. end-markdown
 
@@ -1879,6 +1872,7 @@ def make_randomized_response(
         >>> random_string = dp.m.make_randomized_response(['a', 'b', 'c'], 0.99)
         >>> print('a?', random_string('a'))
         a? ...
+
 
     """
     assert_features("contrib")
@@ -1923,7 +1917,7 @@ def make_randomized_response_bitvec(
 
     Required features: `contrib`
 
-    [make_randomized_response_bitvec in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_randomized_response_bitvec.html)
+    [make_randomized_response_bitvec in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_randomized_response_bitvec.html)
 
     **Citations:**
 
@@ -1938,11 +1932,11 @@ def make_randomized_response_bitvec(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/measurements/randomized_response_bitvec/make_randomized_response_bitvec.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/measurements/randomized_response_bitvec/make_randomized_response_bitvec.pdf)
 
     .. end-markdown
 
-    :param input_domain: BitVectorDomain with max_weight
+    :param input_domain: BitVectorDomain with max_weight and size
     :type input_domain: Domain
     :param input_metric: DiscreteDistance
     :type input_metric: Metric
@@ -1965,7 +1959,7 @@ def make_randomized_response_bitvec(
 
             >>> # Create the randomized response mechanism
             >>> m_rr = dp.m.make_randomized_response_bitvec(
-            ...     dp.bitvector_domain(max_weight=4), dp.discrete_distance(), f=0.95
+            ...     dp.bitvector_domain(max_weight=4, size=24), dp.discrete_distance(), f=0.95
             ... )
 
             >>> # compute privacy loss
@@ -1989,6 +1983,7 @@ def make_randomized_response_bitvec(
             [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0]
             >>> [int(bit) for bit in np.unpackbits(release)]
             [...]
+
 
     """
     assert_features("contrib")
@@ -2021,12 +2016,12 @@ def make_randomized_response_bitvec(
 def then_randomized_response_bitvec(
     f: float,
     constant_time: bool = False
-):  
+):
     r"""Partial constructor of `make_randomized_response_bitvec`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_randomized_response_bitvec`
 
     :param f: Per-bit flipping probability. Must be in $(0, 1]$.
@@ -2059,7 +2054,7 @@ def make_randomized_response_bool(
 
     Required features: `contrib`
 
-    [make_randomized_response_bool in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_randomized_response_bool.html)
+    [make_randomized_response_bool in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measurements/fn.make_randomized_response_bool.html)
 
     **Citations:**
 
@@ -2074,7 +2069,7 @@ def make_randomized_response_bool(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/measurements/randomized_response/make_randomized_response_bool.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/measurements/randomized_response/make_randomized_response_bool.pdf)
 
     .. end-markdown
 
@@ -2092,6 +2087,7 @@ def make_randomized_response_bool(
         >>> random_bool = dp.m.make_randomized_response_bool(0.99)
         >>> print('True?', random_bool(True))
         True? ...
+
 
     """
     assert_features("contrib")
@@ -2118,104 +2114,6 @@ def make_randomized_response_bool(
     except AttributeError:  # pragma: no cover
         pass
     return output
-
-
-@deprecated(version="0.14.0", reason="Use :py:func:`~opendp.measurements.make_noisy_max` instead.")
-def make_report_noisy_max_gumbel(
-    input_domain: Domain,
-    input_metric: Metric,
-    scale: float,
-    optimize: str = "max"
-) -> Measurement:
-    r"""Make a Measurement that takes a vector of scores and privately selects the index of the highest score.
-
-
-    Required features: `contrib`
-
-    [make_report_noisy_max_gumbel in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measurements/fn.make_report_noisy_max_gumbel.html)
-
-    **Citations:**
-
-    * [MS20 Permute-and-Flip: A New Mechanism for Differentially Private Selection](https://arxiv.org/abs/2010.12603)
-
-    **Supporting Elements:**
-
-    * Input Domain:   `VectorDomain<AtomDomain<TIA>>`
-    * Output Type:    `LInfDistance<TIA>`
-    * Input Metric:   `MaxDivergence`
-    * Output Measure: `usize`
-
-    .. end-markdown
-
-    :param input_domain: Domain of the input vector. Must be a non-nullable ``VectorDomain``
-    :type input_domain: Domain
-    :param input_metric: Metric on the input domain. Must be ``LInfDistance``
-    :type input_metric: Metric
-    :param scale: Scale for the noise distribution
-    :type scale: float
-    :param optimize: Set to "min" to report noisy min
-    :type optimize: str
-    :raises TypeError: if an argument's type differs from the expected type
-    :raises UnknownTypeException: if a type argument fails to parse
-    :raises OpenDPException: packaged error from the core OpenDP library
-    """
-    assert_features("contrib")
-
-    # No type arguments to standardize.
-    # Convert arguments to c types.
-    c_input_domain = py_to_c(input_domain, c_type=Domain, type_name=None)
-    c_input_metric = py_to_c(input_metric, c_type=Metric, type_name=None)
-    c_scale = py_to_c(scale, c_type=ctypes.c_double, type_name="f64")
-    c_optimize = py_to_c(optimize, c_type=ctypes.c_char_p, type_name="String")
-
-    # Call library function.
-    lib_function = lib.opendp_measurements__make_report_noisy_max_gumbel
-    lib_function.argtypes = [Domain, Metric, ctypes.c_double, ctypes.c_char_p]
-    lib_function.restype = FfiResult
-
-    output = c_to_py(unwrap(lib_function(c_input_domain, c_input_metric, c_scale, c_optimize), Measurement))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'make_report_noisy_max_gumbel',
-            '__module__': 'measurements',
-            '__kwargs__': {
-                'input_domain': input_domain, 'input_metric': input_metric, 'scale': scale, 'optimize': optimize
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
-    return output
-
-def then_report_noisy_max_gumbel(
-    scale: float,
-    optimize: str = "max"
-):  
-    r"""Partial constructor of `make_report_noisy_max_gumbel`.
-
-    .. end-markdown
-
-    .. seealso:: 
-      Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_report_noisy_max_gumbel`
-
-    :param scale: Scale for the noise distribution
-    :type scale: float
-    :param optimize: Set to "min" to report noisy min
-    :type optimize: str
-    """
-    output = _PartialConstructor(lambda input_domain, input_metric: make_report_noisy_max_gumbel(
-        input_domain=input_domain,
-        input_metric=input_metric,
-        scale=scale,
-        optimize=optimize))
-    output.__opendp_dict__ = {
-            '__function__': 'then_report_noisy_max_gumbel',
-            '__module__': 'measurements',
-            '__kwargs__': {
-                'scale': scale, 'optimize': optimize
-            },
-        }
-    return output
-
 
 
 def make_user_measurement(
@@ -2283,7 +2181,6 @@ def make_user_measurement(
         42? 42
 
 
-
     """
     assert_features("contrib", "honest-but-curious")
 
@@ -2321,12 +2218,12 @@ def then_user_measurement(
     function,
     privacy_map,
     TO: RuntimeTypeDescriptor = "ExtrinsicObject"
-):  
+):
     r"""Partial constructor of `make_user_measurement`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.measurements.make_user_measurement`
 
     :param output_measure: The measure from which distances between adjacent output distributions are measured.

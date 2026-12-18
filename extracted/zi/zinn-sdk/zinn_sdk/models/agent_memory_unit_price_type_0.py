@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AgentMemoryUnitPriceType0")
 class AgentMemoryUnitPriceType0:
     """
     Attributes:
-        amount_minor (int): One GB per month
+        amount_minor (int): One GB per month, minor units.
         currency (str):
     """
 

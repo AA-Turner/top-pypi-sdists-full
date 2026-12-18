@@ -24,10 +24,10 @@ class SiteOwnVps:
     Attributes:
         site_id (UUID):
         offered (bool):
-        web_servers (list[SiteOwnVpsWebServersItem]): The web servers the move can run (s1014 row 114), empty while no
-            size is offered. `openlitespeed` is free and always first (the default). `litespeed` (LiteSpeed Enterprise, a
-            monthly licence added to the server line) is listed only with its licence price per currency the sizes are shown
-            in; absent when it cannot be priced.
+        web_servers (list[SiteOwnVpsWebServersItem]): The web servers the move can run, empty while no size is offered.
+            `openlitespeed` is free and always first (the default). `litespeed` (LiteSpeed Enterprise, a monthly licence
+            added to the server line) is listed only with its licence price per currency the sizes are shown in; absent when
+            it cannot be priced.
         refusal (None | SiteOwnVpsRefusalType0): Why this site cannot move now (null when it can): `message` in English
             for SDKs, `key` the refusal catalogue key a screen translates, with `params`.
         enrol_open (bool): Whether a paid basket would be enrolled today. While false, checkout refuses it.

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autoware-carla-scenario
-Version: 31.22.6
+Version: 34.5.6
 Summary: CARLA scenario testing framework for Autoware
 Author: Masaya Kataoka
 Author-email: Masaya Kataoka <ms.kataoka@gmail.com>
@@ -15,49 +15,49 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Operating System :: POSIX :: Linux
 Classifier: Topic :: Scientific/Engineering
-Requires-Dist: typesafe-carla==0.15.1 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
-Requires-Dist: mini-carla==0.15.1 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+Requires-Dist: typesafe-carla==1.3.0 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+Requires-Dist: mini-carla==1.3.0 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+Requires-Dist: roadgen>=0.47.2 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
 Requires-Dist: pyxodr>=0.1.0
 Requires-Dist: lxml>=5.0
-Requires-Dist: opencv-python-headless>=4.8
+Requires-Dist: opencv-python-headless>=4.8 ; sys_platform != 'emscripten'
 Requires-Dist: numpy>=1.21
 Requires-Dist: pytest>=9.0.1
-Requires-Dist: ty==1.3.0
-Requires-Dist: mypy>=1.19.0
+Requires-Dist: ty==1.3.0 ; sys_platform != 'emscripten'
+Requires-Dist: mypy>=1.19.0 ; sys_platform != 'emscripten'
 Requires-Dist: python-dotenv>=1.2.2
-Requires-Dist: simple-lanelet2>=1.4
+Requires-Dist: simple-lanelet2>=1.5
 Requires-Dist: tqdm>=4.67.1
 Requires-Dist: hydra-core>=1.3.2
 Requires-Dist: omegaconf>=2.3.0
-Requires-Dist: fastapi>=0.115.0
-Requires-Dist: starlette>=0.37.2
-Requires-Dist: uvicorn[standard]>=0.34.0
 Requires-Dist: jinja2>=3.1.0
-Requires-Dist: python-multipart>=0.0.9
 Requires-Dist: pyyaml>=6.0
-Requires-Dist: openodd-py>=0.47.1
-Requires-Dist: z3-solver>=4.13,<4.15.5
+Requires-Dist: openodd-py>=0.49
+Requires-Dist: z3-solver>=4.13,<4.15.5 ; sys_platform != 'emscripten'
+Requires-Dist: z3-solver>=4.13 ; sys_platform == 'emscripten'
 Requires-Dist: packaging>=23.0
 Requires-Dist: tomli>=1.1.0 ; python_full_version < '3.11'
 Requires-Dist: pydantic>=2.0.0
-Requires-Dist: carla-driver-interface>=2.7.0,<3
-Requires-Dist: grpcio>=1.60
+Requires-Dist: carla-driver-interface>=2.9.0,<3
+Requires-Dist: grpcio>=1.60 ; sys_platform != 'emscripten'
 Requires-Dist: protobuf>=4.25.0,<8
-Requires-Dist: orjson>=3.13.0
+Requires-Dist: orjson>=3.13.0 ; sys_platform != 'emscripten'
+Requires-Dist: orjson>=3.11 ; sys_platform == 'emscripten'
 Requires-Dist: scipy>=1.10
 Requires-Dist: sentry-sdk>=2.20,<4
 Requires-Dist: agent-skill-installer>=0.5.0,<0.6 ; extra == 'agent'
+Requires-Dist: websockets>=14 ; extra == 'agent'
 Requires-Dist: hilspy>=0.18,<0.19 ; extra == 'hils'
 Requires-Dist: autoware-carla-scenario[hils] ; extra == 'hils-setup'
 Requires-Dist: hilspy>=0.18,<0.19 ; extra == 'hils-setup'
 Requires-Dist: ansible-runner>=2.4 ; extra == 'hils-setup'
 Requires-Dist: ansible-core>=2.15 ; extra == 'hils-setup'
-Requires-Dist: roadgen>=0.47.2 ; extra == 'map'
-Requires-Dist: mini-carla==0.15.1 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'mini-carla'
+Requires-Dist: roadgen>=0.47.2 ; (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'map') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'map')
+Requires-Dist: mini-carla==1.3.0 ; (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'mini-carla') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'mini-carla')
 Requires-Dist: carla-pack-registry>=0.5,<0.6 ; extra == 'pack'
-Requires-Dist: autoware-carla-scenario-rerun>=0.3,<0.4 ; extra == 'rerun'
+Requires-Dist: autoware-carla-scenario-rerun>=0.5,<0.6 ; extra == 'rerun'
 Requires-Dist: rerun-sdk>=0.38.1,<0.39 ; extra == 'rerun'
-Requires-Dist: autoware-carla-scenario-rerun>=0.3,<0.4 ; extra == 'rerun-lidar'
+Requires-Dist: autoware-carla-scenario-rerun>=0.5,<0.6 ; extra == 'rerun-lidar'
 Requires-Dist: rerun-sdk>=0.38.1,<0.39 ; extra == 'rerun-lidar'
 Requires-Dist: cyclonedds>=11.0.1 ; python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ros2'
 Requires-Dist: eclipse-sumo>=1.23 ; extra == 'sumo'
@@ -68,7 +68,7 @@ Requires-Dist: roadgen>=0.47.2 ; extra == 'sumo'
 Requires-Dist: autoware-carla-scenario-t4>=0.1,<0.2 ; extra == 't4'
 Requires-Dist: mcap>=1.2,<2 ; extra == 't4'
 Requires-Dist: mcap-ros2-support>=0.5,<0.8 ; extra == 't4'
-Requires-Dist: autoware-carla-scenario-rerun[viewer]>=0.3,<0.4 ; extra == 'viewer'
+Requires-Dist: autoware-carla-scenario-rerun[viewer]>=0.5,<0.6 ; extra == 'viewer'
 Requires-Python: >=3.10, <3.15
 Project-URL: Homepage, https://github.com/autowarefoundation/autoware_carla_scenario
 Project-URL: Documentation, https://autowarefoundation.github.io/autoware_carla_scenario/
@@ -105,7 +105,7 @@ It is typically run against OpenDRIVE maps produced by the `convert` CLI of [`au
 - Pluggable traffic backends: CARLA's TrafficManager by default, `traffic=sumo` (SUMO co-simulation), `traffic=hybrid` (the TrafficManager near the ego, a mesoscopic model far from it), `traffic=none` for an empty road, or a traffic simulator of your own through an entry point ([docs](docs/traffic_backends.md)).
 - Coordinate transforms between Lanelet2, OpenDRIVE, and CARLA world frames.
 - Hydra `lanelet_constraint` sweeper plugin for parametric map-driven sweeps (resolvable without CARLA).
-- FastAPI + Uvicorn web viewer for browsing results and triggering runs.
+- A static web Scenario Editor for authoring scenarios, and `scenario-document` to validate them and export them as reproducible packages.
 - A trajectory log of every run (actors, lights, map, the ego's plan, conditions, verdict; JSON Schema in the package), which the `rerun` extra turns into a Rerun recording as the run ends (`rerun.enabled=true`), to see the run, beside CARLA's native recording.
 - `scenario-setup` downloads CARLA 1.0 (`--nightly`: the nightly build; `--auto`: the build typesafe-carla's client matches), which the runner then launches by itself.
 - CARLA maps cooked as content packs: `map.pack=OWNER/REPO/PACK@VERSION` downloads the pack through [carla-pack-registry](https://github.com/autowarefoundation/carla_content_pack_registry) (the `pack` extra; access by GitHub repository permissions), reads its Lanelet2 map and OpenDRIVE, and mounts it on the server before the map loads ([docs](docs/content_packs.md)).
@@ -131,7 +131,7 @@ The main CLI entry points (every command the package installs is in [CLI Command
 | `scenario` | Hydra | Run autonomous-driving scenario tests in CARLA |
 | `scenario-setup` | argparse | Download CARLA (1.0; `--nightly [DATE\|COMMIT]` for a nightly build, `--auto` for the one the client was built from) for `scenario` to launch |
 | `detect-no-3d-model` | argparse | Detect lanelets without a matching 3D ground model in CARLA |
-| `viewer` | FastAPI + Uvicorn | Web UI for browsing and monitoring scenario results |
+| `scenario-document` | argparse | Validate, compile or export a Scenario IR document (the web Scenario Editor's YAML) |
 
 ### Run a scenario
 
@@ -150,11 +150,7 @@ uv run scenario scenario=temporary_stop/temporary_stop
 uv run scenario scenario=traffic_light_compliance/traffic_light_compliance
 ```
 
-Results (JSON and the trajectory log) are written under the configured output directory and can be inspected interactively via:
-
-```bash
-uv run viewer
-```
+Results (JSON and the trajectory log) are written under the configured output directory; judge a set of runs with `scenario-gate` and merge their coverage with `scenario-coverage`.
 
 ### Detect missing 3D models
 
@@ -172,7 +168,7 @@ uv run detect-no-3d-model \
 Full guides live under [`docs/`](docs/) and are served by MkDocs:
 
 - [`docs/installation.md`](docs/installation.md) — system requirements, CARLA setup, `uv` install steps.
-- [`docs/usage.md`](docs/usage.md) — every CLI command, configuration overrides, glob batch execution, viewer.
+- [`docs/usage.md`](docs/usage.md) — every CLI command, configuration overrides, glob batch execution, scenario documents.
 - [`docs/architecture.md`](docs/architecture.md) — module layout, scenario lifecycle, condition/action system.
 - [`docs/api.md`](docs/api.md) — API reference (hand-maintained).
 - [`docs/development.md`](docs/development.md) — contributing, testing, pre-commit, release flow.

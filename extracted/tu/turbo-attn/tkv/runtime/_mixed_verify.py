@@ -7,8 +7,14 @@ import copy
 
 import torch
 
-from tkv.kernels.verify_shape import pick_num_seqs
+from tkv.kernels.verify_shape import (
+    MIXED_VERIFY_MAX_WIDTH,
+    mixed_verify_oscar_outs,
+    pick_num_seqs,
+)
 from tkv.runtime._decode_rows import _new_view
+
+__all__ = ["MIXED_VERIFY_MAX_WIDTH", "attend_mixed_verify", "mixed_verify_oscar_outs"]
 
 
 def attend_mixed_verify(core, raw_q, rotated_q, key, value, cache, meta, out, declaration):
@@ -20,7 +26,7 @@ def attend_mixed_verify(core, raw_q, rotated_q, key, value, cache, meta, out, de
     if not (
         core._mtp_enabled
         and core._mtp_attend is not None
-        and 2 <= width <= 8
+        and 2 <= width <= MIXED_VERIFY_MAX_WIDTH
         and 0 < rows < len(q_lens)
         and len(q_lens) == len(kv_lens) == meta.seq_lens.shape[0]
         and tokens == rows * width

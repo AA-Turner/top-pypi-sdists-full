@@ -131,6 +131,8 @@ NOTE_TRANSCRIPTS_OFF = "transcripts off"
 NOTE_STATUS_UNAVAILABLE = "Probe status unavailable"
 NOTE_SERVICE_DOWN = "Probe service down"
 NOTE_SIGNED_OUT = "signed out of Probe"
+#: The home holds only another computer's key (a shared home or a copied one, F1 D24): this one signs in itself.
+NOTE_SIGN_IN_HERE = "Probe: sign in on this computer"
 NOTE_NOTHING_FILED = "nothing filed yet"  # the notice's, when the chat has filed nothing
 
 #: The capture reason for transcripts turned off on purpose (`capture_state.TURNED_OFF_REASON`).

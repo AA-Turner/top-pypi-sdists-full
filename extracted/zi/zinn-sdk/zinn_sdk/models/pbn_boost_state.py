@@ -18,7 +18,7 @@ T = TypeVar("T", bound="PbnBoostState")
 class PbnBoostState:
     """
     Attributes:
-        level (int): The level the sites run at now; 0 when none
+        level (int): The level the sites run at now; 0 when none, or while the account is not in good standing.
         held_level (int):
         suspended (bool): A boost is held but not applied because the account is not in good standing.
         held (None | PbnBoostHeld):

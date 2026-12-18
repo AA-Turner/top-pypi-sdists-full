@@ -186,15 +186,83 @@ def _get_default_sorts(view: EpisodesView, query: EpisodesQuery) -> set[str]:
 ALL_STEPS = "all"
 
 
+#: A list row's fields an answer needs; the whole row is view=episode's. Proof run 12-16 (3ec64418): at ~230 tokens a
+#: row the default budget sent 4 of 15 failed episodes, and the agent named those 4.
+_EPISODE_ROW_FIELDS = ("episode_key", "number", "step", "task_key", "task_name", "split", "rollouts", "state",
+                       "grade_status", "grade_passed", "reward", "reason", "duration_s", "tokens", "turns")
+#: A `recent_rollouts` row's: the rollout's key and whether the trainer trained on it, not a rollout count.
+_ROLLOUT_ROW_FIELDS = ("attempt_key", "episode_key", "number", "step", "task_key", "task_name", "split", "is_trained",
+                       "state", "grade_status", "grade_passed", "reward", "reason", "duration_s", "tokens", "turns")
+#: Sent only when a row carries them: which writing view=episode opens, the data pass, why a search matched.
+_ROW_MARKS = ("epoch_of", "is_before_resume", "data_epoch", "matched_words")
+#: Kept on episode rows under `group_by=environment`: a later page's rows name their own group.
+_ENVIRONMENT_FIELDS = ("environment_name", "environment_version")
+#: How to open one row whole: a resumed run can list a key at two steps, so the step and the page's snapshot go too.
+_OPEN_WHOLE = ("view=episode with its `episode_key`, `step` and `epoch_of` (when the row has one), and this page's "
+               "`evidence_snapshot` as `snapshot`")
+#: Said beside compact rows (the first slice of a cut page carries it, later ones only rows).
+_EPISODE_ROWS_NOTE = ("rows carry only the fields an answer needs, a missing one is null. `reward` is the tab's Reward "
+                      "column, the mean over the episode's rollouts (`best_reward` when they differ, `reward_count` "
+                      "when not every rollout holds one). One row whole (created time, environment, try, branches): "
+                      + _OPEN_WHOLE)
+_ROLLOUT_ROWS_NOTE = ("rows carry only the fields an answer needs, a missing one is null; `reward` is the rollout's "
+                      "own. Its episode whole: " + _OPEN_WHOLE)
+#: The grouping whose rows a list answer holds: `rollouts` under `recent_rollouts`, else `episodes`.
+_ROLLOUTS_GROUPING = "recent_rollouts"
+
+
+def _make_compact_list(answer: Any) -> Any:
+    """`answer` with its episode or rollout rows cut to the fields an answer needs, so a default-budget page sends
+    more of them whole; REST, the SDK and the CLI keep the whole rows. The grouping not asked (always empty) is
+    dropped; the asked one stays, empty too (a `step=all` page can match none and still hand on a cursor)."""
+    if not isinstance(answer, dict):
+        return answer
+    grouping = answer.get("group_by")
+    key, other, note = (("rollouts", "episodes", _ROLLOUT_ROWS_NOTE) if grouping == _ROLLOUTS_GROUPING
+                        else ("episodes", "rollouts", _EPISODE_ROWS_NOTE))
+    fields = _ROLLOUT_ROW_FIELDS if key == "rollouts" else _EPISODE_ROW_FIELDS + (
+        _ENVIRONMENT_FIELDS if grouping == "environment" else ())
+    compact = dict(answer)
+    if compact.get(other) == []:
+        compact.pop(other)
+    rows = compact.get(key)
+    if isinstance(rows, list) and rows:
+        compact[key] = [_make_compact_row(row, fields) if isinstance(row, dict) else row for row in rows]
+        compact["row_fields"] = note
+    return compact
+
+
+def _make_compact_row(row: dict, fields: tuple[str, ...]) -> dict:
+    """One row's `fields` that are not null, then its marks; an episode's `reward` as the tab's Reward column shows
+    it: every rollout's mean (`recorded_reward`, else the trained rollouts' `reward`)."""
+    compact = {field: row[field] for field in fields if row.get(field) is not None}
+    reward = row.get("recorded_reward") or row.get("reward")
+    if isinstance(reward, dict):  # an episode's `{mean, best, count}`; a rollout's is already a number
+        compact.pop("reward", None)
+        if reward.get("mean") is not None:
+            compact["reward"] = reward["mean"]
+        if reward.get("best") is not None and reward.get("best") != reward.get("mean"):
+            compact["best_reward"] = reward["best"]
+        if isinstance(reward.get("count"), int) and reward["count"] != row.get("rollouts"):
+            compact["reward_count"] = reward["count"]
+    duration = compact.get("duration_s")
+    if isinstance(duration, float):  # tenths of a second, but never a sub-second rollout as 0.0
+        compact["duration_s"] = round(duration, 1) if duration >= 1 else round(duration, 3)
+    # `is not False`, never `not in (False, ...)`: `0 == False`, and data pass 0 is the first (`data_epoch`).
+    compact.update({mark: row[mark] for mark in _ROW_MARKS
+                    if row.get(mark) is not None and row.get(mark) is not False and row.get(mark) != []})
+    return compact
+
+
 def _list_all_episodes(client: Any, query: EpisodesQuery) -> dict:
     """Every step's episodes newest first, narrowed by `split`, `filter` and `task`; the route reads no other."""
     if query.order not in ("", "recent") or query.group_by not in ("", "episode") or query.search or query.sort \
             or query.direction or query.then_by:
         raise ToolError("episodes view=list step=all lists episodes newest first, narrowed by `split`, `filter` and "
                         "`task` only: drop `order`, `group_by`, `search` and the sort")
-    return _read_page(query, lambda snapshot: client.list_all_episodes(
+    return _make_compact_list(_read_page(query, lambda snapshot: client.list_all_episodes(
         query.run, split=query.split or None, filter_id=query.filter or None, task_key=query.task or None,
-        cursor=query.cursor, limit=query.limit, evidence_snapshot=snapshot))
+        cursor=query.cursor, limit=query.limit, evidence_snapshot=snapshot)))
 
 
 def _list_episodes(client: Any, query: EpisodesQuery) -> dict:
@@ -208,11 +276,11 @@ def _list_episodes(client: Any, query: EpisodesQuery) -> dict:
     _check_sort(EpisodesView.LIST, query)
     # Without a column, `direction=descending` alone would read the legacy list, in episode-number order.
     sort = query.sort or ("created" if query.direction or query.then_by else None)
-    return _read_page(query, lambda snapshot: client.list_episodes(
+    return _make_compact_list(_read_page(query, lambda snapshot: client.list_episodes(
         query.run, step=query.step, split=query.split or None, group_by=query.group_by or None,
         order=query.order or None, cursor=query.cursor, limit=query.limit, evidence_snapshot=snapshot,
         task_key=query.task or None, filter_id=query.filter or None, search=query.search or None, sort=sort,
-        direction=query.direction or None, then_by=query.then_by or None))  # fmt: skip
+        direction=query.direction or None, then_by=query.then_by or None)))  # fmt: skip
 
 
 def _read_page(query: EpisodesQuery, read: Callable[[str | None], Any]) -> Any:
@@ -275,7 +343,26 @@ def _list_step_tasks(client: Any, query: EpisodesQuery) -> dict:
             # A cut step's count is only the rows read, and a bare total is what gets quoted as the step's.
             if not is_cut and (episodes := _count_summary_episodes(value)) is not None:
                 noted["summary_episodes"] = episodes
-    return noted
+    return _fold_scored_steps(noted)
+
+
+def _fold_scored_steps(answer: dict) -> dict:
+    """`scored_steps` (each task key's scored steps) moved onto its task's row: page-wide, it outgrew the default
+    budget beside one row (50 tasks, run 3ec64418), so the page went out as JSON fragments, never whole rows."""
+    scored = answer.get("scored_steps")
+    if not isinstance(scored, dict):
+        return answer
+    folded = {key: value for key, value in answer.items() if key != "scored_steps"}
+
+    def fold(row: Any) -> Any:
+        # A task the coverage left out scored at none (`EpisodeTaskPage.scored_steps`).
+        return {**row, "scored_steps": scored.get(row.get("key"), [])} if isinstance(row, dict) else row
+
+    if isinstance(folded.get("tasks"), list):
+        folded["tasks"] = [fold(row) for row in folded["tasks"]]
+    if isinstance(folded.get("selected_task"), dict):
+        folded["selected_task"] = fold(folded["selected_task"])
+    return folded
 
 
 def _count_summary_episodes(summary: Any) -> int | None:

@@ -20,8 +20,8 @@ T = TypeVar("T", bound="MailDeliverabilityReport")
 
 @_attrs_define
 class MailDeliverabilityReport:
-    """P4-076. One mail domain's DMARC results by day, the shared sending address's blocklist state and the per-mailbox
-    sent-this-hour meter. See `getMailDeliverabilityReport`.
+    """One mail domain's DMARC results by day, the shared sending address's blocklist state and the per-mailbox sent-this-
+    hour meter. See `getMailDeliverabilityReport`.
 
         Attributes:
             fqdn (str):

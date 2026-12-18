@@ -46,19 +46,18 @@ class NotificationConnection:
             sentence is authored English and this payload is rendered in 57 other languages, so a German customer was shown
             a translated wrapper around an untranslated reason.
 
-            ⭐ A code, never a redaction. CodeQL asked for LESS engine text on that screen and §2.19 asks for the SAME
-            information in the reader's language, and those pull in opposite directions: "something went wrong" would
-            satisfy the first and make the second worse, because `their_endpoint_refused` is exactly the case where the
-            customer must know it was their endpoint and not us.
+            ⭐ A code, never a redaction. CodeQL asked for LESS engine text on that screen and asks for the SAME information
+            in the reader's language, and those pull in opposite directions: "something went wrong" would satisfy the first
+            and make the second worse, because `their_endpoint_refused` is exactly the case where the customer must know it
+            was their endpoint and not us.
 
-            ⛔ Empty means no failure to describe, which includes a §2.46 refusal to SPEND - a refusal is not an error and
-            must not borrow an error's copy (§2.57). A consumer renders its own copy per code and falls back to
-            `verify_error` for a code it has never heard of, so a newer engine cannot blank an older console.
-        health (NotificationConnectionHealth | Unset): ⚖️ Owner, 2026-09-03 - *"can you get something to check that is
-            set up and working properly please"*. `verified` answers *did this EVER work*; this answers *is it working NOW*,
-            which until W39-AM nothing on the estate could: every delivery outcome was written to the notification history
-            and nothing was written back here, so a webhook that had been answering `500` for a week still rendered a green
-            tick.
+            ⛔ Empty means no failure to describe, which includes a refusal to SPEND - a refusal is not an error and must not
+            borrow an error's copy. A consumer renders its own copy per code and falls back to `verify_error` for a code it
+            has never heard of, so a newer engine cannot blank an older console.
+        health (NotificationConnectionHealth | Unset): `Verified` answers *did this EVER work*; this answers *is it
+            working NOW*, which until W39-AM nothing on the estate could: every delivery outcome was written to the
+            notification history and nothing was written back here, so a webhook that had been answering `500` for a week
+            still rendered a green tick.
 
             ⛔ FOUR states, not two. `idle` is *proved, and nothing has been sent here yet* - forcing that into "working"
             asserts a delivery that never happened, and into "broken" alarms a customer whose destination is fine.

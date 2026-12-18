@@ -424,8 +424,12 @@ async function capture() {
   // Use the pinned extension's own approval RPC, without selectors or clicks.
   // Send from its offscreen document: approval closes the popup, while this
   // execution context stays alive to receive the background worker's reply.
+  // Puppeteer also exposes a tab with this URL. Only the document target
+  // has a JavaScript execution context.
   const offscreen = await browser.waitForTarget(
-    (target) => target.url() === `chrome-extension://${extensionId}/offscreen.html`,
+    (target) =>
+      target.type() === "background_page" &&
+      target.url() === `chrome-extension://${extensionId}/offscreen.html`,
     { timeout: 10000 }
   );
   const approvalSession = await offscreen.createCDPSession();
@@ -499,7 +503,9 @@ async function capture() {
       if (!substituted) throw new Error("Managed window response was not intercepted");
     } finally {
       await session.send("Fetch.disable").catch(() => {});
-      await session.detach();
+      // The extension can close its managed page while Fetch.disable is in
+      // flight. Chrome already detached that session when it closed the page.
+      if (!session.detached) await session.detach();
     }
   } else throw new Error("Extension-managed window did not open");
   console.error("[tlsnotary] request headers captured; proof in progress");

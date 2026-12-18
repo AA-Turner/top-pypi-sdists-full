@@ -37,8 +37,8 @@ class SiteLineMoveOptions:
         region (str): The city the move lands in; empty means the customer must choose one of `regions`.
         move (None | SiteLineMove):
         move_back_until (datetime.datetime | None):
-        offer (None | SiteLineMoveOptionsOfferType0): P1-135: we suggested moving this Footprint-Free site to Mainstream
-            because it passed `threshold` human page views over 30 days. `null` when never offered or dismissed.
+        offer (None | SiteLineMoveOptionsOfferType0): We suggested moving this Footprint-Free site to Mainstream because
+            it passed `threshold` human page views over 30 days. `null` when never offered or dismissed.
     """
 
     current_line: str

@@ -2431,6 +2431,64 @@ namespace numerical::detail {
     zero_block(c, ldc, 0, m, 0, n);
   }
 
+  //! \brief The rows of a column \ref gemm_rows_rounded scales by a number on one thread at a time.
+  inline constexpr std::size_t rank_one_block {256};
+
+  //! \brief The most columns of a product of depth 1 that \ref gemm_rows_rounded takes by blocks of rows on the x86-64
+  //!        units: past them a row's vectors (plain_row_x86) are the faster (one AVX2 core, 1000 × 64: 21 against 36 µs).
+  inline constexpr std::size_t rank_one_columns_x86 {16};
+
+#ifdef NUMERICAL_X86_COMPILED
+  /*!
+   * \brief Rows `first…end-1` of a product of depth 1, `C[i][j] = fma(A[i], B[j], C[i][j])` (from zero where \p start
+   *        says), built for AVX2 with FMA: \ref plain_row_x86's term for each element (its vectors' lanes are these
+   *        instructions), the rows in one call where each took its own and cleared the registers' upper halves.
+   */
+  template <typename T>
+  NUMERICAL_TARGET("avx2,fma") void rank_one_rows_x86(std::size_t first,
+                                                      std::size_t end,
+                                                      std::size_t n,
+                                                      const T*    a,
+                                                      std::size_t lda,
+                                                      const T*    b,
+                                                      T*          c,
+                                                      std::size_t ldc,
+                                                      c_start     start) noexcept
+  {
+    if (n == 1) { // a column: down the rows, the start chosen once
+      const T b0 {b[0]};
+      if (start == c_start::zero) {
+        for (std::size_t i {first}; i < end; ++i) {
+          c[i * ldc] = std::fma(a[i * lda], b0, T {});
+        }
+      }
+      else {
+        for (std::size_t i {first}; i < end; ++i) {
+          c[i * ldc] = std::fma(a[i * lda], b0, c[i * ldc]);
+        }
+      }
+    }
+    else {
+      for (std::size_t i {first}; i < end; ++i) {
+        const T  ai  {a[i * lda]};
+        T* const row {c + (i * ldc)};
+        if (start == c_start::zero) {
+          for (std::size_t j {0}; j < n; ++j) {
+            row[j] = std::fma(ai, b[j], T {});
+          }
+        }
+        else {
+          for (std::size_t j {0}; j < n; ++j) {
+            row[j] = std::fma(ai, b[j], row[j]);
+          }
+        }
+      }
+    }
+    _mm256_zeroupper(); // as plain_row_x86: code past the rows may be SSE alone
+  }
+
+#endif
+
   /*!
    * \brief `C += A·B` by the plain i-k-j loop, parallel over the rows of C. Past a depth of 1 (\ref
    *        narrow_least_depth), the rows run \ref narrow_group at a time by blocks (\ref narrow_rows), the last rows
@@ -2467,6 +2525,30 @@ namespace numerical::detail {
                      }
                    });
       return;
+    }
+#ifdef NUMERICAL_X86_COMPILED
+    if constexpr (Mode == term_rounding::x86_fused) {
+      if (k == 1 && n <= rank_one_columns_x86) { // depth 1, by blocks of rows: each element plain_row_x86's term, where
+        // each row was a call of its own (one AVX2 core, 10000 rows: one column 77 → 7 µs, four 86 → 28, sixteen 108 → 91)
+        parallel_for((m + rank_one_block - 1) / rank_one_block, rank_one_block * n / vector_speedup, [&](std::size_t g) {
+                       rank_one_rows_x86(g * rank_one_block, std::min(m, (g + 1) * rank_one_block), n, a, lda, b, c, ldc, start);
+                     });
+        return;
+      }
+    }
+#endif
+    if constexpr (Mode != term_rounding::x86_fused) {
+      if (k == 1 && n == 1) { // a column times a number: each element its one term as below, by blocks of rows, where
+        // the loop of unknown width took each row apart (M1 Pro, 10000 rows: 35 → 2.8 µs)
+        parallel_for((m + rank_one_block - 1) / rank_one_block, rank_one_block / vector_speedup, [&](std::size_t g) {
+                       const std::size_t end {std::min(m, (g + 1) * rank_one_block)};
+                       const T           b0  {b[0]};
+                       for (std::size_t i {g * rank_one_block}; i < end; ++i) {
+                         c[i * ldc] = rounded_term(rounding_is<Mode> {}, start == c_start::zero ? T {} : c[i * ldc], a[i * lda], b0);
+                       }
+                     });
+        return;
+      }
     }
     parallel_for(m, k * n / vector_speedup, [&](std::size_t i) {
 #ifdef NUMERICAL_X86_COMPILED
@@ -3973,6 +4055,114 @@ namespace numerical::detail {
                  });
   }
 
+  /*!
+   * \brief The most columns of C \ref narrow_complex_x86 takes, four apart: there the complex tile's columns fill, and
+   *        past eight a product read A more times than its tiles gained (one AVX2 core, `complex128` 1000 × 1000 by
+   *        1000 × n: four 1.56 → 2.23 ms, five 3.94 → 2.54, eight 3.95 → 3.46).
+   */
+  inline constexpr std::size_t narrow_complex_columns {8};
+
+  //! \brief Whether \ref gemm runs a complex product of \p n columns by \ref narrow_complex_x86.
+  [[nodiscard]] inline bool narrow_complex_suits(std::size_t n) noexcept
+  {
+    return n <= narrow_complex_columns && n != avx2_complex_nr;
+  }
+
+  //! \brief The rows of C one call of \ref avx2_narrow_c64 or \ref avx2_narrow_c32 takes for \p Cols columns: eight
+  //!        chains in flight for one column, eight or twelve for two or three, B's spread beside them in the sixteen registers.
+  template <std::size_t Cols>
+  inline constexpr std::size_t narrow_complex_group {Cols == 1 ? 8 : 4};
+
+  //! \brief The rows of C one task of \ref narrow_complex_x86 takes.
+  inline constexpr std::size_t narrow_complex_task {64};
+
+  /*!
+   * \brief \p m rows of C by \p Cols columns `+= A·B` over one panel of depth \p kc (\ref avx2_narrow_c64,
+   *        \ref avx2_narrow_c32): by groups of \ref narrow_complex_group rows, then four, two and one.
+   */
+  template <std::size_t Cols,
+            split_complex Z>
+  void narrow_complex_panel(std::size_t m,
+                            std::size_t kc,
+                            const Z*    a,
+                            std::size_t lda,
+                            const Z*    b,
+                            std::size_t ldb,
+                            Z*          c,
+                            std::size_t ldc,
+                            bool        fresh) noexcept
+  {
+    constexpr std::size_t group {narrow_complex_group<Cols>};
+    const auto            run   {[&]<std::size_t Rows>(std::size_t first) noexcept { // the Rows rows from row first
+                                   if constexpr (std::is_same_v<Z, std::complex<double>>) {
+                                     avx2_narrow_c64<Rows, Cols>(kc, a + (first * lda), lda, b, ldb, c + (first * ldc), ldc, fresh);
+                                   }
+                                   else {
+                                     avx2_narrow_c32<Rows, Cols>(kc, a + (first * lda), lda, b, ldb, c + (first * ldc), ldc, fresh);
+                                   }
+                                 }};
+    std::size_t i {0};
+    for (; m - i >= group; i += group) {
+      run.template operator()<group>(i);
+    }
+    if constexpr (group > 4) {
+      if (m - i >= 4) {
+        run.template operator()<4>(i);
+        i += 4;
+      }
+    }
+    if (m - i >= 2) {
+      run.template operator()<2>(i);
+      i += 2;
+    }
+    if (m - i == 1) {
+      run.template operator()<1>(i);
+    }
+  }
+
+  /*!
+   * \brief A complex product by a B of a few columns (\ref narrow_complex_suits) on the x86-64 units, A, B and C read
+   *        where they lie: each element by the complex tile's four chains in one register's lanes, in its panels of
+   *        depth (\ref avx2_narrow_c64, so the tile's bits), three columns of C at a time, C's rows by tasks of \ref
+   *        narrow_complex_task on the threads, where the tiles computed four columns at a time whatever B's and packed
+   *        A and B first. One AVX2 core, `complex128`: 539 × 68 by 68 × 1 35 → 14 µs, 64 × 64 by 64 × 1 4.2 → 1.2,
+   *        290 × 5 by 5 × 1 5.5 → 0.7, by 5 × 3 5.8 → 2.0, by 5 × 5 9.4 → 3.4; 539 × 68 by 68 × 6 100 → 57; 1000 ×
+   *        1000 by 1000 × 1 1.60 → 1.17 ms, there bounded by reading A.
+   */
+  template <split_complex Z>
+  void narrow_complex_x86(std::size_t m,
+                          std::size_t n,
+                          std::size_t k,
+                          const Z*    a,
+                          std::size_t lda,
+                          const Z*    b,
+                          std::size_t ldb,
+                          Z*          c,
+                          std::size_t ldc,
+                          c_start     start)
+  {
+    constexpr bool    doubles {std::is_same_v<Z, std::complex<double>>};
+    const std::size_t depth   {doubles ? avx512_complex_tile_kernel::depth : avx512_complex_tile_kernel_f32::depth};
+    parallel_for((m + narrow_complex_task - 1) / narrow_complex_task, 4 * narrow_complex_task * n * k, [&](std::size_t t) {
+                   const std::size_t first {t * narrow_complex_task};
+                   const std::size_t rows {std::min(narrow_complex_task, m - first)};
+                   for (std::size_t pc {0}; pc < k; pc += depth) {
+                     const std::size_t kc {std::min(depth, k - pc)};
+                     const bool        fresh {start == c_start::zero && pc == 0}; // C holds nothing yet: 0 + the sum, as the tile stores it
+                     const Z* const    at {a + (first * lda) + pc};
+                     const Z* const    bt {b + (pc * ldb)};
+                     Z* const          ct {c + (first * ldc)};
+                     for (std::size_t j {0}; j < n;) { // three columns at a time, then two or one
+                       switch (std::min<std::size_t>(n - j, 3)) {
+                         case 1: narrow_complex_panel<1>(rows, kc, at, lda, bt + j, ldb, ct + j, ldc, fresh); j  += 1; break;
+                         case 2: narrow_complex_panel<2>(rows, kc, at, lda, bt + j, ldb, ct + j, ldc, fresh); j  += 2; break;
+                         default: narrow_complex_panel<3>(rows, kc, at, lda, bt + j, ldb, ct + j, ldc, fresh); j += 3; break;
+                       }
+                     }
+                   }
+                 });
+  }
+
 #endif
 
 #ifdef NUMERICAL_NEON_COMPILED
@@ -5021,7 +5211,9 @@ namespace numerical::detail {
    * each product before its sum with contraction off, as the plain loop then does; fused under Clang's
    * -ffp-contract=on, as the plain loop then is; under GCC's, apart, where the plain loop's scalar statement is
    * fused. Every element is summed in ascending order of the depth on any number of threads. Complex numbers on the x86-64
-   * paths run on their complex tiles (`avx2_full_tile_c64`, `avx512_full_tile_c64` and their `_c32` for `float`);
+   * paths run on their complex tiles (`avx2_full_tile_c64`, `avx512_full_tile_c64` and their `_c32` for `float`), a B
+   * of a few columns by their chains in place (`narrow_complex_x86`), a few rows of A by them streaming B
+   * (`few_rows_complex_x86`);
    * past the portable path on arm64, through the real kernel (`gemm_split`), one or two rows of A by its chains row
    * by row (`few_rows_complex_neon`), a B of a few columns by them several rows at a time (`narrow_complex_neon`).
    * Either is the same on
@@ -5053,6 +5245,11 @@ namespace numerical::detail {
     if constexpr (split_complex<T>) {
       if (gemm_path_current() != gemm_path::portable) {
 #ifdef NUMERICAL_X86_COMPILED
+        if (const gemm_path path {gemm_path_current()};
+            m != 0 && k != 0 && n != 0 && narrow_complex_suits(n) && (path == gemm_path::avx2 || path == gemm_path::avx512)) {
+          narrow_complex_x86(m, n, k, a, lda, b, ldb, c, ldc, start); // a few columns of C by the tile's chains, in place
+          return;
+        }
         if (few_complex_rows(m, n, k)) {
           static_assert(narrow_group == 4, "the switch below names each count of rows up to narrow_group");
           switch (m) { // a few rows, B's rows streamed by chunks of columns on the threads: the tile's bits

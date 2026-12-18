@@ -25,7 +25,7 @@ class EmailMarketingColdLead:
         id (UUID):
         email (str):
         domain (str):
-        country (str): ISO 3166-1 alpha-2
+        country (str): ISO 3166-1 alpha-2, or ZZ for unknown.
         created_at (datetime.datetime):
         first_name (str | Unset):
         last_name (str | Unset):

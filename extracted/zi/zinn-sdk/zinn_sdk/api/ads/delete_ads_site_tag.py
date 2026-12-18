@@ -72,9 +72,9 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Remove a site tag; its script answers 404 from then on.
 
-     Gated on `ads.manage`; audit-logged (`ads.site_tag_deleted`). A first-party setup (za-123) is
-    removed first, as `DELETE …/first-party` does; a temporary Cloudflare failure refuses the delete
-    (503) so nothing is left on the customer's account.
+     Gated on `ads.manage`; audit-logged (`ads.site_tag_deleted`). A first-party setup is removed first,
+    as `DELETE …/first-party` does; a temporary Cloudflare failure refuses the delete (503) so nothing
+    is left on the customer's account.
 
     Args:
         tag_id (UUID):
@@ -105,9 +105,9 @@ def sync(
 ) -> Any | Error | None:
     """Remove a site tag; its script answers 404 from then on.
 
-     Gated on `ads.manage`; audit-logged (`ads.site_tag_deleted`). A first-party setup (za-123) is
-    removed first, as `DELETE …/first-party` does; a temporary Cloudflare failure refuses the delete
-    (503) so nothing is left on the customer's account.
+     Gated on `ads.manage`; audit-logged (`ads.site_tag_deleted`). A first-party setup is removed first,
+    as `DELETE …/first-party` does; a temporary Cloudflare failure refuses the delete (503) so nothing
+    is left on the customer's account.
 
     Args:
         tag_id (UUID):
@@ -133,9 +133,9 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Remove a site tag; its script answers 404 from then on.
 
-     Gated on `ads.manage`; audit-logged (`ads.site_tag_deleted`). A first-party setup (za-123) is
-    removed first, as `DELETE …/first-party` does; a temporary Cloudflare failure refuses the delete
-    (503) so nothing is left on the customer's account.
+     Gated on `ads.manage`; audit-logged (`ads.site_tag_deleted`). A first-party setup is removed first,
+    as `DELETE …/first-party` does; a temporary Cloudflare failure refuses the delete (503) so nothing
+    is left on the customer's account.
 
     Args:
         tag_id (UUID):
@@ -164,9 +164,9 @@ async def asyncio(
 ) -> Any | Error | None:
     """Remove a site tag; its script answers 404 from then on.
 
-     Gated on `ads.manage`; audit-logged (`ads.site_tag_deleted`). A first-party setup (za-123) is
-    removed first, as `DELETE …/first-party` does; a temporary Cloudflare failure refuses the delete
-    (503) so nothing is left on the customer's account.
+     Gated on `ads.manage`; audit-logged (`ads.site_tag_deleted`). A first-party setup is removed first,
+    as `DELETE …/first-party` does; a temporary Cloudflare failure refuses the delete (503) so nothing
+    is left on the customer's account.
 
     Args:
         tag_id (UUID):

@@ -10,9 +10,8 @@ use serde::de::DeserializeOwned;
 /// A YAML document you can edit without defining a Rust type for the whole document.
 ///
 /// Read and write selected values using Rust types.
-/// Parsing and edits still check the document using Serde's YAML rules, including
-/// duplicate-key checks and alias limits. For application tags, use [`Editable<T>`]
-/// with an appropriate type.
+/// Parsing and edits check for duplicate YAML keys and limit alias expansion.
+/// For application tags, use [`Editable<T>`] with an appropriate type.
 ///
 /// ```
 /// use astral_yaml_serde::edit::edit_path;
@@ -46,7 +45,7 @@ pub type EditableYaml = Editable<serde::de::IgnoredAny>;
 /// let mut config: Editable<Config> = "timeout: 30 # seconds\n".parse()?;
 /// config.set_at(["timeout"], 60)?;
 /// assert_eq!(config.value().timeout, 60);
-/// assert_eq!(config.to_yaml(), "timeout: 60 # seconds\n");
+/// assert_eq!(config.source(), "timeout: 60 # seconds\n");
 /// # Ok::<(), astral_yaml_serde::Error>(())
 /// ```
 #[derive(Debug)]
@@ -85,23 +84,18 @@ impl<T: DeserializeOwned> Editable<T> {
     /// does not contain exactly one document, cannot be deserialized as `T`, or
     /// exceeds a resource limit.
     pub fn parse_with_options(source: &str, options: ParseOptions) -> Result<Self, Error> {
-        let syntax = DocumentSyntax::parse_with_options(source, options)?.escape_non_printable()?;
-        Self::from_syntax(syntax)
-    }
-
-    fn from_syntax(syntax: DocumentSyntax) -> Result<Self, Error> {
-        let value = astral_yaml::parse_with_options(syntax.source(), syntax.options())
-            .map_err(Error::from)
-            .and_then(|stream| {
-                let value = crate::from_stream(&stream)?;
-                crate::de::check_document_keys(&stream)?;
-                Ok(value)
-            });
-
-        match value {
-            Ok(value) => Ok(Self { value, syntax }),
-            Err(error) => Err(error.retain_source(syntax.into_yaml())),
-        }
+        let (syntax, value) = DocumentSyntax::load(source, options, |stream| {
+            // Escaping changes source spans. In that case, deserialize the rewritten text.
+            if stream.source().contains(crate::ser::non_printable) {
+                return Ok(None);
+            }
+            crate::from_stream(stream).map(Some)
+        })?;
+        let (syntax, value) = match value {
+            Some(value) => (syntax, value),
+            None => syntax.escape_non_printable(crate::de::read_edit)?,
+        };
+        Ok(Self { value, syntax })
     }
 
     /// Edit the document starting at its root, and return the callback's result.
@@ -114,8 +108,8 @@ impl<T: DeserializeOwned> Editable<T> {
     /// Propagates callback and mutation errors. Also returns an error if the output
     /// cannot preserve the requested edits, cannot deserialize as `T`, contains
     /// duplicate keys, or exceeds a resource limit.
-    /// If the rendered candidate fails deserialization, the error retains that
-    /// text for [`Error::source_range`].
+    /// If parsing or deserialization fails, the error retains the rendered
+    /// candidate for [`Error::source_range`].
     pub fn edit<R>(
         &mut self,
         edit: impl FnOnce(Cursor<'_, '_>) -> Result<R, Error>,
@@ -135,8 +129,9 @@ impl<T: DeserializeOwned> Editable<T> {
     ) -> Result<R, E> {
         let mut editor = Editor::new(&self.syntax);
         let result = edit::transaction(&mut editor, edit)?;
-        let syntax = editor.finish().map_err(Error::from)?;
-        *self = Self::from_syntax(syntax)?;
+        if let Some((syntax, value)) = editor.finish([], crate::de::read_edit)? {
+            *self = Self { value, syntax };
+        }
         Ok(result)
     }
 
@@ -167,19 +162,7 @@ impl<T: DeserializeOwned> Editable<T> {
         path: impl IntoIterator<Item = impl Into<PathSegment<'p>>>,
         edit: impl FnOnce(Cursor<'_, '_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.try_edit_at(path, edit)
-    }
-
-    /// Like [`Self::edit_at`], but allow the callback to return an application error.
-    ///
-    /// # Errors
-    /// Propagates selection, callback, and deserialization errors without committing.
-    pub fn try_edit_at<'p, R, E: From<Error>>(
-        &mut self,
-        path: impl IntoIterator<Item = impl Into<PathSegment<'p>>>,
-        edit: impl FnOnce(Cursor<'_, '_>) -> Result<R, E>,
-    ) -> Result<R, E> {
-        self.try_edit(|root| edit(root.at(path)?))
+        self.edit(|root| edit(root.at(path)?))
     }
 }
 
@@ -202,21 +185,15 @@ impl<T> Editable<T> {
         self.syntax.source()
     }
 
-    /// Return a copy of the YAML source.
-    #[must_use]
-    pub fn to_yaml(&self) -> String {
-        self.syntax.to_yaml()
-    }
-
     /// Consume the document and return its YAML source without copying it.
     #[must_use]
-    pub fn into_yaml(self) -> String {
+    pub fn into_source(self) -> String {
         self.syntax.into_yaml()
     }
 
     /// Consume the document and return its deserialized value.
     #[must_use]
-    pub fn into_inner(self) -> T {
+    pub fn into_value(self) -> T {
         self.value
     }
 }

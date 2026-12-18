@@ -15,7 +15,7 @@ class AdsAnalyticsFx:
     Attributes:
         from_ (str):
         to (str):
-        rate (str): Major-unit multiplier
+        rate (str): Major-unit multiplier, decimal string.
         as_of (str): When the stored rate was fetched (ISO 8601).
     """
 

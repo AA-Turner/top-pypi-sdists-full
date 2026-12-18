@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import math
 import warnings
 from collections import defaultdict
 from dataclasses import dataclass
 from enum import Enum, member
 from functools import partial, singledispatch
-from typing import Any, Literal
+from typing import Any, Literal, SupportsIndex
 
 import dask.array as da
 import numpy as np
@@ -234,18 +233,11 @@ def _get_masked_element(
     """
     mask = np.isin(table_instance_key_column.to_numpy(), element_indices)
     masked_table_instance_key_column = table_instance_key_column[mask]
-    mask_values: NDArray[Any] | pd.Index | None = (
-        masked_values if len(masked_values := masked_table_instance_key_column.to_numpy()) != 0 else None
-    )
+    mask_values: NDArray[Any] | pd.Index = masked_table_instance_key_column.to_numpy()
     if match_rows in ["left", "right"]:
-        left_index, _ = _match_rows(table_instance_key_column, mask, element_indices, match_rows)
-
-        if mask_values is not None and len(left_index) != len(mask_values):
-            mask = left_index.isin(mask_values)
-            mask_values = left_index[mask]
-        else:
-            mask_values = left_index
-    elif mask_values is not None:
+        left_index, right_index = _match_rows(table_instance_key_column, mask, element_indices, match_rows)
+        mask_values = left_index[right_index.notna()]  # drop element rows without a table row
+    else:
         order_mask = np.isin(element_indices, mask_values)
         mask_values = np.asarray(element_indices)[order_mask]
 
@@ -254,7 +246,7 @@ def _get_masked_element(
         return masked
     if not isinstance(element, GeoDataFrame):
         raise TypeError(f"Only points and shapes elements can be masked, got {type(element).__name__}.")
-    masked_shapes: GeoDataFrame = element.loc[mask_values if mask_values is not None else [], :]
+    masked_shapes: GeoDataFrame = element.loc[mask_values, :]
     return masked_shapes
 
 
@@ -562,17 +554,7 @@ def _match_rows(
     element_index_df = pd.DataFrame({"index_left": element_indices})
 
     merged_df = pd.merge(element_index_df, instance_id_df, left_on="index_left", right_on="instance_id", how=match_rows)
-    index_left = merged_df["index_left"]
-    index_right = merged_df["index_right"]
-
-    # With labels it can be that index 0 is NaN
-    if isinstance(index_left.iloc[0], float) and math.isnan(index_left.iloc[0]):
-        index_left = index_left.iloc[1:]
-
-    if isinstance(index_right.iloc[0], float) and math.isnan(index_right.iloc[0]):
-        index_right = index_right.iloc[1:]
-
-    return pd.Index(index_left), pd.Index(index_right)
+    return pd.Index(merged_df["index_left"]), pd.Index(merged_df["index_right"])
 
 
 class JoinTypes(Enum):
@@ -651,6 +633,9 @@ def join_spatialelement_table(
     cases for ``'right'`` joins are symmetric to the ``'left'`` joins. In case of an ``'inner'`` join of
     SpatialElement(s) and a table, for each an element is returned only containing the rows that are present in
     both the SpatialElement and table.
+
+    If nothing matches, an empty element or a table with 0 rows is returned. `None` is only returned for the side that
+    an exclusive join never returns: the table for ``'left_exclusive'`` and the elements for ``'right_exclusive'``.
 
     For Points and Shapes elements every valid join for argument how is supported. For Labels elements only
     the ``'left'`` and ``'right_exclusive'`` joins are supported.
@@ -1203,8 +1188,19 @@ def get_values(
                         UserWarning,
                         stacklevel=2,
                     )
-                for i in range(data_values.shape[1]):
+                n_columns = data_values.shape[1]
+                if not isinstance(n_columns, SupportsIndex):
+                    raise ValueError(
+                        f"Cannot split `obsm[{key!r}]` into per-feature columns ({key}_0, {key}_1, ...): "
+                        f"its number of columns is unknown (shape {data_values.shape}, "
+                        f"type {type(data_values).__name__}). Load it into memory as a NumPy array first."
+                    )
+                for i in range(n_columns):
                     data[key + f"_{i}"] = data_values[:, i]
+                # TODO: This assumes `data_values[:, i]` works, which holds for NumPy but not for
+                # all obsm types (e.g. DataFrame or sparse matrices fail here). A cleaner fix is
+                # to use the Array API: `xp = array_namespace(data_values)` and iterate over
+                # `xp.unstack(data_values, axis=1)`, which rejects unsupported types for us.
             df = pd.DataFrame(data)
         df.index = obs[instance_key]
         return df
@@ -1250,7 +1246,7 @@ def _filter_labels_element(element: DataArray | DataTree, ids_to_keep: list[int]
     if isinstance(element, DataArray):
         return Labels2DModel.parse(_set_instance_ids_in_labels_to_zero(element, ids_to_remove))
     scales = list(element.keys())
-    scale_factors = [
+    scale_factors: list[int] = [
         round(element[scales[i]].image.shape[0] / element[scales[i + 1]].image.shape[0]) for i in range(len(scales) - 1)
     ]
     return Labels2DModel.parse(

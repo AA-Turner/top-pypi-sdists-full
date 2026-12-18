@@ -64,12 +64,9 @@ def sync_detailed(
      The subset of `listInAppProductLines` a website can actually live on, and the catalogue half of what
     a deploy or migrate picker needs.
 
-    ⚖️ **Owner, 2026-09-09, on the migration flow:** *"When it allows them to select a hosting type to
-    migrate to, does it only show them the hosting types they actually own and say for other hosting
-    plans they need to buy it first type of thing?"*. Measured live the same day, the migration screen
-    offered **eighteen** lines — of which **four sell something that is not a website**: Zinn® Boards,
-    Zinn® Managed Databases, Zinn® Vector Databases and email for an external domain. A managed database
-    has no document root; Boards is a project board.
+     Measured live the same day, the migration screen offered **eighteen** lines — of which **four sell
+    something that is not a website**: Zinn® Boards, Zinn® Managed Databases, Zinn® Vector Databases and
+    email for an external domain. A managed database has no document root; Boards is a project board.
 
     ⛔ **The predicate is derived, never enumerated.** A line appears here iff some purchasable plan on
     it grants a positive or unlimited `max_sites` — which is exactly the entitlement a site create
@@ -114,12 +111,9 @@ def sync(
      The subset of `listInAppProductLines` a website can actually live on, and the catalogue half of what
     a deploy or migrate picker needs.
 
-    ⚖️ **Owner, 2026-09-09, on the migration flow:** *"When it allows them to select a hosting type to
-    migrate to, does it only show them the hosting types they actually own and say for other hosting
-    plans they need to buy it first type of thing?"*. Measured live the same day, the migration screen
-    offered **eighteen** lines — of which **four sell something that is not a website**: Zinn® Boards,
-    Zinn® Managed Databases, Zinn® Vector Databases and email for an external domain. A managed database
-    has no document root; Boards is a project board.
+     Measured live the same day, the migration screen offered **eighteen** lines — of which **four sell
+    something that is not a website**: Zinn® Boards, Zinn® Managed Databases, Zinn® Vector Databases and
+    email for an external domain. A managed database has no document root; Boards is a project board.
 
     ⛔ **The predicate is derived, never enumerated.** A line appears here iff some purchasable plan on
     it grants a positive or unlimited `max_sites` — which is exactly the entitlement a site create
@@ -160,12 +154,9 @@ async def asyncio_detailed(
      The subset of `listInAppProductLines` a website can actually live on, and the catalogue half of what
     a deploy or migrate picker needs.
 
-    ⚖️ **Owner, 2026-09-09, on the migration flow:** *"When it allows them to select a hosting type to
-    migrate to, does it only show them the hosting types they actually own and say for other hosting
-    plans they need to buy it first type of thing?"*. Measured live the same day, the migration screen
-    offered **eighteen** lines — of which **four sell something that is not a website**: Zinn® Boards,
-    Zinn® Managed Databases, Zinn® Vector Databases and email for an external domain. A managed database
-    has no document root; Boards is a project board.
+     Measured live the same day, the migration screen offered **eighteen** lines — of which **four sell
+    something that is not a website**: Zinn® Boards, Zinn® Managed Databases, Zinn® Vector Databases and
+    email for an external domain. A managed database has no document root; Boards is a project board.
 
     ⛔ **The predicate is derived, never enumerated.** A line appears here iff some purchasable plan on
     it grants a positive or unlimited `max_sites` — which is exactly the entitlement a site create
@@ -208,12 +199,9 @@ async def asyncio(
      The subset of `listInAppProductLines` a website can actually live on, and the catalogue half of what
     a deploy or migrate picker needs.
 
-    ⚖️ **Owner, 2026-09-09, on the migration flow:** *"When it allows them to select a hosting type to
-    migrate to, does it only show them the hosting types they actually own and say for other hosting
-    plans they need to buy it first type of thing?"*. Measured live the same day, the migration screen
-    offered **eighteen** lines — of which **four sell something that is not a website**: Zinn® Boards,
-    Zinn® Managed Databases, Zinn® Vector Databases and email for an external domain. A managed database
-    has no document root; Boards is a project board.
+     Measured live the same day, the migration screen offered **eighteen** lines — of which **four sell
+    something that is not a website**: Zinn® Boards, Zinn® Managed Databases, Zinn® Vector Databases and
+    email for an external domain. A managed database has no document root; Boards is a project board.
 
     ⛔ **The predicate is derived, never enumerated.** A line appears here iff some purchasable plan on
     it grants a positive or unlimited `max_sites` — which is exactly the entitlement a site create

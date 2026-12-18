@@ -16,7 +16,7 @@ T = TypeVar("T", bound="AdsSignalValue")
 
 @_attrs_define
 class AdsSignalValue:
-    """What one signal is worth on the account (za-155). Money is minor units of `currency`; rates are basis points.
+    """What one signal is worth on the account. Money is minor units of `currency`; rates are basis points.
 
     Attributes:
         kind (AdsSignalValueKind):

@@ -1,7 +1,8 @@
+use crate::core::CommandEnvExt as _;
 fn resolved_toolchain_is_nightly(explicit_toolchain: Option<&str>) -> bool {
     let candidate = explicit_toolchain
         .map(str::to_owned)
-        .or_else(|| std::env::var("RUSTUP_TOOLCHAIN").ok());
+        .or_else(|| crate::core::toolchain_homes::ToolchainEnv::from_process().rustup_toolchain.and_then(|value| value.into_string().ok()));
     candidate.is_some_and(|toolchain| {
         let channel = toolchain
             .split('-')
@@ -35,23 +36,20 @@ fn retry_zthreads_without_flag(
     let exe = std::env::current_exe()?;
     let mut command = std::process::Command::new(exe);
     command.args(context.cli_args());
-    command.env(zthreads_fallback::ATTEMPTED_ENV, "1");
+    command.env_key(crate::core::EnvKey::SoldrInternalZthreadsFallbackAttempted, "1");
     // soldr#2739: this is a soldr -> soldr spawn with a fresh pid, so the
     // re-entrancy guard needs the edge marker to tell it apart from an
     // unsanctioned nested entry. Bounded by ATTEMPTED_ENV above.
-    command.env(soldr_core::self_relocate::SELF_SPAWN_EDGE_ENV_VAR, "1");
+    command.env_key(crate::core::EnvKey::SoldrInternalSelfSpawnEdge, "1");
     nested_cargo_guard::forward_mode_to_front_door_retry(&mut command);
     if let Some(toolchain) = explicit_toolchain {
-        command.env("RUSTUP_TOOLCHAIN", toolchain);
+        command.env_key(crate::core::EnvKey::RustupToolchain, toolchain);
     }
     for (key, value) in &plan.env {
+        let key = crate::core::EnvName::from_plan(key)?;
         match value {
-            Some(value) => {
-                command.env(key, value);
-            }
-            None => {
-                command.env_remove(key);
-            }
+            Some(value) => key.set_on(&mut command, value),
+            None => key.remove_from(&mut command),
         }
     }
     suppress_windows_console_window(&mut command);
@@ -77,7 +75,7 @@ fn cargo_args_have_message_format(args: &[String]) -> bool {
 /// `Instant::now()` at the point the relay starts, which is within
 /// milliseconds of the session start recorded in the build log.
 fn line_stamp_anchor(is_terminal: bool) -> Option<Instant> {
-    let raw = std::env::var(timestamp_tee::TIMESTAMP_LINES_ENV_VAR).ok();
+    let raw = crate::core::EnvKey::SoldrTimestampLines.var().ok();
     if !timestamp_tee::should_timestamp(raw.as_deref(), is_terminal) {
         return None;
     }

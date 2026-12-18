@@ -42,8 +42,6 @@ pub(crate) use crate::binaries::{
 pub(crate) use crate::cli_dispatch::*;
 
 pub(crate) const TEST_CARGO_BIN_ENV_VAR: &str = "SOLDR_TEST_CARGO_BIN";
-pub(crate) const TEST_RUSTC_BIN_ENV_VAR: &str = "SOLDR_TEST_RUSTC_BIN";
-pub(crate) use crate::core::TEST_RUSTUP_BIN_ENV_VAR;
 pub(crate) const TEST_FREE_DISK_BYTES_ENV_VAR: &str = "SOLDR_TEST_FREE_DISK_BYTES";
 /// Overrides the default `nightly` toolchain used by `soldr gc cargo`
 /// to invoke cargo's unstable `-Zgc clean gc`. The `--toolchain` flag
@@ -52,13 +50,10 @@ pub(crate) const SOLDR_GC_CARGO_TOOLCHAIN_ENV_VAR: &str = "SOLDR_GC_CARGO_TOOLCH
 pub(crate) const JSON_SCHEMA_VERSION: u32 = 1;
 pub(crate) const LOW_DISK_WARNING_THRESHOLD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const RUSTC_WRAPPER_OVERRIDE_ENV_VAR: &str = "SOLDR_RUSTC_WRAPPER";
-pub(crate) const CARGO_PROFILE_DEV_DEBUG_ENV_VAR: &str = "CARGO_PROFILE_DEV_DEBUG";
-pub(crate) const CARGO_PROFILE_TEST_DEBUG_ENV_VAR: &str = "CARGO_PROFILE_TEST_DEBUG";
 /// Picks the linker injected for `soldr cargo ...` builds. See `linker` module
 /// and `docs/API.md` for the supported values (`default | ld | mold | rust-lld
 /// | fast`).
 pub(crate) const LINKER_ENV_VAR: &str = "SOLDR_LINKER";
-pub(crate) const REAL_TOOLCHAIN_BINARY_ENV_PREFIX: &str = "SOLDR_REAL_";
 /// Opt in to embedding packed Darwin DWARF into linked artifacts (soldr#1775).
 ///
 /// Turning this on makes `soldr cargo` request cargo's JSON message stream so
@@ -70,26 +65,6 @@ pub(crate) const REAL_TOOLCHAIN_BINARY_ENV_PREFIX: &str = "SOLDR_REAL_";
 /// which meant it never ran on a default build and vanished entirely when the
 /// target cache was removed. This is its own gate.
 pub(crate) const EMBED_PACKED_DWARF_ENV_VAR: &str = "SOLDR_EMBED_PACKED_DWARF";
-pub(crate) const TARGET_CACHE_MODE_ENV_VAR: &str = "SOLDR_TARGET_CACHE_MODE";
-pub(crate) const TARGET_CACHE_BUNDLE_DIR_ENV_VAR: &str = "SOLDR_TARGET_CACHE_BUNDLE_DIR";
-pub(crate) const TARGET_CACHE_BACKEND_ENV_VAR: &str = "SOLDR_TARGET_CACHE_BACKEND";
-/// Selects which thin-slice pruning policy `soldr cargo` ships to zccache. See
-/// `docs/THIN_TARGET_CACHE_PRUNING.md` for the rationale and rollout plan.
-/// Values: `thin-v1` (legacy opt-out — keeps `.rlib`/`.rmeta`/proc-macro
-/// outputs; useful when pinned to managed zccache < 1.9.1) and `thin-v2`
-/// (default since soldr v0.7.31 / issue #461; fingerprint-aware aggressive
-/// prune that drops library bytes and lets zccache's compilation cache
-/// repopulate them).
-pub(crate) const TARGET_CACHE_PROFILE_ENV_VAR: &str = "SOLDR_TARGET_CACHE_PROFILE";
-/// Reader-thread count for the target-cache tar walk in zccache (issue #272).
-/// Forwarded to the `zccache rust-plan save/restore` subprocess via inherited
-/// environment; soldr validates the value early so typos fail before cargo
-/// metadata runs. Values: `auto` (default; zccache picks a vCPU-bounded count
-/// capped at 8), `1` (disable parallelism — sequential tar walk), or any
-/// positive integer for an explicit thread count. The actual parallel walk
-/// lives in zccache; this constant exists so soldr can reject malformed values
-/// at the front door.
-pub(crate) const TARGET_CACHE_TAR_THREADS_ENV_VAR: &str = "SOLDR_TARGET_CACHE_TAR_THREADS";
 /// Filename of the file-list manifest written next to the thin-slice bundle so
 /// downstream tooling can prove what landed in the slice without unpacking it.
 pub(crate) const THIN_MANIFEST_FILENAME: &str = "manifest.v2.json";
@@ -202,6 +177,8 @@ pub fn run() -> std::process::ExitCode {
     // path in the environment. Restoring it here — before anything reads argv
     // — is what makes the trampoline and hardlink shapes the same program.
     let raw_args = multicall::apply_shim_argv0_override(raw_args);
+    // soldr#4810: opt-in platform trust roots, before any HTTP client exists.
+    soldr_fetch::fetch::tls_roots::apply_platform_roots_env();
 
     let inherited_provenance = crate::replay_nextest::InheritedProvenance::capture();
     let compiler_callback = match crate::wrapper_role::capture(&raw_args) {
@@ -233,11 +210,11 @@ pub fn run() -> std::process::ExitCode {
                 // the broker connector it dialed the private daemon endpoint
                 // and always saw NotRunning, even with a live daemon.
                 let _ = crate::broker_control_transport::install();
-                guarded_exit(block_on_exit_code(run_with_args(
+                guarded_exit(run_with_args_sync_first(
                     "soldr",
                     &args,
                     &inherited_provenance,
-                )));
+                ));
             }
             None => {}
         }
@@ -382,19 +359,11 @@ fn run_main(
         }
         // Short-circuit: requested version == current. Continue with args
         // that have `--as <ver>` stripped.
-        return block_on_exit_code(run_with_args(
-            &raw_args[0],
-            &trampoline_args,
-            inherited_provenance,
-        ));
+        return run_with_args_sync_first(&raw_args[0], &trampoline_args, inherited_provenance);
     }
     startup_trace::phase(startup_trace::phase::VERSION_PIN);
 
-    block_on_exit_code(run_with_args(
-        &raw_args[0],
-        &raw_args[1..],
-        inherited_provenance,
-    ))
+    run_with_args_sync_first(&raw_args[0], &raw_args[1..], inherited_provenance)
 }
 
 // Process-lifetime runtime: this drives the whole CLI command (soldr#3836).
@@ -415,20 +384,22 @@ where
 }
 
 fn soldr_as_env_pin() -> Option<String> {
-    std::env::var(SOLDR_AS_ENV_VAR)
+    crate::core::EnvKey::SoldrAs
+        .var()
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
 }
 
-async fn run_with_args(
+/// Parse CLI arguments before starting Tokio so pure-sync verbs (`save`,
+/// `load`, `status`, `clean`, `purge`, `version`, `config`, `logs`, `broker`,
+/// `verdict`) execute directly without spawning idle `tokio-rt-worker`
+/// threads (`soldr#4769`).
+fn run_with_args_sync_first(
     prog: &str,
     args: &[String],
     inherited_provenance: &crate::replay_nextest::InheritedProvenance,
-) -> Result<i32, SoldrError> {
-    // Reached only once `block_on_exit_code` has built the multi-thread runtime
-    // and is driving this future.
-    startup_trace::phase(startup_trace::phase::TOKIO_RUNTIME);
+) -> i32 {
     let mut argv: Vec<String> = Vec::with_capacity(args.len() + 1);
     argv.push(prog.to_string());
     argv.extend(args.iter().cloned());
@@ -437,7 +408,48 @@ async fn run_with_args(
     // invocation path's UX exactly.
     let cli = Cli::parse_from(argv);
     startup_trace::phase(startup_trace::phase::CLAP_PARSE);
-    let outcome = Box::pin(run_cli(cli, inherited_provenance))
+
+    let flags = resolve_dispatch_flags(&cli);
+    cli.export_global_env();
+
+    match try_dispatch_pure_sync_command(cli.command, flags) {
+        Ok(None) => {
+            startup_trace::phase(startup_trace::phase::COMMAND_DISPATCH);
+            0
+        }
+        Err(err) => report_and_exit(err),
+        Ok(Some(command)) => {
+            block_on_exit_code(run_parsed_async(command, flags, inherited_provenance))
+        }
+    }
+}
+
+async fn run_with_args(
+    prog: &str,
+    args: &[String],
+    inherited_provenance: &crate::replay_nextest::InheritedProvenance,
+) -> Result<i32, SoldrError> {
+    let mut argv: Vec<String> = Vec::with_capacity(args.len() + 1);
+    argv.push(prog.to_string());
+    argv.extend(args.iter().cloned());
+    let cli = Cli::parse_from(argv);
+    let flags = resolve_dispatch_flags(&cli);
+    cli.export_global_env();
+    match try_dispatch_pure_sync_command(cli.command, flags)? {
+        None => Ok(0),
+        Some(command) => run_parsed_async(command, flags, inherited_provenance).await,
+    }
+}
+
+async fn run_parsed_async(
+    command: Commands,
+    flags: DispatchFlags,
+    inherited_provenance: &crate::replay_nextest::InheritedProvenance,
+) -> Result<i32, SoldrError> {
+    // Reached only once `block_on_exit_code` has built the multi-thread runtime
+    // and is driving this future.
+    startup_trace::phase(startup_trace::phase::TOKIO_RUNTIME);
+    let outcome = Box::pin(run_cli_parsed(command, flags, inherited_provenance))
         .await
         .map(|_| 0);
     // soldr#2785: attribute the command body. Everything above this line is

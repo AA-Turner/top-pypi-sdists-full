@@ -105,7 +105,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsFindingApplyOption | Unset = UNSET,
 ) -> Response[ActOnAdsFindingResponse200 | ActOnAdsFindingResponse202 | Error]:
-    """The one click on a finding — apply it, or dismiss it (FINDALL1, za-211).
+    """The one click on a finding — apply it, or dismiss it.
 
      Gated on `ads.manage`; audit action `ads.finding_apply` / `ads.finding_dismiss`. `apply` on a
     suggestion (`suggested: true`) approves it and starts the account's audit, which makes exactly that
@@ -113,27 +113,25 @@ def sync_detailed(
     tracking hold) with its Undo; on a budget-limited campaign with a campaign that can give
     (`can_apply`), it proposes the move — the giving campaign's budget down and this one's up by the
     same amount, in ONE request — and approves it in one step (the apply workflow sends it; 30-day
-    Undo); on the off-intent negative rule's approval item (`why: rule_approval`, za-219) it approves
-    the rule, and from the audit it starts every search sharing no word with the account's keywords that
-    spent without converting is blocked as an exact negative (the first list waits for this click). A
-    dead campaign (`why: suggest_dead_campaign`, za-218) is a suggestion: apply pauses it with its Undo.
-    Off-intent searches past the 24 h SLA (`why: off_intent_sla`, za-325; `figures.terms_count`,
-    `cost_micros`, `days`, `examples`): apply blocks every search it lists as an exact negative on the
-    audit it starts, each through its own guards with its Undo. Paused-ad clutter (`why:
-    suggest_paused_clutter`, za-170): an ad group's paused ads its live ads replaced, paused 7+ days;
-    apply deletes them through the approve-first gate, each with its snapshot and 30-day Rebuild.
-    BUDGETMV1 (za-186): a budget move's body may name the option from `figures.options` — `move` (the
-    default: total unchanged) or `increase` (this campaign alone raised, only when the ceiling has room;
-    the spend ceilings are checked again when it is sent). `dismiss` closes it; a dismissed finding
-    stays dismissed. `422 notPending` when it is no longer open, `422 badAction` when there is nothing
-    to apply (or no such option).
+    Undo); on the off-intent negative rule's approval item (`why: rule_approval`) it approves the rule,
+    and from the audit it starts every search sharing no word with the account's keywords that spent
+    without converting is blocked as an exact negative (the first list waits for this click). A dead
+    campaign (`why: suggest_dead_campaign`) is a suggestion: apply pauses it with its Undo. Off-intent
+    searches past the 24 h SLA (`why: off_intent_sla`, `figures.terms_count`, `cost_micros`, `days`,
+    `examples`): apply blocks every search it lists as an exact negative on the audit it starts, each
+    through its own guards with its Undo. Paused-ad clutter (`why: suggest_paused_clutter`): an ad
+    group's paused ads its live ads replaced, paused 7+ days; apply deletes them through the approve-
+    first gate, each with its snapshot and 30-day Rebuild. BUDGETMV1: a budget move's body may name the
+    option from `figures.options` — `move` (the default: total unchanged) or `increase` (this campaign
+    alone raised, only when the ceiling has room; the spend ceilings are checked again when it is sent).
+    `dismiss` closes it; a dismissed finding stays dismissed. `422 notPending` when it is no longer
+    open, `422 badAction` when there is nothing to apply (or no such option).
 
     Args:
         connection_id (UUID):
         finding_id (UUID):
         action (ActOnAdsFindingAction):
-        body (AdsFindingApplyOption | Unset): BUDGETMV1 (za-186) — which option of a budget-move
-            proposal to apply.
+        body (AdsFindingApplyOption | Unset): Which option of a budget-move proposal to apply.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -165,7 +163,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsFindingApplyOption | Unset = UNSET,
 ) -> ActOnAdsFindingResponse200 | ActOnAdsFindingResponse202 | Error | None:
-    """The one click on a finding — apply it, or dismiss it (FINDALL1, za-211).
+    """The one click on a finding — apply it, or dismiss it.
 
      Gated on `ads.manage`; audit action `ads.finding_apply` / `ads.finding_dismiss`. `apply` on a
     suggestion (`suggested: true`) approves it and starts the account's audit, which makes exactly that
@@ -173,27 +171,25 @@ def sync(
     tracking hold) with its Undo; on a budget-limited campaign with a campaign that can give
     (`can_apply`), it proposes the move — the giving campaign's budget down and this one's up by the
     same amount, in ONE request — and approves it in one step (the apply workflow sends it; 30-day
-    Undo); on the off-intent negative rule's approval item (`why: rule_approval`, za-219) it approves
-    the rule, and from the audit it starts every search sharing no word with the account's keywords that
-    spent without converting is blocked as an exact negative (the first list waits for this click). A
-    dead campaign (`why: suggest_dead_campaign`, za-218) is a suggestion: apply pauses it with its Undo.
-    Off-intent searches past the 24 h SLA (`why: off_intent_sla`, za-325; `figures.terms_count`,
-    `cost_micros`, `days`, `examples`): apply blocks every search it lists as an exact negative on the
-    audit it starts, each through its own guards with its Undo. Paused-ad clutter (`why:
-    suggest_paused_clutter`, za-170): an ad group's paused ads its live ads replaced, paused 7+ days;
-    apply deletes them through the approve-first gate, each with its snapshot and 30-day Rebuild.
-    BUDGETMV1 (za-186): a budget move's body may name the option from `figures.options` — `move` (the
-    default: total unchanged) or `increase` (this campaign alone raised, only when the ceiling has room;
-    the spend ceilings are checked again when it is sent). `dismiss` closes it; a dismissed finding
-    stays dismissed. `422 notPending` when it is no longer open, `422 badAction` when there is nothing
-    to apply (or no such option).
+    Undo); on the off-intent negative rule's approval item (`why: rule_approval`) it approves the rule,
+    and from the audit it starts every search sharing no word with the account's keywords that spent
+    without converting is blocked as an exact negative (the first list waits for this click). A dead
+    campaign (`why: suggest_dead_campaign`) is a suggestion: apply pauses it with its Undo. Off-intent
+    searches past the 24 h SLA (`why: off_intent_sla`, `figures.terms_count`, `cost_micros`, `days`,
+    `examples`): apply blocks every search it lists as an exact negative on the audit it starts, each
+    through its own guards with its Undo. Paused-ad clutter (`why: suggest_paused_clutter`): an ad
+    group's paused ads its live ads replaced, paused 7+ days; apply deletes them through the approve-
+    first gate, each with its snapshot and 30-day Rebuild. BUDGETMV1: a budget move's body may name the
+    option from `figures.options` — `move` (the default: total unchanged) or `increase` (this campaign
+    alone raised, only when the ceiling has room; the spend ceilings are checked again when it is sent).
+    `dismiss` closes it; a dismissed finding stays dismissed. `422 notPending` when it is no longer
+    open, `422 badAction` when there is nothing to apply (or no such option).
 
     Args:
         connection_id (UUID):
         finding_id (UUID):
         action (ActOnAdsFindingAction):
-        body (AdsFindingApplyOption | Unset): BUDGETMV1 (za-186) — which option of a budget-move
-            proposal to apply.
+        body (AdsFindingApplyOption | Unset): Which option of a budget-move proposal to apply.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -220,7 +216,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsFindingApplyOption | Unset = UNSET,
 ) -> Response[ActOnAdsFindingResponse200 | ActOnAdsFindingResponse202 | Error]:
-    """The one click on a finding — apply it, or dismiss it (FINDALL1, za-211).
+    """The one click on a finding — apply it, or dismiss it.
 
      Gated on `ads.manage`; audit action `ads.finding_apply` / `ads.finding_dismiss`. `apply` on a
     suggestion (`suggested: true`) approves it and starts the account's audit, which makes exactly that
@@ -228,27 +224,25 @@ async def asyncio_detailed(
     tracking hold) with its Undo; on a budget-limited campaign with a campaign that can give
     (`can_apply`), it proposes the move — the giving campaign's budget down and this one's up by the
     same amount, in ONE request — and approves it in one step (the apply workflow sends it; 30-day
-    Undo); on the off-intent negative rule's approval item (`why: rule_approval`, za-219) it approves
-    the rule, and from the audit it starts every search sharing no word with the account's keywords that
-    spent without converting is blocked as an exact negative (the first list waits for this click). A
-    dead campaign (`why: suggest_dead_campaign`, za-218) is a suggestion: apply pauses it with its Undo.
-    Off-intent searches past the 24 h SLA (`why: off_intent_sla`, za-325; `figures.terms_count`,
-    `cost_micros`, `days`, `examples`): apply blocks every search it lists as an exact negative on the
-    audit it starts, each through its own guards with its Undo. Paused-ad clutter (`why:
-    suggest_paused_clutter`, za-170): an ad group's paused ads its live ads replaced, paused 7+ days;
-    apply deletes them through the approve-first gate, each with its snapshot and 30-day Rebuild.
-    BUDGETMV1 (za-186): a budget move's body may name the option from `figures.options` — `move` (the
-    default: total unchanged) or `increase` (this campaign alone raised, only when the ceiling has room;
-    the spend ceilings are checked again when it is sent). `dismiss` closes it; a dismissed finding
-    stays dismissed. `422 notPending` when it is no longer open, `422 badAction` when there is nothing
-    to apply (or no such option).
+    Undo); on the off-intent negative rule's approval item (`why: rule_approval`) it approves the rule,
+    and from the audit it starts every search sharing no word with the account's keywords that spent
+    without converting is blocked as an exact negative (the first list waits for this click). A dead
+    campaign (`why: suggest_dead_campaign`) is a suggestion: apply pauses it with its Undo. Off-intent
+    searches past the 24 h SLA (`why: off_intent_sla`, `figures.terms_count`, `cost_micros`, `days`,
+    `examples`): apply blocks every search it lists as an exact negative on the audit it starts, each
+    through its own guards with its Undo. Paused-ad clutter (`why: suggest_paused_clutter`): an ad
+    group's paused ads its live ads replaced, paused 7+ days; apply deletes them through the approve-
+    first gate, each with its snapshot and 30-day Rebuild. BUDGETMV1: a budget move's body may name the
+    option from `figures.options` — `move` (the default: total unchanged) or `increase` (this campaign
+    alone raised, only when the ceiling has room; the spend ceilings are checked again when it is sent).
+    `dismiss` closes it; a dismissed finding stays dismissed. `422 notPending` when it is no longer
+    open, `422 badAction` when there is nothing to apply (or no such option).
 
     Args:
         connection_id (UUID):
         finding_id (UUID):
         action (ActOnAdsFindingAction):
-        body (AdsFindingApplyOption | Unset): BUDGETMV1 (za-186) — which option of a budget-move
-            proposal to apply.
+        body (AdsFindingApplyOption | Unset): Which option of a budget-move proposal to apply.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -278,7 +272,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsFindingApplyOption | Unset = UNSET,
 ) -> ActOnAdsFindingResponse200 | ActOnAdsFindingResponse202 | Error | None:
-    """The one click on a finding — apply it, or dismiss it (FINDALL1, za-211).
+    """The one click on a finding — apply it, or dismiss it.
 
      Gated on `ads.manage`; audit action `ads.finding_apply` / `ads.finding_dismiss`. `apply` on a
     suggestion (`suggested: true`) approves it and starts the account's audit, which makes exactly that
@@ -286,27 +280,25 @@ async def asyncio(
     tracking hold) with its Undo; on a budget-limited campaign with a campaign that can give
     (`can_apply`), it proposes the move — the giving campaign's budget down and this one's up by the
     same amount, in ONE request — and approves it in one step (the apply workflow sends it; 30-day
-    Undo); on the off-intent negative rule's approval item (`why: rule_approval`, za-219) it approves
-    the rule, and from the audit it starts every search sharing no word with the account's keywords that
-    spent without converting is blocked as an exact negative (the first list waits for this click). A
-    dead campaign (`why: suggest_dead_campaign`, za-218) is a suggestion: apply pauses it with its Undo.
-    Off-intent searches past the 24 h SLA (`why: off_intent_sla`, za-325; `figures.terms_count`,
-    `cost_micros`, `days`, `examples`): apply blocks every search it lists as an exact negative on the
-    audit it starts, each through its own guards with its Undo. Paused-ad clutter (`why:
-    suggest_paused_clutter`, za-170): an ad group's paused ads its live ads replaced, paused 7+ days;
-    apply deletes them through the approve-first gate, each with its snapshot and 30-day Rebuild.
-    BUDGETMV1 (za-186): a budget move's body may name the option from `figures.options` — `move` (the
-    default: total unchanged) or `increase` (this campaign alone raised, only when the ceiling has room;
-    the spend ceilings are checked again when it is sent). `dismiss` closes it; a dismissed finding
-    stays dismissed. `422 notPending` when it is no longer open, `422 badAction` when there is nothing
-    to apply (or no such option).
+    Undo); on the off-intent negative rule's approval item (`why: rule_approval`) it approves the rule,
+    and from the audit it starts every search sharing no word with the account's keywords that spent
+    without converting is blocked as an exact negative (the first list waits for this click). A dead
+    campaign (`why: suggest_dead_campaign`) is a suggestion: apply pauses it with its Undo. Off-intent
+    searches past the 24 h SLA (`why: off_intent_sla`, `figures.terms_count`, `cost_micros`, `days`,
+    `examples`): apply blocks every search it lists as an exact negative on the audit it starts, each
+    through its own guards with its Undo. Paused-ad clutter (`why: suggest_paused_clutter`): an ad
+    group's paused ads its live ads replaced, paused 7+ days; apply deletes them through the approve-
+    first gate, each with its snapshot and 30-day Rebuild. BUDGETMV1: a budget move's body may name the
+    option from `figures.options` — `move` (the default: total unchanged) or `increase` (this campaign
+    alone raised, only when the ceiling has room; the spend ceilings are checked again when it is sent).
+    `dismiss` closes it; a dismissed finding stays dismissed. `422 notPending` when it is no longer
+    open, `422 badAction` when there is nothing to apply (or no such option).
 
     Args:
         connection_id (UUID):
         finding_id (UUID):
         action (ActOnAdsFindingAction):
-        body (AdsFindingApplyOption | Unset): BUDGETMV1 (za-186) — which option of a budget-move
-            proposal to apply.
+        body (AdsFindingApplyOption | Unset): Which option of a budget-move proposal to apply.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

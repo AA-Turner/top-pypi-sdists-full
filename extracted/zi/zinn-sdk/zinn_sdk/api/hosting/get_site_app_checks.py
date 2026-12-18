@@ -76,11 +76,11 @@ def sync_detailed(
 ) -> Response[Error | SiteAppChecks]:
     """Read the app-correct health and security checks of a Joomla! or Drupal site.
 
-     P3-119. The last reading of the checks that are true for the app the site runs (Joomla!: version,
-    database, installer removed, configuration.php not world-readable, debug off; Drupal: version,
-    database, settings.php not world-readable, update.php locked, errors hidden from visitors). A stored
-    reading only, never a call to the server; `supported` is false for every other app, whose generic
-    checks stay. A check the server did not report is `unknown`, never `pass`. `verdict` is `red` with a
+     The last reading of the checks that are true for the app the site runs (Joomla!: version, database,
+    installer removed, configuration.php not world-readable, debug off; Drupal: version, database,
+    settings.php not world-readable, update.php locked, errors hidden from visitors). A stored reading
+    only, never a call to the server; `supported` is false for every other app, whose generic checks
+    stay. A check the server did not report is `unknown`, never `pass`. `verdict` is `red` with a
     `reason` when a health check (version, database) fails. Requires `sites.view`.
 
     Args:
@@ -113,11 +113,11 @@ def sync(
 ) -> Error | SiteAppChecks | None:
     """Read the app-correct health and security checks of a Joomla! or Drupal site.
 
-     P3-119. The last reading of the checks that are true for the app the site runs (Joomla!: version,
-    database, installer removed, configuration.php not world-readable, debug off; Drupal: version,
-    database, settings.php not world-readable, update.php locked, errors hidden from visitors). A stored
-    reading only, never a call to the server; `supported` is false for every other app, whose generic
-    checks stay. A check the server did not report is `unknown`, never `pass`. `verdict` is `red` with a
+     The last reading of the checks that are true for the app the site runs (Joomla!: version, database,
+    installer removed, configuration.php not world-readable, debug off; Drupal: version, database,
+    settings.php not world-readable, update.php locked, errors hidden from visitors). A stored reading
+    only, never a call to the server; `supported` is false for every other app, whose generic checks
+    stay. A check the server did not report is `unknown`, never `pass`. `verdict` is `red` with a
     `reason` when a health check (version, database) fails. Requires `sites.view`.
 
     Args:
@@ -145,11 +145,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteAppChecks]:
     """Read the app-correct health and security checks of a Joomla! or Drupal site.
 
-     P3-119. The last reading of the checks that are true for the app the site runs (Joomla!: version,
-    database, installer removed, configuration.php not world-readable, debug off; Drupal: version,
-    database, settings.php not world-readable, update.php locked, errors hidden from visitors). A stored
-    reading only, never a call to the server; `supported` is false for every other app, whose generic
-    checks stay. A check the server did not report is `unknown`, never `pass`. `verdict` is `red` with a
+     The last reading of the checks that are true for the app the site runs (Joomla!: version, database,
+    installer removed, configuration.php not world-readable, debug off; Drupal: version, database,
+    settings.php not world-readable, update.php locked, errors hidden from visitors). A stored reading
+    only, never a call to the server; `supported` is false for every other app, whose generic checks
+    stay. A check the server did not report is `unknown`, never `pass`. `verdict` is `red` with a
     `reason` when a health check (version, database) fails. Requires `sites.view`.
 
     Args:
@@ -180,11 +180,11 @@ async def asyncio(
 ) -> Error | SiteAppChecks | None:
     """Read the app-correct health and security checks of a Joomla! or Drupal site.
 
-     P3-119. The last reading of the checks that are true for the app the site runs (Joomla!: version,
-    database, installer removed, configuration.php not world-readable, debug off; Drupal: version,
-    database, settings.php not world-readable, update.php locked, errors hidden from visitors). A stored
-    reading only, never a call to the server; `supported` is false for every other app, whose generic
-    checks stay. A check the server did not report is `unknown`, never `pass`. `verdict` is `red` with a
+     The last reading of the checks that are true for the app the site runs (Joomla!: version, database,
+    installer removed, configuration.php not world-readable, debug off; Drupal: version, database,
+    settings.php not world-readable, update.php locked, errors hidden from visitors). A stored reading
+    only, never a call to the server; `supported` is false for every other app, whose generic checks
+    stay. A check the server did not report is `unknown`, never `pass`. `verdict` is `red` with a
     `reason` when a health check (version, database) fails. Requires `sites.view`.
 
     Args:

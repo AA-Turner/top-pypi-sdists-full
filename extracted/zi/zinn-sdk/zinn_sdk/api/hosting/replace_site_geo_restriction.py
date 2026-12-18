@@ -97,8 +97,8 @@ def sync_detailed(
     may enter" under `allow` and "only these are refused" under `block`, so a partial update that
     changed one field would invert who can reach the site without naming a country.
 
-    **The save is applied by a job and answers `202` at once** (§2.9: the edge write, the origin write
-    and the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
+    **The save is applied by a job and answers `202` at once** (: the edge write, the origin write and
+    the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
     `getSiteGeoRestriction` until `apply.status` is `applied` or `failed`. The job pushes the rule to
     every layer that can carry it — the CDN edge where the provider supports it, and the origin. A
     provider that cannot express the requested direction is reported in `edge.detail` and the rule is
@@ -157,8 +157,8 @@ def sync(
     may enter" under `allow` and "only these are refused" under `block`, so a partial update that
     changed one field would invert who can reach the site without naming a country.
 
-    **The save is applied by a job and answers `202` at once** (§2.9: the edge write, the origin write
-    and the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
+    **The save is applied by a job and answers `202` at once** (: the edge write, the origin write and
+    the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
     `getSiteGeoRestriction` until `apply.status` is `applied` or `failed`. The job pushes the rule to
     every layer that can carry it — the CDN edge where the provider supports it, and the origin. A
     provider that cannot express the requested direction is reported in `edge.detail` and the rule is
@@ -212,8 +212,8 @@ async def asyncio_detailed(
     may enter" under `allow` and "only these are refused" under `block`, so a partial update that
     changed one field would invert who can reach the site without naming a country.
 
-    **The save is applied by a job and answers `202` at once** (§2.9: the edge write, the origin write
-    and the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
+    **The save is applied by a job and answers `202` at once** (: the edge write, the origin write and
+    the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
     `getSiteGeoRestriction` until `apply.status` is `applied` or `failed`. The job pushes the rule to
     every layer that can carry it — the CDN edge where the provider supports it, and the origin. A
     provider that cannot express the requested direction is reported in `edge.detail` and the rule is
@@ -270,8 +270,8 @@ async def asyncio(
     may enter" under `allow` and "only these are refused" under `block`, so a partial update that
     changed one field would invert who can reach the site without naming a country.
 
-    **The save is applied by a job and answers `202` at once** (§2.9: the edge write, the origin write
-    and the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
+    **The save is applied by a job and answers `202` at once** (: the edge write, the origin write and
+    the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
     `getSiteGeoRestriction` until `apply.status` is `applied` or `failed`. The job pushes the rule to
     every layer that can carry it — the CDN edge where the provider supports it, and the origin. A
     provider that cannot express the requested direction is reported in `edge.detail` and the rule is

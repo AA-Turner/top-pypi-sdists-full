@@ -6,6 +6,7 @@ import typing
 import httpx
 from http import HTTPStatus
 
+from .._presigned_http import async_storage_client, storage_client
 from ..types import JobStatusResponse
 
 if typing.TYPE_CHECKING:
@@ -69,7 +70,7 @@ class AsyncSpeechToTextJob:
             files=[os.path.basename(p) for p in file_paths],
         )
         client_timeout = httpx.Timeout(timeout=timeout)
-        async with httpx.AsyncClient(timeout=client_timeout) as session:
+        async with async_storage_client(self._client) as session:
             for path in file_paths:
                 file_name = os.path.basename(path)
                 url = upload_links.upload_urls[file_name].file_url
@@ -81,9 +82,9 @@ class AsyncSpeechToTextJob:
                         url,
                         content=f.read(),
                         headers={
-                            "x-ms-blob-type": "BlockBlob",
                             "Content-Type": content_type,
                         },
+                        timeout=client_timeout,
                     )
                 if (
                     response.status_code > HTTPStatus.IM_USED
@@ -224,7 +225,7 @@ class AsyncSpeechToTextJob:
         )
 
         os.makedirs(output_dir, exist_ok=True)
-        async with httpx.AsyncClient() as session:
+        async with async_storage_client(self._client) as session:
             for m in mappings:
                 url = download_links.download_urls[m["output_file"]].file_url
                 response = await session.get(url)
@@ -362,7 +363,7 @@ class SpeechToTextJob:
             job_id=self._job_id, files=[os.path.basename(p) for p in file_paths]
         )
         client_timeout = httpx.Timeout(timeout=timeout)
-        with httpx.Client(timeout=client_timeout) as client:
+        with storage_client(self._client) as client:
             for path in file_paths:
                 file_name = os.path.basename(path)
                 url = upload_links.upload_urls[file_name].file_url
@@ -371,9 +372,9 @@ class SpeechToTextJob:
                         url,
                         content=f,
                         headers={
-                            "x-ms-blob-type": "BlockBlob",
                             "Content-Type": "audio/wav",
                         },
+                        timeout=client_timeout,
                     )
                 if (
                     response.status_code > HTTPStatus.IM_USED
@@ -514,7 +515,7 @@ class SpeechToTextJob:
         )
 
         os.makedirs(output_dir, exist_ok=True)
-        with httpx.Client() as client:
+        with storage_client(self._client) as client:
             for m in mappings:
                 url = download_links.download_urls[m["output_file"]].file_url
                 response = client.get(url)

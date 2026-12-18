@@ -135,6 +135,7 @@ aggregate_decision_history:
   env: wildcard
 redacted_decision_history:
   # read: can query decision history with redacted keys filtered out (Insights explore)
+  # write: can change which keys are redacted for a flow
   org_id: wildcard
   ws_id: wildcard
   env: wildcard
@@ -191,7 +192,7 @@ workspace_connection_execution:
   env: wildcard
 folder_connection:
   # One connection in a folder (Default = `null`). Workspace-wide checks stay on workspace_connection*.
-  # r: env=*. w, d: sandbox AND live (settings are shared). execute, credentials: per env.
+  # r: env=*. w, d, credentials: sandbox AND live (settings are shared). execute: per env.
   org_id: wildcard
   ws_id: wildcard
   flow_folder_id: wildcard

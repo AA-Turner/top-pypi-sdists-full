@@ -21,11 +21,11 @@ class ClaimConnectorPairingResponse201:
         site_id (UUID):
         primary_domain (str):
         detail (str): The sentence the plugin shows. Voiced in the reseller's name when `brand.white_label` is true,
-            never ours (ANS-209).
-        brand (ConnectorBrand): Which face the Zinn® Connector plugin wears on a paired site (ANS-209 / P7-229).
-            `white_label` is true only when the site's organisation is a CLIENT of a white-label reseller: the plugin then
-            shows `name` (or neutral wording when it is empty) and never our name, links or adverts. The reseller itself, a
-            client of an unbranded reseller and a direct customer all get `white_label: false` and the plugin's own copy.
+            never ours.
+        brand (ConnectorBrand): Which face the Zinn® Connector plugin wears on a paired site. `white_label` is true only
+            when the site's organisation is a CLIENT of a white-label reseller: the plugin then shows `name` (or neutral
+            wording when it is empty) and never our name, links or adverts. The reseller itself, a client of an unbranded
+            reseller and a direct customer all get `white_label: false` and the plugin's own copy.
     """
 
     site_id: UUID

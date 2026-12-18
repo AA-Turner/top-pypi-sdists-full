@@ -79,7 +79,7 @@ def sync_detailed(
     counts, so the dashboard measures the browser path and the server upload apart — `zaraz_delivered`
     (handed to Zaraz in the visitor's browser), `zaraz_declined` (withheld: no ad consent) and
     `orders_reported` (paid orders queued for the server upload). A counter not sent keeps what it had.
-    The site calls us; nothing calls the site (§2.56).
+    The site calls us; nothing calls the site.
 
     Args:
         body (AdsWordPressHeartbeatBody | Unset):
@@ -116,7 +116,7 @@ def sync(
     counts, so the dashboard measures the browser path and the server upload apart — `zaraz_delivered`
     (handed to Zaraz in the visitor's browser), `zaraz_declined` (withheld: no ad consent) and
     `orders_reported` (paid orders queued for the server upload). A counter not sent keeps what it had.
-    The site calls us; nothing calls the site (§2.56).
+    The site calls us; nothing calls the site.
 
     Args:
         body (AdsWordPressHeartbeatBody | Unset):
@@ -148,7 +148,7 @@ async def asyncio_detailed(
     counts, so the dashboard measures the browser path and the server upload apart — `zaraz_delivered`
     (handed to Zaraz in the visitor's browser), `zaraz_declined` (withheld: no ad consent) and
     `orders_reported` (paid orders queued for the server upload). A counter not sent keeps what it had.
-    The site calls us; nothing calls the site (§2.56).
+    The site calls us; nothing calls the site.
 
     Args:
         body (AdsWordPressHeartbeatBody | Unset):
@@ -183,7 +183,7 @@ async def asyncio(
     counts, so the dashboard measures the browser path and the server upload apart — `zaraz_delivered`
     (handed to Zaraz in the visitor's browser), `zaraz_declined` (withheld: no ad consent) and
     `orders_reported` (paid orders queued for the server upload). A counter not sent keeps what it had.
-    The site calls us; nothing calls the site (§2.56).
+    The site calls us; nothing calls the site.
 
     Args:
         body (AdsWordPressHeartbeatBody | Unset):

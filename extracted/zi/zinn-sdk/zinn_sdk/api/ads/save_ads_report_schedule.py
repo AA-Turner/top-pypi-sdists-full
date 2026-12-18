@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsReportScheduleInput,
 ) -> Response[Error | SaveAdsReportScheduleResponse200 | SaveAdsReportScheduleResponse201]:
-    """Create or replace a client's weekly or monthly PDF report (za-200).
+    """Create or replace a client's weekly or monthly PDF report.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.save`. One schedule per client organisation
     and cadence: posting the same cadence again replaces it (200), a new one answers 201. Weekly reports
@@ -125,7 +125,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsReportScheduleInput,
 ) -> Error | SaveAdsReportScheduleResponse200 | SaveAdsReportScheduleResponse201 | None:
-    """Create or replace a client's weekly or monthly PDF report (za-200).
+    """Create or replace a client's weekly or monthly PDF report.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.save`. One schedule per client organisation
     and cadence: posting the same cadence again replaces it (200), a new one answers 201. Weekly reports
@@ -154,7 +154,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsReportScheduleInput,
 ) -> Response[Error | SaveAdsReportScheduleResponse200 | SaveAdsReportScheduleResponse201]:
-    """Create or replace a client's weekly or monthly PDF report (za-200).
+    """Create or replace a client's weekly or monthly PDF report.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.save`. One schedule per client organisation
     and cadence: posting the same cadence again replaces it (200), a new one answers 201. Weekly reports
@@ -186,7 +186,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsReportScheduleInput,
 ) -> Error | SaveAdsReportScheduleResponse200 | SaveAdsReportScheduleResponse201 | None:
-    """Create or replace a client's weekly or monthly PDF report (za-200).
+    """Create or replace a client's weekly or monthly PDF report.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.save`. One schedule per client organisation
     and cadence: posting the same cadence again replaces it (200), a new one answers 201. Weekly reports

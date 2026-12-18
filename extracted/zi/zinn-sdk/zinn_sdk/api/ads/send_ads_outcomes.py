@@ -107,7 +107,7 @@ def sync_detailed(
     outcome twice. A plain `email` is SHA-256-hashed at the door and dropped. `201` when any was new.
     `free_listing` is a free sign-up that is not a sale: omit `value_minor` (or send `0` with
     `currency`) and map it to its own, usually secondary, upload action. `renewal` is a plugin
-    subscription / licence renewed (za-96): it goes to its own secondary action (the plugin feed,
+    subscription / licence renewed: it goes to its own secondary action (the plugin feed,
     `getAdsPluginFeed`), never counted as a new sale. `consent` is stored per conversion and passed to
     the network exactly as sent; withdraw an outcome with `retractAdsOutcomes`. A long-lived API key
     (`zdk_…`) holding `ads.outcomes.write` (or `ads.manage`) in the connection's organisation
@@ -154,7 +154,7 @@ def sync(
     outcome twice. A plain `email` is SHA-256-hashed at the door and dropped. `201` when any was new.
     `free_listing` is a free sign-up that is not a sale: omit `value_minor` (or send `0` with
     `currency`) and map it to its own, usually secondary, upload action. `renewal` is a plugin
-    subscription / licence renewed (za-96): it goes to its own secondary action (the plugin feed,
+    subscription / licence renewed: it goes to its own secondary action (the plugin feed,
     `getAdsPluginFeed`), never counted as a new sale. `consent` is stored per conversion and passed to
     the network exactly as sent; withdraw an outcome with `retractAdsOutcomes`. A long-lived API key
     (`zdk_…`) holding `ads.outcomes.write` (or `ads.manage`) in the connection's organisation
@@ -196,7 +196,7 @@ async def asyncio_detailed(
     outcome twice. A plain `email` is SHA-256-hashed at the door and dropped. `201` when any was new.
     `free_listing` is a free sign-up that is not a sale: omit `value_minor` (or send `0` with
     `currency`) and map it to its own, usually secondary, upload action. `renewal` is a plugin
-    subscription / licence renewed (za-96): it goes to its own secondary action (the plugin feed,
+    subscription / licence renewed: it goes to its own secondary action (the plugin feed,
     `getAdsPluginFeed`), never counted as a new sale. `consent` is stored per conversion and passed to
     the network exactly as sent; withdraw an outcome with `retractAdsOutcomes`. A long-lived API key
     (`zdk_…`) holding `ads.outcomes.write` (or `ads.manage`) in the connection's organisation
@@ -241,7 +241,7 @@ async def asyncio(
     outcome twice. A plain `email` is SHA-256-hashed at the door and dropped. `201` when any was new.
     `free_listing` is a free sign-up that is not a sale: omit `value_minor` (or send `0` with
     `currency`) and map it to its own, usually secondary, upload action. `renewal` is a plugin
-    subscription / licence renewed (za-96): it goes to its own secondary action (the plugin feed,
+    subscription / licence renewed: it goes to its own secondary action (the plugin feed,
     `getAdsPluginFeed`), never counted as a new sale. `consent` is stored per conversion and passed to
     the network exactly as sent; withdraw an outcome with `retractAdsOutcomes`. A long-lived API key
     (`zdk_…`) holding `ads.outcomes.write` (or `ads.manage`) in the connection's organisation

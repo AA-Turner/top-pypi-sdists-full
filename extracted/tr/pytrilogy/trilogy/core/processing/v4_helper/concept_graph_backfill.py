@@ -9,11 +9,9 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     Derivation,
 )
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildFilterItem,
-)
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFilterItem
 
 from .concept_graph_base import (
     _Walk,
@@ -73,28 +71,16 @@ def _reaches_only_sets(
     attrs: dict[str, ConceptAttrs],
     src: str,
     shown: Collection[str],
-    beside_sets: Collection[str],
     conditioned: Mapping[str, str] | None = None,
 ) -> bool:
     """A WHERE value no barrier of the statement's rows consumed: each reader
-    is a set's, or (`conditioned`) a shown filter's condition's."""
+    is a set's, or (`conditioned`) a shown filter's condition's. A `by *`
+    total an atom reads beside a membership is one too
+    (`Filters.total_beside_a_set_gates_the_rows`)."""
     return all(
         attrs[succ].existence_only
-        or not _total_beside_a_set(src, attrs, beside_sets)
-        and _feeds_only_sets(graph, edges, attrs, succ, shown, set(), conditioned)
+        or _feeds_only_sets(graph, edges, attrs, succ, shown, set(), conditioned)
         for succ in graph.successors(src)
-    )
-
-
-def _total_beside_a_set(
-    node: str, attrs: dict[str, ConceptAttrs], beside_sets: Collection[str]
-) -> bool:
-    """A `by *` total an atom reads beside a membership (`total > x or tag in
-    <set>`): backfilled onto the statement's rows, its scan finds no plan. In
-    an atom of its own it gates them (`Filters.total_gate_reaches_the_rows`)."""
-    return (
-        ALL_ROWS_ADDRESS in attrs[node].grain_components
-        and attrs[node].address in beside_sets
     )
 
 
@@ -271,7 +257,6 @@ class _AtomUses:
     existence_args: set[str]
     # (existence address, row address)
     existence_pairs: list[tuple[str, str]]
-    beside_sets: set[str]
     gate_grains: dict[str, frozenset[str]]
     gate_peers: dict[str, set[str]]
 
@@ -346,9 +331,7 @@ def _backfill_sources(
     backfill = [
         src
         for src in eligible
-        if _reaches_only_sets(
-            graph, edges, attrs, src, mandatory_blank_ids, uses.beside_sets
-        )
+        if _reaches_only_sets(graph, edges, attrs, src, mandatory_blank_ids)
     ]
     # reaching a shown filter only through its condition's aggregate, the
     # condition gates the filter's own rows
@@ -363,7 +346,6 @@ def _backfill_sources(
             attrs,
             src,
             mandatory_blank_ids,
-            uses.beside_sets,
             conditioned,
         )
     }
@@ -382,7 +364,6 @@ def _backfill_sources(
             attrs,
             src,
             mandatory_blank_ids,
-            uses.beside_sets,
             conditioned,
         )
     }

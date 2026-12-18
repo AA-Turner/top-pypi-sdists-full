@@ -17,7 +17,7 @@ T = TypeVar("T", bound="PluginClick")
 
 @_attrs_define
 class PluginClick:
-    """what the plugin sites' click beacon sends.
+    """What the plugin sites' click beacon sends.
 
     Attributes:
         href (str): The link clicked — a `checkout.freemius.com` checkout, a wordpress.org plugin page or a GitHub zip.

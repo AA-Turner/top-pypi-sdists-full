@@ -24,9 +24,8 @@ from keystonemiddleware.tests.unit import utils
 
 
 class BaseAuthTokenTestCase(utils.MiddlewareTestCase):
-
     def setUp(self):
-        super(BaseAuthTokenTestCase, self).setUp()
+        super().setUp()
         self.requests_mock = self.useFixture(rm_fixture.Fixture())
         self.logger = fixtures.FakeLogger(level=logging.DEBUG)
         self.cfg = self.useFixture(cfg_fixture.Config(conf=cfg.ConfigOpts()))
@@ -42,15 +41,21 @@ class BaseAuthTokenTestCase(utils.MiddlewareTestCase):
             opts = conf or {}
         else:
             opts = {
-                'oslo_config_config': self.cfg.conf,
+                "oslo_config_config": self.cfg.conf,
             }
             opts.update(conf or {})
 
         return auth_token.AuthProtocol(_do_cb, opts)
 
-    def call(self, middleware, method='GET', path='/', headers=None,
-             expected_status=http_client.OK,
-             expected_body_string=None):
+    def call(
+        self,
+        middleware,
+        method="GET",
+        path="/",
+        headers=None,
+        expected_status=http_client.OK,
+        expected_body_string=None,
+    ):
         req = webob.Request.blank(path)
         req.method = method
 

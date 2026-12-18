@@ -13,6 +13,8 @@ Env vars:
   PROBE_SERVICE_TOKEN a team API key (probe_svc_...): read-only, reads as the admin who made
                       it; outranks a login in the config file, and refuses to sit beside PROBE_TOKEN
   PROBE_INGEST_TOKEN  an ingest token (ros_ing_...) for /ingest
+  PROBE_KEY_LIMIT     `daemon` or `read`: the `X-Probe-Key-Limit` every request of this process
+                      sends (the daemon's jailed CLI runs with `daemon`; `machine_key.py`)
   PROBE_HMAC_SECRET   optional shared secret for the X-Signature body HMAC on /ingest
   PROBE_WORKSPACE     this computer's workspace (an id or a slug), overriding the context file
   PROBE_WORKSPACE_LIMIT  limit this process's reads to one workspace (an id or a slug), or
@@ -37,9 +39,11 @@ written by the Probe wizard's sign-in (``npx -y probe-research@latest``), which 
 via the browser handoff; ``probe wizard --action login --token`` is the air-gap-friendly
 paste path.
 
-``mcp_token`` is a separate credential from ``token``: it is a ``scopes:['read']`` token
-handed to an MCP client (wider blast radius than the CLI), so it cannot write if leaked.
-Nothing falls back from one to the other; the wizard writes it.
+``token`` is the machine key once the context marks it so (``token_kind``/``token_sha256``,
+`machine_key.py`): one key for the CLI, the daemon (`X-Probe-Key-Limit: daemon`) and the MCP
+server (``read``). ``mcp_token``, ``companion_token`` and ``ingest_token`` are LEGACY per-purpose
+keys, read only where no machine key exists. ``mcp_token`` is a ``scopes:['read']`` token handed
+to an MCP client; nothing falls back from it to a plain ``token`` (writable).
 
 Shape (v2)
 ----------
@@ -82,11 +86,27 @@ import time
 from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 from probe.foundation.compat.compat import StrEnum
 from pathlib import Path
 
 from ...foundation.durable import homedir
+from ...foundation.key_limit import LIMIT_ENV as KEY_LIMIT_ENV
+from ...foundation.machine_slot import (
+    MACHINES_KEY,
+    SLOT_FIELDS,
+    TOKEN_DEVICE_KEY,
+    SignInPlace,
+    choose_sign_in_place,
+    get_slot,
+    has_other_machine_key,
+    is_machine_marked,
+    is_shared_home,
+    pick_machine_credentials,
+    remove_sign_in,
+    update_context,
+    write_sign_in,
+)
 from .credential_choice import choose_api_credential, rank_of
 from .workspace_limit import LIMIT_ENV
 
@@ -446,16 +466,45 @@ def normalize_endpoint(url: str | None) -> str:
 
 
 def load_context(name: str | None = None, *, is_strict: bool = False) -> dict:
-    """The flat credential dict for one context. ``{}`` when it does not exist (``is_strict``: only then).
+    """The flat credential dict for one context, as this computer reads it: its own key only (F1 D22,
+    `foundation/machine_slot`). ``{}`` when it does not exist (``is_strict``: only then).
 
-    ``load_file()`` is the whole file, every context.
+    ``load_file()`` is the whole file, every context; `load_raw_context` one context with every computer's key.
     """
+    context = load_raw_context(name, is_strict=is_strict)
+    if MACHINES_KEY not in context and TOKEN_DEVICE_KEY not in context:
+        return context  # no slots and no known owner: the top-level key, as before
+    return pick_machine_credentials(context, get_this_device_id())
+
+
+def load_raw_context(name: str | None = None, *, is_strict: bool = False) -> dict:
+    """One context as stored, every computer's slot in it: for the writers and sign-out, never to send a key."""
     data = load_file(strict=is_strict)
     contexts = data.get(CONTEXTS_KEY)
     if not isinstance(contexts, dict):
         return {}
-    ctx = contexts.get(name or current_context_name(data))
-    return ctx if isinstance(ctx, dict) else {}
+    context = contexts.get(name or current_context_name(data))
+    return context if isinstance(context, dict) else {}
+
+
+def get_this_device_id() -> str | None:
+    """This computer's saved machine id (`device_identity`), None where none was made: a read never mints one."""
+    try:
+        from .device_identity import read_device_instance_id
+
+        return read_device_instance_id()
+    except Exception:  # noqa: BLE001 -- no id: no slot of its own
+        return None
+
+
+def ensure_this_device_id() -> str | None:
+    """This computer's machine id, minted on first use (a sign-in names it), None when it cannot be kept."""
+    try:
+        from .device_identity import device_instance_id
+
+        return device_instance_id()
+    except Exception:  # noqa: BLE001 -- no id: the key goes where it went before slots
+        return None
 
 
 def _write_target(path: Path) -> Path:
@@ -551,39 +600,127 @@ def save_context(updates: dict, *, name: str | None = None) -> Path:
     """Merge ``updates`` into one context and persist the whole file.
 
     Read-modify-write of the *file*, so one context never drops another. A key set to None
-    is removed (clears a credential without its neighbours).
+    is removed (clears a credential without its neighbours). A key's own records (`SLOT_FIELDS`) go to this
+    computer's slot when it has one (F1 D22); a new sign-in key goes through `save_machine_sign_in`.
     """
+
+    def change(context: dict) -> dict:
+        is_owned = (MACHINES_KEY in context or TOKEN_DEVICE_KEY in context) and any(f in SLOT_FIELDS for f in updates)
+        return update_context(context, get_this_device_id() if is_owned else None, updates)
+
+    path, _, is_current = _change_context(name, change)
+    if updates.get("token"):
+        _clear_retired_mark(str(updates["token"]), is_current)
+    return path
+
+
+def save_machine_sign_in(device_id: str | None, key: str, updates: dict, *, name: str | None = None) -> Path:
+    """Save a sign-in's ``key`` (and ``updates`` beside it) where this computer reads it (F1 D22): its slot, or the
+    top-level key with ``token_device`` when that is empty or its own; never over another computer's key. An
+    unclaimed machine key is asked about once (`machine_key.fetch_key_answer`, outside the config lock)."""
+    from .device_identity import device_file
+    from .hosted import is_same_service
+
+    updates = {field: value for field, value in updates.items() if field != TOKEN_KEY}
+    name = name or current_context_name()  # one context from the read to the write
+    before = load_raw_context(name, is_strict=True)
+    is_shared = bool(device_id) and is_shared_home(device_file(), device_id)
+    place = choose_sign_in_place(before, device_id, key, is_shared=is_shared)
+    if place is SignInPlace.ASK:
+        from .machine_key import KeyAnswer, fetch_key_answer
+
+        # The old key goes only where it was saved for, never to the new sign-in's server.
+        answer = fetch_key_answer(str(before.get(BASE_URL_KEY) or DEFAULT_BASE_URL), str(before[TOKEN_KEY]))
+        place = SignInPlace.TOP_LEVEL if answer in (KeyAnswer.OURS, KeyAnswer.DEAD) else SignInPlace.SLOT
+
+    def get_owner(context: dict) -> tuple:
+        return context.get(TOKEN_KEY), context.get(TOKEN_DEVICE_KEY), get_slot(context, device_id)
+
+    def change(context: dict) -> dict:
+        saved_base, base = context.get(BASE_URL_KEY) or DEFAULT_BASE_URL, updates.get(BASE_URL_KEY)
+        if base and has_other_machine_key(context, device_id) and not is_same_service(base, saved_base):
+            from .. import errors  # the shared address would send another computer's key to this server
+
+            raise errors.RosError(f"another computer on this home is signed in to {saved_base} in context {name!r}: "
+                                  f"sign in to {base} in a context of its own (`probe login --context <name>`)")
+        chosen = place
+        if get_owner(context) != get_owner(before):  # changed meanwhile: decided again, with no asking
+            again = choose_sign_in_place(context, device_id, key, is_shared=is_shared)
+            chosen = SignInPlace.SLOT if again is SignInPlace.ASK else again
+        return write_sign_in(context, device_id, key, updates, chosen)
+
+    path, _, is_current = _change_context(name, change)
+    _clear_retired_mark(key, is_current)
+    return path
+
+
+def clear_machine_sign_in(device_id: str | None, name: str | None = None) -> bool:
+    """Sign this computer out of one context (F1 D28): its key goes; the shared keys and the context itself go
+    only when no other computer's key is left (as `clear_context`), decided under the lock. True when cleared."""
+    return not _clear_context(name, lambda context: remove_sign_in(context, device_id))[1]
+
+
+#: Fingerprints of keys `stamp_token_device` looked at in this process.
+_stamp_checked: set[str] = set()
+
+
+def stamp_token_device(token: str | None) -> None:
+    """F1 D23: the server accepted the context's top-level machine key from this computer: name it the owner
+    (``token_device``), looked at once per key per process. Never on a shared home, where an acceptance proves
+    nothing while the server's device check is off. Never raises."""
+    import hashlib
+
+    fingerprint = hashlib.sha256(token.encode("utf-8")).hexdigest() if token else ""
+    if not fingerprint or fingerprint in _stamp_checked:
+        return
+    _stamp_checked.add(fingerprint)
+    try:
+        from .device_identity import device_file
+
+        context = load_raw_context()
+        device_id = get_this_device_id()
+        if (context.get(TOKEN_KEY) != token or context.get(TOKEN_DEVICE_KEY) or MACHINES_KEY in context
+                or not is_machine_marked(context) or not device_id or is_shared_home(device_file(), device_id)):
+            return
+
+        def change(current: dict) -> dict:
+            if current.get(TOKEN_KEY) == token and not current.get(TOKEN_DEVICE_KEY) and MACHINES_KEY not in current:
+                current[TOKEN_DEVICE_KEY] = device_id
+            return current
+
+        _change_context(None, change)
+    except Exception:  # noqa: BLE001 -- a note; the key works either way
+        return
+
+
+def _change_context(name: str | None, change: Callable[[dict], dict]) -> tuple[Path, dict, bool]:
+    """``change`` one context under the config lock: (path, the new context, whether it is the active one)."""
     path = config_path()
     target_path = _write_target(path)
     with _config_lock(target_path, _resolved=True):
         data = _load_json_file(target_path, strict=True, migrate=True) or {
-            VERSION_KEY: CONFIG_VERSION,
-            CURRENT_CONTEXT_KEY: DEFAULT_CONTEXT,
-            CONTEXTS_KEY: {},
-        }
+            VERSION_KEY: CONFIG_VERSION, CURRENT_CONTEXT_KEY: DEFAULT_CONTEXT, CONTEXTS_KEY: {}}
         data.setdefault(CONTEXTS_KEY, {})
         target = name or current_context_name(data)
-        ctx = dict(data[CONTEXTS_KEY].get(target) or {})
-        for key, value in updates.items():
-            if value is None:
-                ctx.pop(key, None)
-            else:
-                ctx[key] = value
-        data[CONTEXTS_KEY][target] = ctx
+        context = change(dict(data[CONTEXTS_KEY].get(target) or {}))
+        data[CONTEXTS_KEY][target] = context
         data[CURRENT_CONTEXT_KEY] = data.get(CURRENT_CONTEXT_KEY) or target
-        is_current = data[CURRENT_CONTEXT_KEY] == target
         data[VERSION_KEY] = CONFIG_VERSION
         _save_json_file(target_path, data, private=True, _resolved=True)
-    if updates.get("token") and is_current and not os.environ.get(CONFIG_PATH_ENV):
-        # A sign-in (a new key): a machine Probe retired (its old key refused for good) starts services again
-        # (T6). The refused key written back (a context copied or migrated), a key for another context, or one
-        # saved to a job's own config (`PROBE_CONFIG_PATH`) is no sign-in here.
-        from ...foundation.retired_mark import clear_retired_mark, get_fingerprint, load_retired_mark
+    return path, context, data[CURRENT_CONTEXT_KEY] == target
 
-        mark = load_retired_mark()
-        if mark is not None and mark.fingerprint != get_fingerprint(str(updates["token"])):
-            clear_retired_mark(mark.fingerprint)
-    return path
+
+def _clear_retired_mark(token: str, is_current: bool) -> None:
+    """A sign-in (a new key): a machine Probe retired (its old key refused for good) starts services again (T6).
+    The refused key written back (a context copied or migrated), a key for another context, or one saved to a
+    job's own config (`PROBE_CONFIG_PATH`) is no sign-in here."""
+    if not is_current or os.environ.get(CONFIG_PATH_ENV):
+        return
+    from ...foundation.retired_mark import clear_retired_mark, get_fingerprint, load_retired_mark
+
+    mark = load_retired_mark()
+    if mark is not None and mark.fingerprint != get_fingerprint(token):
+        clear_retired_mark(mark.fingerprint)
 
 
 def use_context(name: str) -> Path:
@@ -622,25 +759,32 @@ def clear_context(name: str | None = None) -> Path:
 
     Not the whole file: logging out of staging must not sign you out of prod.
     """
+    return _clear_context(name, lambda context: {})[0]
+
+
+def _clear_context(name: str | None, change: Callable[[dict], dict]) -> tuple[Path, dict]:
+    """``change`` one context under the config lock, ``{}`` wiping it: (path, what is left)."""
     path = config_path()
     target_path = _write_target(path)
     with _config_lock(target_path, _resolved=True):
         data = _load_json_file(target_path, strict=True, migrate=True)
         contexts = data.get(CONTEXTS_KEY)
         if not isinstance(contexts, dict):
-            return path
+            return path, {}
         target = name or current_context_name(data)
+        left: dict = {}
         if target in contexts:
             # Wipe, do not subtract known keys: removing only `_CONTEXT_KEYS` would fail OPEN
             # (`_migrate` carries unknown keys, so an unfamiliar credential would survive logout).
-            contexts[target] = {}
+            left = change(contexts[target]) if isinstance(contexts[target], dict) else {}
+            contexts[target] = left
         data[CONTEXTS_KEY] = contexts
         # Strip stray TOP-LEVEL credentials too: an OLDER probe could write `token` at the root
         # of a v2 file (`_migrate` leaves it), outliving every logout and still authenticating.
         for key in _CONTEXT_KEYS:
             data.pop(key, None)
         _save_json_file(target_path, data, private=True, _resolved=True)
-        return path
+        return path, left
 
 
 def clear_file() -> None:
@@ -674,6 +818,9 @@ class Settings:
     #: `/v1` sends `service_token`, not `token`: a key given more explicitly than the stored login (D13). The
     #: login stays on `token` for sign-in and identity checks (`credential_choice.py`).
     should_use_service_token: bool = False
+    #: `X-Probe-Key-Limit` every request sends (`daemon`, `read`), None for the full key. `resolve()` reads
+    #: `PROBE_KEY_LIMIT`; the MCP pool and the drain set it themselves (`machine_key.py`).
+    key_limit: str | None = None
 
     def get_api_bearer(self) -> str | None:
         """The credential a `/v1` request carries."""
@@ -763,6 +910,7 @@ def resolve(
         workspace_limit=limit,
         workspace_source=workspace_source,
         project_source=project_source,
+        key_limit=(env.get(KEY_LIMIT_ENV) or "").strip() or None,
     )
 
 

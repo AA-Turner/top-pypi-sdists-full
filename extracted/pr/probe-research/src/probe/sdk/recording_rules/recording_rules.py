@@ -26,7 +26,9 @@ credential), decided separately and first. Explicit ``log_artifact`` and ``inclu
 backtrack (``*a*a*a*a*a*a*a*a*b`` took 51 s on a 60-character name). Patterns over ``MAX_STARS`` ``*``,
 ``MAX_DOUBLE_STARS`` ``**`` or ``MAX_PATTERN_CHARS``, lines past ``MAX_PATTERNS`` and bytes past
 ``MAX_FILE_BYTES`` are skipped with a warning. Only a regular file is read (a FIFO would block
-``probe.init()``); an unreadable one is named; UTF-16 (PowerShell ``>``) is decoded.
+``probe.init()``); an unreadable one is named; UTF-16 (PowerShell ``>``) is decoded. A read costs two or three
+calls the first time (more under a link to a missing folder) and usually none after: folders and settled
+answers are cached (D7, 4963f06c).
 
 **Opt-in, no default patterns (D22)**: with no file, variable or argument :func:`load` returns ``None``
 and ``pathspec`` is never imported.
@@ -37,7 +39,7 @@ Same text, unabridged: DESIGN.md in this folder.
 from __future__ import annotations
 
 import codecs
-import functools
+import errno
 import os
 import stat
 import subprocess
@@ -65,6 +67,10 @@ MAX_STARS = 3
 MAX_DOUBLE_STARS = 2
 #: Verdicts cached per folder (the read hook asks per open); cleared when full.
 _CACHE_MAX = 8_192
+#: Resolved folders and whole answers cached (`_real_dir`, `IgnoreRules.ignored`); cleared when full.
+_ANSWERS_MAX = 65_536
+#: Link hops followed by hand before handing the path to ``realpath`` (Linux stops at 40, ELOOP).
+_MAX_LINK_HOPS = 40
 #: Root top-level entries scanned for excluded symlinks, and link targets kept (`IgnoreRules._link_targets`).
 MAX_LINK_SCAN = 10_000
 MAX_LINK_TARGETS = 64
@@ -87,10 +93,108 @@ def _toplevel(cwd: str) -> str | None:
     return top if proc.returncode == 0 and top else None
 
 
-@functools.lru_cache(maxsize=4096)
+#: Resolved folders (`_real_dir`), keyed by folder as written; cleared when full.
+_REAL_DIRS: dict[str, str] = {}
+
+
 def _real_dir(directory: str) -> str:
-    """Cached ``realpath`` of a directory (the read hook asks per open; a million files come from a few directories)."""
-    return os.path.realpath(directory)
+    """``realpath`` of a directory, cached (see `_resolve_dir`)."""
+    return _resolve_dir(directory)[0]
+
+
+def _resolve_dir(directory: str) -> tuple[str, bool]:
+    """``realpath`` of a directory, and whether every step to it was found (only then is it cached, and only then
+    can an answer about a file in it be kept). A miss walks up to the nearest cached folder, then back down with one
+    ``lstat`` per new folder and one ``readlink`` per link, whose target is walked the same way from cached folders
+    but adds none of its own (NFS: 11,449 shard folders cost ~12 ``lstat`` per open before, 4963f06c). A missing
+    step may appear later as a link, so nothing at or below it is cached; a folder under a link to a missing folder
+    costs ~3 calls each time."""
+    real = _REAL_DIRS.get(directory)
+    if real is not None:
+        return real, True
+    if os.name == "nt" or not os.path.isabs(directory) or os.path.normpath(directory) != directory:
+        # Windows (junctions), `..`, relative (depends on the cwd, never cached): plain realpath.
+        real, error = _resolve_strictly(directory)
+        if error is None and os.path.isabs(directory):
+            _remember_dir(directory, real)
+        return real, error is None
+    head, real, names = _start_walk(directory)
+    links: list[tuple[str, list[str]]] = []  # each link being followed (as written), and the names after it
+    hops = 0
+    while True:
+        for depth, name in enumerate(names):
+            head, real = os.path.join(head, name), os.path.join(real, name)
+            try:
+                target = os.readlink(real) if stat.S_ISLNK(os.lstat(real).st_mode) else None
+            except OSError as exc:
+                if exc.errno not in (errno.ENOENT, errno.ENOTDIR):  # EIO, ESTALE, EACCES: as realpath decides
+                    return os.path.realpath(directory), False
+                return os.path.join(real, *_get_names_after(names, depth, links)), False  # not there: nor below it
+            except ValueError:  # a NUL in the path
+                return os.path.join(real, *_get_names_after(names, depth, links)), False
+            if target is None:
+                if not links:  # a folder on a link's target path is cached only when read itself
+                    _remember_dir(head, real)
+                continue
+            hops += 1
+            if hops > _MAX_LINK_HOPS:  # a loop or a long chain: as realpath decides (ELOOP)
+                return os.path.realpath(directory), False
+            target = _get_target_path(real, target)
+            if os.pardir not in target.split(os.sep):
+                links.append((head, names[depth + 1 :]))
+                head, real, names = _start_walk(os.path.normpath(target))
+                break
+            # `missing/../x` lands elsewhere once `missing` appears as a link: every step must exist.
+            real, error = _resolve_strictly(real)
+            if error is not None:
+                if error not in (errno.ENOENT, errno.ENOTDIR):
+                    return os.path.realpath(directory), False
+                return os.path.join(real, *_get_names_after(names, depth, links)), False
+            if not links:
+                _remember_dir(head, real)
+        else:  # every name walked (also after a pop): this target is resolved
+            if not links:
+                return real, True
+            head, names = links.pop()  # the link's target is resolved: so is the link
+            if not links:
+                _remember_dir(head, real)
+
+
+def _start_walk(directory: str) -> tuple[str, str, list[str]]:
+    """The nearest cached folder at or above ``directory`` (clean, absolute), its real path, and the names below it."""
+    names: list[str] = []
+    head = directory
+    while (real := _REAL_DIRS.get(head)) is None:
+        parent, name = os.path.split(head)
+        if not name:  # the filesystem root (`//` resolves to `/`)
+            real = os.path.realpath(head)
+            break
+        names.append(name)
+        head = parent
+    names.reverse()
+    return head, real, names
+
+
+def _get_names_after(names: list[str], depth: int, links: list[tuple[str, list[str]]]) -> list[str]:
+    """The names still to walk past ``names[depth]``, the links' own included (innermost first)."""
+    return [*names[depth + 1 :], *(name for _, after in reversed(links) for name in after)]
+
+
+def _resolve_strictly(path: str) -> tuple[str, int | None]:
+    """``realpath``, and the error number of the first step that failed (None: every step exists). A final check
+    on the end alone misses ``missing/../x``, which resolves elsewhere once ``missing`` appears as a link."""
+    try:
+        return os.path.realpath(path, strict=True), None
+    except OSError as exc:
+        return os.path.realpath(path), exc.errno or errno.ENOENT
+    except ValueError:  # a NUL in the path: both raise it; never there
+        return path, errno.ENOENT
+
+
+def _remember_dir(directory: str, real: str) -> None:
+    if len(_REAL_DIRS) >= _ANSWERS_MAX:
+        _REAL_DIRS.clear()
+    _REAL_DIRS[directory] = real
 
 
 def _under(full: str, root: str) -> str | None:
@@ -117,13 +221,51 @@ def _within(full: str, root: str) -> str | None:
     return rel
 
 
-def _resolved(full: str) -> str:
-    """``full`` with symlinks resolved cheaply: directory from the cache, then one ``lstat`` for the last component."""
+def _resolved(full: str) -> tuple[str, bool]:
+    """``full`` with symlinks resolved cheaply, and whether it is an existing entry that is not a link, in a folder
+    whose every step was found (an answer about it can be kept). The folder comes from the cache; then one
+    ``readlink`` per link hop, so a file link (DVC, git-annex) costs ~2 calls a read, not a full ``realpath``."""
     head, tail = os.path.split(full)
-    real = os.path.join(_real_dir(head), tail)
-    if os.path.islink(real):
-        real = os.path.realpath(real)
-    return real
+    folder, is_found = _resolve_dir(head)
+    real = os.path.join(folder, tail)
+    if os.name == "nt":  # junctions and `\\?\` targets: as before
+        try:
+            is_link = stat.S_ISLNK(os.lstat(real).st_mode)
+        except (OSError, ValueError):
+            return real, False
+        return (os.path.realpath(real), False) if is_link else (real, is_found)
+    for hop in range(_MAX_LINK_HOPS):
+        try:
+            target = os.readlink(real)
+        except OSError as exc:
+            return real, is_found and hop == 0 and exc.errno == errno.EINVAL  # EINVAL: there, and not a link
+        except ValueError:
+            return real, False
+        real = _follow_link(real, target)
+    return os.path.realpath(full), False  # a loop or a long chain: as realpath decides
+
+
+def _follow_link(link: str, target: str) -> str:
+    """Where ``link`` (in a resolved folder) points, its folder resolved; any ``..`` past the leading ones goes
+    through ``realpath``."""
+    target = _get_target_path(link, target)
+    head, tail = os.path.split(target)
+    if not tail or tail in (os.curdir, os.pardir):
+        return os.path.realpath(target)
+    return os.path.join(_real_dir(head), tail)
+
+
+def _get_target_path(link: str, target: str) -> str:
+    """``link``'s target (as ``readlink`` gives it) as an absolute path. ``link`` is in a resolved folder, so its
+    leading ``..`` only climb that folder and are applied as text."""
+    if os.path.isabs(target):
+        return target
+    base = os.path.dirname(link)
+    parts = target.split(os.sep)
+    while parts and parts[0] in ("", os.curdir, os.pardir):
+        if parts.pop(0) == os.pardir:
+            base = os.path.dirname(base)
+    return os.path.join(base, *parts) if parts else base
 
 
 def _trim_trailing_spaces(pattern: str) -> str:
@@ -287,6 +429,9 @@ class IgnoreRules:
     _elsewhere: Any = field(default=None, repr=False, compare=False)
     _anywhere: Any = field(default=None, repr=False, compare=False)
     _cache: dict = field(default_factory=dict, repr=False, compare=False)
+    #: Settled answers of `ignored` (D7): every exclusion; an allow only for an existing entry that is not a link,
+    #: in a folder whose every step was found.
+    _answers: dict = field(default_factory=dict, repr=False, compare=False)
     #: Computed once, when first needed (`_link_targets`).
     _memo: dict = field(default_factory=dict, repr=False, compare=False)
 
@@ -305,19 +450,37 @@ class IgnoreRules:
         ``capture_root`` is the asking capture's root (the output folder), for a path outside ``root``.
         ``follow`` is for a READ: matched as opened, then resolved, then against where the root's
         excluded links lead.
+
+        Cached (D7): an exclusion always; an allow only when a read found an existing entry that is not a
+        link, in a folder whose every step was found. A file not there yet (an open about to fail), a file in
+        a folder not fully found, or a link is decided fresh each time: it may appear, or be swapped, as a
+        link into an excluded folder.
         """
         full = os.path.abspath(os.path.join(base or self.root, path))
         if capture_root is not None:
             capture_root = os.path.abspath(capture_root)
+        key = (full, is_dir, capture_root, follow)
+        answer = self._answers.get(key)
+        if answer is not None:
+            return answer
+        answer, is_settled = self._decide(full, is_dir, capture_root, follow)
+        if answer or is_settled:
+            if len(self._answers) >= _ANSWERS_MAX:
+                self._answers.clear()
+            self._answers[key] = answer
+        return answer
+
+    def _decide(self, full: str, is_dir: bool, capture_root: str | None, should_follow: bool) -> tuple[bool, bool]:
+        """``(excluded, whether an allow may be cached)`` for one absolute path (see `ignored`)."""
         if self._verdict(full, is_dir, capture_root):
-            return True
-        if not follow:
-            return False
-        real = _resolved(full)
+            return True, True
+        if not should_follow:
+            return False, False
+        real, is_settled = _resolved(full)
         if real != full and self._verdict(real, is_dir, capture_root):
-            return True
+            return True, True
         targets = self._link_targets()
-        return bool(targets) and any(real == t or real.startswith(t + os.sep) for t in targets)
+        return bool(targets) and any(real == t or real.startswith(t + os.sep) for t in targets), is_settled
 
     def _verdict(self, full: str, is_dir: bool, capture_root: str | None) -> bool:
         """The patterns against one absolute path (where each applies: module docstring)."""

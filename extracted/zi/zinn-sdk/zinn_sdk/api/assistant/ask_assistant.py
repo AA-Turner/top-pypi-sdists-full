@@ -99,8 +99,8 @@ def sync_detailed(
     """Ask the assistant a question and get its answer.
 
      Synchronous: one request, two persisted turns, and the answer in the response. ⛔ Not `202` with a
-    poll — §2.16 forbids an interactive path behind a job queue, and a chat that answers on the next
-    poll is not a chat. Expect several seconds.
+    poll.16 forbids an interactive path behind a job queue, and a chat that answers on the next poll is
+    not a chat. Expect several seconds.
 
     The answer is grounded in **published knowledge-base articles** and, when `site_id` names one of
     your own sites, that site's health as read from our monitoring database. It cannot see another
@@ -146,8 +146,8 @@ def sync(
     """Ask the assistant a question and get its answer.
 
      Synchronous: one request, two persisted turns, and the answer in the response. ⛔ Not `202` with a
-    poll — §2.16 forbids an interactive path behind a job queue, and a chat that answers on the next
-    poll is not a chat. Expect several seconds.
+    poll.16 forbids an interactive path behind a job queue, and a chat that answers on the next poll is
+    not a chat. Expect several seconds.
 
     The answer is grounded in **published knowledge-base articles** and, when `site_id` names one of
     your own sites, that site's health as read from our monitoring database. It cannot see another
@@ -188,8 +188,8 @@ async def asyncio_detailed(
     """Ask the assistant a question and get its answer.
 
      Synchronous: one request, two persisted turns, and the answer in the response. ⛔ Not `202` with a
-    poll — §2.16 forbids an interactive path behind a job queue, and a chat that answers on the next
-    poll is not a chat. Expect several seconds.
+    poll.16 forbids an interactive path behind a job queue, and a chat that answers on the next poll is
+    not a chat. Expect several seconds.
 
     The answer is grounded in **published knowledge-base articles** and, when `site_id` names one of
     your own sites, that site's health as read from our monitoring database. It cannot see another
@@ -233,8 +233,8 @@ async def asyncio(
     """Ask the assistant a question and get its answer.
 
      Synchronous: one request, two persisted turns, and the answer in the response. ⛔ Not `202` with a
-    poll — §2.16 forbids an interactive path behind a job queue, and a chat that answers on the next
-    poll is not a chat. Expect several seconds.
+    poll.16 forbids an interactive path behind a job queue, and a chat that answers on the next poll is
+    not a chat. Expect several seconds.
 
     The answer is grounded in **published knowledge-base articles** and, when `site_id` names one of
     your own sites, that site's health as read from our monitoring database. It cannot see another

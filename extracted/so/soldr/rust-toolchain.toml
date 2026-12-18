@@ -1,4 +1,7 @@
 [toolchain]
-channel = "1.98.1"
+channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
+
+[soldr.test]
+skip_unchanged = true

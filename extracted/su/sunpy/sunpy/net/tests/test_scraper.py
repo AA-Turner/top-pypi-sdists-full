@@ -254,9 +254,10 @@ def test_yearly_overlap():
 )
 def test_http_errors_with_enqueue_limit(error_code, expected_number_calls, error_message):
     with patch("sunpy.net.scraper.urlopen") as mocked_urlopen:
-        mocked_urlopen.side_effect = HTTPError(
-            "https://example.com", error_code, error_message, {}, None
+        http_error = HTTPError(
+           "https://example.com", error_code, error_message, {}, None
         )
+        mocked_urlopen.side_effect = http_error
         time_range = TimeRange("2012/3/4", "2012/3/4 02:00")
         pattern = "https://proba2.sidc.be/lyra/data/bsd/{{year:4d}}/{{month:2d}}/{{day:2d}}/{{}}_lev{{Level:1d}}_std.fits"
         scraper = Scraper(format=pattern)
@@ -264,6 +265,7 @@ def test_http_errors_with_enqueue_limit(error_code, expected_number_calls, error
             scraper._httpfilelist(time_range)
         assert excinfo.value.code == error_code
         assert mocked_urlopen.call_count == expected_number_calls
+        http_error.close()
 
 
 def test_connection_error():
@@ -283,12 +285,14 @@ def test_http_404_error_debug_message(caplog):
             return ['https://test.com/']
         with patch('sunpy.net.scraper.urlopen') as mocked_urlopen:
             with patch.object(Scraper, 'range', patch_range):
-                mocked_urlopen.side_effect = HTTPError('https://example.com', 404, '', {}, None)
+                http_error = HTTPError('https://example.com', 404, '', {}, None)
+                mocked_urlopen.side_effect = http_error
                 time = TimeRange('2012/3/4', '2012/3/4 02:00')
                 pattern = "https://proba2.sidc.be/lyra/data/bsd/{{year:4d}}/{{month:2d}}/{{day:2d}}/{{}}_lev{{Level:1d}}_std.fits"
                 scraper = Scraper(format=pattern)
                 scraper._httpfilelist(time)
                 assert "Directory https://test.com/ not found." in caplog.text
+                http_error.close()
 
 
 def test_check_timerange():
@@ -328,3 +332,19 @@ def test_local_expected_directory_doesnt_exist(tmp_path):
     meta = s._extract_files_meta(TimeRange("2025-01-01", "2025-01-02"))
     assert len(files) == 1
     assert len(meta) == 1
+
+
+def test_scraper_url_with_percent_encoding():
+    s = Scraper('https://example.com/solar%20data/{{year:4d}}/{{month:2d}}/file_{{year:4d}}{{month:2d}}{{day:2d}}.fits')
+    assert 'solar%20data' in s.now
+
+
+def test_local_path_with_spaces_and_percent_encoding(tmp_path):
+    path = tmp_path / 'path with spaces' / '2025' / '01' / '01'
+    path.mkdir(parents=True)
+    with (path / 'test.txt').open('w') as file:
+        file.write('')
+    s = Scraper(format='/'.join([tmp_path.as_uri(), 'path%20with%20spaces', '{{year:4d}}', '{{month:2d}}', '{{day:2d}}', '{{file}}']))
+    files = s.filelist(TimeRange('2025-01-01', '2025-01-02'))
+    assert len(files) == 1
+    assert 'path%20with%20spaces' in files[0]

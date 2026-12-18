@@ -9,12 +9,29 @@
 //! Without arguments, ROW and COLUMN return the current cell's position
 
 use crate::args::{ArgSchema, CoercionPolicy, ShapeKind};
-use crate::function::Function;
+use crate::function::{Function, FunctionResolution};
 use crate::function_contract::{FunctionContextDependence, FunctionSemanticContract};
 use crate::traits::{ArgumentHandle, FunctionContext};
 use formualizer_common::{ArgKind, ExcelError, ExcelErrorKind, LiteralValue};
 use formualizer_macros::func_caps;
 use formualizer_parse::parser::ReferenceType;
+
+fn value_dimensions(arg: &ArgumentHandle<'_, '_>) -> Result<(usize, usize), ExcelError> {
+    let value = arg.value()?;
+    let one_cell_array =
+        matches!(&value, crate::traits::CalcValue::Range(view) if view.dims() == (1, 1));
+    // Keep the existing array materialization limits.
+    match value.into_literal() {
+        LiteralValue::Array(rows) => Ok((rows.len(), rows.first().map_or(0, Vec::len))),
+        // An error argument (`1/0`, `NA()`, a deleted reference's `#REF!`,
+        // an array too large to copy) is the result, as in Excel, not a
+        // one-cell shape. A one-cell array still has a size even when its
+        // cell is an error (`ROWS({#REF!})` and `ROWS(TAKE({#REF!;2},1))`
+        // are 1).
+        LiteralValue::Error(e) if !one_cell_array => Err(e),
+        _ => Ok((1, 1)),
+    }
+}
 
 #[derive(Debug)]
 pub struct RowFn;
@@ -124,6 +141,20 @@ impl Function for RowFn {
             Ok(r) => r,
             Err(e) => return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(e))),
         };
+
+        if let ReferenceType::Range {
+            start_row, end_row, ..
+        } = &reference
+            && args[0].in_fixed_array_formula()
+        {
+            let start = start_row.unwrap_or(1);
+            let end = end_row.unwrap_or(1_048_576);
+            let first = i64::from(start.min(end));
+            let len = start.abs_diff(end) as usize + 1;
+            return crate::builtins::utils::generate_array((len, 1), ctx, |r, _| {
+                Ok(LiteralValue::Int(first + r as i64))
+            });
+        }
 
         // Extract row number from reference (1-based)
         let row_1based = match &reference {
@@ -251,8 +282,8 @@ impl Function for RowsFn {
             )));
         }
 
-        // Try to get reference first, fall back to array literal
-        if let Ok(reference) = args[0].as_reference_or_eval() {
+        // Keep the value fallback cached for value_dimensions.
+        if let FunctionResolution::Reference(reference) = args[0].resolve_reference_or_value()? {
             // Calculate number of rows
             let rows = match &reference {
                 ReferenceType::Cell { .. } => 1,
@@ -289,12 +320,7 @@ impl Function for RowsFn {
             };
             Ok(crate::traits::CalcValue::Scalar(LiteralValue::Int(rows)))
         } else {
-            // Handle array literal
-            let v = args[0].value()?.into_literal();
-            let rows = match v {
-                LiteralValue::Array(arr) => arr.len() as i64,
-                _ => 1,
-            };
+            let rows = value_dimensions(&args[0])?.0 as i64;
             Ok(crate::traits::CalcValue::Scalar(LiteralValue::Int(rows)))
         }
     }
@@ -408,6 +434,20 @@ impl Function for ColumnFn {
             Ok(r) => r,
             Err(e) => return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(e))),
         };
+
+        if let ReferenceType::Range {
+            start_col, end_col, ..
+        } = &reference
+            && args[0].in_fixed_array_formula()
+        {
+            let start = start_col.unwrap_or(1);
+            let end = end_col.unwrap_or(16_384);
+            let first = i64::from(start.min(end));
+            let len = start.abs_diff(end) as usize + 1;
+            return crate::builtins::utils::generate_array((1, len), ctx, |_, c| {
+                Ok(LiteralValue::Int(first + c as i64))
+            });
+        }
 
         // Extract column number from reference (1-based)
         let col_1based = match &reference {
@@ -535,8 +575,8 @@ impl Function for ColumnsFn {
             )));
         }
 
-        // Try to get reference first, fall back to array literal
-        if let Ok(reference) = args[0].as_reference_or_eval() {
+        // Keep the value fallback cached for value_dimensions.
+        if let FunctionResolution::Reference(reference) = args[0].resolve_reference_or_value()? {
             // Calculate number of columns
             let cols = match &reference {
                 ReferenceType::Cell { .. } => 1,
@@ -573,12 +613,7 @@ impl Function for ColumnsFn {
             };
             Ok(crate::traits::CalcValue::Scalar(LiteralValue::Int(cols)))
         } else {
-            // Handle array literal
-            let v = args[0].value()?.into_literal();
-            let cols = match v {
-                LiteralValue::Array(arr) => arr.first().map(|r| r.len()).unwrap_or(0) as i64,
-                _ => 1,
-            };
+            let cols = value_dimensions(&args[0])?.1 as i64;
             Ok(crate::traits::CalcValue::Scalar(LiteralValue::Int(cols)))
         }
     }
@@ -1045,5 +1080,40 @@ mod tests {
             .into_literal();
         assert_eq!(r_count, LiteralValue::Int(5));
         assert_eq!(c_count, LiteralValue::Int(3));
+    }
+
+    #[test]
+    fn rows_columns_return_an_error_argument() {
+        // `ROWS(1/0)` / `COLUMNS(NA())`: the error is the result, not a 1x1 shape.
+        let wb = TestWorkbook::new()
+            .with_function(Arc::new(RowsFn))
+            .with_function(Arc::new(ColumnsFn));
+        let ctx = wb.interpreter();
+        for name in ["ROWS", "COLUMNS"] {
+            let f = ctx.context.get_function("", name).unwrap();
+            for kind in [ExcelErrorKind::Div, ExcelErrorKind::Na] {
+                let error = ASTNode::new(
+                    ASTNodeType::Literal(LiteralValue::Error(ExcelError::new(kind))),
+                    None,
+                );
+                let args = vec![ArgumentHandle::new(&error, &ctx)];
+                let result = match f.dispatch(&args, &ctx.function_context(None)) {
+                    Ok(value) => value.into_literal(),
+                    Err(error) => LiteralValue::Error(error),
+                };
+                assert!(
+                    matches!(&result, LiteralValue::Error(e) if e.kind == kind),
+                    "{name}: {result:?}"
+                );
+            }
+            // a scalar value is still one row / column
+            let five = ASTNode::new(ASTNodeType::Literal(LiteralValue::Number(5.0)), None);
+            let args = vec![ArgumentHandle::new(&five, &ctx)];
+            let result = f
+                .dispatch(&args, &ctx.function_context(None))
+                .unwrap()
+                .into_literal();
+            assert_eq!(result, LiteralValue::Int(1), "{name}");
+        }
     }
 }

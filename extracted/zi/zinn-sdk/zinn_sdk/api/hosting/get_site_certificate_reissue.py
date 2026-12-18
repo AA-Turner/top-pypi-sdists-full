@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[Error | SiteCertificateReissueRun]:
     """The latest certificate re-issue run for this site.
 
-     P4-014. The run the certificate card's "Try again" started (or staff started from the recovery
-    panel), so the card can follow it to a result without a reload. `status` is `none` when no re-issue
-    has ever run. Answers 503 when the workflow engine cannot be asked, never `none`.
+     The run the certificate card's "Try again" started (or staff started from the recovery panel), so
+    the card can follow it to a result without a reload. `status` is `none` when no re-issue has ever
+    run. Answers 503 when the workflow engine cannot be asked, never `none`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -112,9 +112,9 @@ def sync(
 ) -> Error | SiteCertificateReissueRun | None:
     """The latest certificate re-issue run for this site.
 
-     P4-014. The run the certificate card's "Try again" started (or staff started from the recovery
-    panel), so the card can follow it to a result without a reload. `status` is `none` when no re-issue
-    has ever run. Answers 503 when the workflow engine cannot be asked, never `none`.
+     The run the certificate card's "Try again" started (or staff started from the recovery panel), so
+    the card can follow it to a result without a reload. `status` is `none` when no re-issue has ever
+    run. Answers 503 when the workflow engine cannot be asked, never `none`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -141,9 +141,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteCertificateReissueRun]:
     """The latest certificate re-issue run for this site.
 
-     P4-014. The run the certificate card's "Try again" started (or staff started from the recovery
-    panel), so the card can follow it to a result without a reload. `status` is `none` when no re-issue
-    has ever run. Answers 503 when the workflow engine cannot be asked, never `none`.
+     The run the certificate card's "Try again" started (or staff started from the recovery panel), so
+    the card can follow it to a result without a reload. `status` is `none` when no re-issue has ever
+    run. Answers 503 when the workflow engine cannot be asked, never `none`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -173,9 +173,9 @@ async def asyncio(
 ) -> Error | SiteCertificateReissueRun | None:
     """The latest certificate re-issue run for this site.
 
-     P4-014. The run the certificate card's "Try again" started (or staff started from the recovery
-    panel), so the card can follow it to a result without a reload. `status` is `none` when no re-issue
-    has ever run. Answers 503 when the workflow engine cannot be asked, never `none`.
+     The run the certificate card's "Try again" started (or staff started from the recovery panel), so
+    the card can follow it to a result without a reload. `status` is `none` when no re-issue has ever
+    run. Answers 503 when the workflow engine cannot be asked, never `none`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

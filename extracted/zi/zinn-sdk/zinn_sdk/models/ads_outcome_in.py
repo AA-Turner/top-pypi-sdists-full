@@ -31,7 +31,7 @@ class AdsOutcomeIn:
         gbraid (str | Unset):
         wbraid (str | Unset):
         msclkid (str | Unset):
-        twclid (str | Unset): X's click id (za-302), uploaded to X's Conversion API.
+        twclid (str | Unset): X's click id, uploaded to X's Conversion API.
         email (str | Unset): Hashed at the door; never stored.
         email_hash (str | Unset):
         referrer (str | Unset): Where the visitor came from (host kept).

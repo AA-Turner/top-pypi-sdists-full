@@ -104,10 +104,9 @@ def sync_detailed(
 ) -> Response[Error | OrderCardPaymentStart]:
     """Open a card payment the customer's browser confirms.
 
-     CARDAUTH (DAY-0434). Opens ONE card payment per order at the processor, for the browser to confirm
-    with the processor's library, so a 3-D Secure challenge opens in the page. Calling it again while
-    that payment is open returns the same one. The amount is computed here from the order, never from
-    the request.
+     Opens ONE card payment per order at the processor, for the browser to confirm with the processor's
+    library, so a 3-D Secure challenge opens in the page. Calling it again while that payment is open
+    returns the same one. The amount is computed here from the order, never from the request.
 
     Account credit pays first, exactly as on `payOrder`: the card is asked only for the remainder, and
     the credit is drawn only when the card part is confirmed captured, so an abandoned or failed
@@ -116,9 +115,8 @@ def sync_detailed(
 
     The card is kept for renewals only when `save_card` is true AND the account's market lets a card
     renew unattended (`CardReuseOffer.shown`); otherwise it pays once. The pay step starts with "Renew
-    automatically" ticked (owner, 2026-11-21). After a `payment_failed` with `recurring_refused`,
-    opening again with `save_card` false cancels the declined card-keeping payment and opens a one-time
-    one.
+    automatically" ticked. After a `payment_failed` with `recurring_refused`, opening again with
+    `save_card` false cancels the declined card-keeping payment and opens a one-time one.
 
     Opens are limited per organisation and per order (each one reads the processor); over the limit the
     answer is `429` with `Retry-After`. A repeated call for the same order within the limit returns the
@@ -157,10 +155,9 @@ def sync(
 ) -> Error | OrderCardPaymentStart | None:
     """Open a card payment the customer's browser confirms.
 
-     CARDAUTH (DAY-0434). Opens ONE card payment per order at the processor, for the browser to confirm
-    with the processor's library, so a 3-D Secure challenge opens in the page. Calling it again while
-    that payment is open returns the same one. The amount is computed here from the order, never from
-    the request.
+     Opens ONE card payment per order at the processor, for the browser to confirm with the processor's
+    library, so a 3-D Secure challenge opens in the page. Calling it again while that payment is open
+    returns the same one. The amount is computed here from the order, never from the request.
 
     Account credit pays first, exactly as on `payOrder`: the card is asked only for the remainder, and
     the credit is drawn only when the card part is confirmed captured, so an abandoned or failed
@@ -169,9 +166,8 @@ def sync(
 
     The card is kept for renewals only when `save_card` is true AND the account's market lets a card
     renew unattended (`CardReuseOffer.shown`); otherwise it pays once. The pay step starts with "Renew
-    automatically" ticked (owner, 2026-11-21). After a `payment_failed` with `recurring_refused`,
-    opening again with `save_card` false cancels the declined card-keeping payment and opens a one-time
-    one.
+    automatically" ticked. After a `payment_failed` with `recurring_refused`, opening again with
+    `save_card` false cancels the declined card-keeping payment and opens a one-time one.
 
     Opens are limited per organisation and per order (each one reads the processor); over the limit the
     answer is `429` with `Retry-After`. A repeated call for the same order within the limit returns the
@@ -205,10 +201,9 @@ async def asyncio_detailed(
 ) -> Response[Error | OrderCardPaymentStart]:
     """Open a card payment the customer's browser confirms.
 
-     CARDAUTH (DAY-0434). Opens ONE card payment per order at the processor, for the browser to confirm
-    with the processor's library, so a 3-D Secure challenge opens in the page. Calling it again while
-    that payment is open returns the same one. The amount is computed here from the order, never from
-    the request.
+     Opens ONE card payment per order at the processor, for the browser to confirm with the processor's
+    library, so a 3-D Secure challenge opens in the page. Calling it again while that payment is open
+    returns the same one. The amount is computed here from the order, never from the request.
 
     Account credit pays first, exactly as on `payOrder`: the card is asked only for the remainder, and
     the credit is drawn only when the card part is confirmed captured, so an abandoned or failed
@@ -217,9 +212,8 @@ async def asyncio_detailed(
 
     The card is kept for renewals only when `save_card` is true AND the account's market lets a card
     renew unattended (`CardReuseOffer.shown`); otherwise it pays once. The pay step starts with "Renew
-    automatically" ticked (owner, 2026-11-21). After a `payment_failed` with `recurring_refused`,
-    opening again with `save_card` false cancels the declined card-keeping payment and opens a one-time
-    one.
+    automatically" ticked. After a `payment_failed` with `recurring_refused`, opening again with
+    `save_card` false cancels the declined card-keeping payment and opens a one-time one.
 
     Opens are limited per organisation and per order (each one reads the processor); over the limit the
     answer is `429` with `Retry-After`. A repeated call for the same order within the limit returns the
@@ -256,10 +250,9 @@ async def asyncio(
 ) -> Error | OrderCardPaymentStart | None:
     """Open a card payment the customer's browser confirms.
 
-     CARDAUTH (DAY-0434). Opens ONE card payment per order at the processor, for the browser to confirm
-    with the processor's library, so a 3-D Secure challenge opens in the page. Calling it again while
-    that payment is open returns the same one. The amount is computed here from the order, never from
-    the request.
+     Opens ONE card payment per order at the processor, for the browser to confirm with the processor's
+    library, so a 3-D Secure challenge opens in the page. Calling it again while that payment is open
+    returns the same one. The amount is computed here from the order, never from the request.
 
     Account credit pays first, exactly as on `payOrder`: the card is asked only for the remainder, and
     the credit is drawn only when the card part is confirmed captured, so an abandoned or failed
@@ -268,9 +261,8 @@ async def asyncio(
 
     The card is kept for renewals only when `save_card` is true AND the account's market lets a card
     renew unattended (`CardReuseOffer.shown`); otherwise it pays once. The pay step starts with "Renew
-    automatically" ticked (owner, 2026-11-21). After a `payment_failed` with `recurring_refused`,
-    opening again with `save_card` false cancels the declined card-keeping payment and opens a one-time
-    one.
+    automatically" ticked. After a `payment_failed` with `recurring_refused`, opening again with
+    `save_card` false cancels the declined card-keeping payment and opens a one-time one.
 
     Opens are limited per organisation and per order (each one reads the processor); over the limit the
     answer is `429` with `Retry-After`. A repeated call for the same order within the limit returns the

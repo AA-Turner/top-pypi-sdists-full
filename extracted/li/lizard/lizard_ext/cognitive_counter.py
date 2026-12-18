@@ -1,82 +1,108 @@
-"""Per-function cognitive-complexity state and shared increments."""
+"""Bracket routing and shared cognitive increments."""
 
-from weakref import WeakKeyDictionary
-
+from .cognitive_candidates import _FunctionCandidates
 from .cognitive_profile import (
     _MEMBER_ACCESS, _SELF_REFERENCES, _UNARY_OR_COALESCING)
 
-HEAD, PAREN_HEAD, BRACE_HEAD, BODY_PENDING, BODY = range(5)
-
-_IF_LIKE = ('if', 'else if')
-_EXPRESSION_FRAMES = ('ternary', 'lambda')
-
-
-class _Frame(object):  # pylint: disable=R0903
-    """An open control structure (or lambda / ternary) nesting its body."""
-
-    __slots__ = ('kind', 'phase', 'braced', 'depth', 'pdepth', 'level',
-                 'closing')
-
-    def __init__(self, kind, phase, depth=0, pdepth=0, level=0):
-        self.kind = kind
-        self.phase = phase
-        self.braced = False
-        self.depth = depth      # brace depth of the body tokens
-        self.pdepth = pdepth    # bracket depth where the frame was opened
-        self.level = level      # lizard nesting level (indentation engine)
-        self.closing = False    # body finished; waiting for else/catch/...
+_CLOSER_OF = {'(': ')', '[': ']', '{': '}', '${': '}'}
+_BRACKETS = frozenset(_CLOSER_OF) | frozenset(_CLOSER_OF.values())
+_JSX_ATTRIBUTE = 'jsx attribute'
 
 
-class _FunctionState(object):  # pylint: disable=R0902,R0903
-    """Everything the counter remembers about one function."""
-
-    def __init__(self):
-        self.body_started = False
-        self.frames = []
-        self.depth = 0          # brace depth
-        self.pdepth = 0         # parenthesis / bracket depth
-        self.logical = {}       # pdepth -> last binary logical operator
-        self.prev = None
-        self.prev2 = None
-        self.line = None
-        self.continued = False
-        self.after_async = False
-        self.recursed = False
-        self.pending = 0        # number of armed one-token lookaheads
-        self.pending_ternary = 0
-        self.pending_ternary_line = None
-        self.pending_logical = None
-        self.pending_logical_word = False
-        self.pending_jump_line = None
-        self.pending_call = False
-        self.pending_ifs = []   # python: bracket depth of unclassified 'if's
-        self.lambda_scan = None
-        self.lambda_pdepth = 0
-        self.do_tail = False
+class _GroupedObjectDelimiter(str):
+    """Delimiters of a group recovered from a provisional parameter list."""
 
 
-# ---------------------------------------------------------------------------
-# Counters
-# ---------------------------------------------------------------------------
+_GROUPED_OBJECT_PAREN = _GroupedObjectDelimiter('(')
+_GROUPED_OBJECT_BRACE = _GroupedObjectDelimiter('{')
 
-class _Counter(object):
-    """Bookkeeping per function plus the rules shared by all engines."""
+
+class _InterpolationEnd(str):
+    """A template close that still acts as a logical separator."""
+
+
+_INTERPOLATION_END = _InterpolationEnd(',')
+
+
+class _AttributeEnd(str):
+    """The synthetic semicolon that the reader uses to end a JSX attribute."""
+
+
+_ATTRIBUTE_END = _AttributeEnd(';')
+_ROUTED_ATTRIBUTE_END = _AttributeEnd(';')
+
+
+def _is_markup(token):
+    """JSX text is no code: ``<p>{name}({count})</p>``."""
+    return getattr(token, 'is_jsx_markup', False)
+
+
+def _markup_opens_jsx_attribute(markup):
+    """The reader includes an attribute's opening brace in its tag text."""
+    return markup.endswith('{')
+
+
+class _Counter(_FunctionCandidates):
+    """Route tokens and apply the rules shared by all cognitive counters."""
 
     def __init__(self, reader, profile, gated):
+        super(_Counter, self).__init__()
         self.reader = reader
         self.context = reader.context
         self.profile = profile
+        if profile.nested_functions:
+            self.context.cognitive_formals_end = None
         self.gated = gated
         self.logical_ops = frozenset(
             getattr(reader, 'logical_operators', ())) - _UNARY_OR_COALESCING
-        self.states = WeakKeyDictionary()
-        self.function = None
-        self.state = None
+        self.line = None
+        self.openers = []       # (bracket, function) of each open bracket
 
-    def process(self, token):
-        function = self.context.current_function
+    def process(self, token, line=None, function=None):
+        """Count the token for its function.  The held tokens come back with
+        the line and the function they were read in."""
+        if function is None:
+            context = self.context
+            line, function = context.current_line, context.current_function
+            if self.profile.nested_functions:
+                candidates = self.candidates
+                if candidates or self.previous == '(':
+                    self._settle()
+                if self.previous == ')' and context.cognitive_formals_end is not None:
+                    owner = context.cognitive_formals_end
+                    context.cognitive_formals_end = None
+                    if owner is context.current_function:
+                        self._end_parameters(owner)
+                in_brackets = (candidates and
+                               len(self.openers) >= candidates[-1].depth)
+                read = token
+                if token == ':' and getattr(token, 'ends_arrow_body', False):
+                    function = context.stacked_functions[-1]
+                elif token in _BRACKETS or token == ';' or _is_markup(token):
+                    function, token = self._route(function, token)
+                if token is _ATTRIBUTE_END and \
+                        function is not context.current_function:
+                    # The semicolon still belongs to the expression arrow.
+                    # Its attribute boundary also belongs to the outer head.
+                    if candidates and self._involved(function):
+                        self._hold(function, _ROUTED_ATTRIBUTE_END)
+                    else:
+                        self.process(_ROUTED_ATTRIBUTE_END, line, function)
+                    function, token = context.current_function, read
+                held = candidates and self._involved(function)
+                if held:
+                    self._hold(function, token)
+                    top = candidates[-1]
+                    if self._keeps_tokens(top, in_brackets, function, read):
+                        candidates.pop()
+                        self._release(top.function, top.parent)
+                self.previous = read
+                self.previous_function = context.current_function
+                if held:
+                    return
         if function is not self.function:
             self._switch_function(function)
+        self.line = line
         state = self.state
         if self.gated and not state.body_started:
             if not self._in_body(function):
@@ -85,20 +111,63 @@ class _Counter(object):
         if self.profile.case_insensitive:
             token = token.lower()
         self._process(token)
-        state.prev2, state.prev = state.prev, token
+        if token is not _ROUTED_ATTRIBUTE_END:
+            state.prev2, state.prev = state.prev, token
 
-    def _switch_function(self, function):
-        self.function = function
-        if function not in self.states:
-            self.states[function] = _FunctionState()
-            # Non-zero scores land in __dict__ via +=; materialize 0 the same way.
-            if 'cognitive_complexity' not in function.__dict__:
-                function.cognitive_complexity = 0
-        self.state = self.states[function]
+    def finish(self):
+        """The end of the file: count what is still held."""
+        if self.held:
+            self._settle()
+            del self.candidates[:]
+            self._release(*list(self.held))
 
-    def _in_body(self, function):
-        return (self.context.last_function is function or
-                function is self.context.global_pseudo_function)
+    def _route(self, function, token):
+        """The function that counts the bracket, and the token to count.
+
+        A closing bracket belongs to the function that counted its opening
+        bracket.  The reader can enter or leave a nested function between the
+        two (``if (list.some(item => item.ok))``); the enclosing function
+        would otherwise never see its bracket close.
+
+        The ``}`` of a template interpolation acts like a comma outside a
+        control header. Inside a header it closes just that interpolation."""
+        openers = self.openers
+        if _is_markup(token):
+            if _markup_opens_jsx_attribute(token):
+                openers.append((_JSX_ATTRIBUTE, function))
+        elif token in _CLOSER_OF:
+            if (token == '{' and self.previous in self.logical_ops
+                    and self._grouped_object_operand(function)):
+                # Keep the outer sequence at its current expression depth.
+                openers.append((_GROUPED_OBJECT_BRACE, function))
+                return function, '['
+            openers.append((token, function))
+        elif openers and openers[-1][0] == _JSX_ATTRIBUTE:
+            if token == ';':
+                _, function = openers.pop()
+                token = _ATTRIBUTE_END
+        elif openers and _CLOSER_OF[openers[-1][0]] == token:
+            opener, function = openers.pop()
+            if opener == '${':
+                token = _INTERPOLATION_END
+            elif opener is _GROUPED_OBJECT_BRACE:
+                token = ']'
+        return function, token
+
+    def _grouped_object_operand(self, function):
+        openers = self.openers
+        if not openers or openers[-1][0] != '(':
+            return False
+        delimiter, owner = openers[-1]
+        if delimiter is _GROUPED_OBJECT_PAREN:
+            return owner is function
+        if self.candidates:
+            grouped_owner = getattr(self.reader, 'grouped_logical_object_owner', None)
+            if grouped_owner and grouped_owner() is owner:
+                # Keep the group marked until its matching ')' pops it.
+                openers[-1] = (_GROUPED_OBJECT_PAREN, owner)
+                return True
+        return False
 
     def _process(self, token):
         raise NotImplementedError
@@ -143,14 +212,30 @@ class _Counter(object):
         function = self.function
         # The reader may still be appending to the name (``A`` -> ``A::f``),
         # so it is compared on every candidate token.
-        if token in function.name and token == function.unqualified_name \
-                and (state.prev not in _MEMBER_ACCESS or
-                     (state.prev != '::' and state.prev2 in _SELF_REFERENCES)):
-            state.pending_call = True
+        if token in function.name and token == function.unqualified_name:
+            previous = state.prev
+            # A grouped or type-asserted optional receiver could be `this`.
+            if previous in _MEMBER_ACCESS or (
+                    previous == '?.' and self.profile.optional_chaining
+                    and state.prev2 not in (')', '!')):
+                calls = previous != '::' and state.prev2 in _SELF_REFERENCES
+            else:
+                calls = getattr(token, 'is_member_name', False) or not (
+                    self.profile.reserved_structures
+                    and self._is_structure(token))
+            if calls:
+                state.pending_call = True
+                state.pending += 1
+        if token in self.profile.jumps and \
+                not getattr(token, 'is_member_name', False):
+            state.pending_jump_line = self.line
             state.pending += 1
-        if token in self.profile.jumps:
-            state.pending_jump_line = self.context.current_line
-            state.pending += 1
+
+    def _is_structure(self, token):
+        profile = self.profile
+        return (token in profile.ifs or token in profile.loops
+                or token in profile.switches or token in profile.catches
+                or token in getattr(self.reader, 'reserved_operators', ()))
 
     def _resolve_pending(self, token):
         state = self.state
@@ -162,7 +247,7 @@ class _Counter(object):
                 self._fundamental()
         if state.pending_jump_line is not None:
             if token not in (';', '}') and \
-                    self.context.current_line == state.pending_jump_line:
+                    self.line == state.pending_jump_line:
                 self._fundamental()
             state.pending_jump_line = None
             state.pending -= 1

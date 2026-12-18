@@ -64,10 +64,9 @@ def sync_detailed(
 ) -> Response[Error | TourProgress]:
     """Where this person is in each product tour.
 
-     P1-074. Product-tour progress is held on the account, not in one browser, so a reload, a second
-    browser or a second device resumes a tour at the step it was left, and Help can offer Resume and
-    Restart. A tour that was never started is absent from `tours`. Needs a user session; an API key is
-    refused.
+     Product-tour progress is held on the account, not in one browser, so a reload, a second browser or a
+    second device resumes a tour at the step it was left, and Help can offer Resume and Restart. A tour
+    that was never started is absent from `tours`. Needs a user session; an API key is refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -92,10 +91,9 @@ def sync(
 ) -> Error | TourProgress | None:
     """Where this person is in each product tour.
 
-     P1-074. Product-tour progress is held on the account, not in one browser, so a reload, a second
-    browser or a second device resumes a tour at the step it was left, and Help can offer Resume and
-    Restart. A tour that was never started is absent from `tours`. Needs a user session; an API key is
-    refused.
+     Product-tour progress is held on the account, not in one browser, so a reload, a second browser or a
+    second device resumes a tour at the step it was left, and Help can offer Resume and Restart. A tour
+    that was never started is absent from `tours`. Needs a user session; an API key is refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -116,10 +114,9 @@ async def asyncio_detailed(
 ) -> Response[Error | TourProgress]:
     """Where this person is in each product tour.
 
-     P1-074. Product-tour progress is held on the account, not in one browser, so a reload, a second
-    browser or a second device resumes a tour at the step it was left, and Help can offer Resume and
-    Restart. A tour that was never started is absent from `tours`. Needs a user session; an API key is
-    refused.
+     Product-tour progress is held on the account, not in one browser, so a reload, a second browser or a
+    second device resumes a tour at the step it was left, and Help can offer Resume and Restart. A tour
+    that was never started is absent from `tours`. Needs a user session; an API key is refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,10 +139,9 @@ async def asyncio(
 ) -> Error | TourProgress | None:
     """Where this person is in each product tour.
 
-     P1-074. Product-tour progress is held on the account, not in one browser, so a reload, a second
-    browser or a second device resumes a tour at the step it was left, and Help can offer Resume and
-    Restart. A tour that was never started is absent from `tours`. Needs a user session; an API key is
-    refused.
+     Product-tour progress is held on the account, not in one browser, so a reload, a second browser or a
+    second device resumes a tour at the step it was left, and Help can offer Resume and Restart. A tour
+    that was never started is absent from `tours`. Needs a user session; an API key is refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

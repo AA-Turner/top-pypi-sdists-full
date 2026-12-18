@@ -16,9 +16,9 @@ T = TypeVar("T", bound="GetConnectedServerDiscoveryResponse200")
 class GetConnectedServerDiscoveryResponse200:
     """
     Attributes:
-        data (ConnectedServerDiscovery): ANS-049 used-server pre-flight: what was found on the machine, which sites are
-            already in the dashboard, and what an import changes (only a dashboard row) and keeps (the web server config,
-            files, DNS and any other panel).
+        data (ConnectedServerDiscovery): used-server pre-flight: what was found on the machine, which sites are already
+            in the dashboard, and what an import changes (only a dashboard row) and keeps (the web server config, files, DNS
+            and any other panel).
     """
 
     data: ConnectedServerDiscovery

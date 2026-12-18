@@ -49,6 +49,14 @@ class SessionsMixin:
         filters = {"source": source} if source is not None else None
         return self.transport.get(f"/v1/sessions/{session_id}/media/{sha256}", params=filters)
 
+    def download_session_media(self, session_id: str, sha256: str, *, source: str | None = None) -> bytes:
+        """``GET /v1/sessions/{id}/media/{sha256}/content``: a keyed team's pasted image, its bytes (the URL
+        `get_session_media` gives such a team; another team's URL is storage's own)."""
+        filters = {"source": source} if source is not None else None
+        return self.transport.request(
+            "GET", f"/v1/sessions/{session_id}/media/{sha256}/content", params=filters, idempotent=True
+        ).content
+
     def get_session_run_alerts(self, session_id: str) -> dict:
         """``GET /v1/sessions/{id}/run-alerts``: the run alerts (crashed, stalled, finished) owed to a session."""
         return self.transport.get(f"/v1/sessions/{session_id}/run-alerts")

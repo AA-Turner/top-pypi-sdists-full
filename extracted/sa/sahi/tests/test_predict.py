@@ -1,5 +1,6 @@
 """Tests for prediction and model inference."""
 
+import re
 import shutil
 import sys
 from collections import Counter
@@ -10,10 +11,11 @@ from typing import Any
 import numpy as np
 import pytest
 
+from sahi.models.base import DetectionModel
 from sahi.models.ultralytics import UltralyticsDetectionModel
 from sahi.predict import get_prediction, get_sliced_prediction, predict
+from sahi.prediction import ObjectPrediction
 from sahi.utils.cv import read_image
-from sahi.utils.file import download_from_url
 
 from .utils.ultralytics import UltralyticsConstants, download_yolo26n_model
 
@@ -26,7 +28,7 @@ def test_prediction_score() -> None:
     """Test PredictionScore value and comparison operations."""
     from sahi.prediction import PredictionScore
 
-    prediction_score = PredictionScore(np.array(0.6))  # type: ignore
+    prediction_score = PredictionScore(np.array(0.6))
     assert isinstance(prediction_score.value, float)
     assert prediction_score.is_greater_than_threshold(0.5) is True
     assert prediction_score.is_greater_than_threshold(0.7) is False
@@ -171,6 +173,77 @@ def test_prediction_category_remapping() -> None:
     assert result_counts["car"] > 0
     assert result_counts["truck"] == 0
     assert result_counts["person"] == 0
+
+
+class _TwoCategoryModel(DetectionModel):
+    """Predicts one "car" (id 0) and one "person" (id 1) box on every image, without weights."""
+
+    def load_model(self) -> None:
+        self.set_model(object())
+
+    def set_model(self, model: Any, **kwargs: Any) -> None:
+        self.model = model
+        self.category_mapping = {"0": "car", "1": "person"}
+
+    def perform_inference(self, image: np.ndarray) -> None:
+        self._original_predictions = [([1, 1, 5, 5], 0.9, 0), ([6, 6, 9, 9], 0.8, 1)]
+
+    def _create_object_prediction_list_from_original_predictions(
+        self,
+        shift_amount_list: list[list[int | float]] | None = [[0, 0]],
+        full_shape_list: list[list[int | float]] | None = None,
+    ) -> None:
+        assert self.category_mapping is not None
+        shift_amount = shift_amount_list[0] if shift_amount_list else [0, 0]
+        full_shape = full_shape_list[0] if full_shape_list else None
+        self._object_prediction_list_per_image = [
+            [
+                ObjectPrediction(
+                    bbox=bbox,
+                    score=score,
+                    category_id=category_id,
+                    category_name=self.category_mapping[str(category_id)],
+                    shift_amount=shift_amount,
+                    full_shape=full_shape,
+                )
+                for bbox, score, category_id in self._original_predictions
+            ]
+        ]
+
+
+@pytest.mark.parametrize("sliced", [False, True], ids=["standard", "sliced"])
+def test_category_remapping_maps_ids_and_keeps_names(sliced: bool) -> None:
+    """Keys are the original ids as strings, values the new ids; names stay."""
+    model = _TwoCategoryModel(category_remapping={"0": 3, "1": 4}, confidence_threshold=0.3)
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+
+    if sliced:
+        result = get_sliced_prediction(image, model, slice_height=20, slice_width=20, perform_standard_pred=False)
+    else:
+        result = get_prediction(image, model)
+
+    assert sorted((p.category.id, p.category.name) for p in result.object_prediction_list) == [
+        (3, "car"),
+        (4, "person"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("category_remapping", "missing"),
+    [({"car": 3}, "'0' ('car')"), ({"0": 3}, "'1' ('person')")],
+    ids=["name-key", "id-missing"],
+)
+@pytest.mark.parametrize("sliced", [False, True], ids=["standard", "sliced"])
+def test_category_remapping_names_a_missing_id(category_remapping: dict, missing: str, sliced: bool) -> None:
+    """A predicted id without a key raises ValueError naming it, not a bare KeyError."""
+    model = _TwoCategoryModel(category_remapping=category_remapping, confidence_threshold=0.3)
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+
+    with pytest.raises(ValueError, match=re.escape(f"no entry for category id {missing}")):
+        if sliced:
+            get_sliced_prediction(image, model, slice_height=20, slice_width=20, perform_standard_pred=False)
+        else:
+            get_prediction(image, model)
 
 
 @pytest.mark.skipif(sys.version_info[:2] != (3, 11), reason="MMDet tests only run on Python 3.11")
@@ -400,13 +473,13 @@ def test_confidence_threshold_override_yolo26() -> None:
     def boom(*_args: Any, **_kwargs: Any) -> None:
         raise RuntimeError("inference failure")
 
-    model.perform_inference = boom  # type: ignore[assignment]
+    model.perform_inference = boom
     try:
         with pytest.raises(RuntimeError):
             get_prediction(image=image_path, detection_model=model, confidence_threshold=0.123, postprocess=None)
         assert model.confidence_threshold == original
     finally:
-        model.perform_inference = original_perform_inference  # type: ignore[assignment]
+        model.perform_inference = original_perform_inference
 
 
 def test_get_sliced_prediction_batch_size() -> None:
@@ -460,6 +533,32 @@ def test_get_sliced_prediction_batch_size() -> None:
     set_bs1 = sorted(serialize_pred(p) for p in preds_bs1)
     set_bs4 = sorted(serialize_pred(p) for p in preds_bs4)
     assert set_bs1 == set_bs4, "batch_size=1 and batch_size=4 should produce identical predictions"
+
+
+class _NoInferenceModel(DetectionModel):
+    """A model without weights that fails the test if any slice reaches it."""
+
+    def load_model(self) -> None:
+        self.set_model(object())
+
+    def set_model(self, model: Any, **kwargs: Any) -> None:
+        self.model = model
+
+    def perform_inference(self, image: np.ndarray) -> None:
+        raise AssertionError("no slice should be predicted")
+
+
+@pytest.mark.parametrize("postprocess_type", ["FOO", "nms"])
+@pytest.mark.parametrize("confidence_threshold", [0.05, 0.3], ids=["low-confidence", "default-confidence"])
+def test_get_sliced_prediction_rejects_unknown_postprocess_type(
+    postprocess_type: str, confidence_threshold: float
+) -> None:
+    """An unknown type raises before any slice is predicted, also when a low confidence switches to NMS."""
+    model = _NoInferenceModel(confidence_threshold=confidence_threshold)
+    image = np.zeros((64, 64, 3), dtype=np.uint8)
+
+    with pytest.raises(ValueError, match="postprocess_type should be one of"):
+        get_sliced_prediction(image, model, slice_height=32, slice_width=32, postprocess_type=postprocess_type)
 
 
 @pytest.mark.skipif(sys.version_info[:2] != (3, 11), reason="MMDet tests only run on Python 3.11")
@@ -518,7 +617,7 @@ def test_mmdet_yolox_tiny_prediction() -> None:
     )
 
 
-def test_ultralytics_yolo26n_prediction() -> None:
+def test_ultralytics_yolo26n_prediction(tmp_path: Path) -> None:
     """Test Ultralytics YOLO26n model prediction and export."""
     from sahi.predict import predict
 
@@ -533,11 +632,8 @@ def test_ultralytics_yolo26n_prediction() -> None:
     # prepare paths
     dataset_json_path = "tests/data/coco_utils/terrain_all_coco.json"
     source = "tests/data/coco_utils/"
-    project_dir = "tests/data/predict_result"
 
     # get sliced prediction
-    if path.isdir(project_dir):
-        shutil.rmtree(project_dir, ignore_errors=True)
     predict(
         model_type="ultralytics",
         model_path=UltralyticsConstants.YOLO26N_MODEL_PATH,
@@ -551,6 +647,7 @@ def test_ultralytics_yolo26n_prediction() -> None:
         no_standard_prediction=True,
         slice_height=512,
         slice_width=512,
+        image_size=IMAGE_SIZE,
         overlap_height_ratio=0.2,
         overlap_width_ratio=0.2,
         postprocess_type=postprocess_type,
@@ -561,19 +658,25 @@ def test_ultralytics_yolo26n_prediction() -> None:
         export_pickle=False,
         export_crop=False,
         dataset_json_path=dataset_json_path,
-        project=project_dir,
+        project=str(tmp_path),
         name="exp",
         verbose=1,
     )
 
 
-def test_video_prediction() -> None:
+def test_video_prediction(tmp_path: Path) -> None:
     """Test video file prediction with various configurations."""
-    # download video file
-    source_url = "https://github.com/obss/sahi/releases/download/0.9.2/test.mp4"
-    destination_path = "tests/data/test.mp4"
-    if not path.exists(destination_path):
-        download_from_url(source_url, destination_path)
+    import cv2
+
+    # write a short mp4 that is larger than one slice
+    image = cv2.imread("tests/data/small-vehicles1.jpeg")
+    assert image is not None
+    height, width = image.shape[:2]
+    source = str(tmp_path / "test.mp4")
+    video_writer = cv2.VideoWriter(source, cv2.VideoWriter.fourcc(*"mp4v"), 10, (width, height))
+    for _ in range(3):
+        video_writer.write(image)
+    video_writer.release()
 
     # init model
     download_yolo26n_model()
@@ -584,13 +687,7 @@ def test_video_prediction() -> None:
     image_size = 320
     class_agnostic = True
 
-    # prepare paths
-    source = destination_path
-    project_dir = "tests/data/predict_result"
-
     # get sliced inference from video input without exporting visual
-    if path.isdir(project_dir):
-        shutil.rmtree(project_dir, ignore_errors=True)
     predict(
         model_type="ultralytics",
         model_path=UltralyticsConstants.YOLO26N_MODEL_PATH,
@@ -615,20 +712,12 @@ def test_video_prediction() -> None:
         export_pickle=False,
         export_crop=False,
         dataset_json_path=None,
-        project=project_dir,
+        project=str(tmp_path / "sliced"),
         name="exp",
         verbose=1,
     )
 
-    postprocess_type = "GREEDYNMM"
-    match_metric = "IOS"
-    match_threshold = 0.5
-    image_size = 320
-    class_agnostic = True
-
     # get standard inference from video input without exporting visual
-    if path.isdir(project_dir):
-        shutil.rmtree(project_dir, ignore_errors=True)
     predict(
         model_type="ultralytics",
         model_path=UltralyticsConstants.YOLO26N_MODEL_PATH,
@@ -649,21 +738,12 @@ def test_video_prediction() -> None:
         export_pickle=False,
         export_crop=False,
         dataset_json_path=None,
-        project=project_dir,
+        project=str(tmp_path / "standard"),
         name="exp",
         verbose=1,
     )
 
     # get standard inference from video input and export visual
-    postprocess_type = "GREEDYNMM"
-    match_metric = "IOS"
-    match_threshold = 0.5
-    image_size = 320
-    class_agnostic = True
-
-    # get full sized prediction
-    if path.isdir(project_dir):
-        shutil.rmtree(project_dir, ignore_errors=True)
     predict(
         model_type="ultralytics",
         model_path=UltralyticsConstants.YOLO26N_MODEL_PATH,
@@ -683,10 +763,15 @@ def test_video_prediction() -> None:
         export_pickle=False,
         export_crop=False,
         dataset_json_path=None,
-        project=project_dir,
+        project=str(tmp_path / "visual"),
         name="exp",
         verbose=1,
     )
+    exported_video = tmp_path / "visual" / "exp" / "test.mp4"
+    assert exported_video.is_file()
+    capture = cv2.VideoCapture(str(exported_video))
+    assert int(capture.get(cv2.CAP_PROP_FRAME_COUNT)) == 3
+    capture.release()
 
 
 @pytest.mark.parametrize("file_name", ["clip.wmv", "CLIP.AVI"])
@@ -699,9 +784,11 @@ def test_video_prediction_reads_source_as_video(tmp_path: Path, file_name: str) 
 
     # prepare a short video, opencv picks the reader from the content and not from the file name
     source = tmp_path / file_name
-    frame = cv2.resize(cv2.imread("tests/data/small-vehicles1.jpeg"), (320, 192))
+    image = cv2.imread("tests/data/small-vehicles1.jpeg")
+    assert image is not None
+    frame = cv2.resize(image, (320, 192))
     video_path = tmp_path / "frames.avi"
-    video_writer = cv2.VideoWriter(str(video_path), cv2.VideoWriter_fourcc(*"MJPG"), 10, (320, 192))
+    video_writer = cv2.VideoWriter(str(video_path), cv2.VideoWriter.fourcc(*"MJPG"), 10, (320, 192))
     for _ in range(3):
         video_writer.write(frame)
     video_writer.release()
@@ -722,6 +809,40 @@ def test_video_prediction_reads_source_as_video(tmp_path: Path, file_name: str) 
     )
 
     assert result is not None
+
+
+def test_predict_export_keeps_file_names_containing_source_folder_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exports are named after the image path relative to source, even when the folder name is part of a file name."""
+    model_path = str(Path(download_yolo26n_model()).resolve())
+    image_path = Path("tests/data/small-vehicles1.jpeg").resolve()
+
+    # a relative source folder, as typed on the command line
+    monkeypatch.chdir(tmp_path)
+    source = Path("frames")
+    source.mkdir()
+    for file_name in ["frames_01.jpg", "left_frames_01.jpg"]:
+        shutil.copy(image_path, source / file_name)
+
+    result = predict(
+        model_type="ultralytics",
+        model_path=model_path,
+        model_confidence_threshold=CONFIDENCE_THRESHOLD,
+        model_device=MODEL_DEVICE,
+        source=str(source),
+        no_sliced_prediction=True,
+        image_size=IMAGE_SIZE,
+        novisual=True,
+        export_pickle=True,
+        project="predict_result",
+        return_dict=True,
+        verbose=0,
+    )
+
+    assert result is not None
+    pickle_names = sorted(path.name for path in (Path(result["export_dir"]) / "pickles").iterdir())
+    assert pickle_names == ["frames_01.pickle", "left_frames_01.pickle"]
 
 
 def test_source_image_is_decoded_once_per_sliced_prediction(monkeypatch: pytest.MonkeyPatch) -> None:

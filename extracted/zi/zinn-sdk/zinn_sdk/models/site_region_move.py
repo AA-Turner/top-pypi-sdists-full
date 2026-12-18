@@ -34,10 +34,10 @@ class SiteRegionMove:
         source_hold_until (datetime.datetime | None):
         created_at (datetime.datetime):
         finished_at (datetime.datetime | None):
-        dns_record (None | SiteRegionMoveDnsRecordType0 | Unset): ANS-056: the one record the customer must set at their
-            DNS host for a move whose DNS is held elsewhere; null for every other move. `value` is the new box's address,
-            the same one the move waits to see on public DNS. `waiting_since` is set once the new copy is ready and the move
-            waits; `seen_at` once public DNS answered it.
+        dns_record (None | SiteRegionMoveDnsRecordType0 | Unset): The one record the customer must set at their DNS host
+            for a move whose DNS is held elsewhere; null for every other move. `value` is the new box's address, the same
+            one the move waits to see on public DNS. `waiting_since` is set once the new copy is ready and the move waits;
+            `seen_at` once public DNS answered it.
     """
 
     id: UUID

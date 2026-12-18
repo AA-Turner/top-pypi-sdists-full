@@ -83,7 +83,7 @@ def sync_detailed(
     """What is already installed across a bulk selection.
 
      The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update`
-    and `theme_update` (themes, P3-159) — read from the **sites themselves**, not from the wordpress.org
+    and `theme_update` (themes) — read from the **sites themselves**, not from the wordpress.org
     directory. Installing picks from what could go on; activating picks from what is already there, and
     those are different questions.
 
@@ -101,7 +101,7 @@ def sync_detailed(
     that plainly instead of silently acting on a subset.
 
     Must-use plugins and drop-ins (WP-CLI status `must-use` / `dropin`) are never in the list: WordPress
-    loads them itself, so a bulk activate, deactivate, update or removal of one can only fail (P3-072).
+    loads them itself, so a bulk activate, deactivate, update or removal of one can only fail.
 
     Requires `sites.view` plus the operation's own key — never a cheaper door than the single-site
     listing.
@@ -138,7 +138,7 @@ def sync(
     """What is already installed across a bulk selection.
 
      The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update`
-    and `theme_update` (themes, P3-159) — read from the **sites themselves**, not from the wordpress.org
+    and `theme_update` (themes) — read from the **sites themselves**, not from the wordpress.org
     directory. Installing picks from what could go on; activating picks from what is already there, and
     those are different questions.
 
@@ -156,7 +156,7 @@ def sync(
     that plainly instead of silently acting on a subset.
 
     Must-use plugins and drop-ins (WP-CLI status `must-use` / `dropin`) are never in the list: WordPress
-    loads them itself, so a bulk activate, deactivate, update or removal of one can only fail (P3-072).
+    loads them itself, so a bulk activate, deactivate, update or removal of one can only fail.
 
     Requires `sites.view` plus the operation's own key — never a cheaper door than the single-site
     listing.
@@ -188,7 +188,7 @@ async def asyncio_detailed(
     """What is already installed across a bulk selection.
 
      The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update`
-    and `theme_update` (themes, P3-159) — read from the **sites themselves**, not from the wordpress.org
+    and `theme_update` (themes) — read from the **sites themselves**, not from the wordpress.org
     directory. Installing picks from what could go on; activating picks from what is already there, and
     those are different questions.
 
@@ -206,7 +206,7 @@ async def asyncio_detailed(
     that plainly instead of silently acting on a subset.
 
     Must-use plugins and drop-ins (WP-CLI status `must-use` / `dropin`) are never in the list: WordPress
-    loads them itself, so a bulk activate, deactivate, update or removal of one can only fail (P3-072).
+    loads them itself, so a bulk activate, deactivate, update or removal of one can only fail.
 
     Requires `sites.view` plus the operation's own key — never a cheaper door than the single-site
     listing.
@@ -241,7 +241,7 @@ async def asyncio(
     """What is already installed across a bulk selection.
 
      The candidate list for `plugin_activate`, `plugin_deactivate`, `plugin_remove` and `plugin_update`
-    and `theme_update` (themes, P3-159) — read from the **sites themselves**, not from the wordpress.org
+    and `theme_update` (themes) — read from the **sites themselves**, not from the wordpress.org
     directory. Installing picks from what could go on; activating picks from what is already there, and
     those are different questions.
 
@@ -259,7 +259,7 @@ async def asyncio(
     that plainly instead of silently acting on a subset.
 
     Must-use plugins and drop-ins (WP-CLI status `must-use` / `dropin`) are never in the list: WordPress
-    loads them itself, so a bulk activate, deactivate, update or removal of one can only fail (P3-072).
+    loads them itself, so a bulk activate, deactivate, update or removal of one can only fail.
 
     Requires `sites.view` plus the operation's own key — never a cheaper door than the single-site
     listing.

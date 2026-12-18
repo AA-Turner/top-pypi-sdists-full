@@ -86,10 +86,10 @@ def sync_detailed(
 ) -> Response[Error | PublicSupportAnswer]:
     """The AI answer shown before the chat's ticket is filed (our own websites only).
 
-     **Anonymous**, authorised by `X-Zinn-Chat-Token` (s1014 L39). Only OUR OWN chat widget has this
-    route; every customer's widget answers `404`. The same grounded answer as `POST
-    /v1/public/support/deflect` (surface `chat`); pass its `deflection_id` to the ticket route when the
-    visitor still wants the ticket. Never blocks the ticket.
+     **Anonymous**, authorised by `X-Zinn-Chat-Token`. Only OUR OWN chat widget has this route; every
+    customer's widget answers `404`. The same grounded answer as `POST /v1/public/support/deflect`
+    (surface `chat`); pass its `deflection_id` to the ticket route when the visitor still wants the
+    ticket. Never blocks the ticket.
 
     Args:
         public_key (str):
@@ -126,10 +126,10 @@ def sync(
 ) -> Error | PublicSupportAnswer | None:
     """The AI answer shown before the chat's ticket is filed (our own websites only).
 
-     **Anonymous**, authorised by `X-Zinn-Chat-Token` (s1014 L39). Only OUR OWN chat widget has this
-    route; every customer's widget answers `404`. The same grounded answer as `POST
-    /v1/public/support/deflect` (surface `chat`); pass its `deflection_id` to the ticket route when the
-    visitor still wants the ticket. Never blocks the ticket.
+     **Anonymous**, authorised by `X-Zinn-Chat-Token`. Only OUR OWN chat widget has this route; every
+    customer's widget answers `404`. The same grounded answer as `POST /v1/public/support/deflect`
+    (surface `chat`); pass its `deflection_id` to the ticket route when the visitor still wants the
+    ticket. Never blocks the ticket.
 
     Args:
         public_key (str):
@@ -161,10 +161,10 @@ async def asyncio_detailed(
 ) -> Response[Error | PublicSupportAnswer]:
     """The AI answer shown before the chat's ticket is filed (our own websites only).
 
-     **Anonymous**, authorised by `X-Zinn-Chat-Token` (s1014 L39). Only OUR OWN chat widget has this
-    route; every customer's widget answers `404`. The same grounded answer as `POST
-    /v1/public/support/deflect` (surface `chat`); pass its `deflection_id` to the ticket route when the
-    visitor still wants the ticket. Never blocks the ticket.
+     **Anonymous**, authorised by `X-Zinn-Chat-Token`. Only OUR OWN chat widget has this route; every
+    customer's widget answers `404`. The same grounded answer as `POST /v1/public/support/deflect`
+    (surface `chat`); pass its `deflection_id` to the ticket route when the visitor still wants the
+    ticket. Never blocks the ticket.
 
     Args:
         public_key (str):
@@ -199,10 +199,10 @@ async def asyncio(
 ) -> Error | PublicSupportAnswer | None:
     """The AI answer shown before the chat's ticket is filed (our own websites only).
 
-     **Anonymous**, authorised by `X-Zinn-Chat-Token` (s1014 L39). Only OUR OWN chat widget has this
-    route; every customer's widget answers `404`. The same grounded answer as `POST
-    /v1/public/support/deflect` (surface `chat`); pass its `deflection_id` to the ticket route when the
-    visitor still wants the ticket. Never blocks the ticket.
+     **Anonymous**, authorised by `X-Zinn-Chat-Token`. Only OUR OWN chat widget has this route; every
+    customer's widget answers `404`. The same grounded answer as `POST /v1/public/support/deflect`
+    (surface `chat`); pass its `deflection_id` to the ticket route when the visitor still wants the
+    ticket. Never blocks the ticket.
 
     Args:
         public_key (str):

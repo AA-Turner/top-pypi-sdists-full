@@ -25,19 +25,18 @@ class TrialEligibility:
         eligible (bool):
         reason (TrialEligibilityReason): Empty when eligible. `used_by_you_or_company`: the free-trial abuse guard would
             refuse — the same person or company already had a trial or paid on another account. Never says which identifier
-            matched. `awaiting_provider_plan` (A267, ANS-267): a reseller's client whose provider has not set up a plan for
-            it; it starts no trial on any line until the provider does.
+            matched. `awaiting_provider_plan`: a reseller's client whose provider has not set up a plan for it; it starts no
+            trial on any line until the provider does.
         duration_days (int | None | Unset):
         max_sites (int | None | Unset):
         requires_card (bool | Unset):
         card_on_file (bool | Unset): ⚖️ 2026-10-21 (ZEAB2): a verified payment method we can charge off-session later is
             already on file for this org (a Stripe card, wallet, SEPA, Link, Revolut Pay or Amazon Pay mandate, or a vaulted
-            PayPal account; never charged), so a `requires_card` trial can start without the card step. s1014 row 145: any
-            gateway, not only Stripe.
-        prepaid_on_file (bool | Unset): s1014 row 145 (owner 2026-10-31, "allow for crypto if possible"): the org has a
-            SETTLED crypto deposit (NOWPayments wallet top-up) worth at least this plan's first monthly price in the same
-            currency, which also lets a `requires_card` trial start. The credit stays in the wallet and pays the first month
-            when the customer picks the plan.
+            PayPal account; never charged), so a `requires_card` trial can start without the card step.: any gateway, not
+            only Stripe.
+        prepaid_on_file (bool | Unset): The org has a SETTLED crypto deposit (NOWPayments wallet top-up) worth at least
+            this plan's first monthly price in the same currency, which also lets a `requires_card` trial start. The credit
+            stays in the wallet and pays the first month when the customer picks the plan.
         crypto_prepay (None | TrialEligibilityCryptoPrepayType0 | Unset): The crypto alternative to the card step:
             deposit `amount_minor` `currency` (the plan's first monthly price, never below the smallest wallet top-up; a
             settled deposit of the first month is what starts the trial) through `POST /v1/wallet/top-ups` with `gateway:
@@ -48,10 +47,8 @@ class TrialEligibility:
             when none.
         upgrade (None | TrialUpgradeOffer | Unset): The plan the customer asked about, priced in their currency, so a
             refusal ends in a decision rather than a dead end.
-            ⚖️ Owner instruction 2026-08-19: *"if they try to start a new trial, it should tell them you already trialed
-            this product and offer to upgrade now to proper subs"*. Sent on **every** answer, not only ineligible ones, so
-            the surface never needs a second call to turn a "no" into an offer. `null` when the plan has no active version
-            or no price in this currency.
+             Sent on **every** answer, not only ineligible ones, so the surface never needs a second call to turn a "no"
+            into an offer. `null` when the plan has no active version or no price in this currency.
     """
 
     plan_code: str

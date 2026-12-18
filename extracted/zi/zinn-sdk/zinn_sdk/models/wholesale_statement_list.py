@@ -21,13 +21,13 @@ class WholesaleStatementList:
     Attributes:
         data (list[WholesaleStatement]):
         trial_billing (None | ResellerTrialBilling): Set while the reseller is on its free 14-day trial and holds no
-            paid reseller plan: client lines are NOT billed during the trial (owner, 2026-11-20). No statement is invoiced,
-            no payment reminder is sent and nothing is frozen for non-payment. Choosing a paid reseller plan starts billing
-            from that day, never back-billing the trial. `null` when client lines are billed as usual.
+            paid reseller plan: client lines are NOT billed during the trial. No statement is invoiced, no payment reminder
+            is sent and nothing is frozen for non-payment. Choosing a paid reseller plan starts billing from that day, never
+            back-billing the trial. `null` when client lines are billed as usual.
         arrears (None | ResellerArrears): Set while a wholesale statement is unpaid or this reseller's client sites are
-            held for one (P5-163). `reminding`: payment reminders are being sent and the client sites are suspended on
-            `suspends_on` unless it is paid. `suspended`: `held_sites` client sites are suspended for non-payment; paying
-            restores them all, nothing is deleted. `null` when nothing is owed.
+            held for one. `reminding`: payment reminders are being sent and the client sites are suspended on `suspends_on`
+            unless it is paid. `suspended`: `held_sites` client sites are suspended for non-payment; paying restores them
+            all, nothing is deleted. `null` when nothing is owed.
     """
 
     data: list[WholesaleStatement]

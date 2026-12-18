@@ -12,6 +12,7 @@ from typing import Any
 
 from bitfab.constants import _replay_context, _seed_context
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
+from bitfab.subtree import unrecorded
 
 SANDBOX_SESSION_KEY = "sandbox_session"
 SANDBOX_REPORT_CONTEXT_KEY = "__bitfabSandbox"
@@ -219,7 +220,8 @@ class SandboxSession:
 
     def find(self, node: SpanNodeMeta) -> Sandbox | None:
         return next(
-            (sandbox for sandbox in self.sandboxes if sandbox.match(node)), None
+            (sandbox for sandbox in self.sandboxes if unrecorded(sandbox.match, node)),
+            None,
         )
 
     def has(self, name: str) -> bool:
@@ -236,7 +238,7 @@ class SandboxSession:
             access = self._access_of(sandbox, call)
             try:
                 state = self._state_for(sandbox, attach_report)
-                result = sandbox.handle(state, call)
+                result = unrecorded(sandbox.handle, state, call)
                 self._reports[sandbox.name]["calls"] += 1
                 if access["access"] == "write":
                     self._save_soon()
@@ -289,7 +291,7 @@ class SandboxSession:
             attach_access(access)
             try:
                 state = self._state_for(sandbox, attach_report)
-                sandbox.handle(state, call)
+                unrecorded(sandbox.handle, state, call)
                 self._reports[sandbox.name]["calls"] += 1
             except BaseException:
                 access["failed"] = True
@@ -297,13 +299,17 @@ class SandboxSession:
             return access
 
     def _access_of(self, sandbox: Sandbox, call: MockOverrideCtx) -> dict[str, Any]:
-        writes = None if sandbox.is_write is None else bool(sandbox.is_write(call))
+        writes = (
+            None
+            if sandbox.is_write is None
+            else bool(unrecorded(sandbox.is_write, call))
+        )
         withheld = sandbox.integration in getattr(
             self.client, "_disabled_integrations", ()
         )
         accessed = None
         if not withheld and sandbox.accessed_object is not None:
-            accessed = sandbox.accessed_object(call)
+            accessed = unrecorded(sandbox.accessed_object, call)
         now = self.now()
         access: dict[str, Any] = {
             "sandbox": sandbox.name,
@@ -387,10 +393,12 @@ class SandboxSession:
         live = is_live_sandbox(sandbox)
         entry = None if live else self._stored_entry(sandbox.name)
         if entry is None:
-            state = (sandbox.start or recorded_state)(start_ctx)
+            state = unrecorded(sandbox.start or recorded_state, start_ctx)
         else:
-            state = (sandbox.load or _as_stored)(
-                start_ctx, copy.deepcopy(entry.get("state"))
+            state = unrecorded(
+                sandbox.load or _as_stored,
+                start_ctx,
+                copy.deepcopy(entry.get("state")),
             )
         _ensure_json(sandbox.name, state)
         self._states[sandbox.name] = state

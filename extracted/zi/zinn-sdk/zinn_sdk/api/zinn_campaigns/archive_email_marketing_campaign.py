@@ -91,11 +91,11 @@ def sync_detailed(
 ) -> Response[EmailMarketingCampaign | Error]:
     """Archive a campaign (hide it from the list, keep it in full).
 
-     Gated on `email_marketing.manage`. P5-012: a sent campaign cannot be deleted, because its
-    recipients, report and the suppression it caused are kept; archiving hides it from the list
-    (`?archived=true` lists it) and changes nothing else. A campaign that is sending or paused mid-send
-    is refused with `409` `CAMPAIGNS_ARCHIVEWHILESENDING`. Archiving an archived campaign is a no-op.
-    Audit-logged as `email_marketing.campaign.archive`.
+     Gated on `email_marketing.manage`.: a sent campaign cannot be deleted, because its recipients,
+    report and the suppression it caused are kept; archiving hides it from the list (`?archived=true`
+    lists it) and changes nothing else. A campaign that is sending or paused mid-send is refused with
+    `409` `CAMPAIGNS_ARCHIVEWHILESENDING`. Archiving an archived campaign is a no-op. Audit-logged as
+    `email_marketing.campaign.archive`.
 
     Args:
         campaign_id (UUID):
@@ -130,11 +130,11 @@ def sync(
 ) -> EmailMarketingCampaign | Error | None:
     """Archive a campaign (hide it from the list, keep it in full).
 
-     Gated on `email_marketing.manage`. P5-012: a sent campaign cannot be deleted, because its
-    recipients, report and the suppression it caused are kept; archiving hides it from the list
-    (`?archived=true` lists it) and changes nothing else. A campaign that is sending or paused mid-send
-    is refused with `409` `CAMPAIGNS_ARCHIVEWHILESENDING`. Archiving an archived campaign is a no-op.
-    Audit-logged as `email_marketing.campaign.archive`.
+     Gated on `email_marketing.manage`.: a sent campaign cannot be deleted, because its recipients,
+    report and the suppression it caused are kept; archiving hides it from the list (`?archived=true`
+    lists it) and changes nothing else. A campaign that is sending or paused mid-send is refused with
+    `409` `CAMPAIGNS_ARCHIVEWHILESENDING`. Archiving an archived campaign is a no-op. Audit-logged as
+    `email_marketing.campaign.archive`.
 
     Args:
         campaign_id (UUID):
@@ -164,11 +164,11 @@ async def asyncio_detailed(
 ) -> Response[EmailMarketingCampaign | Error]:
     """Archive a campaign (hide it from the list, keep it in full).
 
-     Gated on `email_marketing.manage`. P5-012: a sent campaign cannot be deleted, because its
-    recipients, report and the suppression it caused are kept; archiving hides it from the list
-    (`?archived=true` lists it) and changes nothing else. A campaign that is sending or paused mid-send
-    is refused with `409` `CAMPAIGNS_ARCHIVEWHILESENDING`. Archiving an archived campaign is a no-op.
-    Audit-logged as `email_marketing.campaign.archive`.
+     Gated on `email_marketing.manage`.: a sent campaign cannot be deleted, because its recipients,
+    report and the suppression it caused are kept; archiving hides it from the list (`?archived=true`
+    lists it) and changes nothing else. A campaign that is sending or paused mid-send is refused with
+    `409` `CAMPAIGNS_ARCHIVEWHILESENDING`. Archiving an archived campaign is a no-op. Audit-logged as
+    `email_marketing.campaign.archive`.
 
     Args:
         campaign_id (UUID):
@@ -201,11 +201,11 @@ async def asyncio(
 ) -> EmailMarketingCampaign | Error | None:
     """Archive a campaign (hide it from the list, keep it in full).
 
-     Gated on `email_marketing.manage`. P5-012: a sent campaign cannot be deleted, because its
-    recipients, report and the suppression it caused are kept; archiving hides it from the list
-    (`?archived=true` lists it) and changes nothing else. A campaign that is sending or paused mid-send
-    is refused with `409` `CAMPAIGNS_ARCHIVEWHILESENDING`. Archiving an archived campaign is a no-op.
-    Audit-logged as `email_marketing.campaign.archive`.
+     Gated on `email_marketing.manage`.: a sent campaign cannot be deleted, because its recipients,
+    report and the suppression it caused are kept; archiving hides it from the list (`?archived=true`
+    lists it) and changes nothing else. A campaign that is sending or paused mid-send is refused with
+    `409` `CAMPAIGNS_ARCHIVEWHILESENDING`. Archiving an archived campaign is a no-op. Audit-logged as
+    `email_marketing.campaign.archive`.
 
     Args:
         campaign_id (UUID):

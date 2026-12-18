@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 #
 # SPDX-License-Identifier: LGPL-3.0-or-later
-# Copyright 2016-2022 Stéphane Caron and the qpsolvers contributors
 
 """Solver interface for `SCS <https://www.cvxgrp.org/scs/>`__.
 
@@ -24,7 +23,11 @@ from numpy import ndarray
 from scipy.sparse import csc_matrix
 from scs import solve
 
-from ..conversions import ensure_sparse_matrices
+from ..conversions import (
+    ensure_sparse_matrices,
+    put_infinite_inequalities_back,
+    remove_infinite_inequalities,
+)
 from ..problem import Problem
 from ..solution import Solution
 from ..solve_unconstrained import solve_unconstrained
@@ -147,6 +150,13 @@ def scs_solve_problem(
     """
     build_start_time = time.perf_counter()
     P, q, G, h, A, b, lb, ub = problem.unpack()
+
+    # SCS does not handle infinite values in its positive cone, so we drop rows
+    # of h equal to +infinity. Box bounds can keep infinite values.
+    finite_h: Optional[np.ndarray] = None
+    if G is not None and h is not None:
+        G, h, finite_h = remove_infinite_inequalities(G, h)
+
     P, G, A = ensure_sparse_matrices("scs", P, G, A)
     n = P.shape[0]
 
@@ -192,8 +202,10 @@ def scs_solve_problem(
     meq = A.shape[0] if A is not None else 0
     solution.y = result["y"][:meq] if A is not None else np.empty((0,))
     solution.z = (
-        result["y"][meq : meq + G.shape[0]]
-        if G is not None
+        put_infinite_inequalities_back(
+            result["y"][meq : meq + G.shape[0]], finite_h
+        )
+        if G is not None and finite_h is not None
         else np.empty((0,))
     )
     solution.z_box = (

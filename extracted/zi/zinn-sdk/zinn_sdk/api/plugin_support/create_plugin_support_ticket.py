@@ -96,14 +96,14 @@ def sync_detailed(
 
     `diagnostics` is stored ONLY when `consent_diagnostics` is `true`. Each `credentials[].secret` is
     written to Vault — never to the database, never logged, never returned by a list or read — and
-    purged **30 days after the ticket closes** (owner, D32). Staff read one with
-    `revealPluginSupportCredential`, which is audited.
+    purged **30 days after the ticket closes**. Staff read one with `revealPluginSupportCredential`,
+    which is audited.
 
-    `licence` is a **claim**. Pro licences no longer buy priority (owner, 2026-11-12): priority is
-    `high` only when the engine has VERIFIED the install and its licence with Freemius AND that licence
-    was live at the 2026-11-12 cut, until the renewal that was due at the cut (a lifetime licence held
-    at the cut keeps it forever). Every other ticket, including an unverifiable claim, files at `normal`
-    and the staff screen says why.
+    `licence` is a **claim**. Pro licences no longer buy priority: priority is `high` only when the
+    engine has VERIFIED the install and its licence with Freemius AND that licence was live at the
+    2026-11-12 cut, until the renewal that was due at the cut (a lifetime licence held at the cut keeps
+    it forever). Every other ticket, including an unverifiable claim, files at `normal` and the staff
+    screen says why.
 
     The contact gets the standard confirmation e-mail in their own language; staff replies reach them by
     e-mail with the reply in the message, and a reply from their address files onto the ticket as
@@ -151,14 +151,14 @@ def sync(
 
     `diagnostics` is stored ONLY when `consent_diagnostics` is `true`. Each `credentials[].secret` is
     written to Vault — never to the database, never logged, never returned by a list or read — and
-    purged **30 days after the ticket closes** (owner, D32). Staff read one with
-    `revealPluginSupportCredential`, which is audited.
+    purged **30 days after the ticket closes**. Staff read one with `revealPluginSupportCredential`,
+    which is audited.
 
-    `licence` is a **claim**. Pro licences no longer buy priority (owner, 2026-11-12): priority is
-    `high` only when the engine has VERIFIED the install and its licence with Freemius AND that licence
-    was live at the 2026-11-12 cut, until the renewal that was due at the cut (a lifetime licence held
-    at the cut keeps it forever). Every other ticket, including an unverifiable claim, files at `normal`
-    and the staff screen says why.
+    `licence` is a **claim**. Pro licences no longer buy priority: priority is `high` only when the
+    engine has VERIFIED the install and its licence with Freemius AND that licence was live at the
+    2026-11-12 cut, until the renewal that was due at the cut (a lifetime licence held at the cut keeps
+    it forever). Every other ticket, including an unverifiable claim, files at `normal` and the staff
+    screen says why.
 
     The contact gets the standard confirmation e-mail in their own language; staff replies reach them by
     e-mail with the reply in the message, and a reply from their address files onto the ticket as
@@ -201,14 +201,14 @@ async def asyncio_detailed(
 
     `diagnostics` is stored ONLY when `consent_diagnostics` is `true`. Each `credentials[].secret` is
     written to Vault — never to the database, never logged, never returned by a list or read — and
-    purged **30 days after the ticket closes** (owner, D32). Staff read one with
-    `revealPluginSupportCredential`, which is audited.
+    purged **30 days after the ticket closes**. Staff read one with `revealPluginSupportCredential`,
+    which is audited.
 
-    `licence` is a **claim**. Pro licences no longer buy priority (owner, 2026-11-12): priority is
-    `high` only when the engine has VERIFIED the install and its licence with Freemius AND that licence
-    was live at the 2026-11-12 cut, until the renewal that was due at the cut (a lifetime licence held
-    at the cut keeps it forever). Every other ticket, including an unverifiable claim, files at `normal`
-    and the staff screen says why.
+    `licence` is a **claim**. Pro licences no longer buy priority: priority is `high` only when the
+    engine has VERIFIED the install and its licence with Freemius AND that licence was live at the
+    2026-11-12 cut, until the renewal that was due at the cut (a lifetime licence held at the cut keeps
+    it forever). Every other ticket, including an unverifiable claim, files at `normal` and the staff
+    screen says why.
 
     The contact gets the standard confirmation e-mail in their own language; staff replies reach them by
     e-mail with the reply in the message, and a reply from their address files onto the ticket as
@@ -254,14 +254,14 @@ async def asyncio(
 
     `diagnostics` is stored ONLY when `consent_diagnostics` is `true`. Each `credentials[].secret` is
     written to Vault — never to the database, never logged, never returned by a list or read — and
-    purged **30 days after the ticket closes** (owner, D32). Staff read one with
-    `revealPluginSupportCredential`, which is audited.
+    purged **30 days after the ticket closes**. Staff read one with `revealPluginSupportCredential`,
+    which is audited.
 
-    `licence` is a **claim**. Pro licences no longer buy priority (owner, 2026-11-12): priority is
-    `high` only when the engine has VERIFIED the install and its licence with Freemius AND that licence
-    was live at the 2026-11-12 cut, until the renewal that was due at the cut (a lifetime licence held
-    at the cut keeps it forever). Every other ticket, including an unverifiable claim, files at `normal`
-    and the staff screen says why.
+    `licence` is a **claim**. Pro licences no longer buy priority: priority is `high` only when the
+    engine has VERIFIED the install and its licence with Freemius AND that licence was live at the
+    2026-11-12 cut, until the renewal that was due at the cut (a lifetime licence held at the cut keeps
+    it forever). Every other ticket, including an unverifiable claim, files at `normal` and the staff
+    screen says why.
 
     The contact gets the standard confirmation e-mail in their own language; staff replies reach them by
     e-mail with the reply in the message, and a reply from their address files onto the ticket as

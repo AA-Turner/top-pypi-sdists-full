@@ -108,13 +108,12 @@ def sync_detailed(
 
      Gated on `ads.manage`; audit action `ads.zaraz_install`. Reads the zone's whole Zaraz configuration,
     replaces only the `zinn_*` tools and triggers and our two consent purposes from the org's tracking
-    hub (za-126), keeps everything else of the customer's, and writes it back (published when the zone
-    uses the preview workflow). No site code. Networks Zaraz cannot run from a public id are listed in
-    `skipped`. Refusals (422, `refusal.adsconnect.zarazSync.<code>` or
-    `refusal.adsconnect.zaraz.<code>`): `hubEmpty`, `foreignSecrets` (the zone holds secret variables
-    that a write could erase), `consentShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`,
-    `rateLimited`, `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed, §2.57),
-    `vaultUnavailable`.
+    hub, keeps everything else of the customer's, and writes it back (published when the zone uses the
+    preview workflow). No site code. Networks Zaraz cannot run from a public id are listed in `skipped`.
+    Refusals (422, `refusal.adsconnect.zarazSync.<code>` or `refusal.adsconnect.zaraz.<code>`):
+    `hubEmpty`, `foreignSecrets` (the zone holds secret variables that a write could erase),
+    `consentShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`, `rateLimited`, `unavailable`
+    (Cloudflare answered 5xx), `unexpected` (our side failed), `vaultUnavailable`.
 
     Args:
         connection_id (UUID):
@@ -153,13 +152,12 @@ def sync(
 
      Gated on `ads.manage`; audit action `ads.zaraz_install`. Reads the zone's whole Zaraz configuration,
     replaces only the `zinn_*` tools and triggers and our two consent purposes from the org's tracking
-    hub (za-126), keeps everything else of the customer's, and writes it back (published when the zone
-    uses the preview workflow). No site code. Networks Zaraz cannot run from a public id are listed in
-    `skipped`. Refusals (422, `refusal.adsconnect.zarazSync.<code>` or
-    `refusal.adsconnect.zaraz.<code>`): `hubEmpty`, `foreignSecrets` (the zone holds secret variables
-    that a write could erase), `consentShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`,
-    `rateLimited`, `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed, §2.57),
-    `vaultUnavailable`.
+    hub, keeps everything else of the customer's, and writes it back (published when the zone uses the
+    preview workflow). No site code. Networks Zaraz cannot run from a public id are listed in `skipped`.
+    Refusals (422, `refusal.adsconnect.zarazSync.<code>` or `refusal.adsconnect.zaraz.<code>`):
+    `hubEmpty`, `foreignSecrets` (the zone holds secret variables that a write could erase),
+    `consentShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`, `rateLimited`, `unavailable`
+    (Cloudflare answered 5xx), `unexpected` (our side failed), `vaultUnavailable`.
 
     Args:
         connection_id (UUID):
@@ -193,13 +191,12 @@ async def asyncio_detailed(
 
      Gated on `ads.manage`; audit action `ads.zaraz_install`. Reads the zone's whole Zaraz configuration,
     replaces only the `zinn_*` tools and triggers and our two consent purposes from the org's tracking
-    hub (za-126), keeps everything else of the customer's, and writes it back (published when the zone
-    uses the preview workflow). No site code. Networks Zaraz cannot run from a public id are listed in
-    `skipped`. Refusals (422, `refusal.adsconnect.zarazSync.<code>` or
-    `refusal.adsconnect.zaraz.<code>`): `hubEmpty`, `foreignSecrets` (the zone holds secret variables
-    that a write could erase), `consentShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`,
-    `rateLimited`, `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed, §2.57),
-    `vaultUnavailable`.
+    hub, keeps everything else of the customer's, and writes it back (published when the zone uses the
+    preview workflow). No site code. Networks Zaraz cannot run from a public id are listed in `skipped`.
+    Refusals (422, `refusal.adsconnect.zarazSync.<code>` or `refusal.adsconnect.zaraz.<code>`):
+    `hubEmpty`, `foreignSecrets` (the zone holds secret variables that a write could erase),
+    `consentShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`, `rateLimited`, `unavailable`
+    (Cloudflare answered 5xx), `unexpected` (our side failed), `vaultUnavailable`.
 
     Args:
         connection_id (UUID):
@@ -236,13 +233,12 @@ async def asyncio(
 
      Gated on `ads.manage`; audit action `ads.zaraz_install`. Reads the zone's whole Zaraz configuration,
     replaces only the `zinn_*` tools and triggers and our two consent purposes from the org's tracking
-    hub (za-126), keeps everything else of the customer's, and writes it back (published when the zone
-    uses the preview workflow). No site code. Networks Zaraz cannot run from a public id are listed in
-    `skipped`. Refusals (422, `refusal.adsconnect.zarazSync.<code>` or
-    `refusal.adsconnect.zaraz.<code>`): `hubEmpty`, `foreignSecrets` (the zone holds secret variables
-    that a write could erase), `consentShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`,
-    `rateLimited`, `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed, §2.57),
-    `vaultUnavailable`.
+    hub, keeps everything else of the customer's, and writes it back (published when the zone uses the
+    preview workflow). No site code. Networks Zaraz cannot run from a public id are listed in `skipped`.
+    Refusals (422, `refusal.adsconnect.zarazSync.<code>` or `refusal.adsconnect.zaraz.<code>`):
+    `hubEmpty`, `foreignSecrets` (the zone holds secret variables that a write could erase),
+    `consentShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`, `rateLimited`, `unavailable`
+    (Cloudflare answered 5xx), `unexpected` (our side failed), `vaultUnavailable`.
 
     Args:
         connection_id (UUID):

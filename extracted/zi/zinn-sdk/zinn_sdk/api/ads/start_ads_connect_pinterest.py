@@ -86,7 +86,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectPinterestBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectPinterestResponse200]:
-    """Pinterest's authorize URL to connect Pinterest ad accounts (za-44).
+    """Pinterest's authorize URL to connect Pinterest ad accounts.
 
      Gated on `ads.manage`. The same flow as Meta's, over Pinterest OAuth 2 (scopes `ads:read` and
     `user_accounts:read`): the browser goes to `authorize_url` (`www.pinterest.com/oauth/`) and
@@ -124,7 +124,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectPinterestBody | Unset = UNSET,
 ) -> Error | StartAdsConnectPinterestResponse200 | None:
-    """Pinterest's authorize URL to connect Pinterest ad accounts (za-44).
+    """Pinterest's authorize URL to connect Pinterest ad accounts.
 
      Gated on `ads.manage`. The same flow as Meta's, over Pinterest OAuth 2 (scopes `ads:read` and
     `user_accounts:read`): the browser goes to `authorize_url` (`www.pinterest.com/oauth/`) and
@@ -157,7 +157,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectPinterestBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectPinterestResponse200]:
-    """Pinterest's authorize URL to connect Pinterest ad accounts (za-44).
+    """Pinterest's authorize URL to connect Pinterest ad accounts.
 
      Gated on `ads.manage`. The same flow as Meta's, over Pinterest OAuth 2 (scopes `ads:read` and
     `user_accounts:read`): the browser goes to `authorize_url` (`www.pinterest.com/oauth/`) and
@@ -193,7 +193,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectPinterestBody | Unset = UNSET,
 ) -> Error | StartAdsConnectPinterestResponse200 | None:
-    """Pinterest's authorize URL to connect Pinterest ad accounts (za-44).
+    """Pinterest's authorize URL to connect Pinterest ad accounts.
 
      Gated on `ads.manage`. The same flow as Meta's, over Pinterest OAuth 2 (scopes `ads:read` and
     `user_accounts:read`): the browser goes to `authorize_url` (`www.pinterest.com/oauth/`) and

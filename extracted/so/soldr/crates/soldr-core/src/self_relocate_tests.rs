@@ -3,10 +3,7 @@
 
 use super::*;
 use kernal_api::fs::TemporaryDirectory as TempDir;
-use std::{
-    ffi::{OsStr, OsString},
-    sync::Mutex,
-};
+use std::{ffi::OsStr, sync::Mutex};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -26,28 +23,7 @@ fn executable_image_identity_accepts_copies_and_rejects_other_images() {
     ));
 }
 
-struct EnvVarGuard {
-    key: &'static str,
-    previous: Option<OsString>,
-}
-
-impl EnvVarGuard {
-    fn set(key: &'static str, value: impl AsRef<OsStr>) -> Self {
-        let previous = std::env::var_os(key);
-        std::env::set_var(key, value);
-        Self { key, previous }
-    }
-}
-
-impl Drop for EnvVarGuard {
-    fn drop(&mut self) {
-        if let Some(value) = &self.previous {
-            std::env::set_var(self.key, value);
-        } else {
-            std::env::remove_var(self.key);
-        }
-    }
-}
+type EnvVarGuard = crate::test_util::ScopedEnv;
 
 fn seed_runtime_dir(root: &Path, name: &str, last_used: u64) -> PathBuf {
     let dir = root.join(name);
@@ -59,8 +35,8 @@ fn seed_runtime_dir(root: &Path, name: &str, last_used: u64) -> PathBuf {
 #[test]
 fn relocation_guard_prevents_recursive_reexec_even_when_forced() {
     let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _force = EnvVarGuard::set(FORCE_RELOCATION_ENV_VAR, "1");
-    let _marker = EnvVarGuard::set(RELOCATED_EXE_ENV_VAR, "1");
+    let _force = EnvVarGuard::set(crate::core::EnvKey::SoldrTestSelfRelocateForce, "1");
+    let _marker = EnvVarGuard::set(crate::core::EnvKey::SoldrRelocatedExe, "1");
 
     let result = maybe_reexec_from_runtime(&["soldr".to_string(), "version".to_string()]).unwrap();
 
@@ -733,9 +709,9 @@ mod reexec_hop_tests {
             "precondition: this image should hop when unmarked"
         );
 
-        std::env::set_var(DAEMON_REEXEC_MARKER_ENV_VAR, "1");
+        crate::core::EnvKey::SoldrInternalDaemonReexeced.set_var("1");
         let decision = daemon_should_reexec(&paths, &exe);
-        std::env::remove_var(DAEMON_REEXEC_MARKER_ENV_VAR);
+        crate::core::EnvKey::SoldrInternalDaemonReexeced.remove_var();
 
         assert!(
             decision.is_none(),
@@ -748,7 +724,7 @@ mod reexec_hop_tests {
     #[test]
     fn an_already_relocated_daemon_does_not_hop() {
         let _lock = HOP_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var(DAEMON_REEXEC_MARKER_ENV_VAR);
+        crate::core::EnvKey::SoldrInternalDaemonReexeced.remove_var();
         let temp = TempDir::new().expect("tempdir");
         let paths = SoldrPaths::with_root(temp.path().join("root"));
         let exe = fake_daemon(&daemon_runtime_root(&paths).join("abc"), "soldr-daemon.exe");
@@ -761,7 +737,7 @@ mod reexec_hop_tests {
     #[test]
     fn a_repaired_wheel_layout_runs_in_place() {
         let _lock = HOP_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var(DAEMON_REEXEC_MARKER_ENV_VAR);
+        crate::core::EnvKey::SoldrInternalDaemonReexeced.remove_var();
         let temp = TempDir::new().expect("tempdir");
         let paths = SoldrPaths::with_root(temp.path().join("root"));
         let platlib = temp.path().join("platlib");
@@ -777,7 +753,7 @@ mod reexec_hop_tests {
     #[test]
     fn a_temp_dir_daemon_hops_into_the_runtime_root() {
         let _lock = HOP_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var(DAEMON_REEXEC_MARKER_ENV_VAR);
+        crate::core::EnvKey::SoldrInternalDaemonReexeced.remove_var();
         let temp = TempDir::new().expect("tempdir");
         let paths = SoldrPaths::with_root(temp.path().join("root"));
         let exe = fake_daemon(
@@ -910,4 +886,60 @@ fn route_placement_uses_the_supplied_digest() {
         ensure_daemon_relocated_for_route_with_digest(&paths, &daemon, fixed_digest, |_, _, _| {})
             .expect("reuse placed daemon");
     assert_eq!(reused, placed);
+}
+
+#[test]
+fn route_placement_labels_staged_dir_with_service_version_not_broker_version() {
+    fn fixed_digest(
+        _: &Path,
+        _: &'static str,
+        _: &mut dyn FnMut(&'static str, u64, u64),
+    ) -> Result<String, SoldrError> {
+        Ok("e".repeat(64))
+    }
+    let temp = TempDir::new().expect("tempdir");
+    let daemon = temp.path().join("soldr-daemon");
+    fs::write(&daemon, b"foreign-version-daemon").expect("write daemon");
+
+    let paths_v = SoldrPaths::with_root(temp.path().join("route-foreign-ver"));
+    let placed_v = ensure_daemon_relocated_for_route_with_version_and_digest(
+        &paths_v,
+        &daemon,
+        Some("9.8.7"),
+        fixed_digest,
+        |_, _, _| {},
+    )
+    .expect("place foreign-version daemon");
+    let dir_v = placed_v
+        .parent()
+        .and_then(Path::file_name)
+        .unwrap()
+        .to_string_lossy();
+    assert!(
+        dir_v.starts_with("v9.8.7-"),
+        "expected staged dir to carry daemon version v9.8.7-, got {dir_v}"
+    );
+    assert!(
+        !dir_v.starts_with(&format!("v{}-", env!("CARGO_PKG_VERSION"))),
+        "must not stamp broker version onto foreign daemon: {dir_v}"
+    );
+
+    let paths_none = SoldrPaths::with_root(temp.path().join("route-no-ver"));
+    let placed_none = ensure_daemon_relocated_for_route_with_version_and_digest(
+        &paths_none,
+        &daemon,
+        None,
+        fixed_digest,
+        |_, _, _| {},
+    )
+    .expect("place unversioned daemon");
+    let dir_none = placed_none
+        .parent()
+        .and_then(Path::file_name)
+        .unwrap()
+        .to_string_lossy();
+    assert!(
+        dir_none.starts_with("img-"),
+        "expected img-<hash> when no version is supplied, got {dir_none}"
+    );
 }

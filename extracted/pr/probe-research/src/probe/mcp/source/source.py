@@ -57,7 +57,12 @@ class ResearchOSSource(
         # separate cleanup, and one tenant's identity can never be served to
         # another. Lock-free: two threads racing both fetch and write the same
         # value, which costs one extra request and cannot produce a wrong one.
+        # Also per computer (`_identity_device`, the hosted caller's forwarded
+        # `X-Probe-Device`): Probe takes a machine key only from its own computer
+        # (F1 D21), so a copy of the token on another computer never reads the
+        # owner's cached answer.
         self._identity: dict | None = None
+        self._identity_device: str | None = None
         self._identity_at: float = float("-inf")
         self._identity_failed_at: float = float("-inf")
 
@@ -199,7 +204,12 @@ class ResearchOSSource(
         can least absorb it. Only a cold cache propagates the error, because
         then there is nothing truthful to serve.
         """
+        from ...foundation.request_identity.request_identity import DEVICE_HEADER, get_forwarded_device
+
         now = time.monotonic()
+        device = (get_forwarded_device() or {}).get(DEVICE_HEADER)
+        if self._identity is not None and self._identity_device != device:
+            self._identity = None  # another computer's answer: asked again, never served stale
         if self._identity is not None:
             if (now - self._identity_at) <= _IDENTITY_TTL_SECONDS:
                 return self._identity
@@ -225,6 +235,7 @@ class ResearchOSSource(
             self._identity_failed_at = time.monotonic()
             return self._identity
         self._identity = identity
+        self._identity_device = device
         self._identity_at = time.monotonic()
         self._identity_failed_at = float("-inf")
         return identity

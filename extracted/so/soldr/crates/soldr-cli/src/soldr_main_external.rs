@@ -1,3 +1,4 @@
+use crate::core::CommandEnvExt as _;
 /// `soldr <tool>[@version] [args...]`: a cargo shorthand, the embedded
 /// zccache surface, or a fetched tool.
 async fn run_external_command(args: Vec<String>, flags: DispatchFlags) -> Result<(), SoldrError> {
@@ -54,13 +55,15 @@ async fn run_external_command(args: Vec<String>, flags: DispatchFlags) -> Result
     // `build-from-sorce`), emit a "did you mean?" hint before
     // we fire the network fetch. The fetch still runs — the
     // suggestion is advisory.
-    // Cargo's bare built-ins are an equally real top-level shorthand.
-    // Prefer them before Soldr-native verbs: in particular `tset`
-    // must lead a user back to `soldr test` (cargo test), not the
-    // unrelated orchestration surface `soldr ci-test`.
-    if let Some(suggestion) = fuzzy_match::suggest_close_match(&crate_name, CARGO_BUILTIN_VERBS)
-        .or_else(|| fuzzy_match::suggest_close_match(&crate_name, SOLDR_BUILTIN_VERBS))
-    {
+    // Both Soldr-native verbs (including `soldr test` and `soldr build`) and
+    // Cargo's bare built-in shorthands are top-level verbs. Search both slices
+    // together so the closest edit distance always wins, breaking ties in favor
+    // of Soldr-native verbs (so `tset` suggests `test`, not `tree` or `ci-test`).
+    let mut all_verbs: Vec<&str> =
+        Vec::with_capacity(SOLDR_BUILTIN_VERBS.len() + CARGO_BUILTIN_VERBS.len());
+    all_verbs.extend_from_slice(SOLDR_BUILTIN_VERBS);
+    all_verbs.extend_from_slice(CARGO_BUILTIN_VERBS);
+    if let Some(suggestion) = fuzzy_match::suggest_close_match(&crate_name, &all_verbs) {
         eprintln!("soldr: '{crate_name}' is not a known built-in soldr verb.");
         eprintln!("soldr: did you mean: {suggestion}?");
     }
@@ -75,7 +78,9 @@ async fn run_cargo_shorthand(
     inject_msvc_host_env: bool,
     flags: DispatchFlags,
 ) -> Result<(), SoldrError> {
-    if let Some(code) = crate::remote_build::auto::try_cargo(verb, tool_args, flags.cache_enabled).await? {
+    if let Some(code) =
+        crate::remote_build::auto::try_cargo(verb, tool_args, flags.cache_enabled).await?
+    {
         guarded_exit(code);
     }
     let mut cargo_args = Vec::with_capacity(tool_args.len() + 1);
@@ -236,7 +241,7 @@ async fn prepare_maturin_child(
     final_tool_args: &mut Vec<String>,
     cache_enabled: bool,
 ) -> Result<MaturinChild, SoldrError> {
-    pin_maturin_toolchain(command);
+    let pinned_rustc = pin_maturin_toolchain(command);
     // CARGO alone is not enough: resolve_toolchain_binary's
     // last-resort probe is a PATH lookup, and on the
     // poisoned-fixture machine a GNU-host rustup resolves
@@ -250,27 +255,31 @@ async fn prepare_maturin_child(
     // The Python PEP 517 backend must select the same effective
     // product root as this binary (#1763): an explicit SOLDR_CACHE_DIR
     // here must not be dropped by the child's own default.
-    command.env(crate::core::SOLDR_CACHE_DIR_ENV_VAR, &paths.root);
+    command.env_key(crate::core::EnvKey::SoldrCacheDir, &paths.root);
     let workspace_root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let maturin_build = crate::pyo3_detect::maturin_args_are_build(tool_args);
     let stamp_dir = crate::wheel_stamp::wheel_dir_for_stamp(tool_args, &workspace_root);
     let build_lease = acquire_maturin_build_lease(&paths, tool_args)?;
     let maturin_target = crate::pyo3_detect::resolve_build_target(tool_args, &workspace_root);
     if maturin_build {
-        apply_maturin_build_target(command, &paths, &maturin_target, final_tool_args).await?;
+        Box::pin(apply_maturin_build_target(
+            command,
+            &paths,
+            &maturin_target,
+            final_tool_args,
+        ))
+        .await?;
     }
-    command.env(
-        crate::cache_lib::CACHE_ENABLED_ENV_VAR,
+    command.env_key(
+        crate::core::EnvKey::SoldrCacheEnabled,
         crate::cache_lib::cache_enabled_env_value(cache_enabled),
     );
-    apply_maturin_wrapper_env(command, &paths, cache_enabled).await?;
+    let managed_wrapper = Box::pin(apply_maturin_wrapper_env(command, &paths, cache_enabled)).await?;
     let mut prep = crate::blessed_build::BlessedPrep::default();
     crate::blessed_build::inject_cmake_tooling(&paths, &mut prep).await;
     // Mutate our own env (inherited by the child) so the
     // shim-dir PATH prepend below composes on top.
-    for (k, v) in &prep.env {
-        std::env::set_var(k, v);
-    }
+    crate::target_lifecycle::apply_plan_env(&prep.env)?;
     for dir in &prep.path_dirs {
         prepend_to_path_env(dir);
     }
@@ -292,7 +301,24 @@ async fn prepare_maturin_child(
         );
         pyo3_plan.materialize_compatibility(&pep517.paths).await?;
         pyo3_plan.emit_diagnostic();
-        pyo3_plan.apply_to_command(command);
+        pyo3_plan.apply_to_command(command)?;
+        // soldr#5010: wire `soldr wheel` / `soldr maturin build` through the
+        // same Forge codegen selection as `soldr cargo build`.
+        let codegen_rustc = pinned_rustc
+            .or_else(|| crate::core::EnvKey::Rustc.get_os().map(std::path::PathBuf::from))
+            .or_else(|| resolve_toolchain_binary("rustc").ok());
+        if let Some(rustc) = codegen_rustc.as_deref() {
+            let codegen_args = ["--target".to_string(), maturin_target.clone()];
+            crate::codegen::configure(
+                command,
+                &pep517.paths,
+                rustc,
+                "build",
+                &codegen_args,
+                managed_wrapper,
+            )
+            .await?;
+        }
         Some(pep517)
     } else {
         None
@@ -305,30 +331,33 @@ async fn prepare_maturin_child(
 }
 
 /// Pin the maturin child's `CARGO` (and the sibling `RUSTC`) to soldr's
-/// resolved toolchain, unless the caller already set `CARGO`.
-fn pin_maturin_toolchain(command: &mut std::process::Command) {
-    if std::env::var_os("CARGO").is_some() {
-        return;
+/// resolved toolchain, unless the caller already set `CARGO`. Returns the
+/// resolved `rustc` path when known so codegen selection can inspect it.
+fn pin_maturin_toolchain(command: &mut std::process::Command) -> Option<std::path::PathBuf> {
+    if crate::core::EnvKey::Cargo.get_os().is_some() {
+        return crate::core::EnvKey::Rustc
+            .get_os()
+            .map(std::path::PathBuf::from)
+            .or_else(|| resolve_toolchain_binary("rustc").ok());
     }
     match resolve_toolchain_binary("cargo") {
         Ok(cargo) => {
-            // A direct (non-rustup-proxy) toolchain cargo spawns `rustc` from
-            // PATH — on the poisoned-fixture machine that's the GNU standalone,
-            // which lacks the msvc std and dies with E0463. Pin RUSTC to the
-            // sibling rustc of the resolved cargo so cargo and rustc always come
-            // from the same toolchain; fall back to the resolver when there is
-            // no sibling.
-            if std::env::var_os("RUSTC").is_none() {
+            let mut resolved_rustc = crate::core::EnvKey::Rustc
+                .get_os()
+                .map(std::path::PathBuf::from);
+            if resolved_rustc.is_none() {
                 let sibling = cargo
                     .parent()
                     .map(|dir| dir.join(crate::platform::executable::name::native("rustc")));
                 match sibling.filter(|p| p.is_file()) {
                     Some(rustc) => {
-                        command.env("RUSTC", rustc);
+                        command.env_key(crate::core::EnvKey::Rustc, &rustc);
+                        resolved_rustc = Some(rustc);
                     }
                     None => match resolve_toolchain_binary("rustc") {
                         Ok(rustc) => {
-                            command.env("RUSTC", rustc);
+                            command.env_key(crate::core::EnvKey::Rustc, &rustc);
+                            resolved_rustc = Some(rustc);
                         }
                         Err(err) => eprintln!(
                             "soldr warning: could not resolve \
@@ -337,12 +366,16 @@ fn pin_maturin_toolchain(command: &mut std::process::Command) {
                     },
                 }
             }
-            command.env("CARGO", &cargo);
+            command.env_key(crate::core::EnvKey::Cargo, &cargo);
+            resolved_rustc
         }
-        Err(err) => eprintln!(
-            "soldr warning: could not resolve toolchain cargo for \
-             maturin; child falls back to PATH lookup: {err}"
-        ),
+        Err(err) => {
+            eprintln!(
+                "soldr warning: could not resolve toolchain cargo for \
+                 maturin; child falls back to PATH lookup: {err}"
+            );
+            None
+        }
     }
 }
 
@@ -354,16 +387,16 @@ async fn apply_maturin_build_target(
     maturin_target: &str,
     final_tool_args: &mut Vec<String>,
 ) -> Result<(), SoldrError> {
-    let explicit_maturin = std::env::var_os(MATURIN_USE_XWIN_ENV_VAR).map(|_| "set");
+    let explicit_maturin = crate::core::EnvKey::MaturinUseXwin.get_os().map(|_| "set");
     if let Some(policy) = maturin_xwin_policy(maturin_target, explicit_maturin) {
-        command.env(MATURIN_USE_XWIN_ENV_VAR, policy);
+        command.env_key(crate::core::EnvKey::MaturinUseXwin, policy);
     }
     let is_windows_host =
         crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows;
-    if std::env::var_os("CARGO_BUILD_TARGET").is_none()
+    if crate::core::EnvKey::CargoBuildTarget.get_os().is_none()
         && (is_windows_host || maturin_target != crate::pyo3_detect::host_triple())
     {
-        command.env("CARGO_BUILD_TARGET", maturin_target);
+        command.env_key(crate::core::EnvKey::CargoBuildTarget, maturin_target);
     }
 
     // Target OS/SDK preparation is orthogonal to Python ABI
@@ -376,7 +409,7 @@ async fn apply_maturin_build_target(
     ) {
         let target_prep =
             crate::target_lifecycle::prepare_for_invocation(paths, maturin_target, &[]).await?;
-        crate::target_lifecycle::apply_to_process(&target_prep);
+        crate::target_lifecycle::apply_to_process(&target_prep)?;
         // Maturin forwards Cargo's unstable --config option.
         // Preserve target-scoped build-script overrides just as
         // the direct cargo lifecycle does.
@@ -389,63 +422,53 @@ async fn apply_maturin_build_target(
 }
 
 /// The maturin child's `RUSTC_WRAPPER` route: soldr's managed wrapper, or
-/// the caller's wrapper plus the broker route it needs.
+/// the caller's wrapper plus the broker route it needs. Returns `true` when
+/// Soldr's managed compiler wrapper is active for codegen plugin dispatch.
 async fn apply_maturin_wrapper_env(
     command: &mut std::process::Command,
     paths: &SoldrPaths,
     cache_enabled: bool,
-) -> Result<(), SoldrError> {
+) -> Result<bool, SoldrError> {
     // soldr#2545 pre-spawn sweep: the wrapper policy below keys
     // on the inherited `RUSTC_WRAPPER`; if a Soldr-owned pair
     // drifted upstream, propagating it into a maturin/tool child
     // would bake the drift into that build. Fail first.
     crate::wrapper_identity::assert_inherited_wrapper_coherent("tool dispatch")?;
-    if std::env::var_os("RUSTC_WRAPPER").is_none() {
+    if crate::core::EnvKey::RustcWrapper.get_os().is_none() {
         if cache_enabled {
             let wrapper_plan = crate::zccache::prepare_rustc_wrapper_plan(paths, &[]).await?;
             wrapper_plan.apply_to_command(command)?;
-        } else {
-            command.env_remove("RUSTC_WRAPPER");
+            return Ok(true);
         }
-        return Ok(());
+        command.env_remove_key(crate::core::EnvKey::RustcWrapper);
+        return Ok(false);
     }
     if !cache_enabled {
-        return Ok(());
+        return Ok(false);
     }
     crate::zccache::ZccacheChildEnv::from_current_process(&[])?.apply_to_command(command);
-    // soldr#2451: the caller (e.g. the PEP 517 backend, which
-    // presets RUSTC_WRAPPER=soldr) owns the wrapper, so we must
-    // not override it — but the cargo children it spawns still
-    // re-enter soldr as that wrapper and resolve the broker
-    // daemon route by SOLDR_BROKER_SERVICE. The managed-plan
-    // branch above sets it; this caller-wrapper branch used to
-    // skip it, leaving a wheel-consumer build with no way to
-    // name the route (no sibling soldr-daemon beside the
-    // wrapper) — the "cannot resolve the broker daemon route
-    // (os error 2)" pep517-daemon-smoke failure. Register the
-    // daemon image and pass the service name down explicitly.
-    // The route is registered for *this* image's version, so
-    // a bare `soldr` wrapper must also resolve to this image
-    // rather than whichever soldr PATH finds first.
-    if let (Some(inherited), Ok(exe)) = (std::env::var_os("RUSTC_WRAPPER"), std::env::current_exe())
-    {
+    let mut managed = false;
+    if let (Some(inherited), Ok(exe)) = (
+        crate::core::EnvKey::RustcWrapper.get_os(),
+        std::env::current_exe(),
+    ) {
         if let Some(pinned) = crate::wrapper_identity::pin_bare_soldr_wrapper(&inherited, &exe) {
-            command.env("RUSTC_WRAPPER", pinned);
+            command.env_key(crate::core::EnvKey::RustcWrapper, pinned);
+            managed = true;
+        } else if crate::wrapper_identity::inherited_identity().is_some() {
+            managed = true;
         }
     }
     match crate::zccache::register_broker_daemon_service() {
         Ok((_daemon, service_name)) => {
-            command.env(
-                crate::daemon::backend_handle_adoption::SOLDR_BROKER_SERVICE_ENV_VAR,
-                service_name,
-            );
+            command.env_key(crate::core::EnvKey::SoldrBrokerService, service_name);
         }
         Err(err) => eprintln!(
             "soldr warning: could not register the broker daemon route for the \
              caller-provided RUSTC_WRAPPER; cacheable compiles may fail: {err}"
         ),
     }
-    Ok(())
+    Ok(managed)
 }
 
 /// Issue #493: a transient PATH shim dir for the child, or `None` when
@@ -480,10 +503,16 @@ fn wait_for_tool_child(
         paths,
     }) = pep517
     else {
-        return Ok(crate::platform::wait::status_for(command, crate::platform::wait::LONG_CHILD)?);
+        return Ok(crate::platform::wait::status_for(
+            command,
+            crate::platform::wait::LONG_CHILD,
+        )?);
     };
     if !(state.should_retry() || state.explicit_fast) {
-        return Ok(crate::platform::wait::status_for(command, crate::platform::wait::LONG_CHILD)?);
+        return Ok(crate::platform::wait::status_for(
+            command,
+            crate::platform::wait::LONG_CHILD,
+        )?);
     }
     let first = crate::platform::wait::output_for(command, crate::platform::wait::LONG_CHILD)?;
     emit_child_output(&first);
@@ -493,7 +522,8 @@ fn wait_for_tool_child(
             state.candidate.as_deref().unwrap_or("unknown")
         );
         state.clear_injected_env(command);
-        let fallback = crate::platform::wait::output_for(command, crate::platform::wait::LONG_CHILD)?;
+        let fallback =
+            crate::platform::wait::output_for(command, crate::platform::wait::LONG_CHILD)?;
         emit_child_output(&fallback);
         crate::linker::report_fallback_outcome(
             &fallback,

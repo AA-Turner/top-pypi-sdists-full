@@ -25,7 +25,7 @@ class UpdateOrganizationGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.7.0"
+    ] = "2.8.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -153,97 +153,47 @@ AllowedPaymentMethodsRequest = Literal[
 ]
 
 
-class UpdateOrganizationConfigRequestBodyTypedDict(TypedDict):
-    r"""Settings to set. Only the settings stated are written; every other setting keeps its value. Settings are per environment: the API key's environment decides which is read and written. Sandbox starts from the live value of a setting until that setting is changed in sandbox."""
+class UpdateOrganizationInvoiceSettingsRequestTypedDict(TypedDict):
+    r"""How invoices Autumn sends are paid and kept. Only the fields stated are written; every other field keeps its value. Per environment, like the other settings."""
 
-    usage_alerts: NotRequired[List[UpdateOrganizationUsageAlertRequestBodyTypedDict]]
-    r"""Usage alerts that apply to every customer. Crossing a threshold sends the balances.usage_alert_triggered webhook. Basis usage_limit isn't allowed. Sandbox and live each keep their own list."""
-    cancel_on_past_due: NotRequired[bool]
-    r"""Cancel a subscription as soon as its renewal goes unpaid, and void the unpaid invoice, instead of leaving it past due while payment is retried. A plan or customer with ignore_past_due is exempt."""
-    reverse_deduction_order: NotRequired[bool]
-    r"""Draw down the longest-lived balance first (lifetime before resetting, longer intervals before shorter) instead of the balance that would be lost soonest."""
-    block_overdue_entitlements: NotRequired[bool]
-    r"""While a plan is past due, check denies the features it grants. Its balances stay visible and plain track calls still deduct. A plan or customer with ignore_past_due is exempt."""
-    void_invoices_on_subscription_deletion: NotRequired[bool]
-    r"""When a customer's whole subscription ends, void its unpaid invoices. A past-due plan cancelled at end of cycle is cancelled immediately, with no credit for the unpaid cycle."""
-    default_applies_to_entities: NotRequired[bool]
-    r"""Attach the default plan to each new entity instead of to the customer. Existing customers keep their current default plans."""
-    disable_overage_billing: NotRequired[bool]
-    r"""Stop billing usage overage on invoices for every customer. Tracking and resets are unchanged. A customer's own disable_overage_billing setting overrides this."""
-    persist_free_overage: NotRequired[bool]
-    r"""Treat unbilled overage as debt: a reset or a one-off add-on purchase pays it down first instead of forgiving it."""
-    automatic_tax: NotRequired[bool]
-    r"""Turn on Stripe Tax for everything Autumn creates in Stripe. Customers need a tax-resolvable address. Can't be on while Stripe Managed Payments is enabled."""
-    multi_currency: NotRequired[bool]
-    r"""Allow prices in more than one currency and a currency on customers and attaches. Turning it off blocks new currency writes; existing customers keep billing in their currency."""
     allowed_payment_methods: NotRequired[Nullable[List[AllowedPaymentMethodsRequest]]]
     r"""Payment methods offered on invoices Autumn sends for payment, when the request names none. Null uses the Stripe account's own settings."""
-    default_invoice_net_terms_days: NotRequired[Nullable[int]]
+    default_net_terms_days: NotRequired[Nullable[int]]
     r"""Days a customer has to pay an invoice Autumn sends for payment, when the request and template name none. Null falls back to 30."""
-
-
-class UpdateOrganizationConfigRequestBody(BaseModel):
-    r"""Settings to set. Only the settings stated are written; every other setting keeps its value. Settings are per environment: the API key's environment decides which is read and written. Sandbox starts from the live value of a setting until that setting is changed in sandbox."""
-
-    usage_alerts: Optional[List[UpdateOrganizationUsageAlertRequestBody]] = None
-    r"""Usage alerts that apply to every customer. Crossing a threshold sends the balances.usage_alert_triggered webhook. Basis usage_limit isn't allowed. Sandbox and live each keep their own list."""
-
-    cancel_on_past_due: Optional[bool] = False
-    r"""Cancel a subscription as soon as its renewal goes unpaid, and void the unpaid invoice, instead of leaving it past due while payment is retried. A plan or customer with ignore_past_due is exempt."""
-
-    reverse_deduction_order: Optional[bool] = False
-    r"""Draw down the longest-lived balance first (lifetime before resetting, longer intervals before shorter) instead of the balance that would be lost soonest."""
-
-    block_overdue_entitlements: Optional[bool] = False
-    r"""While a plan is past due, check denies the features it grants. Its balances stay visible and plain track calls still deduct. A plan or customer with ignore_past_due is exempt."""
-
-    void_invoices_on_subscription_deletion: Optional[bool] = False
+    hold_zero_renewals: NotRequired[bool]
+    r"""Keep a subscription renewal invoice as a Stripe draft when every line on it is 0 (nothing used), instead of letting Stripe finalize it as a paid 0 invoice. A renewal where invoice credits pay the usage, or a price under a 100% discount, still goes out as usual."""
+    void_on_subscription_deletion: NotRequired[bool]
     r"""When a customer's whole subscription ends, void its unpaid invoices. A past-due plan cancelled at end of cycle is cancelled immediately, with no credit for the unpaid cycle."""
 
-    default_applies_to_entities: Optional[bool] = False
-    r"""Attach the default plan to each new entity instead of to the customer. Existing customers keep their current default plans."""
 
-    disable_overage_billing: Optional[bool] = False
-    r"""Stop billing usage overage on invoices for every customer. Tracking and resets are unchanged. A customer's own disable_overage_billing setting overrides this."""
-
-    persist_free_overage: Optional[bool] = False
-    r"""Treat unbilled overage as debt: a reset or a one-off add-on purchase pays it down first instead of forgiving it."""
-
-    automatic_tax: Optional[bool] = False
-    r"""Turn on Stripe Tax for everything Autumn creates in Stripe. Customers need a tax-resolvable address. Can't be on while Stripe Managed Payments is enabled."""
-
-    multi_currency: Optional[bool] = False
-    r"""Allow prices in more than one currency and a currency on customers and attaches. Turning it off blocks new currency writes; existing customers keep billing in their currency."""
+class UpdateOrganizationInvoiceSettingsRequest(BaseModel):
+    r"""How invoices Autumn sends are paid and kept. Only the fields stated are written; every other field keeps its value. Per environment, like the other settings."""
 
     allowed_payment_methods: OptionalNullable[List[AllowedPaymentMethodsRequest]] = (
         UNSET
     )
     r"""Payment methods offered on invoices Autumn sends for payment, when the request names none. Null uses the Stripe account's own settings."""
 
-    default_invoice_net_terms_days: OptionalNullable[int] = UNSET
+    default_net_terms_days: OptionalNullable[int] = UNSET
     r"""Days a customer has to pay an invoice Autumn sends for payment, when the request and template name none. Null falls back to 30."""
+
+    hold_zero_renewals: Optional[bool] = False
+    r"""Keep a subscription renewal invoice as a Stripe draft when every line on it is 0 (nothing used), instead of letting Stripe finalize it as a paid 0 invoice. A renewal where invoice credits pay the usage, or a price under a 100% discount, still goes out as usual."""
+
+    void_on_subscription_deletion: Optional[bool] = False
+    r"""When a customer's whole subscription ends, void its unpaid invoices. A past-due plan cancelled at end of cycle is cancelled immediately, with no credit for the unpaid cycle."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
             [
-                "usage_alerts",
-                "cancel_on_past_due",
-                "reverse_deduction_order",
-                "block_overdue_entitlements",
-                "void_invoices_on_subscription_deletion",
-                "default_applies_to_entities",
-                "disable_overage_billing",
-                "persist_free_overage",
-                "automatic_tax",
-                "multi_currency",
                 "allowed_payment_methods",
-                "default_invoice_net_terms_days",
+                "default_net_terms_days",
+                "hold_zero_renewals",
+                "void_on_subscription_deletion",
             ]
         )
-        nullable_fields = set(
-            ["allowed_payment_methods", "default_invoice_net_terms_days"]
-        )
+        nullable_fields = set(["allowed_payment_methods", "default_net_terms_days"])
         serialized = handler(self)
         m = {}
 
@@ -261,6 +211,100 @@ class UpdateOrganizationConfigRequestBody(BaseModel):
                     or k not in optional_fields
                     or is_nullable_and_explicitly_set
                 ):
+                    m[k] = val
+
+        return m
+
+
+class UpdateOrganizationConfigRequestBodyTypedDict(TypedDict):
+    r"""Settings to set. Only the settings stated are written; every other setting keeps its value. Settings are per environment: the API key's environment decides which is read and written. Sandbox starts from the live value of a setting until that setting is changed in sandbox."""
+
+    usage_alerts: NotRequired[List[UpdateOrganizationUsageAlertRequestBodyTypedDict]]
+    r"""Usage alerts that apply to every customer. Crossing a threshold sends the balances.usage_alert_triggered webhook. Basis usage_limit isn't allowed. Sandbox and live each keep their own list."""
+    cancel_on_past_due: NotRequired[bool]
+    r"""Cancel a subscription as soon as its renewal goes unpaid, and void the unpaid invoice, instead of leaving it past due while payment is retried. A plan or customer with ignore_past_due is exempt."""
+    reverse_deduction_order: NotRequired[bool]
+    r"""Draw down the longest-lived balance first (lifetime before resetting, longer intervals before shorter) instead of the balance that would be lost soonest."""
+    block_overdue_entitlements: NotRequired[bool]
+    r"""While a plan is past due, check denies the features it grants. Its balances stay visible and plain track calls still deduct. A plan or customer with ignore_past_due is exempt."""
+    default_applies_to_entities: NotRequired[bool]
+    r"""Attach the default plan to each new entity instead of to the customer. Existing customers keep their current default plans."""
+    disable_overage_billing: NotRequired[bool]
+    r"""Stop billing usage overage on invoices for every customer. Tracking and resets are unchanged. A customer's own disable_overage_billing setting overrides this."""
+    persist_free_overage: NotRequired[bool]
+    r"""Treat unbilled overage as debt: a reset or a one-off add-on purchase pays it down first instead of forgiving it."""
+    automatic_tax: NotRequired[bool]
+    r"""Turn on Stripe Tax for everything Autumn creates in Stripe. Customers need a tax-resolvable address. Can't be on while Stripe Managed Payments is enabled."""
+    multi_currency: NotRequired[bool]
+    r"""Allow prices in more than one currency and a currency on customers and attaches. Turning it off blocks new currency writes; existing customers keep billing in their currency."""
+    multiple_billing_accounts: NotRequired[bool]
+    r"""Allow connecting more Stripe accounts as legal entities. One value for the whole organization: sandbox and live share it. Turning it off keeps existing legal entities billing but blocks connecting, changing or removing them."""
+    invoice_settings: NotRequired[UpdateOrganizationInvoiceSettingsRequestTypedDict]
+    r"""How invoices Autumn sends are paid and kept. Only the fields stated are written; every other field keeps its value. Per environment, like the other settings."""
+
+
+class UpdateOrganizationConfigRequestBody(BaseModel):
+    r"""Settings to set. Only the settings stated are written; every other setting keeps its value. Settings are per environment: the API key's environment decides which is read and written. Sandbox starts from the live value of a setting until that setting is changed in sandbox."""
+
+    usage_alerts: Optional[List[UpdateOrganizationUsageAlertRequestBody]] = None
+    r"""Usage alerts that apply to every customer. Crossing a threshold sends the balances.usage_alert_triggered webhook. Basis usage_limit isn't allowed. Sandbox and live each keep their own list."""
+
+    cancel_on_past_due: Optional[bool] = False
+    r"""Cancel a subscription as soon as its renewal goes unpaid, and void the unpaid invoice, instead of leaving it past due while payment is retried. A plan or customer with ignore_past_due is exempt."""
+
+    reverse_deduction_order: Optional[bool] = False
+    r"""Draw down the longest-lived balance first (lifetime before resetting, longer intervals before shorter) instead of the balance that would be lost soonest."""
+
+    block_overdue_entitlements: Optional[bool] = False
+    r"""While a plan is past due, check denies the features it grants. Its balances stay visible and plain track calls still deduct. A plan or customer with ignore_past_due is exempt."""
+
+    default_applies_to_entities: Optional[bool] = False
+    r"""Attach the default plan to each new entity instead of to the customer. Existing customers keep their current default plans."""
+
+    disable_overage_billing: Optional[bool] = False
+    r"""Stop billing usage overage on invoices for every customer. Tracking and resets are unchanged. A customer's own disable_overage_billing setting overrides this."""
+
+    persist_free_overage: Optional[bool] = False
+    r"""Treat unbilled overage as debt: a reset or a one-off add-on purchase pays it down first instead of forgiving it."""
+
+    automatic_tax: Optional[bool] = False
+    r"""Turn on Stripe Tax for everything Autumn creates in Stripe. Customers need a tax-resolvable address. Can't be on while Stripe Managed Payments is enabled."""
+
+    multi_currency: Optional[bool] = False
+    r"""Allow prices in more than one currency and a currency on customers and attaches. Turning it off blocks new currency writes; existing customers keep billing in their currency."""
+
+    multiple_billing_accounts: Optional[bool] = False
+    r"""Allow connecting more Stripe accounts as legal entities. One value for the whole organization: sandbox and live share it. Turning it off keeps existing legal entities billing but blocks connecting, changing or removing them."""
+
+    invoice_settings: Optional[UpdateOrganizationInvoiceSettingsRequest] = None
+    r"""How invoices Autumn sends are paid and kept. Only the fields stated are written; every other field keeps its value. Per environment, like the other settings."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            [
+                "usage_alerts",
+                "cancel_on_past_due",
+                "reverse_deduction_order",
+                "block_overdue_entitlements",
+                "default_applies_to_entities",
+                "disable_overage_billing",
+                "persist_free_overage",
+                "automatic_tax",
+                "multi_currency",
+                "multiple_billing_accounts",
+                "invoice_settings",
+            ]
+        )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
                     m[k] = val
 
         return m
@@ -386,7 +430,7 @@ class UpdateOrganizationUsageAlertResponse(BaseModel):
         return m
 
 
-AllowedPaymentMethodsResponse = Union[
+UpdateOrganizationAllowedPaymentMethodsResponse = Union[
     Literal[
         "card",
         "customer_balance",
@@ -400,92 +444,42 @@ AllowedPaymentMethodsResponse = Union[
 ]
 
 
-class UpdateOrganizationConfigResponseTypedDict(TypedDict):
-    r"""Every public setting, as it stands after the update in the API key's environment."""
+class UpdateOrganizationInvoiceSettingsResponseTypedDict(TypedDict):
+    r"""How invoices Autumn sends are paid and kept. Only the fields stated are written; every other field keeps its value. Per environment, like the other settings."""
 
-    usage_alerts: List[UpdateOrganizationUsageAlertResponseTypedDict]
-    r"""Usage alerts that apply to every customer. Crossing a threshold sends the balances.usage_alert_triggered webhook. Basis usage_limit isn't allowed. Sandbox and live each keep their own list."""
-    allowed_payment_methods: Nullable[List[AllowedPaymentMethodsResponse]]
+    allowed_payment_methods: Nullable[
+        List[UpdateOrganizationAllowedPaymentMethodsResponse]
+    ]
     r"""Payment methods offered on invoices Autumn sends for payment, when the request names none. Null uses the Stripe account's own settings."""
-    default_invoice_net_terms_days: Nullable[int]
+    default_net_terms_days: Nullable[int]
     r"""Days a customer has to pay an invoice Autumn sends for payment, when the request and template name none. Null falls back to 30."""
-    cancel_on_past_due: NotRequired[bool]
-    r"""Cancel a subscription as soon as its renewal goes unpaid, and void the unpaid invoice, instead of leaving it past due while payment is retried. A plan or customer with ignore_past_due is exempt."""
-    reverse_deduction_order: NotRequired[bool]
-    r"""Draw down the longest-lived balance first (lifetime before resetting, longer intervals before shorter) instead of the balance that would be lost soonest."""
-    block_overdue_entitlements: NotRequired[bool]
-    r"""While a plan is past due, check denies the features it grants. Its balances stay visible and plain track calls still deduct. A plan or customer with ignore_past_due is exempt."""
-    void_invoices_on_subscription_deletion: NotRequired[bool]
-    r"""When a customer's whole subscription ends, void its unpaid invoices. A past-due plan cancelled at end of cycle is cancelled immediately, with no credit for the unpaid cycle."""
-    default_applies_to_entities: NotRequired[bool]
-    r"""Attach the default plan to each new entity instead of to the customer. Existing customers keep their current default plans."""
-    disable_overage_billing: NotRequired[bool]
-    r"""Stop billing usage overage on invoices for every customer. Tracking and resets are unchanged. A customer's own disable_overage_billing setting overrides this."""
-    persist_free_overage: NotRequired[bool]
-    r"""Treat unbilled overage as debt: a reset or a one-off add-on purchase pays it down first instead of forgiving it."""
-    automatic_tax: NotRequired[bool]
-    r"""Turn on Stripe Tax for everything Autumn creates in Stripe. Customers need a tax-resolvable address. Can't be on while Stripe Managed Payments is enabled."""
-    multi_currency: NotRequired[bool]
-    r"""Allow prices in more than one currency and a currency on customers and attaches. Turning it off blocks new currency writes; existing customers keep billing in their currency."""
-
-
-class UpdateOrganizationConfigResponse(BaseModel):
-    r"""Every public setting, as it stands after the update in the API key's environment."""
-
-    usage_alerts: List[UpdateOrganizationUsageAlertResponse]
-    r"""Usage alerts that apply to every customer. Crossing a threshold sends the balances.usage_alert_triggered webhook. Basis usage_limit isn't allowed. Sandbox and live each keep their own list."""
-
-    allowed_payment_methods: Nullable[List[AllowedPaymentMethodsResponse]]
-    r"""Payment methods offered on invoices Autumn sends for payment, when the request names none. Null uses the Stripe account's own settings."""
-
-    default_invoice_net_terms_days: Nullable[int]
-    r"""Days a customer has to pay an invoice Autumn sends for payment, when the request and template name none. Null falls back to 30."""
-
-    cancel_on_past_due: Optional[bool] = False
-    r"""Cancel a subscription as soon as its renewal goes unpaid, and void the unpaid invoice, instead of leaving it past due while payment is retried. A plan or customer with ignore_past_due is exempt."""
-
-    reverse_deduction_order: Optional[bool] = False
-    r"""Draw down the longest-lived balance first (lifetime before resetting, longer intervals before shorter) instead of the balance that would be lost soonest."""
-
-    block_overdue_entitlements: Optional[bool] = False
-    r"""While a plan is past due, check denies the features it grants. Its balances stay visible and plain track calls still deduct. A plan or customer with ignore_past_due is exempt."""
-
-    void_invoices_on_subscription_deletion: Optional[bool] = False
+    hold_zero_renewals: NotRequired[bool]
+    r"""Keep a subscription renewal invoice as a Stripe draft when every line on it is 0 (nothing used), instead of letting Stripe finalize it as a paid 0 invoice. A renewal where invoice credits pay the usage, or a price under a 100% discount, still goes out as usual."""
+    void_on_subscription_deletion: NotRequired[bool]
     r"""When a customer's whole subscription ends, void its unpaid invoices. A past-due plan cancelled at end of cycle is cancelled immediately, with no credit for the unpaid cycle."""
 
-    default_applies_to_entities: Optional[bool] = False
-    r"""Attach the default plan to each new entity instead of to the customer. Existing customers keep their current default plans."""
 
-    disable_overage_billing: Optional[bool] = False
-    r"""Stop billing usage overage on invoices for every customer. Tracking and resets are unchanged. A customer's own disable_overage_billing setting overrides this."""
+class UpdateOrganizationInvoiceSettingsResponse(BaseModel):
+    r"""How invoices Autumn sends are paid and kept. Only the fields stated are written; every other field keeps its value. Per environment, like the other settings."""
 
-    persist_free_overage: Optional[bool] = False
-    r"""Treat unbilled overage as debt: a reset or a one-off add-on purchase pays it down first instead of forgiving it."""
+    allowed_payment_methods: Nullable[
+        List[UpdateOrganizationAllowedPaymentMethodsResponse]
+    ]
+    r"""Payment methods offered on invoices Autumn sends for payment, when the request names none. Null uses the Stripe account's own settings."""
 
-    automatic_tax: Optional[bool] = False
-    r"""Turn on Stripe Tax for everything Autumn creates in Stripe. Customers need a tax-resolvable address. Can't be on while Stripe Managed Payments is enabled."""
+    default_net_terms_days: Nullable[int]
+    r"""Days a customer has to pay an invoice Autumn sends for payment, when the request and template name none. Null falls back to 30."""
 
-    multi_currency: Optional[bool] = False
-    r"""Allow prices in more than one currency and a currency on customers and attaches. Turning it off blocks new currency writes; existing customers keep billing in their currency."""
+    hold_zero_renewals: Optional[bool] = False
+    r"""Keep a subscription renewal invoice as a Stripe draft when every line on it is 0 (nothing used), instead of letting Stripe finalize it as a paid 0 invoice. A renewal where invoice credits pay the usage, or a price under a 100% discount, still goes out as usual."""
+
+    void_on_subscription_deletion: Optional[bool] = False
+    r"""When a customer's whole subscription ends, void its unpaid invoices. A past-due plan cancelled at end of cycle is cancelled immediately, with no credit for the unpaid cycle."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(
-            [
-                "cancel_on_past_due",
-                "reverse_deduction_order",
-                "block_overdue_entitlements",
-                "void_invoices_on_subscription_deletion",
-                "default_applies_to_entities",
-                "disable_overage_billing",
-                "persist_free_overage",
-                "automatic_tax",
-                "multi_currency",
-            ]
-        )
-        nullable_fields = set(
-            ["allowed_payment_methods", "default_invoice_net_terms_days"]
-        )
+        optional_fields = set(["hold_zero_renewals", "void_on_subscription_deletion"])
+        nullable_fields = set(["allowed_payment_methods", "default_net_terms_days"])
         serialized = handler(self)
         m = {}
 
@@ -503,6 +497,98 @@ class UpdateOrganizationConfigResponse(BaseModel):
                     or k not in optional_fields
                     or is_nullable_and_explicitly_set
                 ):
+                    m[k] = val
+
+        return m
+
+
+class UpdateOrganizationConfigResponseTypedDict(TypedDict):
+    r"""Every public setting, as it stands after the update in the API key's environment."""
+
+    usage_alerts: List[UpdateOrganizationUsageAlertResponseTypedDict]
+    r"""Usage alerts that apply to every customer. Crossing a threshold sends the balances.usage_alert_triggered webhook. Basis usage_limit isn't allowed. Sandbox and live each keep their own list."""
+    invoice_settings: UpdateOrganizationInvoiceSettingsResponseTypedDict
+    r"""How invoices Autumn sends are paid and kept. Only the fields stated are written; every other field keeps its value. Per environment, like the other settings."""
+    cancel_on_past_due: NotRequired[bool]
+    r"""Cancel a subscription as soon as its renewal goes unpaid, and void the unpaid invoice, instead of leaving it past due while payment is retried. A plan or customer with ignore_past_due is exempt."""
+    reverse_deduction_order: NotRequired[bool]
+    r"""Draw down the longest-lived balance first (lifetime before resetting, longer intervals before shorter) instead of the balance that would be lost soonest."""
+    block_overdue_entitlements: NotRequired[bool]
+    r"""While a plan is past due, check denies the features it grants. Its balances stay visible and plain track calls still deduct. A plan or customer with ignore_past_due is exempt."""
+    default_applies_to_entities: NotRequired[bool]
+    r"""Attach the default plan to each new entity instead of to the customer. Existing customers keep their current default plans."""
+    disable_overage_billing: NotRequired[bool]
+    r"""Stop billing usage overage on invoices for every customer. Tracking and resets are unchanged. A customer's own disable_overage_billing setting overrides this."""
+    persist_free_overage: NotRequired[bool]
+    r"""Treat unbilled overage as debt: a reset or a one-off add-on purchase pays it down first instead of forgiving it."""
+    automatic_tax: NotRequired[bool]
+    r"""Turn on Stripe Tax for everything Autumn creates in Stripe. Customers need a tax-resolvable address. Can't be on while Stripe Managed Payments is enabled."""
+    multi_currency: NotRequired[bool]
+    r"""Allow prices in more than one currency and a currency on customers and attaches. Turning it off blocks new currency writes; existing customers keep billing in their currency."""
+    multiple_billing_accounts: NotRequired[bool]
+    r"""Allow connecting more Stripe accounts as legal entities. One value for the whole organization: sandbox and live share it. Turning it off keeps existing legal entities billing but blocks connecting, changing or removing them."""
+
+
+class UpdateOrganizationConfigResponse(BaseModel):
+    r"""Every public setting, as it stands after the update in the API key's environment."""
+
+    usage_alerts: List[UpdateOrganizationUsageAlertResponse]
+    r"""Usage alerts that apply to every customer. Crossing a threshold sends the balances.usage_alert_triggered webhook. Basis usage_limit isn't allowed. Sandbox and live each keep their own list."""
+
+    invoice_settings: UpdateOrganizationInvoiceSettingsResponse
+    r"""How invoices Autumn sends are paid and kept. Only the fields stated are written; every other field keeps its value. Per environment, like the other settings."""
+
+    cancel_on_past_due: Optional[bool] = False
+    r"""Cancel a subscription as soon as its renewal goes unpaid, and void the unpaid invoice, instead of leaving it past due while payment is retried. A plan or customer with ignore_past_due is exempt."""
+
+    reverse_deduction_order: Optional[bool] = False
+    r"""Draw down the longest-lived balance first (lifetime before resetting, longer intervals before shorter) instead of the balance that would be lost soonest."""
+
+    block_overdue_entitlements: Optional[bool] = False
+    r"""While a plan is past due, check denies the features it grants. Its balances stay visible and plain track calls still deduct. A plan or customer with ignore_past_due is exempt."""
+
+    default_applies_to_entities: Optional[bool] = False
+    r"""Attach the default plan to each new entity instead of to the customer. Existing customers keep their current default plans."""
+
+    disable_overage_billing: Optional[bool] = False
+    r"""Stop billing usage overage on invoices for every customer. Tracking and resets are unchanged. A customer's own disable_overage_billing setting overrides this."""
+
+    persist_free_overage: Optional[bool] = False
+    r"""Treat unbilled overage as debt: a reset or a one-off add-on purchase pays it down first instead of forgiving it."""
+
+    automatic_tax: Optional[bool] = False
+    r"""Turn on Stripe Tax for everything Autumn creates in Stripe. Customers need a tax-resolvable address. Can't be on while Stripe Managed Payments is enabled."""
+
+    multi_currency: Optional[bool] = False
+    r"""Allow prices in more than one currency and a currency on customers and attaches. Turning it off blocks new currency writes; existing customers keep billing in their currency."""
+
+    multiple_billing_accounts: Optional[bool] = False
+    r"""Allow connecting more Stripe accounts as legal entities. One value for the whole organization: sandbox and live share it. Turning it off keeps existing legal entities billing but blocks connecting, changing or removing them."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            [
+                "cancel_on_past_due",
+                "reverse_deduction_order",
+                "block_overdue_entitlements",
+                "default_applies_to_entities",
+                "disable_overage_billing",
+                "persist_free_overage",
+                "automatic_tax",
+                "multi_currency",
+                "multiple_billing_accounts",
+            ]
+        )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
                     m[k] = val
 
         return m

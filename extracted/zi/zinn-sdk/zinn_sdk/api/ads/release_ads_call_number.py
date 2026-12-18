@@ -77,7 +77,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsCallNumber | Error]:
-    """Release a tracking number — it stops costing anything (za-160).
+    """Release a tracking number — it stops costing anything.
 
      Gated on `ads.manage`; audit action `ads.call_number_released`. The number is marked `releasing` and
     given back to the voice vendor by a Temporal workflow; no further month is charged.
@@ -112,7 +112,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsCallNumber | Error | None:
-    """Release a tracking number — it stops costing anything (za-160).
+    """Release a tracking number — it stops costing anything.
 
      Gated on `ads.manage`; audit action `ads.call_number_released`. The number is marked `releasing` and
     given back to the voice vendor by a Temporal workflow; no further month is charged.
@@ -142,7 +142,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsCallNumber | Error]:
-    """Release a tracking number — it stops costing anything (za-160).
+    """Release a tracking number — it stops costing anything.
 
      Gated on `ads.manage`; audit action `ads.call_number_released`. The number is marked `releasing` and
     given back to the voice vendor by a Temporal workflow; no further month is charged.
@@ -175,7 +175,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsCallNumber | Error | None:
-    """Release a tracking number — it stops costing anything (za-160).
+    """Release a tracking number — it stops costing anything.
 
      Gated on `ads.manage`; audit action `ads.call_number_released`. The number is marked `releasing` and
     given back to the voice vendor by a Temporal workflow; no further month is charged.

@@ -73,7 +73,7 @@ def sync_detailed(
     """What an originality check of this many sentences would cost. Free.
 
      The price of one sentence (the unit `originality_phrase`, read from its price row) times the
-    sentences asked for, before anything is spent (stage X1C, zs-722).
+    sentences asked for, before anything is spent (stage X1C).
 
     Args:
         units (int | Unset):  Default: 10.
@@ -105,7 +105,7 @@ def sync(
     """What an originality check of this many sentences would cost. Free.
 
      The price of one sentence (the unit `originality_phrase`, read from its price row) times the
-    sentences asked for, before anything is spent (stage X1C, zs-722).
+    sentences asked for, before anything is spent (stage X1C).
 
     Args:
         units (int | Unset):  Default: 10.
@@ -132,7 +132,7 @@ async def asyncio_detailed(
     """What an originality check of this many sentences would cost. Free.
 
      The price of one sentence (the unit `originality_phrase`, read from its price row) times the
-    sentences asked for, before anything is spent (stage X1C, zs-722).
+    sentences asked for, before anything is spent (stage X1C).
 
     Args:
         units (int | Unset):  Default: 10.
@@ -162,7 +162,7 @@ async def asyncio(
     """What an originality check of this many sentences would cost. Free.
 
      The price of one sentence (the unit `originality_phrase`, read from its price row) times the
-    sentences asked for, before anything is spent (stage X1C, zs-722).
+    sentences asked for, before anything is spent (stage X1C).
 
     Args:
         units (int | Unset):  Default: 10.

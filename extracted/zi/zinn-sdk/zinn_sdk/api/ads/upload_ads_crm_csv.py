@@ -95,7 +95,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UploadAdsCrmCsvBody,
 ) -> Response[Error | UploadAdsCrmCsvResponse200]:
-    """Send one CSV file of leads or of calls (za-160).
+    """Send one CSV file of leads or of calls.
 
      Gated on `ads.manage`; audit action `ads.crm_upload`. At most 5,000 rows / 5 MB per file (send any
     number of files). A lead at a mapped stage, and a call at least `min_call_seconds` long, become one
@@ -135,7 +135,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UploadAdsCrmCsvBody,
 ) -> Error | UploadAdsCrmCsvResponse200 | None:
-    """Send one CSV file of leads or of calls (za-160).
+    """Send one CSV file of leads or of calls.
 
      Gated on `ads.manage`; audit action `ads.crm_upload`. At most 5,000 rows / 5 MB per file (send any
     number of files). A lead at a mapped stage, and a call at least `min_call_seconds` long, become one
@@ -170,7 +170,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UploadAdsCrmCsvBody,
 ) -> Response[Error | UploadAdsCrmCsvResponse200]:
-    """Send one CSV file of leads or of calls (za-160).
+    """Send one CSV file of leads or of calls.
 
      Gated on `ads.manage`; audit action `ads.crm_upload`. At most 5,000 rows / 5 MB per file (send any
     number of files). A lead at a mapped stage, and a call at least `min_call_seconds` long, become one
@@ -208,7 +208,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UploadAdsCrmCsvBody,
 ) -> Error | UploadAdsCrmCsvResponse200 | None:
-    """Send one CSV file of leads or of calls (za-160).
+    """Send one CSV file of leads or of calls.
 
      Gated on `ads.manage`; audit action `ads.crm_upload`. At most 5,000 rows / 5 MB per file (send any
     number of files). A lead at a mapped stage, and a call at least `min_call_seconds` long, become one

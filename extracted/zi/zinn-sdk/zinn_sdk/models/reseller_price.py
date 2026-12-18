@@ -31,8 +31,8 @@ class ResellerPrice:
         wholesale_amount_minor (int | None | Unset): What the plan costs YOU after your wholesale discount.
         wholesale_discount_bps (int | Unset):
         wholesale_scope (str | Unset): Which wholesale rate priced the plan for you: `fair_use_included` when the plan
-            is site hosting inside your flat tier's fair use, so it costs you nothing per client (owner answer A280, P5-164;
-            the screen says "Included", never a 0.00 price), otherwise the rate's scope (`program_product_line`, `program`,
+            is site hosting inside your flat tier's fair use, so it costs you nothing per client (the screen says
+            "Included", never a 0.00 price), otherwise the rate's scope (`program_product_line`, `program`,
             `platform_product_line`, `platform`) or an empty string when no rate is in force.
     """
 

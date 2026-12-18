@@ -9,9 +9,10 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, BinaryIO, Protocol
 
-from muxtower.agents.agy import AgyTranscript, conversation_id
+from muxtower.agents.agy import AgyTranscript, conversation_id, working_dir
+from muxtower.agents.agy_files import open_public, public_file
 from muxtower.agents.codex.metadata import rollout_parent
 
 if TYPE_CHECKING:
@@ -61,6 +62,15 @@ class TranscriptKind:
     # until) and last wrote to by a time (updated_by): how a session whose id muxtower never learnt is found
     # (`sessions/finding.py`). None: not looked for.
     find: Callable[[str, datetime, datetime, datetime], list[str]] | None = None
+    # Formats with a private sibling must revalidate even on a cache hit.
+    public: Callable[[str], bool] | None = None
+    opener: Callable[[str], BinaryIO] | None = None
+    cwd: Callable[[Any], str | None] | None = None
+    index_by_builder: bool = False
+    located_images: bool = False
+
+    def open(self, path: str) -> BinaryIO:
+        return self.opener(path) if self.opener else open(path, "rb")
 
 
 def uuid_at_end(path: str) -> str | None:
@@ -128,9 +138,21 @@ def _opencode_id(locator: str) -> str | None:
 
 
 TRANSCRIPT_FORMATS: dict[str, TranscriptKind] = {
-    "agy-jsonl": TranscriptKind("agy-jsonl", AgyTranscript, conversation_id, by_line=True, thread=conversation_id),
+    "agy-jsonl": TranscriptKind(
+        "agy-jsonl",
+        AgyTranscript,
+        conversation_id,
+        by_line=True,
+        thread=conversation_id,
+        public=public_file,
+        opener=open_public,
+        cwd=working_dir,
+        index_by_builder=True,
+    ),
     "claude-jsonl": TranscriptKind("claude-jsonl", _claude, uuid_at_end, by_line=True, names=_claude_names),
-    "codex-rollout": TranscriptKind("codex-rollout", _rollout, uuid_at_end, by_line=False, parent=rollout_parent),
+    "codex-rollout": TranscriptKind(
+        "codex-rollout", _rollout, uuid_at_end, by_line=False, parent=rollout_parent, located_images=True
+    ),
     "opencode-db": TranscriptKind(
         "opencode-db",
         _no_lines,
@@ -151,6 +173,8 @@ def kind_of(key: str | None, path: str) -> TranscriptKind:
     """The format `key` names (the runtime's `transcript`); none: told by the file's name, logged once."""
     if key is not None and key in TRANSCRIPT_FORMATS:
         return TRANSCRIPT_FORMATS[key]
+    if path.endswith(("/.system_generated/logs/transcript.jsonl", "/.system_generated/logs/transcript_full.jsonl")):
+        return TRANSCRIPT_FORMATS["agy-jsonl"]
     sniffed = "codex-rollout" if os.path.basename(path).startswith("rollout-") else "claude-jsonl"
     if path not in _sniffed:
         if len(_sniffed) >= SNIFFED_KEPT:

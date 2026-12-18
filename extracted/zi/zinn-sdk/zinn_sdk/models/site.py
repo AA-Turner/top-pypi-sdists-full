@@ -93,9 +93,9 @@ class Site:
         plan_name (None | str | Unset): Display name of the plan behind this site's subscription; null when the site has
             no subscription (a real state — a trial, an internal site, or a site provisioned before its order — not an
             error). Example: PBN 25.
-        site_mode (None | SiteSiteModeType0 | Unset): P3-136: the site is showing its coming-soon or maintenance page
-            instead of the site. `null` when the site is live (and on responses that do not compute it, such as create).
-            Filled for a whole list page in one query. The full settings are `GET /v1/sites/{siteId}/site-mode`.
+        site_mode (None | SiteSiteModeType0 | Unset): The site is showing its coming-soon or maintenance page instead of
+            the site. `null` when the site is live (and on responses that do not compute it, such as create). Filled for a
+            whole list page in one query. The full settings are `GET /v1/sites/{siteId}/site-mode`.
         domain_pointing (None | SiteDomainPointingType0 | Unset): **Whether this site's domain actually reaches us** —
             the compact form, for the row. `null` means we have never measured it, which a client renders as no badge rather
             than a healthy one: a tick we have not earned is the defect this field exists to remove.
@@ -147,14 +147,14 @@ class Site:
             (`create_dns_zone`, `verify_site_serving`). An identifier of ours, never the vendor's message, so it is safe on
             a customer response and is what an operator needs to open the right subsystem, which a row saying only
             `provisioning_failed` never could. `""` under the same rules as `failed_step`. Example: create_dns_zone.
-        install (None | SiteInstallState | Unset): Row 45 (s1014, owner 2026-10-29): what the installing screen may
-            honestly say, and whether Retry is valid - the same answer `retrySiteProvisioning` enforces. `null` unless the
-            site is `pending`, `provisioning` or `failed`.
-        provider_refusal (None | SiteProviderRefusal | Unset): R42 (owner 2026-10-18): a DNS or CDN provider REFUSED
-            this domain - normal, and the customer's to route around. `null` unless the site is `failed` on a refusal. The
-            site shows "<network> would not accept <domain> - choose another network", lists the networks
-            `getSiteProviderOptions` offers minus the refusing one, and one click calls `retrySiteProvisioning` with the
-            chosen `cdn_vendor` / `dns_vendor`. Codes only, never the provider's text.
+        install (None | SiteInstallState | Unset): Row 45: what the installing screen may honestly say, and whether
+            Retry is valid - the same answer `retrySiteProvisioning` enforces. `null` unless the site is `pending`,
+            `provisioning` or `failed`.
+        provider_refusal (None | SiteProviderRefusal | Unset): A DNS or CDN provider REFUSED this domain - normal, and
+            the customer's to route around. `null` unless the site is `failed` on a refusal. The site shows "<network> would
+            not accept <domain> - choose another network", lists the networks `getSiteProviderOptions` offers minus the
+            refusing one, and one click calls `retrySiteProvisioning` with the chosen `cdn_vendor` / `dns_vendor`. Codes
+            only, never the provider's text.
         provisioning_started_at (datetime.datetime | None | Unset): When the site last ENTERED `provisioning` - the
             start of the current build attempt, so a retried site's elapsed time and "taking longer than expected" count
             from the retry, not from `created_at`. A site's FIRST build that begins within 10 minutes of its create starts
@@ -217,10 +217,10 @@ class Site:
             not a connected server). Nothing on such a site can be changed any more: every panel action answers `409
             SITE_SERVER_GONE`, and the site leaves with its usual deletion grace (`deletion_scheduled_for`). The dashboard
             says so on the site page and hides the actions that cannot work. False for a site on shared hosting.
-        application_name (None | str | Unset): P3-110: the application this site runs, by its proper name (`Joomla`,
-            `Drupal`, `Node.js`, `WordPress`), or null where the stack names none (static HTML, plain PHP). A non-WordPress
-            site on a line whose name says WordPress is shown under "Zinn® Managed <application_name>" (or "Zinn® Managed
-            Hosting" when null), never under the WordPress line name.
+        application_name (None | str | Unset): The application this site runs, by its proper name (`Joomla`, `Drupal`,
+            `Node.js`, `WordPress`), or null where the stack names none (static HTML, plain PHP). A non-WordPress site on a
+            line whose name says WordPress is shown under "Zinn® Managed <application_name>" (or "Zinn® Managed Hosting"
+            when null), never under the WordPress line name.
     """
 
     id: UUID

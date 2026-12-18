@@ -41,9 +41,8 @@ class SiteDomainPointing:
             reach us and we host a site for it. `pointed_elsewhere` answers elsewhere and we host no site there, so it is
             informational only. `zone_expired` means the zone we assigned was deleted and the old nameservers are dead.
             `not_registered` means the parent zone answers NXDOMAIN: the name is registered nowhere (or lapsed or on hold),
-            so no record or nameserver can fix it (P4-013). `unknown` means we could not measure — never green, never an
-            accusation. `moving_in` means a partner is moving the site in: the zone stays where it is and `move` says who
-            switches it.
+            so no record or nameserver can fix it. `unknown` means we could not measure — never green, never an accusation.
+            `moving_in` means a partner is moving the site in: the zone stays where it is and `move` says who switches it.
         reason (str): A stable machine code for the leg that decided the state. Example:
             answers_elsewhere_site_unreachable.
         next_action (SiteDomainPointingNextAction): The step the customer takes, or empty when there is none. A stable
@@ -69,23 +68,23 @@ class SiteDomainPointing:
             check (POST .../check).
         site_state (None | SiteDomainPointingSiteStateType1 | SiteDomainPointingSiteStateType2Type1 |
             SiteDomainPointingSiteStateType3Type1 | Unset): The customer's OWN state that keeps visitors out, measured by
-            the serving sweep (s1014 DNSSTATE): `maintenance_mode` (a maintenance page the site itself serves) or
-            `access_rule_denies` (a 403 the worker proved is the site's own `.htaccess` rule, for example `Deny from all`
-            with one allowed address — the server log names the refusal AND the rule is in the file). Null when there is
-            none. It is never our outage and never "propagating"; the remedy is the customer's, on their site.
+            the serving sweep: `maintenance_mode` (a maintenance page the site itself serves) or `access_rule_denies` (a 403
+            the worker proved is the site's own `.htaccess` rule, for example `Deny from all` with one allowed address — the
+            server log names the refusal AND the rule is in the file). Null when there is none. It is never our outage and
+            never "propagating"; the remedy is the customer's, on their site.
         holder_mix (None | SiteDomainPointingHolderMixType0 | Unset): Hostnames that publish the parking holder's
-            addresses AND the site's own target, so some visitors get the holder page (s1014 DNSSTATE). Null when none.
-            `POST /v1/domains/{domainId}/dns/holder-rows/remove` deletes the holder rows.
-        domain_id (None | Unset | UUID): The domain row behind this hostname (P4-033), so the screen can offer the one-
-            click nameserver update (`GET|POST /v1/domains/{domainId}/nameservers/resync`) when we, or a registrar the
-            customer connected, can move the delegation. Null when the hostname has no domain row.
-        www (None | SiteDomainPointingWwwType0 | Unset): Whether `www.<apex>` answers (P4-030 www hint). The apex alone
-            decides "live"; this is the hint beside it. `ok` resolves; `missing` resolves nowhere and the customer adds
-            `record` at their DNS provider; `adding` resolves nowhere and the zone is delegated to us, so the serving sweep
-            publishes `record` itself; `unknown` has no reading yet; `elsewhere` resolves, but not where the apex does
-            (straight at a box past the CDN the apex uses, or off the box the apex is on), so the customer replaces it with
-            `record` (a CNAME to the apex, never a box address); `correcting` is `elsewhere` in a zone delegated to us where
-            `www` answers only our own origin box, so the serving sweep replaces it with `record` itself (RECOVER r36).
+            addresses AND the site's own target, so some visitors get the holder page. Null when none. `POST
+            /v1/domains/{domainId}/dns/holder-rows/remove` deletes the holder rows.
+        domain_id (None | Unset | UUID): The domain row behind this hostname, so the screen can offer the one-click
+            nameserver update (`GET|POST /v1/domains/{domainId}/nameservers/resync`) when we, or a registrar the customer
+            connected, can move the delegation. Null when the hostname has no domain row.
+        www (None | SiteDomainPointingWwwType0 | Unset): Whether `www.<apex>` answers (www hint). The apex alone decides
+            "live"; this is the hint beside it. `ok` resolves; `missing` resolves nowhere and the customer adds `record` at
+            their DNS provider; `adding` resolves nowhere and the zone is delegated to us, so the serving sweep publishes
+            `record` itself; `unknown` has no reading yet; `elsewhere` resolves, but not where the apex does (straight at a
+            box past the CDN the apex uses, or off the box the apex is on), so the customer replaces it with `record` (a
+            CNAME to the apex, never a box address); `correcting` is `elsewhere` in a zone delegated to us where `www`
+            answers only our own origin box, so the serving sweep replaces it with `record` itself (RECOVER r36).
             `dns_at_zinn` says whether that change is made in our DNS editor (the zone is delegated to us) or at the
             customer's DNS provider. Null when the name has no `www.` partner (a subdomain, or a `www.` primary).
     """

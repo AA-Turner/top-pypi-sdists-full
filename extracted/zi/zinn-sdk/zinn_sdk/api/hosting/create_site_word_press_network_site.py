@@ -98,9 +98,9 @@ def sync_detailed(
 ) -> Response[CreateSiteWordPressNetworkSiteResponse201 | Error]:
     """Add a sub-site to a WordPress multisite network.
 
-     Runs `wp site create` (ANS-060). The sub-site lives at `/<slug>/` on the network's domain; its
-    administrator is the network's super admin, so no new account is made. `422` on a single-site
-    install, a reserved or taken address, or an invalid slug.
+     Runs `wp site create`. The sub-site lives at `/<slug>/` on the network's domain; its administrator
+    is the network's super admin, so no new account is made. `422` on a single-site install, a reserved
+    or taken address, or an invalid slug.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -135,9 +135,9 @@ def sync(
 ) -> CreateSiteWordPressNetworkSiteResponse201 | Error | None:
     """Add a sub-site to a WordPress multisite network.
 
-     Runs `wp site create` (ANS-060). The sub-site lives at `/<slug>/` on the network's domain; its
-    administrator is the network's super admin, so no new account is made. `422` on a single-site
-    install, a reserved or taken address, or an invalid slug.
+     Runs `wp site create`. The sub-site lives at `/<slug>/` on the network's domain; its administrator
+    is the network's super admin, so no new account is made. `422` on a single-site install, a reserved
+    or taken address, or an invalid slug.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -167,9 +167,9 @@ async def asyncio_detailed(
 ) -> Response[CreateSiteWordPressNetworkSiteResponse201 | Error]:
     """Add a sub-site to a WordPress multisite network.
 
-     Runs `wp site create` (ANS-060). The sub-site lives at `/<slug>/` on the network's domain; its
-    administrator is the network's super admin, so no new account is made. `422` on a single-site
-    install, a reserved or taken address, or an invalid slug.
+     Runs `wp site create`. The sub-site lives at `/<slug>/` on the network's domain; its administrator
+    is the network's super admin, so no new account is made. `422` on a single-site install, a reserved
+    or taken address, or an invalid slug.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -202,9 +202,9 @@ async def asyncio(
 ) -> CreateSiteWordPressNetworkSiteResponse201 | Error | None:
     """Add a sub-site to a WordPress multisite network.
 
-     Runs `wp site create` (ANS-060). The sub-site lives at `/<slug>/` on the network's domain; its
-    administrator is the network's super admin, so no new account is made. `422` on a single-site
-    install, a reserved or taken address, or an invalid slug.
+     Runs `wp site create`. The sub-site lives at `/<slug>/` on the network's domain; its administrator
+    is the network's super admin, so no new account is made. `422` on a single-site install, a reserved
+    or taken address, or an invalid slug.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

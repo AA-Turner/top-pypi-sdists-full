@@ -56,7 +56,7 @@ class RegistrationV1Api:
     ) -> object:
         """Sign Up New User.
 
-        Signs up a new user and creates default resources. Triggers invitation to user email. Account creation feature flag must be enabled to use this endpoint.
+        Requests sign-up for an email address. A request that passes validation always gets a 201, whether or not the address can be signed up, so the response does not reveal which addresses are already known. When the address can be signed up, default resources are created and an invitation is sent to it. Account creation feature flag must be enabled to use this endpoint.
 
         :param register_user: (required)
         :type register_user: RegisterUser
@@ -126,7 +126,7 @@ class RegistrationV1Api:
     ) -> ApiResponse[object]:
         """Sign Up New User.
 
-        Signs up a new user and creates default resources. Triggers invitation to user email. Account creation feature flag must be enabled to use this endpoint.
+        Requests sign-up for an email address. A request that passes validation always gets a 201, whether or not the address can be signed up, so the response does not reveal which addresses are already known. When the address can be signed up, default resources are created and an invitation is sent to it. Account creation feature flag must be enabled to use this endpoint.
 
         :param register_user: (required)
         :type register_user: RegisterUser
@@ -196,7 +196,7 @@ class RegistrationV1Api:
     ) -> RESTResponseType:
         """Sign Up New User.
 
-        Signs up a new user and creates default resources. Triggers invitation to user email. Account creation feature flag must be enabled to use this endpoint.
+        Requests sign-up for an email address. A request that passes validation always gets a 201, whether or not the address can be signed up, so the response does not reveal which addresses are already known. When the address can be signed up, default resources are created and an invitation is sent to it. Account creation feature flag must be enabled to use this endpoint.
 
         :param register_user: (required)
         :type register_user: RegisterUser

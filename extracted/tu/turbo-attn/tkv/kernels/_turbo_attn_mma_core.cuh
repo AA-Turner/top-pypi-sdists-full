@@ -325,7 +325,11 @@ __device__ __forceinline__ float build_q_frags(const float* q_row_g, uint32_t* s
 // score_tree_a takes K's A fragments from `af(j, a)` instead of a tile:
 // a[x][0] and a[x][1] are chunk 4j + x of tokens g and g + 8 (dims
 // 8c + 2qd, +1, x0 in the low half), the words ldmatrix hands out.
-template <int D, int QTerms, typename T = __half, typename AF, typename QF>
+// Rolled runs the fast tree's chunk groups as a loop: the same mmas in the
+// same order, in a body one group long, for code run too seldom to stay in
+// the instruction cache, whose first run is fetched from L2 or DRAM line by
+// line.
+template <int D, int QTerms, typename T = __half, bool Rolled = false, typename AF, typename QF>
 __device__ __forceinline__ void score_tree_a(AF&& af, QF&& qf, float (&sum)[4], float (&err)[4])
 {
     constexpr int kChunks = D / 8;
@@ -336,10 +340,7 @@ __device__ __forceinline__ void score_tree_a(AF&& af, QF&& qf, float (&sum)[4], 
         // Two accumulators, alternate chunk pairs: two dependency chains
         // of mmas instead of one.
         float acc2[2][4] = {{0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}};
-        #pragma unroll
-        for (int j = 0; j < kChunks / 4; ++j) {
-            uint32_t a[4][2];
-            af(j, a);
+        auto group = [&](int j, const uint32_t (&a)[4][2]) {
             #pragma unroll
             for (int h = 0; h < 2; ++h) {
                 const uint32_t r[4] = {a[2 * h][0], a[2 * h][1], a[2 * h + 1][0], a[2 * h + 1][1]};
@@ -351,6 +352,31 @@ __device__ __forceinline__ void score_tree_a(AF&& af, QF&& qf, float (&sum)[4], 
                     mma_t<T>(res, r[0], r[1], r[2], r[3], qf(2 * kChunks + c),
                              qf(2 * kChunks + c + 1));
                 }
+            }
+        };
+        if constexpr (Rolled) {
+            // Group j + 1's fragments are built before group j's mmas issue,
+            // so the build runs under them as it does unrolled. The last
+            // pass rebuilds its own group, a copy nothing reads.
+            uint32_t a[4][2];
+            af(0, a);
+            #pragma unroll 1
+            for (int j = 0; j < kChunks / 4; ++j) {
+                uint32_t an[4][2];
+                af(j + 1 < kChunks / 4 ? j + 1 : j, an);
+                group(j, a);
+                #pragma unroll
+                for (int x = 0; x < 4; ++x) {
+                    a[x][0] = an[x][0];
+                    a[x][1] = an[x][1];
+                }
+            }
+        } else {
+            #pragma unroll
+            for (int j = 0; j < kChunks / 4; ++j) {
+                uint32_t a[4][2];
+                af(j, a);
+                group(j, a);
             }
         }
         #pragma unroll

@@ -259,6 +259,7 @@ if typing.TYPE_CHECKING:
     from .realtime_speech_end import RealtimeSpeechEnd
     from .realtime_speech_start import RealtimeSpeechStart
     from .realtime_transcript_final import RealtimeTranscriptFinal
+    from .realtime_transcript_final_words_item import RealtimeTranscriptFinalWordsItem
     from .realtime_transcript_partial import RealtimeTranscriptPartial
     from .realtime_vad_speech_end import RealtimeVadSpeechEnd
     from .realtime_vad_speech_start import RealtimeVadSpeechStart
@@ -365,6 +366,7 @@ if typing.TYPE_CHECKING:
     from .transliterate_source_language import TransliterateSourceLanguage
     from .transliteration_response import TransliterationResponse
     from .type import Type
+    from .unprocessable_entity_error_body import UnprocessableEntityErrorBody
     from .v2error_object import V2ErrorObject
     from .v2error_response import V2ErrorResponse
     from .v2model_ids import V2ModelIds
@@ -386,6 +388,8 @@ if typing.TYPE_CHECKING:
     from .voice_cloning_send_text import VoiceCloningSendText
     from .voice_cloning_send_text_data import VoiceCloningSendTextData
     from .voice_cloning_stream_codec import VoiceCloningStreamCodec
+    from .voice_create_validation_error_details import VoiceCreateValidationErrorDetails
+    from .voice_create_validation_error_message import VoiceCreateValidationErrorMessage
     from .voice_library_create_data import VoiceLibraryCreateData
     from .voice_library_create_response import VoiceLibraryCreateResponse
     from .voice_library_detail import VoiceLibraryDetail
@@ -649,6 +653,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "RealtimeSpeechEnd": ".realtime_speech_end",
     "RealtimeSpeechStart": ".realtime_speech_start",
     "RealtimeTranscriptFinal": ".realtime_transcript_final",
+    "RealtimeTranscriptFinalWordsItem": ".realtime_transcript_final_words_item",
     "RealtimeTranscriptPartial": ".realtime_transcript_partial",
     "RealtimeVadSpeechEnd": ".realtime_vad_speech_end",
     "RealtimeVadSpeechStart": ".realtime_vad_speech_start",
@@ -754,6 +759,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "TransliterateSourceLanguage": ".transliterate_source_language",
     "TransliterationResponse": ".transliteration_response",
     "Type": ".type",
+    "UnprocessableEntityErrorBody": ".unprocessable_entity_error_body",
     "V2ErrorObject": ".v2error_object",
     "V2ErrorResponse": ".v2error_response",
     "V2ModelIds": ".v2model_ids",
@@ -769,6 +775,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "VoiceCloningSendText": ".voice_cloning_send_text",
     "VoiceCloningSendTextData": ".voice_cloning_send_text_data",
     "VoiceCloningStreamCodec": ".voice_cloning_stream_codec",
+    "VoiceCreateValidationErrorDetails": ".voice_create_validation_error_details",
+    "VoiceCreateValidationErrorMessage": ".voice_create_validation_error_message",
     "VoiceLibraryCreateData": ".voice_library_create_data",
     "VoiceLibraryCreateResponse": ".voice_library_create_response",
     "VoiceLibraryDetail": ".voice_library_detail",
@@ -1056,6 +1064,7 @@ __all__ = [
     "RealtimeSpeechEnd",
     "RealtimeSpeechStart",
     "RealtimeTranscriptFinal",
+    "RealtimeTranscriptFinalWordsItem",
     "RealtimeTranscriptPartial",
     "RealtimeVadSpeechEnd",
     "RealtimeVadSpeechStart",
@@ -1161,6 +1170,7 @@ __all__ = [
     "TransliterateSourceLanguage",
     "TransliterationResponse",
     "Type",
+    "UnprocessableEntityErrorBody",
     "V2ErrorObject",
     "V2ErrorResponse",
     "V2ModelIds",
@@ -1176,6 +1186,8 @@ __all__ = [
     "VoiceCloningSendText",
     "VoiceCloningSendTextData",
     "VoiceCloningStreamCodec",
+    "VoiceCreateValidationErrorDetails",
+    "VoiceCreateValidationErrorMessage",
     "VoiceLibraryCreateData",
     "VoiceLibraryCreateResponse",
     "VoiceLibraryDetail",

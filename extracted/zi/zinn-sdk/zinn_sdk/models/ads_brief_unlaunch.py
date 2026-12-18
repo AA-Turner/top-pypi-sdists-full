@@ -18,8 +18,8 @@ T = TypeVar("T", bound="AdsBriefUnlaunch")
 
 @_attrs_define
 class AdsBriefUnlaunch:
-    """za-317: a brief's Unlaunch. `status` is empty (launched, or never launched), `pausing` (pauses wait for approval, or
-    a launch change is still being applied) or `done` (everything the brief launched is paused or gone: the offering's
+    """A brief's Unlaunch. `status` is empty (launched, or never launched), `pausing` (pauses wait for approval, or a
+    launch change is still being applied) or `done` (everything the brief launched is paused or gone: the offering's
     ceiling and currency are free). Nothing is ever deleted; the brief, its plans and every change are kept.
 
         Attributes:

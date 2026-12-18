@@ -49,8 +49,8 @@ class ResellerProgram:
         client_free_domain (bool | Unset): Whether your clients get the free first-year domain that an annual hosting
             plan includes. Off by default: nothing is given away on your behalf. When on, each domain a client claims is
             billed to you on your wholesale statement at the domain price less your reseller domain discount.
-        trial_ends_at (datetime.datetime | None | Unset): When this reseller's card-free 14-day trial ends (open sign-
-            up, owner 2026-11-18). `null` when the org never had a reseller trial.
+        trial_ends_at (datetime.datetime | None | Unset): When this reseller's card-free 14-day trial ends. `null` when
+            the org never had a reseller trial.
         pending_reason (None | ResellerProgramPendingReasonType1 | ResellerProgramPendingReasonType2Type1 |
             ResellerProgramPendingReasonType3Type1 | Unset): Why a `pending` applicant was not made a reseller at once, so
             the screen can name the step to take (for example, confirm your e-mail address). `null` unless the status is

@@ -1,0 +1,1 @@
+import{n as e}from"./ProUpsell-nqomG22g.js";import{C as t,ir as n}from"./index-B83b_YZi.js";var r=n();function i(){return(0,r.jsx)(e,{name:t.useSearch().model})}export{i as component};

@@ -65,6 +65,7 @@
 //! soldr#2349 local-build-fallback additions have their own coverage in the
 //! sibling `dylint_driver_tests.rs`, included at the bottom of this file.
 
+use crate::core::CommandEnvExt as _;
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -171,7 +172,8 @@ const PROBE_ATTEMPTS: u32 = 2;
 /// The first probe attempt's deadline: [`DYLINT_PROBE_TIMEOUT_ENV_VAR`] when it
 /// holds a positive integer, else [`DEFAULT_PROBE_DEADLINE`].
 pub(crate) fn probe_deadline() -> Duration {
-    std::env::var(DYLINT_PROBE_TIMEOUT_ENV_VAR)
+    crate::core::EnvKey::SoldrDylintProbeTimeoutSecs
+        .var()
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
         .filter(|secs| *secs > 0)
@@ -355,7 +357,11 @@ fn run_version_probe(
         match crate::platform::wait::try_wait_for(&mut child, attempt_deadline) {
             Err(error) => {
                 let _ = child.kill();
-                let _ = crate::platform::wait::wait_for(&mut child, crate::platform::wait::PROBE);
+                if let Err(reap_err) =
+                    crate::platform::wait::wait_for(&mut child, crate::platform::wait::PROBE)
+                {
+                    eprintln!("soldr: dylint driver probe reap failed: {reap_err}");
+                }
                 return Err((
                     DriverProbeVerdict::ProbeTimedOut,
                     unavailable_driver_error(
@@ -368,7 +374,11 @@ fn run_version_probe(
             Ok(Some(status)) => return Ok((child, status)),
             Ok(None) => {
                 let _ = child.kill();
-                let _ = crate::platform::wait::wait_for(&mut child, crate::platform::wait::PROBE);
+                if let Err(reap_err) =
+                    crate::platform::wait::wait_for(&mut child, crate::platform::wait::PROBE)
+                {
+                    eprintln!("soldr: dylint driver probe reap failed: {reap_err}");
+                }
                 if attempt < PROBE_ATTEMPTS {
                     eprintln!(
                         "soldr: Dylint driver version probe exceeded {}s (cold page cache?); \
@@ -401,7 +411,8 @@ fn run_version_probe(
 /// Where cargo-dylint keeps its per-toolchain drivers. An explicit
 /// `DYLINT_DRIVER_PATH` always wins; otherwise soldr owns the location.
 fn driver_root(paths: &SoldrPaths) -> PathBuf {
-    std::env::var_os("DYLINT_DRIVER_PATH")
+    crate::core::EnvKey::DylintDriverPath
+        .get_os()
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| paths.root.join("dylint").join("drivers"))
@@ -446,23 +457,27 @@ fn apply_driver_runtime_environment_impl(
     match crate::platform::host::facts::os() {
         crate::platform::host::facts::HostOs::Windows => {
             let (bin_dir, _) = dylint_toolchain_dirs(plan)?;
-            prepend_command_paths(command, "PATH", &[bin_dir])
+            prepend_command_paths(command, crate::core::EnvKey::Path, &[bin_dir])
         }
         crate::platform::host::facts::HostOs::Linux => {
             let (_, toolchain_root) = dylint_toolchain_dirs(plan)?;
             let mut library_dirs = vec![toolchain_root.join("lib")];
-            if let Some(nix_library_path) = std::env::var_os("NIX_LD_LIBRARY_PATH") {
+            if let Some(nix_library_path) = crate::core::EnvKey::NixLdLibraryPath.get_os() {
                 library_dirs.extend(
                     std::env::split_paths(&nix_library_path)
                         .filter(|path| !path.as_os_str().is_empty()),
                 );
             }
-            prepend_command_paths(command, "LD_LIBRARY_PATH", &library_dirs)?;
+            prepend_command_paths(command, crate::core::EnvKey::LdLibraryPath, &library_dirs)?;
             Ok(())
         }
         crate::platform::host::facts::HostOs::MacOs => {
             let (_, toolchain_root) = dylint_toolchain_dirs(plan)?;
-            prepend_command_paths(command, "DYLD_LIBRARY_PATH", &[toolchain_root.join("lib")])?;
+            prepend_command_paths(
+                command,
+                crate::core::EnvKey::DyldLibraryPath,
+                &[toolchain_root.join("lib")],
+            )?;
             Ok(())
         }
     }
@@ -470,10 +485,10 @@ fn apply_driver_runtime_environment_impl(
 
 fn prepend_command_paths(
     command: &mut std::process::Command,
-    key: &str,
+    key: crate::core::EnvKey,
     directories: &[PathBuf],
 ) -> Result<(), SoldrError> {
-    let existing = std::env::var_os(key);
+    let existing = key.get_os();
     let paths = directories.iter().cloned().chain(
         existing
             .as_deref()
@@ -481,9 +496,13 @@ fn prepend_command_paths(
             .into_iter()
             .flatten(),
     );
-    let joined = std::env::join_paths(paths)
-        .map_err(|error| SoldrError::Other(format!("failed to construct Dylint {key}: {error}")))?;
-    command.env(key, joined);
+    let joined = std::env::join_paths(paths).map_err(|error| {
+        SoldrError::Other(format!(
+            "failed to construct Dylint {}: {error}",
+            key.name()
+        ))
+    })?;
+    command.env_key(key, joined);
     Ok(())
 }
 
@@ -726,7 +745,7 @@ pub(crate) fn driver_source_build_warning(
 /// Respects an explicit caller-set `DYLINT_DRIVER_PATH` — soldr never
 /// clobbers a user override.
 pub(crate) fn apply_dylint_driver_path(command: &mut std::process::Command) {
-    if std::env::var_os("DYLINT_DRIVER_PATH").is_some() {
+    if crate::core::EnvKey::DylintDriverPath.get_os().is_some() {
         return;
     }
     let Ok(paths) = crate::core::SoldrPaths::new() else {
@@ -739,7 +758,7 @@ pub(crate) fn apply_dylint_driver_path(command: &mut std::process::Command) {
         // nonexistent path.
         return;
     }
-    command.env("DYLINT_DRIVER_PATH", driver_dir);
+    command.env_key(crate::core::EnvKey::DylintDriverPath, driver_dir);
 }
 
 mod local_build;

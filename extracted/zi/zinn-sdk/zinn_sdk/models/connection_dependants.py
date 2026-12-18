@@ -19,7 +19,7 @@ T = TypeVar("T", bound="ConnectionDependants")
 
 @_attrs_define
 class ConnectionDependants:
-    """What disconnecting a connected account would affect (P4-091). No list is capped.
+    """What disconnecting a connected account would affect. No list is capped.
 
     Attributes:
         total (int):

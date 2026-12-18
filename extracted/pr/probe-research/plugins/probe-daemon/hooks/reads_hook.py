@@ -121,7 +121,8 @@ KIND_FAILED = "failed"
 KIND_ALERT = "alert"
 TEXT_MESSAGE = "[Probe] relevant info from daemon:\n{message}"
 TEXT_ANSWER = '[Probe] Answer to your ask {id}:\n{message}'
-TEXT_NOTHING = '[Probe] Answer to your ask {id}: nothing in the team\'s records.'
+TEXT_NOTHING = ("[Probe] Answer to your ask {id}: nothing found in the team's searchable records (this chat's own "
+                "runs and projects are left out; its writes are in its logbook).")
 TEXT_FAILED = '[Probe] Your ask {id} failed: {reason}. No answer is coming for it.'
 #: A partial answer (`partial` on a MESSAGE with `ask`) and the endings after one (S1).
 TEXT_PARTIAL = ('[Probe] Partial answer to your ask {id} - the daemon is still looking; the full '
@@ -1349,8 +1350,11 @@ DAEMON_INSTANCE_HEADER = "X-Probe-Daemon-Instance"
 #: `probe_api.ACK_DELIVERED_TO_AGENT`.
 ACK_DELIVERED_TO_AGENT = "delivered_to_agent"
 #: `probe.daemon.model.ENV_KEY`: the daemon's own key, before the CLI config's
-#: `companion_token`, as the daemon reads them (`model.endpoint`).
+#: machine key and `companion_token`, as the daemon reads them (`model.endpoint`).
 DAEMON_KEY_ENV = "PROBE_DAEMON_KEY"
+#: `probe.foundation.key_limit`: the daemon's key always carries its limit.
+KEY_LIMIT_HEADER = "X-Probe-Key-Limit"
+DAEMON_KEY_LIMIT = "daemon"
 #: `probe.sdk.settings.settings.DEFAULT_BASE_URL`.
 DEFAULT_BASE_URL = "https://api.prbe.ai"
 #: The longest the hook spends telling Probe what it showed: every message at
@@ -1372,16 +1376,17 @@ def _cli_context() -> dict:
     contexts = data.get("contexts")
     if isinstance(contexts, dict):
         active = contexts.get(data.get("current_context") or "default")
-        return active if isinstance(active, dict) else {}
-    return data
+        data = active if isinstance(active, dict) else {}
+    # Only this computer's key slot (F1 D22): never another computer's key on a shared home.
+    return _hook_harness().load_sibling("_telemetry_core").pick_this_computer(data)
 
 
 def daemon_endpoint() -> "tuple[str, str] | None":
     """`model.endpoint`: (the Probe API, the daemon's key) as the session's
     daemon polls with them -- PROBE_DAEMON_KEY or the context's
-    `companion_token`, PROBE_BASE_URL or its `base_url` -- or None without a key."""
+    machine key, else its legacy `companion_token`, PROBE_BASE_URL or its `base_url` -- or None without a key."""
     ctx = _cli_context()
-    key = os.environ.get(DAEMON_KEY_ENV) or ctx.get("companion_token")
+    key = os.environ.get(DAEMON_KEY_ENV) or _hook_harness().load_sibling("_session_marker").load_daemon_key(ctx)
     if not key or not isinstance(key, str):
         return None
     base = os.environ.get("PROBE_BASE_URL") or ctx.get("base_url") or DEFAULT_BASE_URL
@@ -1489,9 +1494,11 @@ def receipt_requests(sid: str, message_ids: "list[str]") -> "list[dict]":
     from urllib.parse import quote  # noqa: PLC0415
 
     base, key = endpoint
+    key_headers = _hook_harness().load_sibling("_telemetry_core").get_key_headers(key)
     return [{"url": f"{base}/v1/sessions/{quote(sid, safe='')}/messages/{server_id}/ack",
-             "headers": {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
-                         DAEMON_INSTANCE_HEADER: holder},
+             # The daemon's key goes with its limit (`X-Probe-Key-Limit: daemon`) and this computer's id, never alone.
+             "headers": {**key_headers, KEY_LIMIT_HEADER: DAEMON_KEY_LIMIT,
+                         "Content-Type": "application/json", DAEMON_INSTANCE_HEADER: holder},
              "body": json.dumps({"state": ACK_DELIVERED_TO_AGENT}),
              "redirect": RECEIPT_REDIRECT}
             for server_id, holder in shown]

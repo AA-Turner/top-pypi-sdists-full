@@ -61,8 +61,8 @@ def sync_detailed(
 ) -> Response[Error | ListGuestPostShortlistsResponse200]:
     """This organisation's saved guest-post shortlists.
 
-     ANS-132 slice 3. Requires `billing.payment.manage` (the permission that orders a post). A shortlist
-    holds site ids only, never a domain. `Cache-Control: private, no-store`.
+     Requires `billing.payment.manage` (the permission that orders a post). A shortlist holds site ids
+    only, never a domain. `Cache-Control: private, no-store`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -87,8 +87,8 @@ def sync(
 ) -> Error | ListGuestPostShortlistsResponse200 | None:
     """This organisation's saved guest-post shortlists.
 
-     ANS-132 slice 3. Requires `billing.payment.manage` (the permission that orders a post). A shortlist
-    holds site ids only, never a domain. `Cache-Control: private, no-store`.
+     Requires `billing.payment.manage` (the permission that orders a post). A shortlist holds site ids
+    only, never a domain. `Cache-Control: private, no-store`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -109,8 +109,8 @@ async def asyncio_detailed(
 ) -> Response[Error | ListGuestPostShortlistsResponse200]:
     """This organisation's saved guest-post shortlists.
 
-     ANS-132 slice 3. Requires `billing.payment.manage` (the permission that orders a post). A shortlist
-    holds site ids only, never a domain. `Cache-Control: private, no-store`.
+     Requires `billing.payment.manage` (the permission that orders a post). A shortlist holds site ids
+    only, never a domain. `Cache-Control: private, no-store`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -133,8 +133,8 @@ async def asyncio(
 ) -> Error | ListGuestPostShortlistsResponse200 | None:
     """This organisation's saved guest-post shortlists.
 
-     ANS-132 slice 3. Requires `billing.payment.manage` (the permission that orders a post). A shortlist
-    holds site ids only, never a domain. `Cache-Control: private, no-store`.
+     Requires `billing.payment.manage` (the permission that orders a post). A shortlist holds site ids
+    only, never a domain. `Cache-Control: private, no-store`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

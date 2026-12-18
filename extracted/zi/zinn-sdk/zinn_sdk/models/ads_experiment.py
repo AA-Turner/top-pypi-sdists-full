@@ -21,17 +21,17 @@ T = TypeVar("T", bound="AdsExperiment")
 
 @_attrs_define
 class AdsExperiment:
-    """One budget test (za-193): its pending or applied change and, once applied, its dated review. Budgets are the
-    account's integer micros in `currency`.
+    """One budget test: its pending or applied change and, once applied, its dated review. Budgets are the account's
+    integer micros in `currency`.
 
         Attributes:
-            significance (AdsExperimentSignificance | None): PUSHTESTS (za-16) — the judged result at the connection's
+            significance (AdsExperimentSignificance | None): The judged result at the connection's
                 `push_test_confidence_pct`; null until the review is judged.
             id (UUID):
             change_id (UUID):
             name (str):
             origin (AdsExperimentOrigin): `customer` — started by a person or an AI agent; `autopilot` — a push test the
-                autopilot proposed for a campaign held back by its budget (za-110, `auto_push_tests`).
+                autopilot proposed for a campaign held back by its budget (`auto_push_tests`).
             state (str): awaiting_approval, starting, running, ended, failed, or the change status (rejected, undone, …).
             change_pct (int):
             days (int):

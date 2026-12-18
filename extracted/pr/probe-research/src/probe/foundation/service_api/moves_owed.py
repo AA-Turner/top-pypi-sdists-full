@@ -43,19 +43,15 @@ _is_gate_open = False
 
 
 def load_update_state() -> dict:
-    """The updater's saved state, as the service reads it (`StateMixin._load`): its machine folder's file, else
-    (none, unreadable or JSON `null` there) the one from before machine folders (plan D8); not a dict or of another
-    format (`v`): no record, `{"v": UPDATE_STATE_VERSION}`. Never raises."""
+    """The updater's saved state, as the service reads it (`StateMixin._load`): its machine folder's file, never
+    the shared root's (another computer's leftover, F1 N1); none, unreadable, not a dict or of another format
+    (`v`): no record, `{"v": UPDATE_STATE_VERSION}`. Never raises."""
     from probe.foundation.service_api import paths
 
-    data = None
-    for path in (paths.update_state_path, lambda: paths.root_dir() / paths.UPDATE_STATE_NAME):
-        try:
-            data = json.loads(path().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if data is not None:
-            break
+    try:
+        data = json.loads(paths.update_state_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
     if not isinstance(data, dict) or data.get("v") != UPDATE_STATE_VERSION:
         data = {"v": UPDATE_STATE_VERSION}
     return data

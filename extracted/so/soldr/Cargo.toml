@@ -5,7 +5,7 @@ resolver = "2"
 # remaining trees split out phase by phase (fetch, cache, daemon).
 # soldr publishes no crates, so workspace membership has no external
 # surface — the old monocrate_guard test was deleted with the split.
-members = ["crates/soldr-agent", "crates/soldr-cli", "crates/soldr-daemon", "crates/soldr-cache", "crates/soldr-core", "crates/soldr-fetch", "crates/soldr-platform"]
+members = ["crates/soldr-agent", "crates/soldr-cli", "crates/soldr-cli-remote", "crates/soldr-cli-diagnostics", "crates/soldr-cli-build", "crates/soldr-daemon", "crates/soldr-cache", "crates/soldr-core", "crates/soldr-fetch", "crates/soldr-platform"]
 # The temporary zccache snapshot retains its own workspace and toolchain.
 exclude = [
     ".extern-repos/soldr-maturin",
@@ -13,9 +13,9 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.9.67"
+version = "0.9.68"
 edition = "2021"
-rust-version = "1.98"
+rust-version = "1.100"
 license = "AGPL-3.0-only"
 repository = "https://github.com/zackees/soldr"
 homepage = "https://github.com/zackees/soldr"
@@ -47,6 +47,15 @@ targets = [
     "aarch64-unknown-linux-musl",
 ]
 
+[workspace.metadata.soldr.lint]
+# soldr#4776: Dylint checks library and binary targets only. Every lint in
+# the library exempts test code, so `--all-targets` paid for ~4x the crates
+# without new findings. The two whole-file scans that do cover tests,
+# examples and benches run in the gate instead
+# (.github/scripts/platform_cfg_boundary_ratchet.py, env_flag_boundary.py).
+# `soldr lint`, `soldr ci-test` and `./push` all read this key.
+dylint_targets = ["lib", "bins"]
+
 [workspace.metadata.dylint]
 libraries = [{ path = "dylints/soldr_dylints" }]
 
@@ -60,9 +69,6 @@ libraries = [{ path = "dylints/soldr_dylints" }]
 #   zccache = { version = "=<new-version>", default-features = false }
 # and drop `_vender/zccache` from `workspace.exclude` (target by 2026-12-14).
 zccache = { path = "_vender/zccache/crates/zccache", version = "=1.15.29", default-features = false }
-cap-fs-ext = "3.4.4"
-cap-std = "3.4.4"
-tokio = { version = "1", features = ["full"] }
 clap = { version = "4", features = ["derive", "env"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -70,7 +76,6 @@ serde_json = "1"
 semver = "1"
 # Keep this exact pin aligned with the kernal-api release resolved by zccache.
 kernal-api = { version = "=0.1.48", default-features = false, features = ["fs"] }
-tempfile = "3"
 toml = "1.1"
 toml_edit = "0.25"
 rayon = "1"
@@ -90,6 +95,10 @@ url = "2"
 # (issue #349). `bundled` compiles SQLite ourselves so neither the
 # managed wheel nor the cargo-install path needs a system libsqlite3.
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
+# Daemon-private LSM-tree KV store (same exact pin as vendored zccache) used
+# for high-churn daemon-private state such as `unit-memory-kv/` so it never
+# contends with SQLite WAL/exclusive locks.
+fjall = { git = "https://github.com/zackees/fjall.git", rev = "a7e2237b65495a7cacfb0a1638cdce39abae6a49", default-features = false, features = ["lz4"] }
 
 [patch.crates-io]
 # kernal-api snapshot with soldr-specific facade features (crypto, encoding,
@@ -132,6 +141,13 @@ hashlink = { path = "_vender/hashlink" }
 # too, which is the point — dev builds get faster as well.
 [profile.dev]
 debug = "line-tables-only"
+
+# soldr#4775: optimize proc-macros and build scripts (46+ crates like
+# serde_derive, clap_derive, prost-derive, tokio-macros) once and cache them
+# so every macro expansion and build script runs at full speed in dev/clippy.
+[profile.dev.build-override]
+opt-level = 3
+debug = false
 
 # Workspace-only line symbols. `[profile.dev]` above gives every crate
 # line-tables-only debuginfo; this override matches all *dependencies*
@@ -217,6 +233,12 @@ opt-level = 3
 # reusable across that handoff (soldr#2864).
 [profile.test]
 debug = "line-tables-only"
+
+# Mirror `[profile.dev.build-override]` so dev and test share proc-macro and
+# build-script fingerprints across the host CI handoff (soldr#2864, #4775).
+[profile.test.build-override]
+opt-level = 3
+debug = false
 
 [profile.test.package."*"]
 debug = false
@@ -318,6 +340,24 @@ strip = "none"
 # way.
 debug = false
 
+# soldr#4775: `ci-bootstrap` sets `opt-level = 0`, so without these five
+# overrides its first broker/daemon bringup hashes its own ~100 MB image at
+# unoptimized speed (~8.9 s instead of <250 ms). Mirror `[profile.dev]`.
+[profile.ci-bootstrap.package.blake3]
+opt-level = 3
+
+[profile.ci-bootstrap.package.constant_time_eq]
+opt-level = 3
+
+[profile.ci-bootstrap.package.arrayvec]
+opt-level = 3
+
+[profile.ci-bootstrap.package.sha2]
+opt-level = 3
+
+[profile.ci-bootstrap.package.cpufeatures]
+opt-level = 3
+
 # The bootstrap bypasses the compiler cache, so rustc runs directly under
 # Cargo's jobserver and its LLVM codegen threads take Cargo's tokens
 # (soldr#4014) -- no per-crate pin is needed.
@@ -382,6 +422,24 @@ split-debuginfo = "off"
 # without losing the soldr#1168 line-table backtrace target.
 [profile.ci-nextest.package."*"]
 debug = false
+
+# soldr#4775: every archived `ci-nextest` test that cold-starts an isolated
+# broker/daemon pays the same unoptimized blake3/sha2 tax without these five
+# overrides. Mirror `[profile.test]`.
+[profile.ci-nextest.package.blake3]
+opt-level = 3
+
+[profile.ci-nextest.package.constant_time_eq]
+opt-level = 3
+
+[profile.ci-nextest.package.arrayvec]
+opt-level = 3
+
+[profile.ci-nextest.package.sha2]
+opt-level = 3
+
+[profile.ci-nextest.package.cpufeatures]
+opt-level = 3
 
 [workspace.lints.rust]
 unused_mut = "deny"

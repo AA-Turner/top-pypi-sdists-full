@@ -3,6 +3,12 @@
 
 use pyo3::prelude::*;
 
+// mimalloc makes minifying faster than every system allocator, for a little
+// more memory.
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[pymodule]
 mod _minify_html {
     use pyo3::prelude::*;
@@ -33,7 +39,11 @@ mod _minify_html {
             remove_bangs,
             remove_processing_instructions,
         ))]
-        #[expect(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
+        #[expect(
+            clippy::fn_params_excessive_bools,
+            clippy::too_many_arguments,
+            reason = "one keyword argument per minify-html option"
+        )]
         const fn new(
             allow_noncompliant_unquoted_attribute_values: bool,
             allow_optimal_entities: bool,

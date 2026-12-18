@@ -266,7 +266,7 @@ keywords = [
     "agentic",
 ]
 requires-python = ">=3.11"
-version = "1.4.2"
+version = "1.4.3"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python",
@@ -308,7 +308,7 @@ name = "Chi Wang & Qingyun Wu"
 email = "support@ag2.ai"
 
 [project.optional-dependencies]
-a2a = ["a2a-sdk>=1.3.0,<2"]
+a2a = ["a2a-sdk>=1.4.1,<2"]
 a2ui = [
     "jsonschema>=4.18.0,<5",
     "starlette>=0.40,<2",
@@ -320,7 +320,7 @@ acp = [
     "uvicorn>=0.51.0,<1",
 ]
 ag-ui = ["ag-ui-protocol>=1.0,<2"]
-openai = ["openai>=3.46.0,<4"]
+openai = ["openai>=3.67.0,<4"]
 anthropic = ["anthropic>=2.17.0,<3"]
 gemini = [
     "google-genai>=3.2,<4",
@@ -335,6 +335,7 @@ ollama = ["ollama>=0.5.2,<1"]
 bedrock = ["aiobotocore>=3.9.1,<4"]
 dashscope = ["dashscope>=2.1.2,<3"]
 typesafe = ["typesafe-sdk>=0.7.5,<0.8"]
+monty = ["pydantic-monty>=1.7.0,<2"]
 redis = ["redis>=8.2.0,<9"]
 tracing = ["opentelemetry-sdk>=1.20"]
 metrics = ["prometheus-client>=0.20.0,<0.30.0"]
@@ -371,6 +372,7 @@ test = [
     "httpx2>=2.10.0,<3",
 ]
 optionals = [
+    "ag2[monty]",
     "ag2[redis]",
     "ag2[ag-ui]",
     "ag2[a2a]",
@@ -381,7 +383,7 @@ optionals = [
     "ag2[tracing]",
     "ag2[metrics]",
     "ag2[tavily,ddgs,perplexity]",
-    "a2a-sdk[signing,sqlite]",
+    "a2a-sdk[signing,sqlite,telemetry]",
     "agent-client-protocol[http]",
     "watchdog>=4.0,<7",
     "websockets>=14.0,<17",
@@ -434,6 +436,7 @@ docs = [
     "ag2[dashscope]",
     "ag2[xai]",
     "ag2[mistral]",
+    "ag2[monty]",
     "ag2[redis]",
     "watchdog>=4.0,<7",
     "websockets>=14.0,<17",
@@ -462,6 +465,7 @@ types = [
     "ag2[openai, anthropic, gemini, mistral, xai, zai, ollama, dashscope, typesafe, elevenlabs, a2a, ag-ui, acp]",
     "ag2[ddgs, perplexity]",
     "ag2[redis, metrics]",
+    "ag2[monty]",
     "textual",
     "daytona>=0.171.0,<1",
     "tenki>=1.4.0,<2",

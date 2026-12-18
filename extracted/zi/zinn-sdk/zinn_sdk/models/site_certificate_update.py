@@ -12,9 +12,9 @@ T = TypeVar("T", bound="SiteCertificateUpdate")
 
 @_attrs_define
 class SiteCertificateUpdate:
-    """The settings a customer may change on the certificate card: the HSTS switch (P4-018) and the policy it sends
-    (P6e-014). An omitted policy field keeps the current value. A `max-age` outside the offered choices, or `preload`
-    without `includeSubDomains` and a year, is refused with 422.
+    """The settings a customer may change on the certificate card: the HSTS switch and the policy it sends. An omitted
+    policy field keeps the current value. A `max-age` outside the offered choices, or `preload` without
+    `includeSubDomains` and a year, is refused with 422.
 
         Attributes:
             hsts_enabled (bool): Turn the "Always use HTTPS" signal (HSTS) on or off for this site.

@@ -29,7 +29,8 @@ class SeoClientUpdateInput:
         country (str | Unset):
         vat_number (str | Unset):
         locale (str | Unset):
-        keyword_allowance (int | None | Unset): Whole number only; a string of digits is accepted
+        keyword_allowance (int | None | Unset): Whole number only; a string of digits is accepted, anything else is
+            refused with refusal.seoClients.badAllowance.
         allowance_override (bool | Unset):
         keywords (list[SeoClientKeyword] | Unset):
         saved_as (str | Unset):

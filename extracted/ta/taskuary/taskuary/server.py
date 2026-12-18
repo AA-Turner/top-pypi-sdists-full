@@ -1047,7 +1047,7 @@ def signin_add(body: SigninAddBody, request: Request):
     site = signin.site_from(body.site)
     if not site: raise HTTPException(400, 'that is not a site a sign-in can be kept for - type its address, like portal.example.com')
     try: signin.save(store, site, body.user.strip(), body.password, ACTOR, key=body.key.strip() or None, extra=body.fields or None,
-                     origin=signin.origin_from(body.site))        # ...typed only on the address he named (signin.origin_of)
+                     origin=signin.origin_from(body.site))        # ...the address he named; a bare name, any https page of it (pinned)
     except ValueError as e: raise HTTPException(400, str(e))
     return {'ok': True, 'site': site}
 
@@ -1147,7 +1147,7 @@ async def signin_submit(token: str, request: Request):
         return HTMLResponse(signin.gone_html('This sign-in came from another page, so nothing was typed.'), 403, headers=signin.HEADERS)
     form = parse_qs((await request.body())[:16384].decode('utf-8', 'replace'), keep_blank_values=True)
     one = lambda k: (form.get(k) or [''])[0]
-    try: out = await run_in_threadpool(signin.by_owner, store, token, one('username'), one('password'), one('save') == '1', None, one('key'))
+    try: out = await run_in_threadpool(signin.by_owner, store, token, one('username'), one('password'), True, None, one('key'))
     except totp.BadKey as e:            # said on the same page, the link not spent: the owner fixes the key and presses again
         r = signin.peek(store, token)
         if r: return HTMLResponse(signin.form_html(r['Site'], max(1, int((r['ExpiresAt'] - time.time()) // 60)), f'{e}.',
@@ -1280,10 +1280,8 @@ def version():
 # ── update in place (update.py): Settings → Updates ─────────────────────────────────────
 @app.get('/api/update')
 def update_check(force: int = 0):
-    from . import awake, update
-    # ...with what an Update now would wait for, and whether one already waits (update.when_idle)
-    return {**update.check(force=bool(force)), 'waits': update.waits_line(awake.update_waits_for(store)),
-            'queued': update.QUEUED['at'] is not None, 'queued_error': update.QUEUED['error']}
+    from . import update
+    return update.check(force=bool(force))
 
 def _update_now(info: dict) -> dict:
     from . import update
@@ -1300,12 +1298,12 @@ def _update_now(info: dict) -> dict:
 @app.post('/api/update')
 def update_apply():
     """Fetch the latest release and swap it in. The answer goes out first; the process ends a
-    moment later so the new build can start. With an agent or a workflow run live it WAITS for
-    them, and says so (update.when_idle). Owner-only: guard.py refuses an agent token."""
-    from . import awake, update
+    moment later so the new build can start - at his press, whatever agent or routine run is live: the swap stops them the way Quit
+    does, their tasks stay open (update.py, HIS PRESS IS THE UPDATE). Owner-only: guard.py refuses an agent token."""
+    from . import update
     try: info = update.ready()
     except Exception as e: raise HTTPException(422, str(e))
-    try: return update.when_idle(lambda: awake.update_waits_for(store), lambda: _update_now(info))
+    try: return _update_now(info)
     except Exception as e: raise HTTPException(422, str(e))
 
 
@@ -1581,7 +1579,13 @@ def create_task(body: TaskBody):
     return {'taskId': tid, 'ref': task_ref(tid)}
 
 
+class Partner(BaseModel):
+    pick: str
+    model: str
+
+
 class StartBody(BaseModel):
+    partner: Partner | None = None
     text: str = ''
     images: list[str] = []           # ...the files on his box: saved uploads only (prompt_images)
     pick: str = ''                   # ...and the AI he chose on its chooser (SwitchAi), '' for Auto: `cli:<key>` / `connector:<id>`
@@ -1599,9 +1603,15 @@ def start_from_words(body: StartBody):
     if not words: raise HTTPException(422, 'say what the agent should do')
     # ...ON THE AI HE PICKED (the owner, 2026-11-24: "in New I asked for a certain model ... the agent did not start with it"): the task
     # header's chooser, checked the same way (_ready_ai), the session opened on it. His words are the agent's, never read here for a model
+    debate = {}
+    if body.partner:
+        from .debate import pair
+        try:
+            debate['debate'] = pair(body.pick, body.model, body.partner.pick, body.partner.model, general.brain_options(store))
+        except ValueError as exc: raise HTTPException(422, str(exc)) from exc
     if body.pick: _ready_ai(body.pick)
     try: made = concierge.handoff_task(store, general.with_picked(words, _picked(body)), 'general', ACTOR, said=words, files=prompt_images(body.images), door='New',
-                                       pick=body.pick or None, model=body.model or None)
+                                       pick=body.pick or None, model=body.model or None, **debate)
     except ValueError as e: _start_refused(None, None, e)
     return {'taskId': made['taskId'], 'ref': made['ref'], 'started': bool(made.get('started')), 'joined': bool(made.get('joined'))}
 
@@ -2765,6 +2775,7 @@ def _task_read(task_id: int, whole: bool = False):
     # line, and the page drew a spinner over an empty frame while it did (the owner, 2026-11-01: "this still happens")
     msgs, verdicts = full, store.task_verdicts(task_id)
     o = dict(zip(('origin', 'why'), origin.of_task(store, task_id, msgs)))
+    held = o['origin'] == 'stranger' and origin.hold(store, task_id)
     dm = next((m for m in msgs if m.get('Danger')), {})
     # THE ONE MOVE ITS ROW FILLS (rulebook.recommended: its agent's own turn and the task's facts) - the same field the rail's item on the
     # table carries (_pile_payload), so the task page and the canvas light one button and neither asks the Advisor
@@ -2773,10 +2784,12 @@ def _task_read(task_id: int, whole: bool = False):
     return _revisioned({**d,'task': {**d['task'], 'Skill': _skill_brief(d['task'])}, 'recommended': rulebook.recommended_task(store, task_id, known),
             'origin': {**o,                                                                  # who's words are on it (origin.py)
                        # ...and the presses that trust them, in the same words as the held box's (senders.trust_offer)
-                       **({'trust': _trust_offer(task_id, msgs)} if o['origin'] == 'stranger' else {}),
+                       # ...but none on his own task where only a notice kept from its agent made it a stranger's (origin.quiet): it holds nothing and
+                       # names nobody to vouch for, so the offer fell back to his opener - trusted already, and their whole domain with them
+                       **({'trust': _trust_offer(task_id, msgs)} if held or o['origin'] == 'stranger' and not origin.quiet(store, task_id) else {}),
                        # ...and whether the task is HELD for them (origin.hold): then the chat says so with its one Trust, and Came from says
                        # nothing more (the owner, 2026-11-11: Trust only on the task; the audit, 2026-11-15: two sentences, three Trust buttons)
-                       **({'held': True} if o['origin'] == 'stranger' and origin.hold(store, task_id) else {}),
+                       **({'held': True} if held else {}),
                        # ...and what one of them tries to make an AI or the owner do, as triage or ranking read it (message.Danger) - and
                        # whom: 'owner' for a scam on them, 'agent' for text written to steer the AI (the owner, 2026-10-30)
                        'danger': dm.get('Danger'), 'danger_aim': (dm.get('DangerAim') or 'agent') if dm else None},
@@ -3381,6 +3394,7 @@ def assistant_browser(task_id: int):
     if not general.handles(task): raise HTTPException(422, 'a browser belongs to an assistant conversation')
     if not browserview.installed() and not browserview.can_set_up():
         raise HTTPException(422, f"agent-browser is not installed - {words.name('ai_apps')} lists it")
+    if browserview.disabled(task): store.tag_task(task_id, browserview.NO_BROWSER, on=False, actor=ACTOR)
     store.tag_task(task_id, browserview.WANTS, actor=ACTOR)
     session = general.session_for(task_id)
     if session:
@@ -5659,13 +5673,21 @@ class HandoffBody(BaseModel):
 # ── the agent wall (blackboard.py): what the agents leave for each other ─────────────────
 class NoteBody(BaseModel):
     body: str; kind: str = 'note'; agent: str | None = None
-    cwd: str | None = None; task_id: int | None = None; files: str | None = None
+    cwd: str | None = None; task_id: int | None = None; files: str | None = None; sid: str | None = None
+
+def _as_stranger(request: Request):
+    """A session on a task that runs as a stranger's NOW (origin.stranger, asked on this request - a teammate chat bound since its start, his
+    power for it changed) reaches what a stranger's token does: a stranger's own token is refused at the door (guard.stranger_denied)."""
+    from . import origin
+    if guard.scope_of(cfg['server'], request.headers) == guard.AGENT and origin.stranger(store, guard.session_tid(cfg['server'], request.headers)):
+        raise HTTPException(403, f'agents cannot do this: {guard.STRANGER_WHY}.')
 
 @app.get('/api/board/notes')
 def board_notes(request: Request, cwd: str = '', limit: int = 60, all: bool = False):
     """Live handoffs by default; durable note history when ``all`` is requested - a stranger's task's notes in either for
     the owner's own screen only, since a session reads this into its own context (blackboard.without_strangers)."""
     owner = guard.scope_of(cfg['server'], request.headers) == guard.OWNER
+    _as_stranger(request)
     rows = (blackboard.history(store, cwd or None, limit, strangers=owner) if all
             else blackboard.live_wall(store, cwd, limit, strangers=owner))
     # `owner`: the name a note the owner wrote may carry - the wall used to hardcode one (2026-10-11)
@@ -5680,7 +5702,7 @@ def board_post(body: NoteBody, request: Request):
     tid = body.task_id if owner else guard.session_tid(cfg['server'], request.headers)
     try:
         return blackboard.post(store, body.body, body.kind, (body.agent or ACTOR) if owner else _session_actor(request, body.agent), body.cwd or '',
-                               tid, body.files or '', owner=owner)
+                               tid, body.files or '', sid=body.sid, owner=owner)
     except ValueError as e: raise HTTPException(422, str(e))
 
 @app.post('/api/board/notes/{note_id}/read')
@@ -5981,9 +6003,9 @@ def batch_state(key: str):
     return {**bulkcard.state(store, key), 'views': card.view_set(store, bulkcard.rows(store, key))}
 
 @app.post('/api/reviews/batch/{key}/cancel')
-def batch_cancel(key: str):
+def batch_cancel(key: str, run_id: str | None = None):
     from . import bulkcard
-    return bulkcard.cancel(store, key)
+    return bulkcard.cancel(store, key, run_id)
 
 @app.post('/api/reviews/batch/{key}/dismiss')
 def batch_dismiss(key: str):
@@ -6038,6 +6060,21 @@ def closeout_act(rid: int, act: str):
     except (RuntimeError, requests.RequestException) as e: raise HTTPException(422, str(e))
     if rv.get('TaskId'): store.add_comment(rv['TaskId'], ACTOR, 'human', f"{said} - {p['repo']}#{p['number']}. Press {buttons.label('approve', 'action')} again once the checks pass.")
     return {'ok': True, 'said': said}
+
+class GithubRouteBody(BaseModel):
+    repo: str
+    connector_id: int
+    previous: int
+
+
+@app.post('/api/github/route')
+def github_route(body: GithubRouteBody, request: Request):
+    _owner_only(request, 'Only the owner can choose a GitHub connection.')
+    from . import githubroute
+    try: githubroute.choose(store, body.repo, body.connector_id, body.previous)
+    except ValueError as exc: raise HTTPException(409, str(exc))
+    return {'ok': True}
+
 
 @app.get('/api/github/closeout-check')
 def closeout_check():
@@ -6255,6 +6292,7 @@ def _hub_actor(request: Request, claimed: str | None = None) -> str:
 def _require_hub_write(request: Request):
     from . import guard, scopes
     if guard.scope_of(cfg['server'], request.headers) != guard.AGENT: return
+    _as_stranger(request)
     conn = store.get_connector_by_type('handbook')
     if not conn: return
     try: scopes.require(conn, 'hub_write')
@@ -6510,7 +6548,7 @@ class AgentFile(BaseModel): name: str; data: str = ''; attachment: int | None = 
 class AgentReplyBody(BaseModel):
     task_id: int; text: str = ''; agent: str = 'agent'; files: list[AgentFile] = []; follow_up: bool = False; to: str = ''; answers: int | None = None
     # ...who hears it, the agent's call (2026-11-06): the sender alone, or who else is copied - and its note to him (wrapup.agent_reply)
-    only: bool = False; cc: list[str] | None = None; why: str = ''; then: str | None = None; mailbox: str = ''
+    only: bool | None = None; cc: list[str] | None = None; why: str = ''; then: str | None = None; mailbox: str = ''
 
 def _raising(tid: int, then: str | None):
     "`taskuary --reply/--draft --then`: the card it writes keeps the agent's own step after his press (card.raising); a tool's own call says it there."
@@ -7110,8 +7148,8 @@ def agent_sign_form(body: AgentSignBody, request: Request):
     if not store.get_task(tid): raise HTTPException(404, 'no such task')
     if body.attachment is not None:
         try: name, p = agenttools.mail_file(store, tid, body.attachment)
+        except agenttools.Held as e: raise HTTPException(403, str(e))
         except ValueError as e: raise HTTPException(404, str(e))
-        if agenttools.unvouched(store, tid, {'id': store.get_attachment(int(body.attachment))['MessageId']}): raise HTTPException(403, agenttools.UNVOUCHED)
         pdf = p.read_bytes()
     elif body.file:
         p = outputs.take(store, tid, body.file)
@@ -7692,11 +7730,13 @@ def concierge_state():
             # ...and whether this chat chose its own (the composer's picker) or speaks with the Assistant's default, and which that is
             'chatPick': bool(concierge.chat_choice(store)), 'defaultPick': concierge.default_pick(store),
             # the chats this walk can be handed to, and the one it is in right now
-            'doorways': remote_assistant.doorways(store), 'handoff': remote_assistant.handoff(store),
+            'doorways': remote_assistant.doorways(store), 'handoff': remote_assistant.walk_status(store),
             # the demo's own brain is a script (demo.brain): "No AI connected" over a chat that answered was a lie (the UX walk, 2026-10-22)
             'scripted': demo.enabled()}
 
-class ConciergeHandoffBody(BaseModel): channel: str
+class ConciergeHandoffBody(BaseModel):
+    channel: str
+    mode: str = 'desktop'
 
 # NO DESKTOP LOCK WHILE THE WALK IS ON THE PHONE (the owner, 2026-10-23: "we used to have that if we were talking on the phone it
 # would lock the screen on desktop but we should probably get rid of that"): every desktop turn below runs as it would without a
@@ -7707,7 +7747,7 @@ class ConciergeHandoffBody(BaseModel): channel: str
 def concierge_handoff(body: ConciergeHandoffBody):
     """Send the walk to a chat the owner already has connected: it says hello there. The tab keeps working."""
     from . import remote_assistant
-    try: return remote_assistant.start_handoff(store, body.channel, ACTOR)
+    try: return remote_assistant.start_handoff(store, body.channel, ACTOR, mode=body.mode)
     except ValueError as e: raise HTTPException(422, str(e))
     except RuntimeError as e: raise HTTPException(502, str(e))       # the bridge or the bot could not be reached
 
@@ -8514,7 +8554,9 @@ def sources():
     # default_repo rides along so the Board's repo picker preselects it; a report carries its route in
     # the server's own words, so the page never re-derives the rules (reports.route_words)
     from .reports import route_words, schedule_words
+    from . import githubroute
     rows = store.list_sources(active_only=False)
+    githubroute.annotate(store, rows)
     for r in rows:
         if r.get('Channel') != 'report': continue
         # ...and its clock in the server's one phrase (reports.schedule_words): the page draws it, never says it again
@@ -11803,9 +11845,11 @@ def doorway_forever():
     while True:
         if spawn.closing(): time.sleep(DOORWAY_TICK); continue      # quit is final: no poll, no read once it is asked
         try:
-            from . import agentchannels, remote_assistant
+            from . import agentchannels, assistant_bots, remote_assistant
             types = []
-            for c in store.list_connectors():
+            rows = store.list_connectors()
+            assistant_bots.reconcile(store, rows)
+            for c in rows:
                 if c.get('Active') and c.get('Type') not in types and (remote_assistant.polls(store, c)
                         or c.get('Type') in ('whatsapp', 'telegram') and agentchannels.polls(store, c)):
                     types.append(c['Type'])
@@ -13201,7 +13245,7 @@ def assistant_doorways():
     """Where the assistant can be reached, per channel - for Settings -> Phone & chats - and the walk handed to one right now, if any."""
     from . import remote_assistant
     return {'data': remote_assistant.doorway_state(store),
-            'standing': store.get_setting('phone_assistant') == '1', 'handoff': remote_assistant.handoff(store)}
+            'standing': store.get_setting('phone_assistant') == '1', 'handoff': remote_assistant.walk_status(store)}
 
 class DoorwayBody(BaseModel):
     channel: str
@@ -13226,6 +13270,20 @@ def set_assistant_doorway(body: DoorwayBody):
             except Exception as e: logger.warning(f'{body.channel}: the hello to the chosen chat did not go - {e}')
         threading.Thread(target=hello, daemon=True, name=f'{body.channel}-hello').start()
     return out
+
+@app.post('/api/assistant/doorways/test')
+def test_assistant_doorway(body: DoorwayBody):
+    """Send only to the current private chat. A test must not replace an open poll."""
+    from . import remote_assistant as ra
+    c = ra.doorway(store, body.channel) if body.channel in ra.CHANNELS else None
+    if not c or ra.chat_of(c) != body.chat:
+        raise HTTPException(422, 'Check your private chat and listening setting.')
+    try:
+        ra.send(store, body.channel, body.chat, 'Test message from Taskuary. Your phone can receive messages here.',
+                c['ConnectorId'], asked=True)
+    except RuntimeError as e: raise HTTPException(502, str(e))
+    return {'sent': True}
+
 
 @app.post('/api/assistant/doorways/listens')
 def set_assistant_listens(body: ListensBody):
@@ -13326,7 +13384,7 @@ def ai_models(connector_id: int):
     """Model ids the connector's own key can call, read from the provider (10 min cache, llm.connector_models). Failure is a 200
     with `error`: the picker falls back to its typed box, so a provider without a list endpoint costs nothing."""
     from . import llm
-    out = llm.connector_models(store, connector_id)
+    out = llm.connector_models(store, connector_id, for_picker=True)
     if out is None: raise HTTPException(404, 'no such AI connector')
     return out
 

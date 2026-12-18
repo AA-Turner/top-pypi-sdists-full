@@ -26,11 +26,11 @@ class SiteWordPressPluginList:
         stack_cache_installed (bool): ⛔ **Cannot be derived from `data`.** this platform excludes its own server-side
             cache plugin from the listing, so a client deriving this flag from the rows would answer "not installed" for
             ever and the install button would never go away.
-        recommendations (list[ZinnPluginRecommendation]): P5-071: the Zinn® plugin that does the same job as each third-
-            party plugin installed (SEO, cache, translation, backup, chat, media offload), one per category. Only plugins
-            our download server has a current release of; `[]` when nothing installed has a Zinn® equivalent.
-        restore_point (None | Unset | UUID): P3-066: on the response to a manual update only, the id of the backup taken
-            just before it (one point covers a burst of updates made within 15 minutes, so "update all" restores to the site
+        recommendations (list[ZinnPluginRecommendation]): The Zinn® plugin that does the same job as each third-party
+            plugin installed (SEO, cache, translation, backup, chat, media offload), one per category. Only plugins our
+            download server has a current release of; `[]` when nothing installed has a Zinn® equivalent.
+        restore_point (None | Unset | UUID): On the response to a manual update only, the id of the backup taken just
+            before it (one point covers a burst of updates made within 15 minutes, so "update all" restores to the site
             before the first). `POST /v1/sites/{siteId}/backups/restore` with this id is "Undo this update". `null` where
             the platform cannot take one. Never set on a plain read.
         installed (ZinnPluginInstalled | Unset): Present only in the answer to `installSiteZinnPlugin`: what was

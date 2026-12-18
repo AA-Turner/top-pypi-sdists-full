@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::manifest::Manifest;
 use super::wire::Start;
@@ -14,12 +15,74 @@ use super::wire::Start;
 const GIB: u64 = 1024 * 1024 * 1024;
 const MINIMUM_FREE: u64 = 5 * GIB;
 const BYTES_PER_AUTO_SLOT: u64 = 32 * GIB;
+const SLOTS_SCHEMA_VERSION: i32 = 1;
 
 pub(super) struct Lease {
-    db: Connection,
+    db_path: PathBuf,
+    finished: AtomicBool,
     session: String,
     pub(super) slot: i64,
     pub(super) workspace: PathBuf,
+}
+
+fn open_slots_db(db_path: &Path) -> io::Result<Connection> {
+    crate::cache_lib::sqlite_open::open_with_setup_or_recover(
+        db_path,
+        crate::cache_lib::sqlite_open::DEFAULT_BUSY_TIMEOUT,
+        |db| {
+            db.execute_batch("PRAGMA synchronous=NORMAL;")?;
+            let uv: i32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            let mode: String = db.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+            if uv == SLOTS_SCHEMA_VERSION && mode.eq_ignore_ascii_case("wal") {
+                return Ok(());
+            }
+            let page_count: i64 = db.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+            if page_count == 0 {
+                db.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
+            }
+            if !mode.eq_ignore_ascii_case("wal") {
+                let _switched: String =
+                    db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+            }
+            db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS slots (
+                   id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, repository TEXT NOT NULL,
+                   generation TEXT NOT NULL, last_use INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS builds (
+                   session TEXT PRIMARY KEY, slot_id INTEGER NOT NULL, user_id TEXT NOT NULL,
+                   repository TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER,
+                   exit_code INTEGER
+                 );",
+            )?;
+            db.execute_batch(&format!("PRAGMA user_version = {SLOTS_SCHEMA_VERSION};"))?;
+            Ok(())
+        },
+    )
+    .map_err(io::Error::other)
+}
+
+fn commit_slot_assignment(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    slot: i64,
+    user: &str,
+    repo: &str,
+    generation: &str,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO slots VALUES (?1, ?2, ?3, ?4,
+           (SELECT COALESCE(MAX(last_use), 0) + 1 FROM slots))
+         ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id,
+           repository = excluded.repository, generation = excluded.generation,
+           last_use = excluded.last_use",
+        params![slot, user, repo, generation],
+    )?;
+    tx.execute(
+        "INSERT INTO builds VALUES (?1, ?2, ?3, ?4, unixepoch(), NULL, NULL)",
+        params![id, slot, user, repo],
+    )?;
+    Ok(())
 }
 
 impl Lease {
@@ -47,75 +110,99 @@ impl Lease {
         limit: u32,
         check_space: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<Self> {
-        let mut db = crate::cache_lib::sqlite_open::open_wal_with_setup(
-            &root.join("slots.sqlite3"),
+        let db_path = root.join("slots.sqlite3");
+        let db = open_slots_db(&db_path)?;
+        let user = manifest.user();
+        let repo = manifest.repository();
+        // Step 1 (soldr#5082): short write txn cleans interrupted builds and
+        // commits immediately on affinity hit without any filesystem I/O.
+        let fast_hit: Option<(i64, String)> = crate::cache_lib::sqlite_open::retry_write_txn(
+            &db,
             crate::cache_lib::sqlite_open::DEFAULT_BUSY_TIMEOUT,
-            |db| {
-                db.execute_batch(
-                    "CREATE TABLE IF NOT EXISTS slots (
-                       id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, repository TEXT NOT NULL,
-                       generation TEXT NOT NULL, last_use INTEGER NOT NULL
+            |tx| {
+                tx.execute_batch(
+                    "DELETE FROM slots WHERE generation IN (
+                       SELECT slots.generation FROM slots JOIN builds ON builds.slot_id = slots.id
+                       WHERE builds.finished IS NULL
                      );
-                     CREATE TABLE IF NOT EXISTS builds (
-                       session TEXT PRIMARY KEY, slot_id INTEGER NOT NULL, user_id TEXT NOT NULL,
-                       repository TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER,
-                       exit_code INTEGER
-                     );",
-                )
+                     UPDATE builds SET finished = unixepoch() WHERE finished IS NULL;",
+                )?;
+                tx.execute("DELETE FROM slots WHERE id > ?1", [limit])?;
+                let affinity: Option<(i64, String)> = tx
+                    .query_row(
+                        "SELECT id, generation FROM slots WHERE user_id = ?1 AND repository = ?2",
+                        params![user, repo],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((slot, generation)) = affinity {
+                    commit_slot_assignment(tx, id, slot, &user, &repo, &generation)?;
+                    Ok(Some((slot, generation)))
+                } else {
+                    Ok(None)
+                }
             },
         )
         .map_err(io::Error::other)?;
-        let user = manifest.user();
-        let repo = manifest.repository();
-        let tx = db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(io::Error::other)?;
-        // An unfinished row can only belong to an interrupted runner. Leave its
-        // generation on disk so an orphaned child cannot write into a reclaimed slot.
-        tx.execute_batch(
-            "DELETE FROM slots WHERE generation IN (
-               SELECT slots.generation FROM slots JOIN builds ON builds.slot_id = slots.id
-               WHERE builds.finished IS NULL
-             );
-             UPDATE builds SET finished = unixepoch() WHERE finished IS NULL;",
-        )
-        .map_err(io::Error::other)?;
-        tx.execute("DELETE FROM slots WHERE id > ?1", [limit])
-            .map_err(io::Error::other)?;
-        let affinity: Option<(i64, String)> = tx
-            .query_row(
-                "SELECT id, generation FROM slots WHERE user_id = ?1 AND repository = ?2",
-                params![user, repo],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(io::Error::other)?;
-        let (slot, generation) = if let Some(affinity) = affinity {
-            affinity
+
+        let (slot, generation) = if let Some(hit) = fast_hit {
+            hit
         } else {
+            // Step 2: run space check and generation directory creation
+            // completely outside any SQLite transaction (soldr#5082).
             check_space()?;
-            (
-                choose_slot(&tx, limit)?,
-                create_generation(&tx, root, manifest)?,
-            )
+            let prepared_generation = create_generation(root, manifest)?;
+            let mut slot_choice_err: Option<io::Error> = None;
+            let assigned = crate::cache_lib::sqlite_open::retry_write_txn(
+                &db,
+                crate::cache_lib::sqlite_open::DEFAULT_BUSY_TIMEOUT,
+                |tx| {
+                    let affinity: Option<(i64, String)> = tx
+                        .query_row(
+                            "SELECT id, generation FROM slots WHERE user_id = ?1 AND repository = ?2",
+                            params![user, repo],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .optional()?;
+                    let (slot, generation, used_prepared) =
+                        if let Some((slot, generation)) = affinity {
+                            (slot, generation, false)
+                        } else {
+                            match choose_slot(tx, limit) {
+                                Ok(slot) => (slot, prepared_generation.clone(), true),
+                                Err(err) => {
+                                    slot_choice_err = Some(err);
+                                    return Ok(None);
+                                }
+                            }
+                        };
+                    commit_slot_assignment(tx, id, slot, &user, &repo, &generation)?;
+                    Ok(Some((slot, generation, used_prepared)))
+                },
+            );
+            let (slot, generation, used_prepared) = match assigned {
+                Ok(Some(res)) => res,
+                Ok(None) => {
+                    let _ = fs::remove_dir(root.join(&prepared_generation));
+                    return Err(slot_choice_err
+                        .unwrap_or_else(|| io::Error::other("failed to choose remote slot")));
+                }
+                Err(err) => {
+                    let _ = fs::remove_dir(root.join(&prepared_generation));
+                    return Err(io::Error::other(err));
+                }
+            };
+            if !used_prepared {
+                let _ = fs::remove_dir(root.join(&prepared_generation));
+            }
+            (slot, generation)
         };
-        tx.execute(
-            "INSERT INTO slots VALUES (?1, ?2, ?3, ?4,
-               (SELECT COALESCE(MAX(last_use), 0) + 1 FROM slots))
-             ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id,
-               repository = excluded.repository, generation = excluded.generation,
-               last_use = excluded.last_use",
-            params![slot, user, repo, generation],
-        )
-        .map_err(io::Error::other)?;
-        tx.execute(
-            "INSERT INTO builds VALUES (?1, ?2, ?3, ?4, unixepoch(), NULL, NULL)",
-            params![id, slot, user, repo],
-        )
-        .map_err(io::Error::other)?;
-        tx.commit().map_err(io::Error::other)?;
+        // Drop the SQLite handle immediately so the lease does not pin a WAL
+        // reader/connection for the entire multi-minute build (soldr#5082).
+        drop(db);
         let lease = Self {
-            db,
+            db_path,
+            finished: AtomicBool::new(false),
             session: id.to_owned(),
             slot,
             workspace: if generation.contains('/') {
@@ -129,23 +216,54 @@ impl Lease {
     }
 
     pub(super) fn finish(&self, exit_code: Option<i32>) -> io::Result<()> {
-        let tx = self.db.unchecked_transaction().map_err(io::Error::other)?;
-        let updated = tx
-            .execute(
-                "UPDATE builds SET finished = unixepoch(), exit_code = ?1
-                 WHERE session = ?2 AND finished IS NULL",
-                params![exit_code, self.session],
-            )
-            .map_err(io::Error::other)?;
-        if updated != 0 && exit_code.is_none() {
-            tx.execute("DELETE FROM slots WHERE id = ?1", [self.slot])
-                .map_err(io::Error::other)?;
+        if self.finished.load(Ordering::Acquire) {
+            return Ok(());
         }
-        tx.commit().map_err(io::Error::other)
+        let db = open_slots_db(&self.db_path)?;
+        crate::cache_lib::sqlite_open::retry_write_txn(
+            &db,
+            crate::cache_lib::sqlite_open::DEFAULT_BUSY_TIMEOUT,
+            |tx| {
+                let updated = tx.execute(
+                    "UPDATE builds SET finished = unixepoch(), exit_code = ?1
+                     WHERE session = ?2 AND finished IS NULL",
+                    params![exit_code, self.session],
+                )?;
+                if updated != 0 && exit_code.is_none() {
+                    tx.execute("DELETE FROM slots WHERE id = ?1", [self.slot])?;
+                }
+                Ok(())
+            },
+        )
+        .map_err(io::Error::other)?;
+        self.finished.store(true, Ordering::Release);
+        Ok(())
     }
 }
 
-fn create_generation(db: &Connection, root: &Path, manifest: &Manifest) -> io::Result<String> {
+fn format_utc_compact(unix_seconds: i64) -> String {
+    let days = unix_seconds.div_euclid(86_400);
+    let secs_of_day = unix_seconds.rem_euclid(86_400);
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    // Howard Hinnant's civil-from-days algorithm (Gregorian UTC calendar).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}")
+}
+
+fn create_generation(root: &Path, manifest: &Manifest) -> io::Result<String> {
     let prefix = format!("github/repo/{}", manifest.repository_slug());
     fs::create_dir_all(root.join(&prefix))?;
     let branch = manifest.branch_component();
@@ -154,13 +272,7 @@ fn create_generation(db: &Connection, root: &Path, manifest: &Manifest) -> io::R
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?;
     let seconds = i64::try_from(now.as_secs()).map_err(io::Error::other)?;
-    let date: String = db
-        .query_row(
-            "SELECT strftime('%Y%m%dT%H%M%S', ?1, 'unixepoch')",
-            [seconds],
-            |row| row.get(0),
-        )
-        .map_err(io::Error::other)?;
+    let date = format_utc_compact(seconds);
     for fraction in now.subsec_nanos()..1_000_000_000 {
         let generation = format!("{prefix}/{date}.{fraction:09}Z_{branch}_{commit}");
         #[expect(
@@ -233,6 +345,9 @@ fn choose_slot(tx: &rusqlite::Transaction<'_>, limit: u32) -> io::Result<i64> {
 
 impl Drop for Lease {
     fn drop(&mut self) {
+        if self.finished.load(Ordering::Acquire) {
+            return;
+        }
         if let Err(error) = self.finish(None) {
             eprintln!(
                 "soldr remote: failed to close slot session {}: {error}",
@@ -469,5 +584,78 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn space_check_runs_outside_sqlite_write_transaction() {
+        let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let commit = "b".repeat(40);
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "github": {"url": "https://github.com/forge-ci/soldr"},
+            "user_id": 77_u32,
+            "parent-commit-hash": null,
+            "parent-branch": "main",
+            "last-commit-hash": commit,
+        }))
+        .unwrap();
+        let manifest = manifest::decode(Some(&bytes), &commit).unwrap().unwrap();
+        let db_path = root.path().join("slots.sqlite3");
+
+        let lease = Lease::acquire_with_space_check(root.path(), "s-1", &manifest, 4, || {
+            // While `check_space` runs, NO SQLite write transaction may be held
+            // open on `slots.sqlite3` (soldr#5082).
+            let mut peer =
+                crate::cache_lib::sqlite_open::open_read_write(&db_path, std::time::Duration::ZERO)
+                    .expect("open peer");
+            let tx = peer
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .expect("SQLite write lock must NOT be held during check_space()");
+            drop(tx);
+            Ok(())
+        })
+        .expect("acquire lease");
+        lease.finish(Some(0)).expect("finish lease");
+    }
+
+    #[test]
+    fn drop_after_finish_skips_slots_db_reopen_and_drop_without_finish_cleans_slot() {
+        // Case 1: after explicit finish(), Drop must NOT reopen slots.sqlite3
+        // (soldr#5097). Removing slots.sqlite3 before drop proves zero opens
+        // occur (otherwise Drop would recreate the DB file on disk).
+        let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let db_path = root.path().join("slots.sqlite3");
+        let lease = claim(root.path(), "finished-session", 42, 4);
+        lease.finish(Some(0)).expect("explicit finish");
+        for suffix in ["", "-wal", "-shm"] {
+            let mut os = db_path.as_os_str().to_os_string();
+            os.push(suffix);
+            let _ = fs::remove_file(PathBuf::from(os));
+        }
+        drop(lease);
+        assert!(
+            !db_path.exists(),
+            "Drop after finish() must be a zero-open no-op (soldr#5097)"
+        );
+
+        // Case 2: dropping an unfinished Lease still executes finish(None),
+        // marking the build finished with NULL exit_code and removing its slot.
+        let root2 = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let db_path2 = root2.path().join("slots.sqlite3");
+        let unfinished = claim(root2.path(), "aborted-session", 43, 4);
+        drop(unfinished);
+        let db = open_slots_db(&db_path2).expect("reopen slots db");
+        let slot_count: i64 = db
+            .query_row("SELECT COUNT(*) FROM slots", [], |r| r.get(0))
+            .expect("count slots");
+        let (finished, exit_code): (Option<i64>, Option<i32>) = db
+            .query_row(
+                "SELECT finished, exit_code FROM builds WHERE session = 'aborted-session'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("read build row");
+        assert_eq!(slot_count, 0, "unfinished drop must release slot row");
+        assert!(finished.is_some(), "unfinished drop must stamp finished");
+        assert_eq!(exit_code, None);
     }
 }

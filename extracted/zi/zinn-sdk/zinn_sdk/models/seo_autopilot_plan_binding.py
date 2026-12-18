@@ -24,7 +24,7 @@ class SeoAutopilotPlanBinding:
         brand_id (None | UUID):
         renews_on (datetime.date | None | Unset): The day the plan's next billing period starts (a scheduled change
             takes effect then).
-        renews_as (None | str | Unset): The plan code it renews as from that day (DAY-1117), null when unchanged.
+        renews_as (None | str | Unset): The plan code it renews as from that day, null when unchanged.
     """
 
     purchase_id: UUID

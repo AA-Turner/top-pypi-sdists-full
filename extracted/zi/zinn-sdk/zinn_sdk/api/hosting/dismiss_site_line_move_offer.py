@@ -72,9 +72,9 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Hide the suggestion to move this busy site to Mainstream (audited).
 
-     Hides the `offer` on `getSiteLineMove` (P1-135). The offer is made once per org, when a Footprint-
-    Free site passes 2,000 human page views over 30 days; dismissing it never re-arms it. Idempotent:
-    `204` whether or not there was an offer to hide. Requires `sites.create`.
+     Hides the `offer` on `getSiteLineMove`. The offer is made once per org, when a Footprint-Free site
+    passes 2,000 human page views over 30 days; dismissing it never re-arms it. Idempotent: `204`
+    whether or not there was an offer to hide. Requires `sites.create`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -106,9 +106,9 @@ def sync(
 ) -> Any | Error | None:
     """Hide the suggestion to move this busy site to Mainstream (audited).
 
-     Hides the `offer` on `getSiteLineMove` (P1-135). The offer is made once per org, when a Footprint-
-    Free site passes 2,000 human page views over 30 days; dismissing it never re-arms it. Idempotent:
-    `204` whether or not there was an offer to hide. Requires `sites.create`.
+     Hides the `offer` on `getSiteLineMove`. The offer is made once per org, when a Footprint-Free site
+    passes 2,000 human page views over 30 days; dismissing it never re-arms it. Idempotent: `204`
+    whether or not there was an offer to hide. Requires `sites.create`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -135,9 +135,9 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Hide the suggestion to move this busy site to Mainstream (audited).
 
-     Hides the `offer` on `getSiteLineMove` (P1-135). The offer is made once per org, when a Footprint-
-    Free site passes 2,000 human page views over 30 days; dismissing it never re-arms it. Idempotent:
-    `204` whether or not there was an offer to hide. Requires `sites.create`.
+     Hides the `offer` on `getSiteLineMove`. The offer is made once per org, when a Footprint-Free site
+    passes 2,000 human page views over 30 days; dismissing it never re-arms it. Idempotent: `204`
+    whether or not there was an offer to hide. Requires `sites.create`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -167,9 +167,9 @@ async def asyncio(
 ) -> Any | Error | None:
     """Hide the suggestion to move this busy site to Mainstream (audited).
 
-     Hides the `offer` on `getSiteLineMove` (P1-135). The offer is made once per org, when a Footprint-
-    Free site passes 2,000 human page views over 30 days; dismissing it never re-arms it. Idempotent:
-    `204` whether or not there was an offer to hide. Requires `sites.create`.
+     Hides the `offer` on `getSiteLineMove`. The offer is made once per org, when a Footprint-Free site
+    passes 2,000 human page views over 30 days; dismissing it never re-arms it. Idempotent: `204`
+    whether or not there was an offer to hide. Requires `sites.create`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

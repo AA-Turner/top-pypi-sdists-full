@@ -76,10 +76,10 @@ def sync_detailed(
 ) -> Response[Error | SiteSurgeBoost]:
     """Read a website's surge autoboost set-up, prices, monthly spend and recent surges.
 
-     Surge autoboost (P7-260, [A253] [A269] [A288]): when a website meets its server limits under a real
-    traffic surge (not an attack, not sustained growth), it can be raised one, two or three rungs for
-    one day, paid in advance from Zinn® credit at the moment the boost starts, all or nothing. No credit
-    means no boost and nothing is billed later. The three levels are catalogue rows
+     Surge autoboost ([A253] [A269] [A288]): when a website meets its server limits under a real traffic
+    surge (not an attack, not sustained growth), it can be raised one, two or three rungs for one day,
+    paid in advance from Zinn® credit at the moment the boost starts, all or nothing. No credit means no
+    boost and nothing is billed later. The three levels are catalogue rows
     (`surge_boost_level_1`..`surge_boost_level_3`); a monthly cap (default USD 15.99, at most USD
     106.99) bounds the spend. Returns whether it is offered (a live website on our own servers, never a
     reseller's client), the set-up, the prices in USD cents, this month's spend, the level running now
@@ -116,10 +116,10 @@ def sync(
 ) -> Error | SiteSurgeBoost | None:
     """Read a website's surge autoboost set-up, prices, monthly spend and recent surges.
 
-     Surge autoboost (P7-260, [A253] [A269] [A288]): when a website meets its server limits under a real
-    traffic surge (not an attack, not sustained growth), it can be raised one, two or three rungs for
-    one day, paid in advance from Zinn® credit at the moment the boost starts, all or nothing. No credit
-    means no boost and nothing is billed later. The three levels are catalogue rows
+     Surge autoboost ([A253] [A269] [A288]): when a website meets its server limits under a real traffic
+    surge (not an attack, not sustained growth), it can be raised one, two or three rungs for one day,
+    paid in advance from Zinn® credit at the moment the boost starts, all or nothing. No credit means no
+    boost and nothing is billed later. The three levels are catalogue rows
     (`surge_boost_level_1`..`surge_boost_level_3`); a monthly cap (default USD 15.99, at most USD
     106.99) bounds the spend. Returns whether it is offered (a live website on our own servers, never a
     reseller's client), the set-up, the prices in USD cents, this month's spend, the level running now
@@ -151,10 +151,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteSurgeBoost]:
     """Read a website's surge autoboost set-up, prices, monthly spend and recent surges.
 
-     Surge autoboost (P7-260, [A253] [A269] [A288]): when a website meets its server limits under a real
-    traffic surge (not an attack, not sustained growth), it can be raised one, two or three rungs for
-    one day, paid in advance from Zinn® credit at the moment the boost starts, all or nothing. No credit
-    means no boost and nothing is billed later. The three levels are catalogue rows
+     Surge autoboost ([A253] [A269] [A288]): when a website meets its server limits under a real traffic
+    surge (not an attack, not sustained growth), it can be raised one, two or three rungs for one day,
+    paid in advance from Zinn® credit at the moment the boost starts, all or nothing. No credit means no
+    boost and nothing is billed later. The three levels are catalogue rows
     (`surge_boost_level_1`..`surge_boost_level_3`); a monthly cap (default USD 15.99, at most USD
     106.99) bounds the spend. Returns whether it is offered (a live website on our own servers, never a
     reseller's client), the set-up, the prices in USD cents, this month's spend, the level running now
@@ -189,10 +189,10 @@ async def asyncio(
 ) -> Error | SiteSurgeBoost | None:
     """Read a website's surge autoboost set-up, prices, monthly spend and recent surges.
 
-     Surge autoboost (P7-260, [A253] [A269] [A288]): when a website meets its server limits under a real
-    traffic surge (not an attack, not sustained growth), it can be raised one, two or three rungs for
-    one day, paid in advance from Zinn® credit at the moment the boost starts, all or nothing. No credit
-    means no boost and nothing is billed later. The three levels are catalogue rows
+     Surge autoboost ([A253] [A269] [A288]): when a website meets its server limits under a real traffic
+    surge (not an attack, not sustained growth), it can be raised one, two or three rungs for one day,
+    paid in advance from Zinn® credit at the moment the boost starts, all or nothing. No credit means no
+    boost and nothing is billed later. The three levels are catalogue rows
     (`surge_boost_level_1`..`surge_boost_level_3`); a monthly cap (default USD 15.99, at most USD
     106.99) bounds the spend. Returns whether it is offered (a live website on our own servers, never a
     reseller's client), the set-up, the prices in USD cents, this month's spend, the level running now

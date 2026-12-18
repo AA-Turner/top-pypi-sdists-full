@@ -93,12 +93,12 @@ def sync_detailed(
 ) -> Response[Error | SeoAutopilotPlanBindings]:
     """Change a brand's SEO Autopilot plan from its next billing period.
 
-     DAY-1117 (owner 2026-12-10): an upgrade or a downgrade always takes effect at the next billing
-    period; the current month completes on the old plan. Charges nothing now: the new plan (`code`, an
-    SEO Autopilot plan extra code) is billed at the renewal in the old plan's place and the brand moves
-    to the new plan. Choosing the plan the purchase already has takes a scheduled change back. `409`
-    when the plan cannot change (it no longer grants, the target does not suit the organisation's niche,
-    or it is a custom budget); `404` for another organisation's purchase. Audit-logged.
+     An upgrade or a downgrade always takes effect at the next billing period; the current month
+    completes on the old plan. Charges nothing now: the new plan (`code`, an SEO Autopilot plan extra
+    code) is billed at the renewal in the old plan's place and the brand moves to the new plan. Choosing
+    the plan the purchase already has takes a scheduled change back. `409` when the plan cannot change
+    (it no longer grants, the target does not suit the organisation's niche, or it is a custom budget);
+    `404` for another organisation's purchase. Audit-logged.
 
     Args:
         purchase_id (UUID):
@@ -132,12 +132,12 @@ def sync(
 ) -> Error | SeoAutopilotPlanBindings | None:
     """Change a brand's SEO Autopilot plan from its next billing period.
 
-     DAY-1117 (owner 2026-12-10): an upgrade or a downgrade always takes effect at the next billing
-    period; the current month completes on the old plan. Charges nothing now: the new plan (`code`, an
-    SEO Autopilot plan extra code) is billed at the renewal in the old plan's place and the brand moves
-    to the new plan. Choosing the plan the purchase already has takes a scheduled change back. `409`
-    when the plan cannot change (it no longer grants, the target does not suit the organisation's niche,
-    or it is a custom budget); `404` for another organisation's purchase. Audit-logged.
+     An upgrade or a downgrade always takes effect at the next billing period; the current month
+    completes on the old plan. Charges nothing now: the new plan (`code`, an SEO Autopilot plan extra
+    code) is billed at the renewal in the old plan's place and the brand moves to the new plan. Choosing
+    the plan the purchase already has takes a scheduled change back. `409` when the plan cannot change
+    (it no longer grants, the target does not suit the organisation's niche, or it is a custom budget);
+    `404` for another organisation's purchase. Audit-logged.
 
     Args:
         purchase_id (UUID):
@@ -166,12 +166,12 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoAutopilotPlanBindings]:
     """Change a brand's SEO Autopilot plan from its next billing period.
 
-     DAY-1117 (owner 2026-12-10): an upgrade or a downgrade always takes effect at the next billing
-    period; the current month completes on the old plan. Charges nothing now: the new plan (`code`, an
-    SEO Autopilot plan extra code) is billed at the renewal in the old plan's place and the brand moves
-    to the new plan. Choosing the plan the purchase already has takes a scheduled change back. `409`
-    when the plan cannot change (it no longer grants, the target does not suit the organisation's niche,
-    or it is a custom budget); `404` for another organisation's purchase. Audit-logged.
+     An upgrade or a downgrade always takes effect at the next billing period; the current month
+    completes on the old plan. Charges nothing now: the new plan (`code`, an SEO Autopilot plan extra
+    code) is billed at the renewal in the old plan's place and the brand moves to the new plan. Choosing
+    the plan the purchase already has takes a scheduled change back. `409` when the plan cannot change
+    (it no longer grants, the target does not suit the organisation's niche, or it is a custom budget);
+    `404` for another organisation's purchase. Audit-logged.
 
     Args:
         purchase_id (UUID):
@@ -203,12 +203,12 @@ async def asyncio(
 ) -> Error | SeoAutopilotPlanBindings | None:
     """Change a brand's SEO Autopilot plan from its next billing period.
 
-     DAY-1117 (owner 2026-12-10): an upgrade or a downgrade always takes effect at the next billing
-    period; the current month completes on the old plan. Charges nothing now: the new plan (`code`, an
-    SEO Autopilot plan extra code) is billed at the renewal in the old plan's place and the brand moves
-    to the new plan. Choosing the plan the purchase already has takes a scheduled change back. `409`
-    when the plan cannot change (it no longer grants, the target does not suit the organisation's niche,
-    or it is a custom budget); `404` for another organisation's purchase. Audit-logged.
+     An upgrade or a downgrade always takes effect at the next billing period; the current month
+    completes on the old plan. Charges nothing now: the new plan (`code`, an SEO Autopilot plan extra
+    code) is billed at the renewal in the old plan's place and the brand moves to the new plan. Choosing
+    the plan the purchase already has takes a scheduled change back. `409` when the plan cannot change
+    (it no longer grants, the target does not suit the organisation's niche, or it is a custom budget);
+    `404` for another organisation's purchase. Audit-logged.
 
     Args:
         purchase_id (UUID):

@@ -23,7 +23,7 @@ class ResellerTerms:
         ai_credits_discount_bps (int): The discount on AI credit packs, in basis points.
         lines (list[ResellerLineDiscount]):
         domains_discount_bps (int | Unset): The discount a reseller pays on its own domain registrations and renewals,
-            in basis points (owner answer A243). Transfers are not discounted; 0 when no rate is in force.
+            in basis points. Transfers are not discounted; 0 when no rate is in force.
     """
 
     standard_discount_bps: int

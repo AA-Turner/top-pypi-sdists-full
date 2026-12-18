@@ -22,9 +22,9 @@ class FootprintRunDetail:
     """
     Attributes:
         run (FootprintRunSummary):
-        plugin_recommendations (list[FootprintRunDetailPluginRecommendationsItem]): P5-071: per Zinn® plugin, every
-            checked site whose pages showed a third-party plugin it replaces. `site_id` is set for a site we host (one-click
-            install via `installSiteZinnPlugin`) and `null` for a site elsewhere (download instead).
+        plugin_recommendations (list[FootprintRunDetailPluginRecommendationsItem]): Per Zinn® plugin, every checked site
+            whose pages showed a third-party plugin it replaces. `site_id` is set for a site we host (one-click install via
+            `installSiteZinnPlugin`) and `null` for a site elsewhere (download instead).
         findings (list[FootprintFinding]):
         pairs (FootprintRunDetailPairs):
         sites (list[FootprintRunDetailSitesItem]):

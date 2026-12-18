@@ -66,7 +66,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | StatusPageSubscriberList]:
-    """The people subscribed to a status page's incident mail (ANS-123).
+    """The people subscribed to a status page's incident mail.
 
     Args:
         page_id (UUID):
@@ -95,7 +95,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | StatusPageSubscriberList | None:
-    """The people subscribed to a status page's incident mail (ANS-123).
+    """The people subscribed to a status page's incident mail.
 
     Args:
         page_id (UUID):
@@ -119,7 +119,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | StatusPageSubscriberList]:
-    """The people subscribed to a status page's incident mail (ANS-123).
+    """The people subscribed to a status page's incident mail.
 
     Args:
         page_id (UUID):
@@ -146,7 +146,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | StatusPageSubscriberList | None:
-    """The people subscribed to a status page's incident mail (ANS-123).
+    """The people subscribed to a status page's incident mail.
 
     Args:
         page_id (UUID):

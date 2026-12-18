@@ -26,7 +26,7 @@ class SeoAutopilotListingTask:
         kind (SeoAutopilotListingTaskKind):
         submit_url (str):
         created_at (datetime.datetime):
-        minutes (int): Minutes this step takes the customer (summed into the progress line, DAY-1110).
+        minutes (int): Minutes this step takes the customer (summed into the progress line).
         sitting (SeoAutopilotListingTaskSitting): What the customer needs in hand for this step: one platform sign-in
             covers every step on that platform, then the phone codes, the postcard/video, the rest.
     """

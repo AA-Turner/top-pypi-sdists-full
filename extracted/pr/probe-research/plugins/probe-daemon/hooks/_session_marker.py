@@ -131,6 +131,8 @@ NOTE_TRANSCRIPTS_OFF = "transcripts off"
 NOTE_STATUS_UNAVAILABLE = "Probe status unavailable"
 NOTE_SERVICE_DOWN = "Probe service down"
 NOTE_SIGNED_OUT = "signed out of Probe"
+#: The home holds only another computer's key (a shared home or a copied one, F1 D24): this one signs in itself.
+NOTE_SIGN_IN_HERE = "Probe: sign in on this computer"
 NOTE_NOTHING_FILED = "nothing filed yet"  # the notice's, when the chat has filed nothing
 
 #: The capture reason for transcripts turned off on purpose (`capture_state.TURNED_OFF_REASON`).
@@ -755,8 +757,11 @@ GAPS_SUFFIX = ".gaps"
 OFF_TIMES_SUFFIX = ".offtimes"
 #: This machine's off-times start, beside the sessions folder (`off_times.OFF_TIMES_START_NAME`).
 OFF_TIMES_START_NAME = "off-times-since"
-#: What a kept session keeps: its gap file and its switch (what says it was off).
-KEPT_SUFFIXES = (GAPS_SUFFIX, ".state")
+#: The files that go with a chat's `.state`: pruned with it, never before it. A kept `full` whose `.inline` and
+#: `.profile` went reads as a closed chat on resume (D15, report 2d636b4c).
+SWITCH_SUFFIXES = (".inline", ".inline-log", ".state-source", ".profile", ".moved-by", ".tracking")
+#: What a kept session keeps: its gap file and its whole switch (what says it was off).
+KEPT_SUFFIXES = (GAPS_SUFFIX, ".state") + SWITCH_SUFFIXES
 #: A gap file that names no transcript (or does not read) goes after this long.
 UNKNOWN_TRANSCRIPT_KEEP_SECONDS = 90 * 86400
 #: Per-session suffixes of two parts, read whole (`_get_session_id`): the gap
@@ -816,7 +821,7 @@ def prune(max_age_seconds: float = MAX_AGE_SECONDS) -> None:
     and silently descends into nothing.
 
     A session whose gap file still holds a gap (`_keeps_gaps`) keeps that file
-    and its `.state` (what says it was off) whatever their age; its other
+    and its switch files (`KEPT_SUFFIXES`) whatever their age; its other
     files go as any session's do. A gap file that is done with goes now. An
     off-times record that still holds a stretch or a later `since`
     (`_should_keep_off_times`) is kept whatever its age, and goes as any file does once it does not. A
@@ -858,6 +863,8 @@ def prune(max_age_seconds: float = MAX_AGE_SECONDS) -> None:
                     continue
                 if not entry.is_file() or entry.stat().st_mtime >= cutoff:
                     continue
+                if suffix in SWITCH_SUFFIXES and _is_state_kept(entry.name[: -len(suffix)], cutoff):
+                    continue
                 if entry.name.endswith(OFF_TIMES_SUFFIX) and _should_keep_off_times(entry.path, start):
                     continue
                 session_id = _get_session_id(entry.name)
@@ -869,6 +876,14 @@ def prune(max_age_seconds: float = MAX_AGE_SECONDS) -> None:
                 continue
     except OSError:
         pass
+
+
+def _is_state_kept(session_id: str, cutoff: float) -> bool:
+    """Does this chat's `.state` outlive this prune (written since `cutoff`)? Its switch files stay with it."""
+    try:
+        return state_path(session_id).stat().st_mtime >= cutoff
+    except OSError:
+        return False
 
 
 def _get_session_id(file_name: str) -> str:
@@ -1334,7 +1349,7 @@ WRITE_GROUPS = frozenset(
         # `status` reads, `keep` and `delete` end it. The agent runs them in every recorder mode.
         "example",
         # Panes (run compare + panes T11): `pane push` records; `data`, `get` and `list` read;
-        # `rm` removes. `pane preview` (SUBGROUPS): `show` and `checkout` read; `clear` records.
+        # `rm` removes. `pane preview` (SUBGROUPS): removed stubs that only say so (delete-all-panes T5).
         "pane",
         # Chart layouts (team flag chart_layouts): `chart set` and `chart layout` record.
         "chart",
@@ -1458,10 +1473,14 @@ REMOVAL_WRITES = frozenset({"pin rm"})
 #: local review; nothing reaches the team's records until `import start|resume`, writes the
 #: person asks for (`--directed` in a daemon chat; refused in a `read` or `off` one, D51).
 #: `import cancel` stops a local import the person asked to stop (fixes-1107b T6b): what came in stays.
+#: `pane preview show|checkout|clear` were removed with project previews (delete-all-panes T5-D4): they send
+#: nothing and only say so, in every state, so the agent reads that rather than a refusal.
+#: TODO(delete-all-panes): drop the `pane preview` stubs here when the CLI drops them.
 UNGATED_COMMANDS = frozenset(
     {"notes sync", "project use", "wandb discover", "wandb find", "wandb key set", "wandb key status", "wandb login",
      "wandb key request", "wandb key receive", "example keep", "import folders", "import review", "import status",
-     "import question", "import cancel", "import key request", "import key receive"}
+     "import question", "import cancel", "import key request", "import key receive",
+     "pane preview show", "pane preview checkout", "pane preview clear"}
 )
 
 #: `probe companion feedback` steers the daemon (its note reaches the model as
@@ -1509,7 +1528,10 @@ HELP_FLAGS = frozenset({HELP_FLAG, "-h"})
 UNKNOWN_OPTIONS_PASSED = frozenset(
     {"exec", "docs", "cli search", "daemon worker", "daemon override", "daemon session", "daemon task", "run resume",
      # The removed W&B imports and trial reads take any old argv and only print what replaced them (#5245).
-     "wandb import-local", "wandb import-hosted", "client check", "trial list", "trial get", "trial set"}
+     "wandb import-local", "wandb import-hosted", "client check", "trial list", "trial get", "trial set",
+     # The removed project-preview commands, the same way (delete-all-panes T5-D4).
+     # TODO(delete-all-panes): drop them here when the CLI drops the stubs.
+     "pane preview show", "pane preview checkout", "pane preview clear"}
 )
 
 
@@ -1620,8 +1642,7 @@ PLUMBING_GROUP_WRITES = frozenset({"workspace set", "session home set", "session
 #: with: part of the launch (`probe exec --detached-launcher` mints one), and
 #: the run's expiry alert tells the agent to `--extend` it.
 #: `pane push` saves a pane, a visual the coding agent writes over its runs' data
-#: (`write-pane`): the agent's own work (R10 of run-compare-and-panes); the daemon
-#: pushes only a project's preview (`--preview`, `write-preview`). `pane rm` removes
+#: (`write-pane`): the agent's own work (R10 of run-compare-and-panes). `pane rm` removes
 #: the agent's own pane beside it (agent-friendly R11): the daemon never writes one,
 #: so a removal sent its way (the profile's refusal) had nowhere to go.
 #: `pin add` and `pin rm` pin a chart or view to the top of a page and unpin it: the coding agent's
@@ -1958,10 +1979,14 @@ DAEMON_PROFILE_RUN_READS = frozenset(
 #: list`). A pane cannot be written without them (R10), so they are admitted
 #: though `pane data` reads a scope's runs as the pane will; searches and
 #: listings across the team's work stay the daemon's.
-#: A project's canvas preview too (`pane preview show`): which pane fills its box, read only; the
-#: daemon's writer writes it.
 #: A pane's history (`pane versions`): its versions, read before a revert.
-DAEMON_PROFILE_PANE_READS = frozenset({"pane data", "pane get", "pane list", "pane versions", "pane preview show"})
+#: `pane preview show|checkout|clear`: removed with project previews, they send nothing and only say so;
+#: admitted so that reaches the agent rather than a refusal.
+#: TODO(delete-all-panes): drop the `pane preview` stubs here when the CLI drops them.
+DAEMON_PROFILE_PANE_READS = frozenset(
+    {"pane data", "pane get", "pane list", "pane versions",
+     "pane preview show", "pane preview checkout", "pane preview clear"}
+)
 
 #: The team's tables, one page at a time: runs with their latest metrics (`run list
 #: --latest-metrics loss`, `--project <slug>` for one project), how many, experiments,
@@ -3002,10 +3027,8 @@ def get_key_server(url: "str | None") -> str:
 def saved_server(config: "dict | None" = None) -> "str | None":
     """The server this computer is signed in to (the current account's, holding a
     key), normalized; None when no sign-in is saved. The key itself is never read out."""
-    data = _read_config() if config is None else config
-    contexts = data.get("contexts")
-    row = contexts.get(data.get("current_context") or "default") if isinstance(contexts, dict) else data
-    if not isinstance(row, dict) or not row.get("token"):
+    row = get_active_context(config)
+    if not row.get("token"):
         return None
     url = row.get("base_url")
     return normalize_server(url if isinstance(url, str) and url.strip() else DEFAULT_SERVER)
@@ -3799,7 +3822,7 @@ DAEMON_HANDOVER_NOTICE = (
 )
 #: In each of the Probe service's machine folders (`service_root()/<key>`): the update's hold on new daemon workers
 #: (`probe.service.barrier.HOLD_NAME`), stamped when it ends (`barrier.HOLD_RELEASED_NAME`), and its barrier
-#: (`probe.service.paths.BARRIER_NAME`, also in the root from a service before the machine key). Older than these they
+#: (`probe.service.paths.BARRIER_NAME`; never the root's: no service lives there, F1 N1). Older than these they
 #: are stale (`barrier.HOLD_MAX_AGE_S`, `barrier.MAX_AGE_S`). tests/test_daemon_hooks.py holds them equal.
 UPDATE_HOLD_NAME = "workers.hold"
 UPDATE_HOLD_RELEASED_NAME = "workers.released"
@@ -3832,8 +3855,7 @@ def _update_hold(now: float) -> "tuple[bool, float]":
     this user's service), and when did the last hold end (0 when never)? Never
     raises."""
     try:
-        root = service_root()
-        folders = [root, *(p for p in root.iterdir() if p.is_dir())]
+        folders = [p for p in service_root().iterdir() if p.is_dir()]
     except (OSError, RuntimeError):
         return False, 0.0
     up, ended = False, 0.0
@@ -3877,19 +3899,42 @@ def daemon_degraded_notice(reason: "str | None") -> str:
     return DAEMON_DEGRADED_NOTICE.format(reason=DAEMON_REASON_WORDS.get(reason or "", "not running"))
 
 
+#: `X-Probe-Key-Limit` and the daemon's value (`probe.foundation.key_limit`): every request with the daemon's
+#: key carries it beside the key, here too (the hooks send with it).
+KEY_LIMIT_HEADER = "X-Probe-Key-Limit"
+DAEMON_KEY_LIMIT = "daemon"
+
+
+def load_machine_key(context: "dict | None") -> str:
+    """The context's `token` when it is marked as the machine key, else "". Twin of
+    `probe.sdk.settings.machine_key.load_machine_key`, stdlib for the hooks (tests pin the two)."""
+    import hashlib  # noqa: PLC0415 -- only on the key paths, never the status line's
+
+    token = context.get("token") if isinstance(context, dict) else None
+    if not isinstance(token, str) or not token.strip():
+        return ""
+    token = token.strip()
+    fingerprint = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+    if context.get("token_kind") != "machine" or context.get("token_sha256") != fingerprint:
+        return ""
+    return token
+
+
+def load_daemon_key(context: "dict | None") -> str:
+    """The daemon's key of a context as the daemon reads it (`model.endpoint`, less the environment): the
+    machine key, else the legacy `companion_token`; "" without one."""
+    context = context if isinstance(context, dict) else {}
+    legacy = context.get("companion_token")
+    return load_machine_key(context) or (legacy.strip() if isinstance(legacy, str) else "")
+
+
 def companion_key_held(config: "dict | None" = None) -> bool:
-    """Does the active context hold the daemon's own key (`companion_token`)?
+    """Does the active context hold a key the daemon works with (the machine key, else `companion_token`)?
 
     Without it the worker can never take the lease, so nothing should tell the
     agent the daemon records. Reads the same file the CLI and the tap do.
     """
-    data = _read_config() if config is None else config
-    contexts = data.get("contexts")
-    if isinstance(contexts, dict):
-        active = contexts.get(data.get("current_context") or "default")
-        data = active if isinstance(active, dict) else {}
-    value = data.get("companion_token")
-    return isinstance(value, str) and bool(value.strip())
+    return bool(load_daemon_key(get_active_context(config)))
 
 
 LEASE_SUFFIX = ".writer"
@@ -4137,10 +4182,10 @@ def can_probe_on_restart(session_id: str, reason: "str | None") -> bool:
 
 
 def _list_service_folders() -> "list[Path] | None":
-    """`service_root()` and its machine folders; [] with none; None when the root won't list."""
+    """`service_root()`'s machine folders (never the root: no service lives there, F1 N1); [] with none; None when
+    the root won't list."""
     try:
-        root = service_root()
-        return [root, *(p for p in root.iterdir() if p.is_dir())]
+        return [p for p in service_root().iterdir() if p.is_dir()]
     except FileNotFoundError:
         return []  # no service folder (pi's `serviceFolders` reads it so too)
     except (OSError, RuntimeError):
@@ -4246,7 +4291,7 @@ def _is_service_running(session_id: str) -> "bool | None":
     try:
         if os.name != "nt":
             root = service_root()  # `_home()` raises RuntimeError with no HOME and no passwd entry
-            folders = [root, *(p for p in root.iterdir() if p.is_dir())]
+            folders = [p for p in root.iterdir() if p.is_dir()]  # machine folders: no service lives in the root
     except FileNotFoundError:
         pass  # no service ever ran here as this user
     except (OSError, RuntimeError):
@@ -4261,19 +4306,16 @@ def _is_service_running(session_id: str) -> "bool | None":
         pass  # no watcher folder: no watcher
     except OSError:
         answers.append(None)  # a watcher it can't list may run: can't tell
-    # On Windows `os.kill(pid, 0)` would end the process: a watcher there can't be told. The root's empty lock is
-    # LegacyDoor's flock-only placeholder (a service's door for older clients): it names no process.
-    root_lock = folders[0] / SERVICE_LOCK_NAME if folders else None
-    answers += [None if os.name == "nt" else _is_pid_file_alive(path, empty=False if path == root_lock else None)
-                for path in pid_files]
+    # On Windows `os.kill(pid, 0)` would end the process: a watcher there can't be told.
+    answers += [None if os.name == "nt" else _is_pid_file_alive(path) for path in pid_files]
     return True if True in answers else (None if None in answers else False)
 
 
-def _is_pid_file_alive(path: Path, empty: "bool | None" = None) -> "bool | None":
+def _is_pid_file_alive(path: Path) -> "bool | None":
     """Does the process a pid file names (`<pid>` or `<pid> <start>`, `procid.alive`'s pair) still run? False when the
     file is gone or names no live process (a reused pid included: its start differs); None when that can't be told
     (the file won't read, is half-written or corrupt, the start time won't read, a process this one's pid
-    namespace may hide: `_is_gone_here`); `empty` for a zero-byte file (a lock never written to). Never raises:
+    namespace may hide: `_is_gone_here`; a zero-byte file, a lock never written to). Never raises:
     every hook and the status line read it."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -4282,7 +4324,7 @@ def _is_pid_file_alive(path: Path, empty: "bool | None" = None) -> "bool | None"
     except (OSError, ValueError):  # ValueError: not UTF-8
         return None
     if not text:
-        return empty
+        return None
     if "\ufffd" in text:
         return None  # a stand-in for bytes that were not UTF-8 (pi reads those as this character): can't tell
     parts = text.split()
@@ -5586,7 +5628,7 @@ RULES_LEAD = "Probe's rules for this chat, in force while Probe is on or read he
 RULES_PART_OF = " (part {n} of {of}{more})"
 RULES_MORE = "; the rest comes with your next steps"
 RULES_REST = " (the rest)"
-#: Above the team's lines (previews, decisions off) when they come alone (a rules file holds the rest): one line...
+#: Above the team's lines (decisions off or back) when they come alone (a rules file holds the rest): one line...
 ONE_MORE_RULE_LEAD = "One more Probe rule for this chat:"
 #: ...or both.
 MORE_RULES_LEAD = "More Probe rules for this chat:"
@@ -5655,9 +5697,6 @@ TEAM_FEATURES_FILENAME = "team-features.json"
 TEAM_FEATURES_KEEP_S = 30 * 24 * 3600.0
 #: Entries kept, newest first: run-scoped SDK tokens each add one, and every prompt hook parses the file.
 TEAM_FEATURES_MAX_ENTRIES = 16
-#: The team switch (`PROJECT_PREVIEWS_FEATURE` in sdk/client/resources/projects/panes.py).
-PROJECT_PREVIEWS_FEATURE = "project_previews"
-PREVIEWS_RULES_LINE = "Previews: after `probe project create`, write its preview (`write-preview`)."
 #: The team switch for decisions (the daemon's `bite.DECISIONS_FEATURE`, the server's `team_features.DECISIONS`).
 DECISIONS_FEATURE = "decisions"
 #: Added while the cache says the team has decisions off (D1), to the rules of a chat whose agent records Probe
@@ -5687,6 +5726,9 @@ DECISIONS_BACK_RULES_LINE = (
 #: (`_get_decisions_key`): a change of it owes the rules again, so learning the team's switch, or the agent gaining
 #: writes, after delivery sends the off line (B2c, B2d), and a fresh answer that they are on sends the correction.
 DECISIONS_OFF_KEY = "+decisions-off"
+#: The stored rules kind of the team's lines alone (`<sid>.rules` `kind`), named when a previews line was one of
+#: them. Kept as is after previews went (delete-all-panes T5): a new name would owe every live chat its rules again.
+TEAM_LINES_KIND = "previews"
 DECISIONS_BACK_KEY = "+decisions-back"
 
 
@@ -5723,16 +5765,13 @@ def save_team_features(base_url: str, token: str, features: "frozenset[str] | li
         newest = sorted(entries, key=lambda key: _finite(entries[key].get("at")) or 0.0, reverse=True)
         entries = {key: entries[key] for key in newest[:TEAM_FEATURES_MAX_ENTRIES]}
         return _publish_atomically(get_team_features_path(), json.dumps(entries, sort_keys=True) + "\n")
-    except Exception:  # noqa: BLE001 -- a cache miss only costs the next chat its previews line
+    except Exception:  # noqa: BLE001 -- a cache miss only costs the next chat its decisions line
         return False
 
 
 def _get_active_credentials() -> "list[tuple[str, str]]":
     """The chat's server and credentials: the active context's key and daemon key, and PROBE_TOKEN when set."""
-    data = _read_config()
-    contexts = data.get("contexts")
-    row = contexts.get(data.get("current_context") or "default") if isinstance(contexts, dict) else data
-    row = row if isinstance(row, dict) else {}
+    row = get_active_context()
     url = row.get("base_url")
     base = url if isinstance(url, str) and url.strip() else DEFAULT_SERVER
     pairs = [(base, row.get(name)) for name in ("token", "companion_token")]
@@ -5745,21 +5784,6 @@ def _get_env_token() -> str:
     """PROBE_TOKEN as the CLI reads it (`settings.read_env_token`): stripped, as a Secret from a file keeps its
     newline, so the cache key matches the one the CLI wrote; "" when unset or blank."""
     return (os.environ.get("PROBE_TOKEN") or "").strip()
-
-
-def has_project_previews() -> bool:
-    """Does the cache say the active context's team has previews on? A missing entry says no."""
-    try:
-        entries = _load_team_features_file()
-        keys = [get_team_features_key(base, token) for base, token in _get_active_credentials()]
-    except Exception:  # noqa: BLE001 -- the rules still go out, without the line
-        return False
-    for key in keys:
-        entry = entries.get(key)
-        features = entry.get("features") if isinstance(entry, dict) else None
-        if isinstance(features, list) and PROJECT_PREVIEWS_FEATURE in features:
-            return True
-    return False
 
 
 def _get_cli_credentials() -> "list[tuple[str, str]]":
@@ -5850,18 +5874,14 @@ def _get_decisions_key(saved_kind: "str | None", held: "str | None", base: str, 
 
 
 def _get_team_lines(decisions_key: str = "") -> str:
-    """The rules lines the team's switches add (the cache): previews on, and the decisions line `decisions_key`
-    names (`_get_decisions_key`)."""
-    lines = [PREVIEWS_RULES_LINE] if has_project_previews() else []
-    if decisions_key == DECISIONS_OFF_KEY:
-        lines.append(DECISIONS_OFF_RULES_LINE)
-    elif decisions_key == DECISIONS_BACK_KEY:
-        lines.append(DECISIONS_BACK_RULES_LINE)
-    return "".join("\n" + line + "\n" for line in lines)
+    """The rules lines the team's switches add (the cache): the decisions line `decisions_key` names
+    (`_get_decisions_key`)."""
+    line = {DECISIONS_OFF_KEY: DECISIONS_OFF_RULES_LINE, DECISIONS_BACK_KEY: DECISIONS_BACK_RULES_LINE}.get(decisions_key)
+    return "\n" + line + "\n" if line else ""
 
 
 def get_team_note_room() -> int:
-    """Characters the note may take beside the rules and its heading, the team's lines (previews, decisions off)
+    """Characters the note may take beside the rules and its heading, the team's line (decisions off or back)
     always counted: whether it fits never hangs on the team's switches, so its health (`team_note.render`)
     agrees with chats."""
     heading = "\n" + TEAM_NOTE_CONTEXT.format(document=get_team_note_document(), note="")
@@ -5869,7 +5889,7 @@ def get_team_note_room() -> int:
         len(get_inline_rules(is_read_only=is_read_only, has_bridge=has_bridge))
         for is_read_only in (False, True) for has_bridge in (False, True)))
     decisions_line = max(len(DECISIONS_OFF_RULES_LINE), len(DECISIONS_BACK_RULES_LINE))
-    team_lines = len("\n" + PREVIEWS_RULES_LINE + "\n") + len("\n\n") + decisions_line
+    team_lines = len("\n\n") + decisions_line
     return RULES_MAX_CHARS - longest - team_lines - len(heading)
 
 
@@ -5900,8 +5920,8 @@ def _get_rules_body(kind: str, has_bridge: bool) -> str:
 
 
 def make_rules_text(session_id: "str | None" = None, state: "str | None" = None, *, has_bridge: bool = True) -> str:
-    """The rules and the team note, as a chat that is on or read gets them; the previews line only for a team
-    with previews on (`has_project_previews`), the decisions line only for one with decisions off
+    """The rules and the team note, as a chat that is on or read gets them; the decisions line only for a team
+    with decisions off
     (`has_decisions_off`), in a chat whose agent records (DECISIONS_LINE_KINDS). The rules follow the chat's
     state (`_get_rules_kind`), so an inline or daemonless chat never gets `probe ask`; without a session, the
     daemon's. `has_bridge`: as `get_inline_rules`."""
@@ -5975,7 +5995,7 @@ def _get_progress_for_kind(
 ) -> "tuple[int, int | None]":
     """Reset delivery progress whenever the active rules variant changed (e.g. daemon <-> inline), or the
     decisions line it carries did (`_get_decisions_key`): a part index counts only in the text it was cut from."""
-    effective = saved_kind if saved_kind is not None else ("daemon" if is_by_hook else "previews")
+    effective = saved_kind if saved_kind is not None else ("daemon" if is_by_hook else TEAM_LINES_KIND)
     if effective != kind:
         return 0, None
     return index, total
@@ -5986,7 +6006,7 @@ def take_owed_rules(session_id: str, state: "str | None", instruction: "Path | s
                     inline_bridge: "Callable[[], bool] | None" = None) -> "str | None":
     """The next part of the rules and the team note this chat's context lacks, marked given; None when none is
     owed (off, or all given) or the part needs more than `room` characters. An agent that keeps the rules in
-    its file (no `hook` stamp) is owed only the team's lines (`_get_team_lines`: previews on, decisions off;
+    its file (no `hook` stamp) is owed only the team's lines (`_get_team_lines`: decisions off or back;
     F7: a file cannot say which account a chat runs as). `is_whole`: every part left at once (the switch's answer, which
     no hook cap cuts). `inline_bridge`: asked only when an inline chat is owed a part, does this machine's CLI
     have the read bridge (`get_inline_rules`)? A hook asks the CLI; None is the CLI itself, which has it."""
@@ -5994,9 +6014,8 @@ def take_owed_rules(session_id: str, state: "str | None", instruction: "Path | s
         return None
     is_by_hook = has_hook_stamp(instruction)
     rules_kind = _get_rules_kind(session_id, state)
-    # "previews": the stored kind of the team's lines alone, named before the decisions line joined them. The key
-    # says which decisions line rides along (`_get_decisions_key`), so a change of it owes the rules again.
-    base = rules_kind if is_by_hook else "previews"
+    # The key says which decisions line rides along (`_get_decisions_key`), so a change of it owes the rules again.
+    base = rules_kind if is_by_hook else TEAM_LINES_KIND
     given = _load_given_rules_state(session_id)
     index, total, saved_kind = given["next"], given["of"], given["kind"]
     decisions_key = _get_decisions_key(saved_kind, given["held"], base, rules_kind, state, session_id)
@@ -6348,18 +6367,103 @@ def seed_inline(session_id: str, default: "str | None" = None, now: "float | Non
 
 
 def repair_switch(session_id: "str | None") -> bool:
-    """Give a chat's stored switch the source file today's client writes (anthrogen T15): a missing
-    `.state-source` becomes `explicit`, what `state_source` already reads for it. Never an inline marker:
-    only the researcher opens inline (D7b, #2323). True when it wrote; never raises. The CLI and the guard
-    hook run it before they judge a command, so no person runs anything."""
+    """Give a chat's stored switch the files today's client writes, then heal it (`heal_closed_full`): a missing
+    `.state-source` becomes `explicit` (anthrogen T15), what `state_source` already reads for it. True when it
+    wrote; never raises. The CLI, the guard hook and the session-start hook run it before they judge anything,
+    so no person runs anything."""
     try:
-        if not valid_session_id(session_id) or state_source_path(session_id).exists() or (
-                session_state(session_id) is None):
+        if not valid_session_id(session_id) or session_state(session_id) is None:
             return False
-        with _StateLock(session_id):  # a switch forgotten meanwhile is undecided: its next seed claims `default`
-            return session_state(session_id) is not None and _claim_source(session_id, SOURCE_EXPLICIT)
+        is_claimed = False
+        if not state_source_path(session_id).exists():
+            with _StateLock(session_id):  # a switch forgotten meanwhile is undecided: its next seed claims `default`
+                is_claimed = session_state(session_id) is not None and _claim_source(session_id, SOURCE_EXPLICIT)
+        return heal_closed_full(session_id) is not None or is_claimed
     except Exception:  # noqa: BLE001 -- a repair never costs the command or the hook
         return False
+
+
+# ---------------------------------------------------------------------------
+# A CLOSED `full`, HEALED (D15, report 2d636b4c, 2026-12-17)
+# ---------------------------------------------------------------------------
+#
+# A daemon-profile `full` with no open inline stretch is neither the daemon's nor the agent's: an agent-profile
+# `full` (or an older client's) whose chat resumed under the lean plugin (`.profile` marked, `.state` kept), or a
+# `.state` a prune kept without its `.inline`. `probe ask` refused it while the service called it inline. It is
+# healed here, never refused: the researcher's last move decides. Every leave stamps its stretch's end BEFORE it
+# writes `.state`, so only a manual stretch whose closed marker ended AFTER `.state` was written is a last move to
+# reopen; anything else (no stretch, a budget or headless one, a leave, an interrupted entry) was an `on`, which
+# this profile stores as `daemon` (or, while the allowance is spent, as an `on` stores it then). Who set the
+# switch is kept.
+
+
+#: How far a file's mtime may trail the `time.time()` stamped just before it was written (the kernel's coarse clock).
+_MTIME_TICK_S = 0.05
+
+
+def _is_closed_full(session_id: str, state: "str | None") -> bool:
+    return state == STATE_FULL and session_profile(session_id) == RECORDER_DAEMON and not is_inline(session_id, state)
+
+
+def _was_last_move_inline(session_id: str) -> bool:
+    """Did a manual stretch's closed marker end after `.state` was last written, and not in the future?"""
+    marker = inline_marker(session_id)
+    if marker is None or "until" not in marker or "reason" in marker or marker.get("mode", STATE_FULL) != STATE_FULL:
+        return False
+    try:
+        written = state_path(session_id).stat().st_mtime
+    except OSError:
+        return False  # only a legacy `.tracking = on`: an `on`
+    # A tick past `.state`: a file's mtime comes from a coarser clock than the `until` a leave stamped just before.
+    return written + _MTIME_TICK_S < marker["until"] <= time.time() + _SOURCE_SLACK_S
+
+
+def _load_auto_move(session_id: str) -> "str | None":
+    """The target of the agent's auto move this `full` still carries (`load_agent_move` reads none for a closed
+    stretch), or None."""
+    try:
+        stamp = json.loads(get_moved_by_path(session_id).read_text(encoding="utf-8"))
+        moved = state_path(session_id).stat().st_mtime
+    except (OSError, ValueError):
+        return None
+    at = _finite(stamp.get("at")) if isinstance(stamp, dict) else None
+    if at is None or stamp.get("by") != MOVED_BY_AGENT or stamp.get("auto") is not True or moved > at + _SOURCE_SLACK_S:
+        return None
+    target = stamp.get("state")
+    return target if target in (STATE_FULL, MOVED_TO_INLINE) else None  # only a move that left this `full`
+
+
+def heal_closed_full(session_id: str) -> "str | None":
+    """Heal a closed `full` (the block above): the state stored, or None when nothing moved. Never raises."""
+    try:
+        if not valid_session_id(session_id) or not _is_closed_full(session_id, session_state(session_id)):
+            return None
+        with _StateLock(session_id):
+            if not _is_closed_full(session_id, session_state(session_id)):
+                return None
+            auto_move = _load_auto_move(session_id)
+            was_default = state_source(session_id) == SOURCE_DEFAULT
+            if _was_last_move_inline(session_id):
+                healed = STATE_FULL if _enter_inline_locked(session_id, None) else None
+            else:
+                healed = _set_session_state_locked(session_id, STATE_DAEMON, None, explicit=False)
+            if healed is None:
+                return None
+            if was_default:  # after the state, as the seed's source, so the heal reads as no one's move
+                _publish_atomically(state_source_path(session_id), SOURCE_DEFAULT + "\n")
+            if auto_move is not None:  # the agent's auto move stays its own
+                save_agent_move(session_id, MOVED_TO_INLINE if is_inline(session_id) else healed, is_auto=True)
+            return healed
+    except Exception:  # noqa: BLE001 -- a heal never costs the read
+        return None
+
+
+def load_healed_state(session_id: str) -> "str | None":
+    """THE reader of a chat's mode (D15): its stored state once a closed `full` is healed. `probe ask`, the CLI and
+    the guard and session-start hooks (through `repair_switch`) read it; the tap reads the healed file at its
+    next beat, so none refuses what another serves."""
+    heal_closed_full(session_id)
+    return session_state(session_id)
 
 
 def inline_on_budget(session_id: str, expected_state: str, now: "float | None" = None) -> bool:
@@ -6524,16 +6628,14 @@ def get_daemon_budget_path() -> Path:
 
 def _get_sign_in_key() -> str:
     """Who is signed in, as the record keys it: the current context's name, server and a hash of its daemon
-    credential (`companion_token`, the one a refusal answered; else its token). A new sign-in under the same
+    credential (the machine key or `companion_token`, the one a refusal answered; else its token). A new sign-in under the same
     name, or another team, is another key. Read from the config on every side, never the token itself."""
     import hashlib  # noqa: PLC0415 -- only when a record is written or exists, never on the status line's path
 
     data = _read_config()
     name = str(data.get("current_context") or "default")
-    contexts = data.get("contexts")
-    context = contexts.get(name) if isinstance(contexts, dict) else None
-    context = context if isinstance(context, dict) else {}
-    token = str(context.get("companion_token") or context.get("token") or "")
+    context = get_active_context(data) if isinstance(data.get("contexts"), dict) else {}
+    token = load_daemon_key(context) or str(context.get("token") or "")
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
     return f"{name}|{context.get('base_url') or ''}|{digest}"
 
@@ -7648,6 +7750,92 @@ def _read_config() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+#: The context keys that say a key slot may apply (`foundation/machine_slot`: MACHINES_KEY, TOKEN_DEVICE_KEY).
+_SLOT_KEYS = ("machines", "token_device")
+
+
+def get_active_context(config: "dict | None" = None) -> dict:
+    """The current context of the config (v2 `contexts.<current_context>`, else the flat v1 file) as this computer
+    reads it: its own key slot, never another computer's key on a shared home (F1 D22). {} without one."""
+    return pick_this_computer(_get_raw_context(config))
+
+
+def is_signed_in_elsewhere(config: "dict | None" = None) -> bool:
+    """Does the current context hold only another computer's key, none of this one's (F1 D24: "sign in on this
+    computer")? False with no slots and no known key owner: the id is not even read then."""
+    context = _get_raw_context(config)
+    if not any(key in context for key in _SLOT_KEYS):
+        return False
+    try:
+        slots = _load_machine_slot()
+        device = _read_device_id()
+        return (slots.find_key_place(context, device) is slots.KeyPlace.NONE
+                and slots.has_other_machine_key(context, device))
+    except Exception:  # noqa: BLE001 -- a render path never raises: no sign-in line
+        return False
+
+
+def pick_this_computer(context: dict) -> dict:
+    """`machine_slot.pick_machine_credentials` for this computer. A context with no slots and no known key owner is
+    read as it is; where the rule cannot be read, no key at all (never another computer's)."""
+    if not any(key in context for key in _SLOT_KEYS):
+        return context
+    try:
+        return _load_machine_slot().pick_machine_credentials(context, _read_device_id())
+    except Exception:  # noqa: BLE001 -- fail closed: the shared rest, no key
+        return {key: value for key, value in context.items() if key not in ("token", "machines")}
+
+
+def _get_raw_context(config: "dict | None") -> dict:
+    data = _read_config() if config is None else config
+    contexts = data.get("contexts") if isinstance(data, dict) else None
+    if isinstance(contexts, dict):
+        active = contexts.get(data.get("current_context") or "default")
+        return active if isinstance(active, dict) else {}
+    return data if isinstance(data, dict) else {}
+
+
+def _load_machine_slot():
+    """The slot rule: the hooks' copy beside this file (`_machine_slot.py`), else the CLI's own package."""
+    module = _load_hooks_sibling("_machine_slot")
+    if module is None:
+        from probe.foundation.machine_slot import machine_slot as module  # noqa: PLC0415
+    return module
+
+
+def _read_device_id() -> "str | None":
+    """This computer's machine id as saved, never minted: the hooks' read-only twin (`_device_identity.py`),
+    else the CLI's own reader."""
+    reader = _load_hooks_sibling("_device_identity")
+    if reader is not None:
+        return reader.load_device_instance_id()
+    from probe.sdk.settings.device_identity import read_device_instance_id  # noqa: PLC0415
+
+    return read_device_instance_id()
+
+
+def _load_hooks_sibling(name: str):
+    """The plugin hooks' module `name` beside this file, by explicit path (never a bare import: sys.path can carry
+    the user's project); None in the CLI's package, where nothing sits beside it."""
+    path = Path(__file__).resolve().with_name(name + ".py")
+    if not path.exists():
+        return None
+    import importlib.util  # noqa: PLC0415
+
+    key = "_probe_hooks." + name
+    if key in sys.modules:
+        return sys.modules[key]
+    spec = importlib.util.spec_from_file_location(key, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[key] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(key, None)  # never leave a half-run module for the next caller
+        raise
+    return module
+
+
 def tracking_env_override() -> bool | None:
     """The RECOGNIZED `PROBE_SESSION_TRACKING` value, or None.
 
@@ -8290,13 +8478,7 @@ def configured(config: dict | None = None, environ=None) -> bool:
     environ = os.environ if environ is None else environ
     if environ.get("PROBE_TOKEN") or environ.get("PROBE_MCP_TOKEN"):
         return True
-    data = _read_config() if config is None else config
-    if not data:
-        return False
-    contexts = data.get("contexts")
-    if isinstance(contexts, dict):
-        active = contexts.get(data.get("current_context") or "default")
-        data = active if isinstance(active, dict) else {}
+    data = get_active_context(config)
     return bool(data.get("token") or data.get("mcp_token"))
 
 
@@ -8501,6 +8683,11 @@ def render_failure(note: str, *, should_paint: bool = True) -> str:
 def render_signed_out(*, should_paint: bool = True) -> str:
     """The line where nothing is signed in because the agent signed the person out (PR B)."""
     return render_failure(NOTE_SIGNED_OUT, should_paint=should_paint)
+
+
+def render_sign_in_here(*, should_paint: bool = True) -> str:
+    """The line where this computer has no key of its own, only another computer's (F1 D24)."""
+    return render_failure(NOTE_SIGN_IN_HERE, should_paint=should_paint)
 
 
 def get_lowered_status_word(config: "dict | None" = None) -> str:
@@ -8870,13 +9057,13 @@ def _process_age(start: str) -> "float | None":
     clock ticks after boot; else `ps`'s UTC `lstart`), or None."""
     try:
         if start.isdigit():
-            with open("/proc/uptime", encoding="ascii") as fh:
-                uptime = float(fh.read().split()[0])
-            return uptime - int(start) / os.sysconf("SC_CLK_TCK")
+            # The kernel's boot clock, not /proc/uptime: Sysbox and LXCFS show a container's own uptime there,
+            # while /proc/<pid>/stat start times count from the host's boot (ages came out negative).
+            return time.clock_gettime(time.CLOCK_BOOTTIME) - int(start) / os.sysconf("SC_CLK_TCK")
         import calendar  # noqa: PLC0415
 
         return time.time() - calendar.timegm(time.strptime(start, "%a-%b-%d-%H:%M:%S-%Y"))
-    except (OSError, ValueError, IndexError, OverflowError):
+    except (AttributeError, OSError, ValueError, IndexError, OverflowError):  # AttributeError: no CLOCK_BOOTTIME
         return None
 
 

@@ -24,12 +24,12 @@ class TrialStart:
             org trial on the wrong client is not a choice an API should make by picking the first row.
         auto_convert_opt_in (bool | Unset): ⛔ Defaults to false — the direction that cannot take money nobody agreed to.
             Default: False.
-        device_id (str | Unset): the dashboard's random per-browser id, used only by the free-trial abuse guard ("same
+        device_id (str | Unset): The dashboard's random per-browser id, used only by the free-trial abuse guard ("same
             browser as an account that already had a trial"). Stored only as a keyed hash.
-        campaign (str | Unset): ⚖️ A campaign-only trial (owner 2026-10-21 — the "Move from Zeabur" page's 30-day
-            Developer Hosting trial, `zeabur`). Honoured only when an active template of that campaign is offered on the
-            plan; otherwise the plan's public trial applies. A card-required template (`requires_card`) answers 422
-            `refusal.trial.cardRequired` until a verified card is on file — it is never charged. Default: ''.
+        campaign (str | Unset): ⚖️ A campaign-only trial (the "Move from Zeabur" page's 30-day Developer Hosting trial,
+            `zeabur`). Honoured only when an active template of that campaign is offered on the plan; otherwise the plan's
+            public trial applies. A card-required template (`requires_card`) answers 422 `refusal.trial.cardRequired` until
+            a verified card is on file — it is never charged. Default: ''.
         accept_refund_terms (bool | Unset): The customer agreed "refunds are paid as account credit, not back to my
             original payment method" on the line directly above the button that started this trial: the public trial form's
             social buttons, the app's sign-up form for a trial, the app's "I agree and start my free trial" confirmation
@@ -40,11 +40,11 @@ class TrialStart:
             recorded as the acceptance's channel: `public_trial_social` (the public trial form's social start) or
             `app_trial` (the app's sign-up form, its post-sign-in confirmation or an in-app trial button). Ignored unless
             `accept_refund_terms` is `true`. Default: TrialStartRefundTermsDoor.PUBLIC_TRIAL_SOCIAL.
-        app (TrialStartApp | Unset): s1014 APPTRIAL — the app picked at trial start. Must be an app of `plan_code`
-            (Node.js/Python on `dev_start`, PHP on `linux_basic`, a one-click app on its `app_<app>_business|pro` plan;
-            WordPress, WooCommerce, Nextcloud, ownCloud, Strapi, Payload and WHMCS on `mainstream_start`), else 422.
-            Recorded on the trial as `app`, and the first step's create form opens on it (`?stack=`, plus `&app=` where the
-            stack asks which application). Default: TrialStartApp.VALUE_0.
+        app (TrialStartApp | Unset): The app picked at trial start. Must be an app of `plan_code` (Node.js/Python on
+            `dev_start`, PHP on `linux_basic`, a one-click app on its `app_<app>_business|pro` plan; WordPress, WooCommerce,
+            Nextcloud, ownCloud, Strapi, Payload and WHMCS on `mainstream_start`), else 422. Recorded on the trial as `app`,
+            and the first step's create form opens on it (`?stack=`, plus `&app=` where the stack asks which application).
+            Default: TrialStartApp.VALUE_0.
     """
 
     plan_code: str

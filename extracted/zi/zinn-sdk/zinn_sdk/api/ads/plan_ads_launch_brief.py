@@ -86,11 +86,11 @@ def sync_detailed(
 ) -> Response[AdsLaunchBrief | Error]:
     """Make each named network's plan from the brief (now, or later to add a network).
 
-     Gated on `ads.manage`; audit action `ads.brief_plans` (za-292/za-293). Every network's plan comes
-    from the same build: Google and Microsoft campaigns natively, X as a campaign with a line item and a
-    promoted Tweet per ad group. Each network gets `split[network]` percent of the brief's budget
-    (default: the room left, shared equally); shares across the brief never pass 100. A network already
-    launched is never rebuilt. Nothing is queued.
+     Gated on `ads.manage`; audit action `ads.brief_plans`. Every network's plan comes from the same
+    build: Google and Microsoft campaigns natively, X as a campaign with a line item and a promoted
+    Tweet per ad group. Each network gets `split[network]` percent of the brief's budget (default: the
+    room left, shared equally); shares across the brief never pass 100. A network already launched is
+    never rebuilt. Nothing is queued.
 
     Args:
         brief_id (UUID):
@@ -124,11 +124,11 @@ def sync(
 ) -> AdsLaunchBrief | Error | None:
     """Make each named network's plan from the brief (now, or later to add a network).
 
-     Gated on `ads.manage`; audit action `ads.brief_plans` (za-292/za-293). Every network's plan comes
-    from the same build: Google and Microsoft campaigns natively, X as a campaign with a line item and a
-    promoted Tweet per ad group. Each network gets `split[network]` percent of the brief's budget
-    (default: the room left, shared equally); shares across the brief never pass 100. A network already
-    launched is never rebuilt. Nothing is queued.
+     Gated on `ads.manage`; audit action `ads.brief_plans`. Every network's plan comes from the same
+    build: Google and Microsoft campaigns natively, X as a campaign with a line item and a promoted
+    Tweet per ad group. Each network gets `split[network]` percent of the brief's budget (default: the
+    room left, shared equally); shares across the brief never pass 100. A network already launched is
+    never rebuilt. Nothing is queued.
 
     Args:
         brief_id (UUID):
@@ -157,11 +157,11 @@ async def asyncio_detailed(
 ) -> Response[AdsLaunchBrief | Error]:
     """Make each named network's plan from the brief (now, or later to add a network).
 
-     Gated on `ads.manage`; audit action `ads.brief_plans` (za-292/za-293). Every network's plan comes
-    from the same build: Google and Microsoft campaigns natively, X as a campaign with a line item and a
-    promoted Tweet per ad group. Each network gets `split[network]` percent of the brief's budget
-    (default: the room left, shared equally); shares across the brief never pass 100. A network already
-    launched is never rebuilt. Nothing is queued.
+     Gated on `ads.manage`; audit action `ads.brief_plans`. Every network's plan comes from the same
+    build: Google and Microsoft campaigns natively, X as a campaign with a line item and a promoted
+    Tweet per ad group. Each network gets `split[network]` percent of the brief's budget (default: the
+    room left, shared equally); shares across the brief never pass 100. A network already launched is
+    never rebuilt. Nothing is queued.
 
     Args:
         brief_id (UUID):
@@ -193,11 +193,11 @@ async def asyncio(
 ) -> AdsLaunchBrief | Error | None:
     """Make each named network's plan from the brief (now, or later to add a network).
 
-     Gated on `ads.manage`; audit action `ads.brief_plans` (za-292/za-293). Every network's plan comes
-    from the same build: Google and Microsoft campaigns natively, X as a campaign with a line item and a
-    promoted Tweet per ad group. Each network gets `split[network]` percent of the brief's budget
-    (default: the room left, shared equally); shares across the brief never pass 100. A network already
-    launched is never rebuilt. Nothing is queued.
+     Gated on `ads.manage`; audit action `ads.brief_plans`. Every network's plan comes from the same
+    build: Google and Microsoft campaigns natively, X as a campaign with a line item and a promoted
+    Tweet per ad group. Each network gets `split[network]` percent of the brief's budget (default: the
+    room left, shared equally); shares across the brief never pass 100. A network already launched is
+    never rebuilt. Nothing is queued.
 
     Args:
         brief_id (UUID):

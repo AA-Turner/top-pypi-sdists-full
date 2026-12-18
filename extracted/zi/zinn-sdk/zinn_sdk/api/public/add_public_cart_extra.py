@@ -78,10 +78,10 @@ def sync_detailed(
 ) -> Response[Error | PublicCart]:
     """Add one purchasable service (an addon) to an anonymous cart.
 
-     Owner ruling 2026-09-09: the order configuration page upsells addons *"suitable for the hosting
-    type"*, and its running total has to match what checkout charges to the minor unit. That second half
-    is what makes an addon a basket LINE rather than a second purchase path — a total including
-    something the basket cannot hold would be a second place that adds money up.
+     The order configuration page upsells addons *"suitable for the hosting type"*, and its running total
+    has to match what checkout charges to the minor unit. That second half is what makes an addon a
+    basket LINE rather than a second purchase path — a total including something the basket cannot hold
+    would be a second place that adds money up.
 
     The price is computed by the server from the catalogue in the cart's own currency; anything sent by
     the client is ignored. Which addons this basket may buy is read from **its own plan line**, never
@@ -127,10 +127,10 @@ def sync(
 ) -> Error | PublicCart | None:
     """Add one purchasable service (an addon) to an anonymous cart.
 
-     Owner ruling 2026-09-09: the order configuration page upsells addons *"suitable for the hosting
-    type"*, and its running total has to match what checkout charges to the minor unit. That second half
-    is what makes an addon a basket LINE rather than a second purchase path — a total including
-    something the basket cannot hold would be a second place that adds money up.
+     The order configuration page upsells addons *"suitable for the hosting type"*, and its running total
+    has to match what checkout charges to the minor unit. That second half is what makes an addon a
+    basket LINE rather than a second purchase path — a total including something the basket cannot hold
+    would be a second place that adds money up.
 
     The price is computed by the server from the catalogue in the cart's own currency; anything sent by
     the client is ignored. Which addons this basket may buy is read from **its own plan line**, never
@@ -171,10 +171,10 @@ async def asyncio_detailed(
 ) -> Response[Error | PublicCart]:
     """Add one purchasable service (an addon) to an anonymous cart.
 
-     Owner ruling 2026-09-09: the order configuration page upsells addons *"suitable for the hosting
-    type"*, and its running total has to match what checkout charges to the minor unit. That second half
-    is what makes an addon a basket LINE rather than a second purchase path — a total including
-    something the basket cannot hold would be a second place that adds money up.
+     The order configuration page upsells addons *"suitable for the hosting type"*, and its running total
+    has to match what checkout charges to the minor unit. That second half is what makes an addon a
+    basket LINE rather than a second purchase path — a total including something the basket cannot hold
+    would be a second place that adds money up.
 
     The price is computed by the server from the catalogue in the cart's own currency; anything sent by
     the client is ignored. Which addons this basket may buy is read from **its own plan line**, never
@@ -218,10 +218,10 @@ async def asyncio(
 ) -> Error | PublicCart | None:
     """Add one purchasable service (an addon) to an anonymous cart.
 
-     Owner ruling 2026-09-09: the order configuration page upsells addons *"suitable for the hosting
-    type"*, and its running total has to match what checkout charges to the minor unit. That second half
-    is what makes an addon a basket LINE rather than a second purchase path — a total including
-    something the basket cannot hold would be a second place that adds money up.
+     The order configuration page upsells addons *"suitable for the hosting type"*, and its running total
+    has to match what checkout charges to the minor unit. That second half is what makes an addon a
+    basket LINE rather than a second purchase path — a total including something the basket cannot hold
+    would be a second place that adds money up.
 
     The price is computed by the server from the catalogue in the cart's own currency; anything sent by
     the client is ignored. Which addons this basket may buy is read from **its own plan line**, never

@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import json
 import random
 import httpx
@@ -162,6 +163,20 @@ def inline_json_schema(model: Any) -> Dict[str, Any]:
     return resolve(schema)
 
 
+# What _make_llm_request learns about a call beyond its body ({"cost": float}); a dict the caller sets per call, so
+# the method's signature (mocked by tests here and in other repos) stays as it was
+LLM_CALL_META: contextvars.ContextVar = contextvars.ContextVar("guardianhub_llm_call_meta", default=None)
+
+
+def response_cost(headers: Dict[str, str]) -> Optional[float]:
+    """LiteLLM's cost of one call (USD) from its x-litellm-response-cost header; None when absent or unreadable."""
+    raw = (headers or {}).get("x-litellm-response-cost")
+    try:
+        return float(raw) if raw not in (None, "", "None") else None
+    except (TypeError, ValueError):
+        return None
+
+
 class LLMWorker(SovereignBaseClient):
     """Unified client for LLM interactions via LiteLLM Proxy with structured output support."""
 
@@ -202,7 +217,8 @@ class LLMWorker(SovereignBaseClient):
             payload: Dict[str, Any],
             use_fallback_model: bool = False
     ) -> Dict[str, Any]:
-        """Make an HTTP request to the LiteLLM Proxy API with OpenAI standard payload."""
+        """Make an HTTP request to the LiteLLM Proxy API with OpenAI standard payload.
+        LiteLLM's cost of the call (x-litellm-response-cost) goes to the caller's LLM_CALL_META dict, if it set one."""
         request_payload = payload.copy()
         if use_fallback_model:
             request_payload['model'] = 'judge'
@@ -225,12 +241,19 @@ class LLMWorker(SovereignBaseClient):
 
         try:
             # 🎯 FIX 1: Send to /v1/chat/completions (LiteLLM OpenAI endpoint) with auth headers
+            response_headers: Dict[str, str] = {}
             response_data = await self._request(
                 "POST",
                 "/v1/chat/completions",
                 json=request_payload,
-                timeout=request_timeout
+                timeout=request_timeout,
+                response_headers=response_headers,
             )
+            meta = LLM_CALL_META.get()
+            if meta is not None:
+                cost = response_cost(response_headers)
+                if cost is not None:
+                    meta["cost"] = cost
             return response_data
 
         except RuntimeError as e:
@@ -319,14 +342,19 @@ class LLMWorker(SovereignBaseClient):
             model_parameters={"temperature": temperature, "max_tokens": max_tokens},
             metadata={"model_group": payload["model"], "response_model": response_model_name,
                       "caller": caller.get("user")})
+        llm_meta: Dict[str, Any] = {}
         try:
+            meta_token = LLM_CALL_META.set(llm_meta)
             try:
-                response_data = await self._make_llm_request(payload, use_fallback_model=False)
-            except Exception as e:
-                if not _falls_back(e):
-                    raise
-                response_data = await self._make_llm_request(payload, use_fallback_model=True)
-            obs.end_generation(generation, response_data)
+                try:
+                    response_data = await self._make_llm_request(payload, use_fallback_model=False)
+                except Exception as e:
+                    if not _falls_back(e):
+                        raise
+                    response_data = await self._make_llm_request(payload, use_fallback_model=True)
+            finally:
+                LLM_CALL_META.reset(meta_token)
+            obs.end_generation(generation, response_data, cost=llm_meta.get("cost"))
             generation = None
 
             logger.debug(f"Received response data: {response_data}")

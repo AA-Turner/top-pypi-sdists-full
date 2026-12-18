@@ -69,6 +69,7 @@ class TestReservedDeploymentNameSuffixes:
             f"dep-sticky-worker-session-{HEX}",
             f"dep-sticky-worker-session-{HEX}-rate-limited-{HEX}",
             f"dep-rate-limited-{HEX.upper()}",
+            f"dep-queue-key-{HEX}",
         ],
     )
     def test_rejects_derived_task_queue_endings(self, name: str) -> None:
@@ -84,6 +85,8 @@ class TestReservedDeploymentNameSuffixes:
             f"dep-rate-limited-{HEX}-v2",
             f"dep-rate-limited-{HEX[:31]}",
             f"dep_rate_limited_{HEX}",
+            "dep-queue-key",
+            f"dep-queue-key-{HEX}-v2",
         ],
     )
     def test_accepts_names_without_a_reserved_ending(self, name: str) -> None:

@@ -25,21 +25,14 @@ from dataclasses import dataclass
 from typing import cast
 
 from trilogy.core.enums import JoinType, SourceType
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConditional,
-    BuildDatasource,
-    BuildWindowItem,
-)
-from trilogy.core.models.execute import (
-    CTE,
-    ConceptPair,
-    DatasourceCTE,
-    Join,
-    QueryDatasource,
-    UnionCTE,
-    UnnestJoin,
-)
+from trilogy.core.models.build.conditions import BoolExpr, BuildConditional
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import BuildWindowItem
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import (
     MergedCTEMap,
     OptimizationRule,
@@ -54,8 +47,8 @@ from trilogy.core.optimizations.utils import (
     render_cte_used_map,
     strip_condition_atom,
 )
+from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
 from trilogy.core.processing.condition_utility import (
-    gather_non_null_proofs,
     is_scalar_condition,
     membership_set_addresses,
 )

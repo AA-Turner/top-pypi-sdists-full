@@ -94,7 +94,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SettleAdsBudgetDecisionBody,
 ) -> Response[Error | SettleAdsBudgetDecisionResponse200]:
-    """Answer or end one of the customer's budget decisions (za-84).
+    """Answer or end one of the customer's budget decisions.
 
      Gated on `ads.manage`; audit action `ads.own_budget_settle`. `answer` `keep` — the amount stays;
     `revert` — back to the amount before the decision (proposed and approved together, sent by the apply
@@ -134,7 +134,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SettleAdsBudgetDecisionBody,
 ) -> Error | SettleAdsBudgetDecisionResponse200 | None:
-    """Answer or end one of the customer's budget decisions (za-84).
+    """Answer or end one of the customer's budget decisions.
 
      Gated on `ads.manage`; audit action `ads.own_budget_settle`. `answer` `keep` — the amount stays;
     `revert` — back to the amount before the decision (proposed and approved together, sent by the apply
@@ -169,7 +169,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SettleAdsBudgetDecisionBody,
 ) -> Response[Error | SettleAdsBudgetDecisionResponse200]:
-    """Answer or end one of the customer's budget decisions (za-84).
+    """Answer or end one of the customer's budget decisions.
 
      Gated on `ads.manage`; audit action `ads.own_budget_settle`. `answer` `keep` — the amount stays;
     `revert` — back to the amount before the decision (proposed and approved together, sent by the apply
@@ -207,7 +207,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SettleAdsBudgetDecisionBody,
 ) -> Error | SettleAdsBudgetDecisionResponse200 | None:
-    """Answer or end one of the customer's budget decisions (za-84).
+    """Answer or end one of the customer's budget decisions.
 
      Gated on `ads.manage`; audit action `ads.own_budget_settle`. `answer` `keep` — the amount stays;
     `revert` — back to the amount before the decision (proposed and approved together, sent by the apply

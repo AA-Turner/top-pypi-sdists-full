@@ -106,12 +106,12 @@ def sync_detailed(
     """Guest-post sites on sale, for a signed-in buyer, every row with its real domain.
 
      GUESTFEED1114 — the same filters as `listPublicGuestPostSites`. Real site names are shown once you
-    sign in (owner 2026-11-15): every row carries its real `domain` and `domain_ascii` with `revealed:
-    true`, and `name` and `sample_url` where the site has them (otherwise null). A row the feed sent
-    without a real domain is left out of this list (and is 404 on `getGuestPostSite` and
-    `orderGuestPostSite`), and the sync raises an ops alert naming the count; a blurred ZinnHub feed
-    (consumer `v2-catalogue`) raises a critical alert. Responses are `Cache-Control: private, no-store`.
-    Requires authentication — any signed-in user (rule 1a).
+    sign in: every row carries its real `domain` and `domain_ascii` with `revealed: true`, and `name`
+    and `sample_url` where the site has them (otherwise null). A row the feed sent without a real domain
+    is left out of this list (and is 404 on `getGuestPostSite` and `orderGuestPostSite`), and the sync
+    raises an ops alert naming the count; a blurred ZinnHub feed (consumer `v2-catalogue`) raises a
+    critical alert. Responses are `Cache-Control: private, no-store`. Requires authentication — any
+    signed-in user (rule 1a).
 
     Args:
         language (str | Unset):
@@ -165,12 +165,12 @@ def sync(
     """Guest-post sites on sale, for a signed-in buyer, every row with its real domain.
 
      GUESTFEED1114 — the same filters as `listPublicGuestPostSites`. Real site names are shown once you
-    sign in (owner 2026-11-15): every row carries its real `domain` and `domain_ascii` with `revealed:
-    true`, and `name` and `sample_url` where the site has them (otherwise null). A row the feed sent
-    without a real domain is left out of this list (and is 404 on `getGuestPostSite` and
-    `orderGuestPostSite`), and the sync raises an ops alert naming the count; a blurred ZinnHub feed
-    (consumer `v2-catalogue`) raises a critical alert. Responses are `Cache-Control: private, no-store`.
-    Requires authentication — any signed-in user (rule 1a).
+    sign in: every row carries its real `domain` and `domain_ascii` with `revealed: true`, and `name`
+    and `sample_url` where the site has them (otherwise null). A row the feed sent without a real domain
+    is left out of this list (and is 404 on `getGuestPostSite` and `orderGuestPostSite`), and the sync
+    raises an ops alert naming the count; a blurred ZinnHub feed (consumer `v2-catalogue`) raises a
+    critical alert. Responses are `Cache-Control: private, no-store`. Requires authentication — any
+    signed-in user (rule 1a).
 
     Args:
         language (str | Unset):
@@ -219,12 +219,12 @@ async def asyncio_detailed(
     """Guest-post sites on sale, for a signed-in buyer, every row with its real domain.
 
      GUESTFEED1114 — the same filters as `listPublicGuestPostSites`. Real site names are shown once you
-    sign in (owner 2026-11-15): every row carries its real `domain` and `domain_ascii` with `revealed:
-    true`, and `name` and `sample_url` where the site has them (otherwise null). A row the feed sent
-    without a real domain is left out of this list (and is 404 on `getGuestPostSite` and
-    `orderGuestPostSite`), and the sync raises an ops alert naming the count; a blurred ZinnHub feed
-    (consumer `v2-catalogue`) raises a critical alert. Responses are `Cache-Control: private, no-store`.
-    Requires authentication — any signed-in user (rule 1a).
+    sign in: every row carries its real `domain` and `domain_ascii` with `revealed: true`, and `name`
+    and `sample_url` where the site has them (otherwise null). A row the feed sent without a real domain
+    is left out of this list (and is 404 on `getGuestPostSite` and `orderGuestPostSite`), and the sync
+    raises an ops alert naming the count; a blurred ZinnHub feed (consumer `v2-catalogue`) raises a
+    critical alert. Responses are `Cache-Control: private, no-store`. Requires authentication — any
+    signed-in user (rule 1a).
 
     Args:
         language (str | Unset):
@@ -276,12 +276,12 @@ async def asyncio(
     """Guest-post sites on sale, for a signed-in buyer, every row with its real domain.
 
      GUESTFEED1114 — the same filters as `listPublicGuestPostSites`. Real site names are shown once you
-    sign in (owner 2026-11-15): every row carries its real `domain` and `domain_ascii` with `revealed:
-    true`, and `name` and `sample_url` where the site has them (otherwise null). A row the feed sent
-    without a real domain is left out of this list (and is 404 on `getGuestPostSite` and
-    `orderGuestPostSite`), and the sync raises an ops alert naming the count; a blurred ZinnHub feed
-    (consumer `v2-catalogue`) raises a critical alert. Responses are `Cache-Control: private, no-store`.
-    Requires authentication — any signed-in user (rule 1a).
+    sign in: every row carries its real `domain` and `domain_ascii` with `revealed: true`, and `name`
+    and `sample_url` where the site has them (otherwise null). A row the feed sent without a real domain
+    is left out of this list (and is 404 on `getGuestPostSite` and `orderGuestPostSite`), and the sync
+    raises an ops alert naming the count; a blurred ZinnHub feed (consumer `v2-catalogue`) raises a
+    critical alert. Responses are `Cache-Control: private, no-store`. Requires authentication — any
+    signed-in user (rule 1a).
 
     Args:
         language (str | Unset):

@@ -15,7 +15,7 @@ T = TypeVar("T", bound="SiteHealthScoreFactsItem")
 class SiteHealthScoreFactsItem:
     """
     Attributes:
-        key (SiteHealthScoreFactsItemKey): app is a Joomla!/Drupal site's app checks (P3-119), left out when not read.
+        key (SiteHealthScoreFactsItemKey): app is a Joomla!/Drupal site's app checks, left out when not read.
         counted (bool): False when the fact was never measured; it is left out of the score.
         points (int):
         max_ (int):

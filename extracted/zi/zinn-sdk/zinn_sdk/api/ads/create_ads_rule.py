@@ -91,11 +91,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CreateAdsRuleBody,
 ) -> Response[CreateAdsRuleResponse201 | Error]:
-    """Create a rule; it runs on its own daily Temporal schedule (za-196).
+    """Create a rule; it runs on its own daily Temporal schedule.
 
      Gated on `ads.manage`; audit action `ads.rule_create`. Only the closed sets of the catalogue are
     accepted — no expression, formula or code (`422 badRule`, `details[0].field` names the field). Money
-    thresholds are integer minor units of the account's currency (§2.8). A rule's write goes through the
+    thresholds are integer minor units of the account's currency. A rule's write goes through the
     approve-first change queue and every guard a write passes (kill switches, good standing, the spend
     ceilings, owner-locked campaigns, the 14-day bid-strategy freeze, the ad-quality gate) and keeps its
     30-day Undo. `mode: approve` (the default) queues each change for a person; `auto` sends it (a plan
@@ -132,11 +132,11 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CreateAdsRuleBody,
 ) -> CreateAdsRuleResponse201 | Error | None:
-    """Create a rule; it runs on its own daily Temporal schedule (za-196).
+    """Create a rule; it runs on its own daily Temporal schedule.
 
      Gated on `ads.manage`; audit action `ads.rule_create`. Only the closed sets of the catalogue are
     accepted — no expression, formula or code (`422 badRule`, `details[0].field` names the field). Money
-    thresholds are integer minor units of the account's currency (§2.8). A rule's write goes through the
+    thresholds are integer minor units of the account's currency. A rule's write goes through the
     approve-first change queue and every guard a write passes (kill switches, good standing, the spend
     ceilings, owner-locked campaigns, the 14-day bid-strategy freeze, the ad-quality gate) and keeps its
     30-day Undo. `mode: approve` (the default) queues each change for a person; `auto` sends it (a plan
@@ -168,11 +168,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CreateAdsRuleBody,
 ) -> Response[CreateAdsRuleResponse201 | Error]:
-    """Create a rule; it runs on its own daily Temporal schedule (za-196).
+    """Create a rule; it runs on its own daily Temporal schedule.
 
      Gated on `ads.manage`; audit action `ads.rule_create`. Only the closed sets of the catalogue are
     accepted — no expression, formula or code (`422 badRule`, `details[0].field` names the field). Money
-    thresholds are integer minor units of the account's currency (§2.8). A rule's write goes through the
+    thresholds are integer minor units of the account's currency. A rule's write goes through the
     approve-first change queue and every guard a write passes (kill switches, good standing, the spend
     ceilings, owner-locked campaigns, the 14-day bid-strategy freeze, the ad-quality gate) and keeps its
     30-day Undo. `mode: approve` (the default) queues each change for a person; `auto` sends it (a plan
@@ -207,11 +207,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CreateAdsRuleBody,
 ) -> CreateAdsRuleResponse201 | Error | None:
-    """Create a rule; it runs on its own daily Temporal schedule (za-196).
+    """Create a rule; it runs on its own daily Temporal schedule.
 
      Gated on `ads.manage`; audit action `ads.rule_create`. Only the closed sets of the catalogue are
     accepted — no expression, formula or code (`422 badRule`, `details[0].field` names the field). Money
-    thresholds are integer minor units of the account's currency (§2.8). A rule's write goes through the
+    thresholds are integer minor units of the account's currency. A rule's write goes through the
     approve-first change queue and every guard a write passes (kill switches, good standing, the spend
     ceilings, owner-locked campaigns, the 14-day bid-strategy freeze, the ad-quality gate) and keeps its
     30-day Undo. `mode: approve` (the default) queues each change for a person; `auto` sends it (a plan

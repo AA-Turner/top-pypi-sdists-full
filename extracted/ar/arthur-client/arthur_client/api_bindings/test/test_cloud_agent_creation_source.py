@@ -63,7 +63,16 @@ class TestCloudAgentCreationSource(unittest.TestCase):
                         ''
                         ], 
                     classification = '', ),
-                type = 'CLOUD'
+                type = 'CLOUD',
+                trace_source = arthur_client.api_bindings.models.agent_trace_source.AgentTraceSource(
+                    connector_type = '', 
+                    locator = '', 
+                    connector_fields = {
+                        'key' : ''
+                        }, 
+                    secret_fields = {
+                        'key' : ''
+                        }, )
             )
         else:
             return CloudAgentCreationSource(

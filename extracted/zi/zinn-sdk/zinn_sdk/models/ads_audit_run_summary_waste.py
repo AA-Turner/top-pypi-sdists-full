@@ -15,16 +15,16 @@ T = TypeVar("T", bound="AdsAuditRunSummaryWaste")
 
 @_attrs_define
 class AdsAuditRunSummaryWaste:
-    """za-331: the waste check on this network — every search judged by the za-325 judge (`guards.classify` with the
-    OFFERFIT verdict and the account's maturity), the same one the Google audit uses; a search sharing a word with a
-    converting search is no longer exempt. Zero counts are omitted. `unavailable` (with `unavailable_source`) means the
-    network reports no search terms at all (`noSearchTermReport`: Pinterest, X, ChatGPT Ads, LinkedIn, Meta) — "could
-    not see", never a 0 — and then `read.search_terms` is absent. `basis: keyword` with `keywords` means keyword-level
-    figures (Pinterest's KEYWORD targeting breakdown, the only network whose rows are keywords) were judged instead,
-    never called search terms; on the others `basis` stays `search_term` and `keywords` is absent. `pending`: the
-    network builds the report asynchronously (Amazon) and the next audit reads it (`read.search_terms` is absent
-    meanwhile). `read_only`: waste found on a network Zinn® Ads does not change yet, so nothing was sent. `offer`:
-    `checked`, `skipped` (not in good standing: nothing spent, data-proven waste only) or `blind`.
+    """The waste check on this network — every search judged by the judge (`guards.classify` with the OFFERFIT verdict and
+    the account's maturity), the same one the Google audit uses; a search sharing a word with a converting search is no
+    longer exempt. Zero counts are omitted. `unavailable` (with `unavailable_source`) means the network reports no
+    search terms at all (`noSearchTermReport`: Pinterest, X, ChatGPT Ads, LinkedIn, Meta) — "could not see", never a 0 —
+    and then `read.search_terms` is absent. `basis: keyword` with `keywords` means keyword-level figures (Pinterest's
+    KEYWORD targeting breakdown, the only network whose rows are keywords) were judged instead, never called search
+    terms; on the others `basis` stays `search_term` and `keywords` is absent. `pending`: the network builds the report
+    asynchronously (Amazon) and the next audit reads it (`read.search_terms` is absent meanwhile). `read_only`: waste
+    found on a network Zinn® Ads does not change yet, so nothing was sent. `offer`: `checked`, `skipped` (not in good
+    standing: nothing spent, data-proven waste only) or `blind`.
 
         Attributes:
             network (str):

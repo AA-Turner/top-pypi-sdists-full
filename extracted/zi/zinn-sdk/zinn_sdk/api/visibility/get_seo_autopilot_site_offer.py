@@ -88,15 +88,14 @@ def sync_detailed(
 ) -> Response[Error | SeoAutopilotSiteOffer]:
     """May this site be offered SEO Autopilot in the dashboard?
 
-     SEOUPSELL (owner 2026-12-14). The one answer the site control panel's SEO tile, the site page's SEO
-    Autopilot card and the after-create nudge draw from. `offer` is false, with `reason`, for a test or
-    internal organisation (`test_org`), an organisation that is suspended or closed
-    (`not_in_good_standing`), a site that is not a real customer site on its own domain
-    (`not_a_real_site`), a site already on a plan (`on_plan`), or when no plan is on sale
-    (`not_on_sale`). `plan` is the plan the surfaces open (the Starter tier, or its adult / gambling
-    variant), bought at `/billing/add-ons/{code}?site={siteId}`; a plan bought for a site pays for that
-    site's brand. `?preview=1` lets our own test organisations see what a customer sees (it skips only
-    the test-org clause). Readable by any member; spends nothing.
+     The one answer the site control panel's SEO tile, the site page's SEO Autopilot card and the after-
+    create nudge draw from. `offer` is false, with `reason`, for a test or internal organisation
+    (`test_org`), an organisation that is suspended or closed (`not_in_good_standing`), a site that is
+    not a real customer site on its own domain (`not_a_real_site`), a site already on a plan
+    (`on_plan`), or when no plan is on sale (`not_on_sale`). `plan` is the plan the surfaces open (the
+    Starter tier, or its adult / gambling variant), bought at `/billing/add-ons/{code}?site={siteId}`; a
+    plan bought for a site pays for that site's brand. `?preview=1` lets our own test organisations see
+    what a customer sees (it skips only the test-org clause). Readable by any member; spends nothing.
 
     Args:
         site_id (UUID):
@@ -130,15 +129,14 @@ def sync(
 ) -> Error | SeoAutopilotSiteOffer | None:
     """May this site be offered SEO Autopilot in the dashboard?
 
-     SEOUPSELL (owner 2026-12-14). The one answer the site control panel's SEO tile, the site page's SEO
-    Autopilot card and the after-create nudge draw from. `offer` is false, with `reason`, for a test or
-    internal organisation (`test_org`), an organisation that is suspended or closed
-    (`not_in_good_standing`), a site that is not a real customer site on its own domain
-    (`not_a_real_site`), a site already on a plan (`on_plan`), or when no plan is on sale
-    (`not_on_sale`). `plan` is the plan the surfaces open (the Starter tier, or its adult / gambling
-    variant), bought at `/billing/add-ons/{code}?site={siteId}`; a plan bought for a site pays for that
-    site's brand. `?preview=1` lets our own test organisations see what a customer sees (it skips only
-    the test-org clause). Readable by any member; spends nothing.
+     The one answer the site control panel's SEO tile, the site page's SEO Autopilot card and the after-
+    create nudge draw from. `offer` is false, with `reason`, for a test or internal organisation
+    (`test_org`), an organisation that is suspended or closed (`not_in_good_standing`), a site that is
+    not a real customer site on its own domain (`not_a_real_site`), a site already on a plan
+    (`on_plan`), or when no plan is on sale (`not_on_sale`). `plan` is the plan the surfaces open (the
+    Starter tier, or its adult / gambling variant), bought at `/billing/add-ons/{code}?site={siteId}`; a
+    plan bought for a site pays for that site's brand. `?preview=1` lets our own test organisations see
+    what a customer sees (it skips only the test-org clause). Readable by any member; spends nothing.
 
     Args:
         site_id (UUID):
@@ -167,15 +165,14 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoAutopilotSiteOffer]:
     """May this site be offered SEO Autopilot in the dashboard?
 
-     SEOUPSELL (owner 2026-12-14). The one answer the site control panel's SEO tile, the site page's SEO
-    Autopilot card and the after-create nudge draw from. `offer` is false, with `reason`, for a test or
-    internal organisation (`test_org`), an organisation that is suspended or closed
-    (`not_in_good_standing`), a site that is not a real customer site on its own domain
-    (`not_a_real_site`), a site already on a plan (`on_plan`), or when no plan is on sale
-    (`not_on_sale`). `plan` is the plan the surfaces open (the Starter tier, or its adult / gambling
-    variant), bought at `/billing/add-ons/{code}?site={siteId}`; a plan bought for a site pays for that
-    site's brand. `?preview=1` lets our own test organisations see what a customer sees (it skips only
-    the test-org clause). Readable by any member; spends nothing.
+     The one answer the site control panel's SEO tile, the site page's SEO Autopilot card and the after-
+    create nudge draw from. `offer` is false, with `reason`, for a test or internal organisation
+    (`test_org`), an organisation that is suspended or closed (`not_in_good_standing`), a site that is
+    not a real customer site on its own domain (`not_a_real_site`), a site already on a plan
+    (`on_plan`), or when no plan is on sale (`not_on_sale`). `plan` is the plan the surfaces open (the
+    Starter tier, or its adult / gambling variant), bought at `/billing/add-ons/{code}?site={siteId}`; a
+    plan bought for a site pays for that site's brand. `?preview=1` lets our own test organisations see
+    what a customer sees (it skips only the test-org clause). Readable by any member; spends nothing.
 
     Args:
         site_id (UUID):
@@ -207,15 +204,14 @@ async def asyncio(
 ) -> Error | SeoAutopilotSiteOffer | None:
     """May this site be offered SEO Autopilot in the dashboard?
 
-     SEOUPSELL (owner 2026-12-14). The one answer the site control panel's SEO tile, the site page's SEO
-    Autopilot card and the after-create nudge draw from. `offer` is false, with `reason`, for a test or
-    internal organisation (`test_org`), an organisation that is suspended or closed
-    (`not_in_good_standing`), a site that is not a real customer site on its own domain
-    (`not_a_real_site`), a site already on a plan (`on_plan`), or when no plan is on sale
-    (`not_on_sale`). `plan` is the plan the surfaces open (the Starter tier, or its adult / gambling
-    variant), bought at `/billing/add-ons/{code}?site={siteId}`; a plan bought for a site pays for that
-    site's brand. `?preview=1` lets our own test organisations see what a customer sees (it skips only
-    the test-org clause). Readable by any member; spends nothing.
+     The one answer the site control panel's SEO tile, the site page's SEO Autopilot card and the after-
+    create nudge draw from. `offer` is false, with `reason`, for a test or internal organisation
+    (`test_org`), an organisation that is suspended or closed (`not_in_good_standing`), a site that is
+    not a real customer site on its own domain (`not_a_real_site`), a site already on a plan
+    (`on_plan`), or when no plan is on sale (`not_on_sale`). `plan` is the plan the surfaces open (the
+    Starter tier, or its adult / gambling variant), bought at `/billing/add-ons/{code}?site={siteId}`; a
+    plan bought for a site pays for that site's brand. `?preview=1` lets our own test organisations see
+    what a customer sees (it skips only the test-org clause). Readable by any member; spends nothing.
 
     Args:
         site_id (UUID):

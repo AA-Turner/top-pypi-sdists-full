@@ -30,7 +30,7 @@ class OriginLoadState:
         requests (int):
         slow_by_kind (OriginLoadStateSlowByKind): Keys: own_jobs, visitor_ajax, admin, translated_paths, pages.
         top_kind (OriginLoadStateTopKind):
-        ep_faults (int): PHP entry-process denials (508)
+        ep_faults (int): PHP entry-process denials (508), worst 5 minutes.
         peak_slow (int):
         slow_share (float | None | Unset):
         page_cache_ratio (float | None | Unset):

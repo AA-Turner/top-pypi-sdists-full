@@ -60,8 +60,7 @@ class Ticket:
         kind (TicketKindValue | Unset): Whether the customer is reporting a problem or suggesting an improvement. Every
             ticket that predates the field is a `problem`. `feature_request` (the dashboard's "Request a feature": an
             integration, a feature, an add-on or a bigger size of something we sell) and `bug_report` (the dashboard's
-            "Report a bug") go to the team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner
-            2026-11-29).
+            "Report a bug") go to the team with no AI attempt and reach staff as a labelled notice.
         context (None | TicketContextType0 | Unset): Where in the product the customer was when they opened the ticket,
             filled in by the dashboard (Zinn® Ads "Report a problem" / "Suggest an improvement"). Free text from the
             customer's own session, shown to staff as-is; it grants nothing and is never resolved against another tenant's

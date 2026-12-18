@@ -105,17 +105,16 @@ def sync_detailed(
 ) -> Response[DomainWatchPage | Error]:
     """The domains this customer is watching — ours, theirs and third parties'.
 
-     The domain monitor (⚖️ owner 2026-08-30). Every domain registered with us and every domain attached
-    to hosting with us is on this list automatically; the customer may add any other name they like,
-    mute one, or remove it.
+     The domain monitor. Every domain registered with us and every domain attached to hosting with us is
+    on this list automatically; the customer may add any other name they like, mute one, or remove it.
 
     ⛔ **A removed watch is soft-removed and never returned here.** Auto-add runs on every provision, so
     a hard delete would let tomorrow's provision resurrect a domain the customer deliberately took off
     their list — for ever, with no way for them to make it stop.
 
     `last_checked_at` is when the registry last answered, and it is rendered beside every value on the
-    row for a reason: these facts are a snapshot of the outside world and go stale silently (§2.36). A
-    tick with no date on it is indistinguishable from a live one.
+    row for a reason: these facts are a snapshot of the outside world and go stale silently. A tick with
+    no date on it is indistinguishable from a live one.
 
     `expires_at` and `days_until_expiry` are `null` when the registry did not say — which is a different
     fact from "it expires in a decade" and must not render as one.
@@ -161,17 +160,16 @@ def sync(
 ) -> DomainWatchPage | Error | None:
     """The domains this customer is watching — ours, theirs and third parties'.
 
-     The domain monitor (⚖️ owner 2026-08-30). Every domain registered with us and every domain attached
-    to hosting with us is on this list automatically; the customer may add any other name they like,
-    mute one, or remove it.
+     The domain monitor. Every domain registered with us and every domain attached to hosting with us is
+    on this list automatically; the customer may add any other name they like, mute one, or remove it.
 
     ⛔ **A removed watch is soft-removed and never returned here.** Auto-add runs on every provision, so
     a hard delete would let tomorrow's provision resurrect a domain the customer deliberately took off
     their list — for ever, with no way for them to make it stop.
 
     `last_checked_at` is when the registry last answered, and it is rendered beside every value on the
-    row for a reason: these facts are a snapshot of the outside world and go stale silently (§2.36). A
-    tick with no date on it is indistinguishable from a live one.
+    row for a reason: these facts are a snapshot of the outside world and go stale silently. A tick with
+    no date on it is indistinguishable from a live one.
 
     `expires_at` and `days_until_expiry` are `null` when the registry did not say — which is a different
     fact from "it expires in a decade" and must not render as one.
@@ -212,17 +210,16 @@ async def asyncio_detailed(
 ) -> Response[DomainWatchPage | Error]:
     """The domains this customer is watching — ours, theirs and third parties'.
 
-     The domain monitor (⚖️ owner 2026-08-30). Every domain registered with us and every domain attached
-    to hosting with us is on this list automatically; the customer may add any other name they like,
-    mute one, or remove it.
+     The domain monitor. Every domain registered with us and every domain attached to hosting with us is
+    on this list automatically; the customer may add any other name they like, mute one, or remove it.
 
     ⛔ **A removed watch is soft-removed and never returned here.** Auto-add runs on every provision, so
     a hard delete would let tomorrow's provision resurrect a domain the customer deliberately took off
     their list — for ever, with no way for them to make it stop.
 
     `last_checked_at` is when the registry last answered, and it is rendered beside every value on the
-    row for a reason: these facts are a snapshot of the outside world and go stale silently (§2.36). A
-    tick with no date on it is indistinguishable from a live one.
+    row for a reason: these facts are a snapshot of the outside world and go stale silently. A tick with
+    no date on it is indistinguishable from a live one.
 
     `expires_at` and `days_until_expiry` are `null` when the registry did not say — which is a different
     fact from "it expires in a decade" and must not render as one.
@@ -266,17 +263,16 @@ async def asyncio(
 ) -> DomainWatchPage | Error | None:
     """The domains this customer is watching — ours, theirs and third parties'.
 
-     The domain monitor (⚖️ owner 2026-08-30). Every domain registered with us and every domain attached
-    to hosting with us is on this list automatically; the customer may add any other name they like,
-    mute one, or remove it.
+     The domain monitor. Every domain registered with us and every domain attached to hosting with us is
+    on this list automatically; the customer may add any other name they like, mute one, or remove it.
 
     ⛔ **A removed watch is soft-removed and never returned here.** Auto-add runs on every provision, so
     a hard delete would let tomorrow's provision resurrect a domain the customer deliberately took off
     their list — for ever, with no way for them to make it stop.
 
     `last_checked_at` is when the registry last answered, and it is rendered beside every value on the
-    row for a reason: these facts are a snapshot of the outside world and go stale silently (§2.36). A
-    tick with no date on it is indistinguishable from a live one.
+    row for a reason: these facts are a snapshot of the outside world and go stale silently. A tick with
+    no date on it is indistinguishable from a live one.
 
     `expires_at` and `days_until_expiry` are `null` when the registry did not say — which is a different
     fact from "it expires in a decade" and must not render as one.

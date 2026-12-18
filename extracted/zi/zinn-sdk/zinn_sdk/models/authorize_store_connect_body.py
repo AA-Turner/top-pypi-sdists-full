@@ -19,7 +19,7 @@ class AuthorizeStoreConnectBody:
     """
     Attributes:
         site_url (str): The store's home_url().
-        return_url (str): The plugin's admin page
+        return_url (str): The plugin's admin page, same origin as site_url.
         code_challenge (str):
         org_id (UUID | Unset):
         code_challenge_method (AuthorizeStoreConnectBodyCodeChallengeMethod | Unset):  Default:

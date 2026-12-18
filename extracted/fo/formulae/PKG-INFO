@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: formulae
-Version: 0.10.0
+Version: 0.12.0
 Summary: Formulas for mixed-effects models in Python
 Maintainer-email: Tomás Capretto <tomicapretto@gmail.com>
 License: MIT License

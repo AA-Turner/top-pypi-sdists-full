@@ -5,7 +5,7 @@ kwargs = json.loads(
     """
 {
     "name": "aws-cdk-github-oidc",
-    "version": "5.2.0",
+    "version": "5.2.2",
     "description": "CDK constructs to use OpenID Connect for authenticating your Github Action workflow with AWS IAM",
     "license": "Apache-2.0",
     "url": "https://github.com/aripalo/aws-cdk-github-oidc.git",
@@ -26,7 +26,7 @@ kwargs = json.loads(
     ],
     "package_data": {
         "aws_cdk_github_oidc._jsii": [
-            "aws-cdk-github-oidc@5.2.0.jsii.tgz"
+            "aws-cdk-github-oidc@5.2.2.jsii.tgz"
         ],
         "aws_cdk_github_oidc": [
             "py.typed"

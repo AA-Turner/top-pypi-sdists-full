@@ -99,14 +99,13 @@ def sync_detailed(
 ) -> Response[Error | SiteAppAutoUpdate]:
     """Check the site's app version and whether an update is available.
 
-     P3-111. Reads the installed release of the app the site runs and the newest release its vendor
-    publishes, on the site's own server (nothing is changed), and stores them on the card's `version`
-    block. Runs in the background: `202` when a check started (poll `getSiteAppAutoUpdate` until
-    `version.checking` is false), `200` when a reading younger than 12 hours exists and `force` is
-    false, or a check is already running. Supported for the code-swap apps, Joomla and Nextcloud
-    (`version.supported`). Refused with `422` and `refusal.appVersion.notAvailable` (no version check
-    for the app) or `refusal.appVersion.notInGoodStanding`. Requires `sites.view` and
-    `hosting.applications.manage`.
+     Reads the installed release of the app the site runs and the newest release its vendor publishes, on
+    the site's own server (nothing is changed), and stores them on the card's `version` block. Runs in
+    the background: `202` when a check started (poll `getSiteAppAutoUpdate` until `version.checking` is
+    false), `200` when a reading younger than 12 hours exists and `force` is false, or a check is
+    already running. Supported for the code-swap apps, Joomla and Nextcloud (`version.supported`).
+    Refused with `422` and `refusal.appVersion.notAvailable` (no version check for the app) or
+    `refusal.appVersion.notInGoodStanding`. Requires `sites.view` and `hosting.applications.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -141,14 +140,13 @@ def sync(
 ) -> Error | SiteAppAutoUpdate | None:
     """Check the site's app version and whether an update is available.
 
-     P3-111. Reads the installed release of the app the site runs and the newest release its vendor
-    publishes, on the site's own server (nothing is changed), and stores them on the card's `version`
-    block. Runs in the background: `202` when a check started (poll `getSiteAppAutoUpdate` until
-    `version.checking` is false), `200` when a reading younger than 12 hours exists and `force` is
-    false, or a check is already running. Supported for the code-swap apps, Joomla and Nextcloud
-    (`version.supported`). Refused with `422` and `refusal.appVersion.notAvailable` (no version check
-    for the app) or `refusal.appVersion.notInGoodStanding`. Requires `sites.view` and
-    `hosting.applications.manage`.
+     Reads the installed release of the app the site runs and the newest release its vendor publishes, on
+    the site's own server (nothing is changed), and stores them on the card's `version` block. Runs in
+    the background: `202` when a check started (poll `getSiteAppAutoUpdate` until `version.checking` is
+    false), `200` when a reading younger than 12 hours exists and `force` is false, or a check is
+    already running. Supported for the code-swap apps, Joomla and Nextcloud (`version.supported`).
+    Refused with `422` and `refusal.appVersion.notAvailable` (no version check for the app) or
+    `refusal.appVersion.notInGoodStanding`. Requires `sites.view` and `hosting.applications.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -178,14 +176,13 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteAppAutoUpdate]:
     """Check the site's app version and whether an update is available.
 
-     P3-111. Reads the installed release of the app the site runs and the newest release its vendor
-    publishes, on the site's own server (nothing is changed), and stores them on the card's `version`
-    block. Runs in the background: `202` when a check started (poll `getSiteAppAutoUpdate` until
-    `version.checking` is false), `200` when a reading younger than 12 hours exists and `force` is
-    false, or a check is already running. Supported for the code-swap apps, Joomla and Nextcloud
-    (`version.supported`). Refused with `422` and `refusal.appVersion.notAvailable` (no version check
-    for the app) or `refusal.appVersion.notInGoodStanding`. Requires `sites.view` and
-    `hosting.applications.manage`.
+     Reads the installed release of the app the site runs and the newest release its vendor publishes, on
+    the site's own server (nothing is changed), and stores them on the card's `version` block. Runs in
+    the background: `202` when a check started (poll `getSiteAppAutoUpdate` until `version.checking` is
+    false), `200` when a reading younger than 12 hours exists and `force` is false, or a check is
+    already running. Supported for the code-swap apps, Joomla and Nextcloud (`version.supported`).
+    Refused with `422` and `refusal.appVersion.notAvailable` (no version check for the app) or
+    `refusal.appVersion.notInGoodStanding`. Requires `sites.view` and `hosting.applications.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -218,14 +215,13 @@ async def asyncio(
 ) -> Error | SiteAppAutoUpdate | None:
     """Check the site's app version and whether an update is available.
 
-     P3-111. Reads the installed release of the app the site runs and the newest release its vendor
-    publishes, on the site's own server (nothing is changed), and stores them on the card's `version`
-    block. Runs in the background: `202` when a check started (poll `getSiteAppAutoUpdate` until
-    `version.checking` is false), `200` when a reading younger than 12 hours exists and `force` is
-    false, or a check is already running. Supported for the code-swap apps, Joomla and Nextcloud
-    (`version.supported`). Refused with `422` and `refusal.appVersion.notAvailable` (no version check
-    for the app) or `refusal.appVersion.notInGoodStanding`. Requires `sites.view` and
-    `hosting.applications.manage`.
+     Reads the installed release of the app the site runs and the newest release its vendor publishes, on
+    the site's own server (nothing is changed), and stores them on the card's `version` block. Runs in
+    the background: `202` when a check started (poll `getSiteAppAutoUpdate` until `version.checking` is
+    false), `200` when a reading younger than 12 hours exists and `force` is false, or a check is
+    already running. Supported for the code-swap apps, Joomla and Nextcloud (`version.supported`).
+    Refused with `422` and `refusal.appVersion.notAvailable` (no version check for the app) or
+    `refusal.appVersion.notInGoodStanding`. Requires `sites.view` and `hosting.applications.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

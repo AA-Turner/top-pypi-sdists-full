@@ -33,7 +33,7 @@ class Brand:
                 rule as `support_url`; the panel then shows no status entry.
             terms_url (str): The reseller's own terms of service, for its CLIENTS only (the panel footer and the sign-in
                 screen). Empty for everyone else, our own customers included: a branded client is never handed the platform's
-                terms as its provider's (P5-160).
+                terms as its provider's.
             privacy_url (str): The reseller's own privacy policy; the same rule as `terms_url`.
             logo_url (str): Empty when the brand has set no logo; the client then renders the name.
             primary_colour (str): Empty when the brand has set no colour; the client then uses its default.

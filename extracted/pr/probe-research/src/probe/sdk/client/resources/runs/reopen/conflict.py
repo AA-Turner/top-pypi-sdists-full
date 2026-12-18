@@ -149,6 +149,14 @@ def _writer_lease(role: str, session_id: str) -> dict:
     return lease
 
 
+def _build_writer_registration(lease: dict) -> dict:
+    """``lease`` as a create or reopen registers it: with where this process runs (D9), so a pod killed before its
+    first beat still names its run. A copy: the lease itself is every beat's body, which sends keys only on change."""
+    from .....hardware.join_keys import get_lease_join_keys
+
+    return {**lease, **get_lease_join_keys()}
+
+
 class ReopenConflictMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client."""
 
@@ -451,7 +459,7 @@ class ReopenConflictMixin:
         session_id = str(uuid.uuid4())
         lease = _writer_lease("launcher" if launcher else "owner", session_id)
         body["liveness_protocol"] = "leases"
-        body["writer"] = lease
+        body["writer"] = _build_writer_registration(lease)
         return session_id, lease
 
     def _supports_takeover(self) -> bool:

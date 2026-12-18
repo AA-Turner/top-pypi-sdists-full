@@ -18,10 +18,10 @@ class SubscriptionCheaperPlanOffer:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         plan_code (str):
         plan_name (str):
-        price_minor (int): This plan's price per period
+        price_minor (int): This plan's price per period, minor units.
         currency (str):
         interval (str):
-        saving_minor (int): Current price minus this price
+        saving_minor (int): Current price minus this price, per period, minor units. Always positive.
         total_minor (int): Charged now by the change; send as expected_total_minor.
         credit_minor (int): Returned as account credit now by the change.
     """

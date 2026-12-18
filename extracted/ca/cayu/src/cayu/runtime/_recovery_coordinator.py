@@ -87,14 +87,13 @@ from cayu.approvals.user_input import (
     pending_user_input_identity,
     pending_user_input_interruption_payload,
     require_resolution_intent_matches_pending,
-    session_wake_tool_result,
     user_input_answer_request_digest,
     user_input_decision_reason,
     user_input_lifecycle_authority_from_checkpoint,
     user_input_resolution_request_digest,
     user_input_supersession_intent_for,
 )
-from cayu.approvals.wakes import WAKE_SCHEDULED_INTERRUPTION_TYPE
+from cayu.approvals.wakes import early_waker
 from cayu.budgets._run_limit_accounting import (
     RunLimitAccountingContext,
     rebase_run_limit_accounting_context,
@@ -154,6 +153,7 @@ from cayu.runtime._approved_tool_arguments import (
     arguments_revision_payload,
 )
 from cayu.runtime._auxiliary_invocation import AuxiliaryInvocationPolicy
+from cayu.runtime._continuation_deadline import SettleAdmissionHook
 from cayu.runtime._continuation_environment import ContinuationEnvironment
 from cayu.runtime._continuation_failure import _continuation_failure_payload
 from cayu.runtime._continuation_task_failure import (
@@ -275,6 +275,12 @@ from cayu.runtime._recovery_requests import (
     RecoverySessionRunRequest,
     RecoveryTaskEventRequest,
     RecoveryTerminalEventRequest,
+)
+from cayu.runtime._recovery_wakes import (
+    _replays_wake_delivery,
+    _require_wake_authority,
+    _resumed_pause_type,
+    _user_input_recovery_answer_request,
 )
 from cayu.runtime._run_limit_accounting import restore_run_limit_accounting_context
 from cayu.runtime._run_limit_stream import (
@@ -399,7 +405,7 @@ from cayu.sessions.recovery import (
 )
 from cayu.sessions.store import SessionStore
 from cayu.tasks._terminalization import _terminalize_claimed_task
-from cayu.tasks.records import Task
+from cayu.tasks.records import Task, TaskClaimLost
 from cayu.tasks.store import TaskStore
 from cayu.tools import _argument_publication as tool_argument_publication
 from cayu.tools.base import (
@@ -666,6 +672,8 @@ class RecoveryCoordinator:
             [Session, CollaborationAccessContext | None], Awaitable[None]
         ],
         task_store: TaskStore | None,
+        linked_continuation_task_id: Callable[..., Awaitable[tuple[str | None, str | None]]],
+        require_continuation_task_authority: Callable[..., Awaitable[None]],
         fail_deadline_task: Callable[..., Awaitable[bool]],
         event_writer: RuntimeEventWriter,
         session_control: SessionControl[SessionUsageTracker],
@@ -710,6 +718,8 @@ class RecoveryCoordinator:
         self._require_participant_execution = require_participant_execution
         self._foreground_gate_policy_owner = foreground_gate_policy_owner
         self._task_store = task_store
+        self._linked_continuation_task_id = linked_continuation_task_id
+        self._require_continuation_task_authority = require_continuation_task_authority
         self._fail_deadline_task = fail_deadline_task
         self._event_writer = event_writer
         self._session_control = session_control
@@ -1165,11 +1175,35 @@ class RecoveryCoordinator:
                 foreground_gate=replay,
             )
         else:
+            response = UserInputResponse.model_validate(replay.record["request"]).model_copy(
+                update={"loop_policies": policies}
+            )
+            task_id, session_instance_id = await self._linked_continuation_task_id(
+                session_id=parent.id,
+                task_worker_id=response.task_worker_id,
+                task_handoff_id=response.task_handoff_id,
+            )
+
+            # The delivery claim protects the child event, not the parent's task.
+            # Check both before claiming the answer and inside the admitted run.
+            async def require_task_authority() -> None:
+                await self._require_continuation_task_authority(
+                    session_id=parent.id,
+                    session_instance_id=session_instance_id,
+                    task_id=task_id,
+                    task_worker_id=response.task_worker_id,
+                    task_handoff_id=response.task_handoff_id,
+                )
+
+            async def require_delivery_and_task() -> None:
+                await before_mutation()
+                await require_task_authority()
+
             stream = self._resolve_user_input_owned(
-                UserInputResponse.model_validate(replay.record["request"]).model_copy(
-                    update={"loop_policies": policies}
-                ),
-                before_mutation=before_mutation,
+                response,
+                task_id=task_id,
+                before_mutation=before_mutation if task_id is None else require_delivery_and_task,
+                after_admission=None if task_id is None else require_task_authority,
                 foreground_gate=replay,
             )
         with self._session_control.active_control_ownership(parent.id):
@@ -1388,6 +1422,7 @@ class RecoveryCoordinator:
         self,
         response: UserInputResponse | UserInputRecoveryRequest,
         *,
+        task_id: str | None,
         before_mutation: RecoveryMutationHook | None = None,
         after_admission: RecoveryAdmissionHook | None = None,
         on_admitted: Callable[[Session], None] | None = None,
@@ -1400,6 +1435,7 @@ class RecoveryCoordinator:
         with self._session_control.active_control_ownership(response.session_id):
             owned = self._resolve_user_input_owned(
                 response,
+                task_id=task_id,
                 participant_context=participant_context,
                 wake_delivery=wake_delivery,
                 before_mutation=before_mutation,
@@ -1423,6 +1459,7 @@ class RecoveryCoordinator:
         self,
         response: UserInputResponse | UserInputRecoveryRequest,
         *,
+        task_id: str | None,
         before_mutation: RecoveryMutationHook | None = None,
         after_admission: RecoveryAdmissionHook | None = None,
         on_admitted: Callable[[Session], None] | None = None,
@@ -1508,13 +1545,27 @@ class RecoveryCoordinator:
             raise RuntimeError("Session has no pending user input.")
         if pending.input_id != response.input_id:
             raise ValueError(f"User input id does not match pending input: {response.input_id}")
-        delivers_wake = wake_delivery or _replays_wake_delivery(foreground_gate, pending)
+        # Receipt recovery can reuse a timer answer, never supply the first one.
+        # Both request digests are checked against this intent before the claim.
+        reuses_wake_answer = (
+            effect_reconciliation is not None
+            and pending.wake is not None
+            and candidate_intent is not None
+            and candidate_intent.resolution_stage == "answer"
+        )
+        delivers_wake = (
+            wake_delivery or _replays_wake_delivery(foreground_gate, pending) or reuses_wake_answer
+        )
         _require_wake_authority(
             pending,
             response,
             wake_delivery=delivers_wake,
             claimed=candidate_intent is not None,
             now=self._clock(),
+            early=(
+                early_waker(self._resolve_registered_agent, pending.agent_name, pending.tool_name)
+                is not None
+            ),
         )
         active_profile = active_invocation_execution_profile_from_checkpoint(checkpoint)
         if (
@@ -1532,6 +1583,8 @@ class RecoveryCoordinator:
             session=loaded_session,
             pending=pending,
         )
+        if task_id != pending.task_id:
+            raise TaskClaimLost("Pending user input lost its attached task identity.")
         resume_after_manual_recovery = False
         if effect_reconciliation is not None and candidate_intent is None:
             raise ToolEffectConflict("Receipt recovery lost the original user-input answer intent.")
@@ -1756,6 +1809,7 @@ class RecoveryCoordinator:
         self,
         request: UserInputRecoveryRequest,
         *,
+        task_id: str | None,
         before_mutation: RecoveryMutationHook | None = None,
         after_admission: RecoveryMutationHook | None = None,
         participant_context: CollaborationAccessContext | None = None,
@@ -1846,6 +1900,8 @@ class RecoveryCoordinator:
             session=loaded_session,
             pending=pending,
         )
+        if task_id != pending.task_id:
+            raise TaskClaimLost("Pending user input lost its attached task identity.")
         answer_request_digest = user_input_answer_request_digest(
             _user_input_recovery_answer_request(request, pending)
         )
@@ -1912,6 +1968,7 @@ class RecoveryCoordinator:
             pending_calls=pending.tool_calls,
             tool_call_id=request.tool_call_id,
         )
+        protected_answer = None
         if expired_replay is None:
             approval_support.validate_round_recovery_target(
                 events=await self._session_store.load_events(loaded_session.id),
@@ -1924,6 +1981,17 @@ class RecoveryCoordinator:
                     model_attempt_id=pending.model_attempt_id,
                 ),
             )
+            # A protected call cannot accept a manual result. Keep the original answer
+            # for receipt lookup; the fenced check below may still need to mark an
+            # executing effect as outcome_unknown.
+            if candidate_intent is not None and candidate_intent.resolution_stage == "answer":
+                effect = await ToolEffectStateOwner(self._session_store).resolve_call(
+                    loaded_session,
+                    tool_round_id=pending.tool_round_id,
+                    tool_call_id=pending_tool_call.tool_call_id,
+                )
+                if effect is not None:
+                    protected_answer = candidate_intent
         execution_profile_snapshot, invocation_context, _, _ = await self._prepare_gate_invocation(
             session=loaded_session,
             checkpoint=checkpoint,
@@ -1970,8 +2038,12 @@ class RecoveryCoordinator:
                 current_checkpoint,
                 pending=pending,
                 answer_request_digest=answer_request_digest,
-                resolution_stage="manual-recovery",
-                resolution_request_digest=resolution_request_digest,
+                resolution_stage="manual-recovery" if protected_answer is None else "answer",
+                resolution_request_digest=(
+                    resolution_request_digest
+                    if protected_answer is None
+                    else protected_answer.resolution_request_digest
+                ),
                 claim_run_epoch=current_session.run_epoch + 1,
                 pause_resolved_at=self._clock(),
                 redactor=self._secret_redactor,
@@ -1980,8 +2052,8 @@ class RecoveryCoordinator:
                     current_session.status is SessionStatus.INTERRUPTED
                 ),
             )
-            if expired_replay is not None and current_intent is not None:
-                # Receipt settlement rebinds accepted work; it must not turn
+            if current_intent is not None and (expired_replay is not None or protected_answer):
+                # Rebinding accepted work must not turn
                 # an executing resolution back into supersedable pending work.
                 claimed_intent = claimed_intent.model_copy(
                     update={"execution_state": current_intent.execution_state}
@@ -2143,7 +2215,7 @@ class RecoveryCoordinator:
         *,
         task_id: str | None = None,
         before_mutation: RecoveryMutationHook | None = None,
-        after_admission: RecoveryAdmissionHook | None = None,
+        after_admission: SettleAdmissionHook | None = None,
         on_admitted: Callable[[Session], None] | None = None,
         participant_context: CollaborationAccessContext | None = None,
     ) -> AsyncGenerator[Event, None]:
@@ -2170,7 +2242,7 @@ class RecoveryCoordinator:
         *,
         task_id: str | None = None,
         before_mutation: RecoveryMutationHook | None = None,
-        after_admission: RecoveryAdmissionHook | None = None,
+        after_admission: SettleAdmissionHook | None = None,
         on_admitted: Callable[[Session], None] | None = None,
         foreground_gate: GateReplay | None = None,
         participant_context: CollaborationAccessContext | None = None,
@@ -2312,6 +2384,8 @@ class RecoveryCoordinator:
             redactor=self._secret_redactor,
             runtime_session=loaded_session,
         )
+        if task_id != candidate_approval.task_id:
+            raise RuntimeError("Tool approval changed its attached task identity.")
         candidate_intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(
             checkpoint,
             redactor=self._secret_redactor,
@@ -2462,12 +2536,13 @@ class RecoveryCoordinator:
         pending_approval: PendingToolApproval | None = None
         pending_round: pending_rounds.PendingToolRound | None = None
         claimed_intent: pending_approval_reader.ApprovalResolutionIntent | None = None
+        decision_admitted = False
 
         def claim_exact_approval(
             _current_session: Session,
             checkpoint: dict[str, Any] | None,
         ) -> dict[str, Any] | None:
-            nonlocal claimed_intent, pending_approval, pending_round
+            nonlocal claimed_intent, decision_admitted, pending_approval, pending_round
             pending_approval, pending_round = _pending_approval_and_round_for_atomic_claim(
                 checkpoint,
                 approval_id=request.approval_id,
@@ -2547,6 +2622,7 @@ class RecoveryCoordinator:
                     ] = current_intent.model_dump(mode="json")
             if current_intent is not None:
                 claimed_intent = current_intent
+                decision_admitted = accepted_request
                 if foreground_gate is not None:
                     claimed_checkpoint = foreground_gate.select(
                         _current_session, claimed_checkpoint
@@ -2577,7 +2653,14 @@ class RecoveryCoordinator:
                 claimed_checkpoint,
                 redactor=self._secret_redactor,
             )
+            decision_admitted = claimed_intent is not None
             return claimed_checkpoint
+
+        async def after_approval_admission() -> Session | None:
+            # A conflicting retry can resume to report the interruption without
+            # admitting the decision. Recheck task authority but keep the deadline.
+            assert after_admission is not None
+            return await after_admission(decision_admitted=decision_admitted)
 
         try:
             (
@@ -2591,7 +2674,7 @@ class RecoveryCoordinator:
                 checkpoint_transform=claim_exact_approval,
                 execution_profile_snapshot=execution_profile_snapshot,
                 before_mutation=before_mutation,
-                after_admission=after_admission,
+                after_admission=after_approval_admission if after_admission is not None else None,
                 on_admitted=on_admitted,
                 invocation_context=invocation_context,
                 profile_adoption=profile_adoption,
@@ -2615,8 +2698,6 @@ class RecoveryCoordinator:
             ) from claim_conflict
         if pending_approval is None or pending_round is None:
             raise RuntimeError("Tool approval claim completed without approval state.")
-        if task_id != pending_approval.task_id:
-            raise RuntimeError("Tool approval changed its attached task identity.")
         rebind = (
             invocation_context.with_rebound_session
             if profile_adoption is None
@@ -2641,6 +2722,7 @@ class RecoveryCoordinator:
             budget_policy=budget_policy_snapshot,
             deferred_messages=pending_round.deferred_messages,
             claimed_resolution_intent=claimed_intent,
+            approval_retry_conflict=claimed_intent is not None and not decision_admitted,
             invocation_context=invocation_context,
             foreground_gate=foreground_gate,
             model_continuation_check=model_continuation_check,
@@ -3238,13 +3320,13 @@ class RecoveryCoordinator:
                 response = request.user_input_response
                 if response is None or response.input_id != record.intent.pause_id:
                     raise ToolEffectConflict("Receipt replay lacks its exact user-input response.")
+                # Reconciliation already binds the exact response. Manual recovery of a
+                # sibling can close the pause with the same answer but a different operation.
                 await self._user_input_evidence.exact_user_input_close_event(
                     session=session,
                     input_id=record.intent.pause_id,
                     receipt=consumption,
-                    expected_resolution_request_digest=user_input_resolution_request_digest(
-                        response
-                    ),
+                    expected_answer_request_digest=user_input_answer_request_digest(response),
                 )
             call_ids = consumption.intent.get("tool_call_ids")
             if (
@@ -3261,7 +3343,7 @@ class RecoveryCoordinator:
                 raise ToolEffectConflict("Receipt replay has conflicting consumption evidence.")
             if record.intent.approval_id is not None and (
                 consumption.intent.get("approval_id") != record.intent.approval_id
-                or consumption.intent.get("decision") != "approve"
+                or consumption.intent.get("decision") not in ("approve", "limit_reached")
                 or consumption.intent.get("requested_decision") != "approve"
             ):
                 raise ToolEffectConflict(
@@ -3301,6 +3383,7 @@ class RecoveryCoordinator:
         self,
         request: ToolRoundRecoveryRequest | ToolEffectReconciliationRequest,
         *,
+        task_id: str | None,
         before_mutation: RecoveryMutationHook | None = None,
         after_admission: RecoveryMutationHook | None = None,
         participant_context: CollaborationAccessContext | None = None,
@@ -3387,6 +3470,7 @@ class RecoveryCoordinator:
                 async with _close_delegated_event_stream(
                     self.resolve_user_input(
                         response,
+                        task_id=task_id,
                         participant_context=participant_context,
                         before_mutation=before_mutation,
                         after_admission=after_admission,
@@ -4873,6 +4957,7 @@ class RecoveryCoordinator:
         emit_resume_event: bool = True,
         enforce_expiry: bool = True,
         claimed_resolution_intent: pending_approval_reader.ApprovalResolutionIntent | None = None,
+        approval_retry_conflict: bool = False,
         recovery_closure_only: bool = False,
         invocation_context: InvocationContext | None = None,
         foreground_gate: GateReplay | None = None,
@@ -5263,6 +5348,7 @@ class RecoveryCoordinator:
                 )
                 request_budget_notify_events: list[Event] = []
                 recorded_tool_outcomes = list(recorded_outcomes.values())
+                staged_ids = {stage.tool_call_id for stage in publication_round.staged_terminals}
                 pending_tool_calls: list[runtime_records.ToolCallRequest] = []
                 executable_pending_tool_calls = 0
                 for pending_tool_call in approval_support.pending_round_tool_calls(
@@ -5272,6 +5358,9 @@ class RecoveryCoordinator:
                         continue
                     tool_call = approval_support.tool_call_request_from_pending(pending_tool_call)
                     pending_tool_calls.append(tool_call)
+                    # Validated stages still need publication, but not another dispatch.
+                    if tool_call.id in staged_ids:
+                        continue
                     policy_evidence = pending_approval_reader.effective_tool_policy_evidence(
                         pending_tool_call
                     )
@@ -5932,6 +6021,8 @@ class RecoveryCoordinator:
                         redactor=self._secret_redactor,
                     ),
                 }
+                if approval_retry_conflict:
+                    payload["approval_retry_conflict"] = True
                 if manual_recovery is not None:
                     payload["approval_id"] = pending_approval.approval_id
                     payload["tool_call_id"] = manual_recovery.tool_call_id
@@ -6579,13 +6670,6 @@ class RecoveryCoordinator:
             raise RuntimeError(
                 "User-input manual-recovery closure digest conflicts with its request."
             )
-        require_resolution_intent_matches_pending(
-            resolution_intent,
-            pending=pending,
-            answer_request_digest=answer_request_digest,
-            resolution_stage="manual-recovery",
-            resolution_request_digest=resolution_request_digest,
-        )
         tool_round_identity = ToolRoundIdentity(
             tool_round_id=pending.tool_round_id,
             model_step_id=pending.model_step_id,
@@ -6609,6 +6693,13 @@ class RecoveryCoordinator:
                 session,
                 tool_round_id=pending.tool_round_id,
                 tool_call_id=pending_tool_call.tool_call_id,
+            )
+            require_resolution_intent_matches_pending(
+                resolution_intent,
+                pending=pending,
+                answer_request_digest=answer_request_digest,
+                resolution_stage="manual-recovery",
+                resolution_request_digest=resolution_request_digest,
             )
             resolution_intent = await self._admit_user_input_resolution_execution(
                 session=session,
@@ -9836,72 +9927,6 @@ class RecoveryCoordinator:
             ):
                 emitted.append(published)
         return emitted
-
-
-def _user_input_recovery_answer_request(
-    request: UserInputRecoveryRequest, pending: PendingUserInput
-) -> UserInputRecoveryRequest:
-    """Keep a timer's accepted answer separate from new recovery authorization."""
-
-    if pending.wake is not None and request.answer_review_reference is None:
-        # A durable wake was answered by its timer without a human review reference.
-        # The original request still authorizes recovery and binds its replay digest.
-        return request.model_copy(update={"review_reference": None})
-    return request
-
-
-def _resumed_pause_type(pending: PendingUserInput) -> str:
-    """A woken sleep resumes as a wake, never as a person's answer."""
-
-    return (
-        _INTERRUPTION_TYPE_USER_INPUT_REQUIRED
-        if pending.wake is None
-        else WAKE_SCHEDULED_INTERRUPTION_TYPE
-    )
-
-
-def _replays_wake_delivery(foreground_gate: GateReplay | None, pending: PendingUserInput) -> bool:
-    """A subagent in the woken round paused and ended; its replay is this pause's wake.
-
-    The store-resolved replay carries the request the wake delivery itself
-    retained when it continued the round, so it keeps that authority. Nothing
-    a person sends reaches this path.
-    """
-
-    return (
-        foreground_gate is not None
-        and pending.wake is not None
-        and foreground_gate.record.get("kind") == "input"
-        and foreground_gate.record.get("action_id") == pending.input_id
-    )
-
-
-def _require_wake_authority(
-    pending: PendingUserInput,
-    response: UserInputResponse | UserInputRecoveryRequest,
-    *,
-    wake_delivery: bool,
-    claimed: bool,
-    now: datetime,
-) -> None:
-    """Only a due wake delivery, with the exact timer result, answers a sleep."""
-
-    if pending.wake is None:
-        if wake_delivery:
-            raise SessionRuntimePublicationConflict("The pending pause is not a session wake.")
-        return
-    if isinstance(response, UserInputRecoveryRequest):
-        if not claimed:
-            raise ValueError("A sleeping session resumes only when its wake task runs.")
-    elif not wake_delivery:
-        raise ValueError(
-            "This tool call belongs to a sleep_until wake; only its wake task "
-            "continues it. Interrupt the session to stop waiting."
-        )
-    if response.answer != session_wake_tool_result(pending):
-        raise SessionRuntimePublicationConflict("Session wake result conflicts with its pause.")
-    if now < pending.wake.deadline:
-        raise SessionRuntimePublicationConflict("Session wake is not due yet.")
 
 
 def _has_run_budget_limit(limits: tuple[BudgetLimit, ...]) -> bool:

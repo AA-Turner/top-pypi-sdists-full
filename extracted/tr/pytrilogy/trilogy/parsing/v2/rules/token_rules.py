@@ -14,7 +14,9 @@ from trilogy.core.enums import (
     Purpose,
     WindowType,
 )
-from trilogy.core.models.author import Comment, Concept, Function
+from trilogy.core.models.author.concept import Concept
+from trilogy.core.models.author.functions import Function
+from trilogy.core.models.author.lineage import Comment
 from trilogy.parsing.exceptions import ParseError
 from trilogy.parsing.v2.rules_context import RuleContext, TokenHydrator
 from trilogy.parsing.v2.syntax import SyntaxToken, SyntaxTokenKind
@@ -82,6 +84,10 @@ def PLUS_OR_MINUS(token: SyntaxToken, context: RuleContext) -> str:
 
 
 def MULTIPLY_DIVIDE_PERCENT(token: SyntaxToken, context: RuleContext) -> str:
+    return token.value
+
+
+def POWER_OPERATOR(token: SyntaxToken, context: RuleContext) -> str:
     return token.value
 
 
@@ -256,6 +262,7 @@ TOKEN_HYDRATORS: dict[SyntaxTokenKind, TokenHydrator] = {
     SyntaxTokenKind.COMPARISON_OPERATOR: COMPARISON_OPERATOR,
     SyntaxTokenKind.PLUS_OR_MINUS: PLUS_OR_MINUS,
     SyntaxTokenKind.MULTIPLY_DIVIDE_PERCENT: MULTIPLY_DIVIDE_PERCENT,
+    SyntaxTokenKind.POWER_OPERATOR: POWER_OPERATOR,
     SyntaxTokenKind.CONCEPTS: CONCEPTS,
     SyntaxTokenKind.DATASOURCES: DATASOURCES,
     SyntaxTokenKind.LOGICAL_AND: LOGICAL_AND,

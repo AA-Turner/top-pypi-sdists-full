@@ -42,8 +42,8 @@ class PostLeadStoreShareOutboundBodyRowsItem:
             `owner_override:gb_seed_claim_personal_2026-12-11T21:16Z` releases a UK personal address under the owner's
             21:16Z ruling. Any other non-blank value is not the override.
         address_source (str | Unset): Optional, `zh_launch` rows (ZH LAUNCHLEGAL1): where the address was found:
-            `published_on_site`, `role_address`, `person_on_own_domain`, `free_mail` or `other`. In CA/AU/NZ (published-
-            address law) any value other than the first two stops the send `address_not_published`.
+            `published_on_site`, `role_address`, `person_on_own_domain`, `free_mail` or `other`. Stored for the record; it
+            refuses nothing.
         job_title (str | Unset):
         job_url (str | Unset): https only.
         job_ref (str | Unset):

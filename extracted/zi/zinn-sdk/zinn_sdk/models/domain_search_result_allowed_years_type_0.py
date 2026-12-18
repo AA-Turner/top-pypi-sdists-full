@@ -11,9 +11,9 @@ T = TypeVar("T", bound="DomainSearchResultAllowedYearsType0")
 
 @_attrs_define
 class DomainSearchResultAllowedYearsType0:
-    """s1014 DOMAINS: the registration terms (years) this name can be bought for — the extension's own range (one year for
-    a premium quote). Null on a row that cannot be bought. The dashboard's and the basket's term pickers read it;
-    nothing is typed.
+    """The registration terms (years) this name can be bought for — the extension's own range (one year for a premium
+    quote). Null on a row that cannot be bought. The dashboard's and the basket's term pickers read it; nothing is
+    typed.
 
         Attributes:
             min_ (int):

@@ -34,6 +34,7 @@ pub(super) struct CompileExecOutcome {
     pub(super) stdout: Arc<Vec<u8>>,
     pub(super) stderr: Arc<Vec<u8>>,
     pub(super) depfile_strategy: DepfileStrategy,
+    pub(super) is_plain_assembly: bool,
     pub(super) dependency_scan: Option<crate::depgraph::ScanResult>,
     pub(super) pre_hashed: Option<HashMap<NormalizedPath, ContentHash>>,
     pub(super) compiler_priority_decision: crate::daemon::process::CompilePriorityDecision,
@@ -101,14 +102,17 @@ pub(super) async fn run_compile_exec(req: CompileExecRequest<'_>) -> CompileExec
     // ── Phase: compiler exec (with depfile injection) ────────────────
     let pre_exec_ns = compile_start.elapsed().as_nanos() as u64;
     let t_exec = std::time::Instant::now();
-    let supports_depfile = compilation.family.supports_depfile();
-    let inject_header_trace = should_inject_header_trace_for_source(
-        dependency_mode,
-        compilation.family,
-        source_path.as_path(),
-        effective_args,
-        dep_flags,
-    );
+    let plain_asm =
+        is_non_preprocessed_assembly(compilation.family, source_path.as_path(), effective_args);
+    let supports_depfile = compilation.family.supports_depfile() && !plain_asm;
+    let inject_header_trace = !plain_asm
+        && should_inject_header_trace_for_source(
+            dependency_mode,
+            compilation.family,
+            source_path.as_path(),
+            effective_args,
+            dep_flags,
+        );
     let use_mmd = matches!(
         compilation.family,
         crate::compiler::CompilerFamily::Gcc | crate::compiler::CompilerFamily::Clang
@@ -172,6 +176,42 @@ pub(super) async fn run_compile_exec(req: CompileExecRequest<'_>) -> CompileExec
             // daemon's own header scanner supplies the dependencies, and leave
             // the caller's stdout alone.
             Some(ShowIncludesMode::UserOnly) => {}
+        }
+    }
+
+    // soldr#4778: the parallel rustc frontend, added after the cache key was
+    // computed so the requested width never reaches a key or a fingerprint.
+    let mut adaptive_frontend = false;
+    if is_rustc {
+        use crate::daemon::server::frontend_jobs;
+        let value = crate::daemon::server::keys::client_env_value(
+            client_env.as_deref(),
+            frontend_jobs::FRONTEND_JOBS_ENV,
+        );
+        let requested = frontend_jobs::requested_frontend_jobs(value);
+        let adaptive = value == Some("adaptive")
+            && !crate::compiler::is_dylint_driver(&compiler.to_string_lossy())
+            && !effective_args.iter().any(|arg| arg == "--")
+            && frontend_jobs::is_parallel_frontend_candidate(effective_args);
+        if requested.is_some() || adaptive {
+            let probe_compiler = compiler.as_path().to_path_buf();
+            let probe_env = client_env.clone();
+            let is_dylint = crate::compiler::is_dylint_driver(&compiler.to_string_lossy());
+            let accepts = tokio::task::spawn_blocking(move || {
+                frontend_jobs::compiler_accepts_unstable_flags(
+                    &probe_compiler,
+                    probe_env.as_deref(),
+                    is_dylint,
+                )
+            })
+            .await
+            .unwrap_or(false);
+            adaptive_frontend = adaptive && accepts;
+            extra_args.extend(frontend_jobs::frontend_jobs_args(
+                effective_args,
+                requested,
+                accepts,
+            ));
         }
     }
 
@@ -392,7 +432,7 @@ pub(super) async fn run_compile_exec(req: CompileExecRequest<'_>) -> CompileExec
             }
         };
     let exclusive_requested = resource_admission.exclusive_requested;
-    let (compiler_admission, available_before) =
+    let (mut compiler_admission, available_before) =
         match crate::daemon::server::compile_resource_gate::acquire_compiler_admission(
             state,
             resource_admission,
@@ -406,6 +446,21 @@ pub(super) async fn run_compile_exec(req: CompileExecRequest<'_>) -> CompileExec
                 })
             }
         };
+    // An adaptive host reserves workers only at the final launch boundary.
+    // Keep fixed widths on their existing response-file path.
+    if adaptive_frontend {
+        use crate::daemon::server::frontend_jobs;
+        if let Some(budget) = compiler_admission.frontend_budget() {
+            let jobs = budget().min(8);
+            if jobs > 1 {
+                builder = builder.args(&frontend_jobs::frontend_jobs_args(
+                    effective_args,
+                    Some(jobs),
+                    true,
+                ));
+            }
+        }
+    }
     if compiler_admission.is_exclusive() {
         tracing::info!(
             event = "compile_exclusive",
@@ -658,6 +713,7 @@ pub(super) async fn run_compile_exec(req: CompileExecRequest<'_>) -> CompileExec
         stdout,
         stderr,
         depfile_strategy,
+        is_plain_assembly: plain_asm,
         dependency_scan,
         pre_hashed,
         compiler_priority_decision,
@@ -832,6 +888,46 @@ fn should_inject_header_trace_for_source(
         && !use_full_clang_depfile_for_cpp(family, source)
 }
 
+/// soldr#4979: GCC and Clang skip the C preprocessor on lowercase `.s`
+/// assembly (unless `-x` overrides the language to a preprocessed mode like
+/// `assembler-with-cpp`), so injected `-MMD`/`-MF`/`-H` flags produce no
+/// depfile. Detecting plain assembly up front prevents a missing injected
+/// depfile from poisoning the context with `has_computed = true`.
+pub(super) fn is_non_preprocessed_assembly(
+    family: crate::compiler::CompilerFamily,
+    source: &Path,
+    args: &[String],
+) -> bool {
+    if !matches!(
+        family,
+        crate::compiler::CompilerFamily::Gcc | crate::compiler::CompilerFamily::Clang
+    ) {
+        return false;
+    }
+    let mut explicit_lang: Option<&str> = None;
+    let mut idx = 0;
+    while idx < args.len() {
+        let arg = args[idx].as_str();
+        if arg == "-x" {
+            if let Some(lang) = args.get(idx + 1) {
+                explicit_lang = Some(lang.as_str());
+                idx += 2;
+                continue;
+            }
+        } else if let Some(lang) = arg.strip_prefix("-x") {
+            if !lang.is_empty() {
+                explicit_lang = Some(lang);
+            }
+        }
+        idx += 1;
+    }
+    match explicit_lang {
+        Some("assembler") => true,
+        Some("none") | None => source.extension() == Some(std::ffi::OsStr::new("s")),
+        Some(_) => false,
+    }
+}
+
 #[cfg(test)]
 #[path = "compile_exec_tests.rs"]
 mod tests;
@@ -885,6 +981,7 @@ fn remote_outcome(
         stdout: Arc::new(stdout),
         stderr: Arc::new(stderr),
         depfile_strategy,
+        is_plain_assembly: false,
         dependency_scan,
         pre_hashed: None,
         compiler_priority_decision: crate::daemon::process::CompilePriorityDecision {

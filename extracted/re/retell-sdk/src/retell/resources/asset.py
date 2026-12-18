@@ -8,7 +8,7 @@ import httpx
 
 from ..types import asset_create_params
 from .._files import deepcopy_with_paths
-from .._types import Body, Query, Headers, NotGiven, FileTypes, not_given
+from .._types import Body, Omit, Query, Headers, NotGiven, FileTypes, omit, not_given
 from .._utils import extract_files, maybe_transform, async_maybe_transform
 from .._compat import cached_property
 from .._resource import SyncAPIResource, AsyncAPIResource
@@ -48,6 +48,7 @@ class AssetResource(SyncAPIResource):
         self,
         *,
         file: FileTypes,
+        idempotency_key: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
         extra_headers: Headers | None = None,
@@ -59,15 +60,19 @@ class AssetResource(SyncAPIResource):
         """Upload an image or audio asset.
 
         Audio is normalized to headerless mono PCM16 at
-        24 kHz and can be referenced by `custom_on_hold_music_asset_id` on warm and
-        agentic-warm transfer options. Accepted audio formats are MP3, WAV, WebM, OGG,
-        M4A, AAC, and FLAC. The maximum upload size is 10 MB and audio duration is
-        limited to 210 seconds.
+        24 kHz and can be referenced by `custom_ambient_sound_asset_id` on agents or
+        `custom_on_hold_music_asset_id` on transfer options. Accepted audio formats are
+        MP3, WAV, WebM, OGG, M4A, AAC, and FLAC. The maximum upload size is 10 MB and
+        audio duration is limited to 210 seconds.
 
         Args:
           file: Image or audio file to upload. Images support PNG, JPEG, GIF, WebP, and SVG.
               Audio supports MP3, WAV, WebM, OGG, M4A, AAC, and FLAC. Maximum size is 10 MB;
               audio is limited to 210 seconds.
+
+          idempotency_key: Reuse this key when retrying an upload within one hour. The same caller in the
+              same organization receives the first successful asset, even if the file changes.
+              Use a new key for each new upload. Omitting the key creates a new asset.
 
           extra_headers: Send extra headers
 
@@ -77,7 +82,13 @@ class AssetResource(SyncAPIResource):
 
           timeout: Override the client-level default timeout for this request, in seconds
         """
-        body = deepcopy_with_paths({"file": file}, [["file"]])
+        body = deepcopy_with_paths(
+            {
+                "file": file,
+                "idempotency_key": idempotency_key,
+            },
+            [["file"]],
+        )
         files = extract_files(cast(Mapping[str, object], body), paths=[["file"]])
         # It should be noted that the actual Content-Type header that will be
         # sent to the server will contain a `boundary` parameter, e.g.
@@ -122,6 +133,7 @@ class AsyncAssetResource(AsyncAPIResource):
         self,
         *,
         file: FileTypes,
+        idempotency_key: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
         extra_headers: Headers | None = None,
@@ -133,15 +145,19 @@ class AsyncAssetResource(AsyncAPIResource):
         """Upload an image or audio asset.
 
         Audio is normalized to headerless mono PCM16 at
-        24 kHz and can be referenced by `custom_on_hold_music_asset_id` on warm and
-        agentic-warm transfer options. Accepted audio formats are MP3, WAV, WebM, OGG,
-        M4A, AAC, and FLAC. The maximum upload size is 10 MB and audio duration is
-        limited to 210 seconds.
+        24 kHz and can be referenced by `custom_ambient_sound_asset_id` on agents or
+        `custom_on_hold_music_asset_id` on transfer options. Accepted audio formats are
+        MP3, WAV, WebM, OGG, M4A, AAC, and FLAC. The maximum upload size is 10 MB and
+        audio duration is limited to 210 seconds.
 
         Args:
           file: Image or audio file to upload. Images support PNG, JPEG, GIF, WebP, and SVG.
               Audio supports MP3, WAV, WebM, OGG, M4A, AAC, and FLAC. Maximum size is 10 MB;
               audio is limited to 210 seconds.
+
+          idempotency_key: Reuse this key when retrying an upload within one hour. The same caller in the
+              same organization receives the first successful asset, even if the file changes.
+              Use a new key for each new upload. Omitting the key creates a new asset.
 
           extra_headers: Send extra headers
 
@@ -151,7 +167,13 @@ class AsyncAssetResource(AsyncAPIResource):
 
           timeout: Override the client-level default timeout for this request, in seconds
         """
-        body = deepcopy_with_paths({"file": file}, [["file"]])
+        body = deepcopy_with_paths(
+            {
+                "file": file,
+                "idempotency_key": idempotency_key,
+            },
+            [["file"]],
+        )
         files = extract_files(cast(Mapping[str, object], body), paths=[["file"]])
         # It should be noted that the actual Content-Type header that will be
         # sent to the server will contain a `boundary` parameter, e.g.

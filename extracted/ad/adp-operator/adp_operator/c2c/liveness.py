@@ -118,10 +118,10 @@ class LivenessMonitor:
         with self._lock:
             previous = self._observers.get(instance_id)
             relationships = self._relationship_instances_locked()
-            if previous is None and (
-                (instance_id in desired and instance_id > own_instance_id)
-                or instance_id in self._connection_instances.values()
-                or len(relationships) >= MAX_OBSERVER_CONNECTIONS
+            if (
+                previous is None
+                and instance_id not in relationships
+                and len(relationships) >= MAX_OBSERVER_CONNECTIONS
             ):
                 logging.info(
                     "[存活] 拒绝入站观察: own=%s peer=%s desired=%s "
@@ -176,7 +176,10 @@ class LivenessMonitor:
                 "node_id": current.get("node_id"),
             }
             self._observers.pop(instance_id, None)
-            should_suspect = instance_id in self._formal_observers
+            should_suspect = (
+                instance_id in self._formal_observers
+                and instance_id not in self._connection_instances.values()
+            )
         self.registry.set_observer_topology_stable(False)
         self._update_registry_neighbors()
         if should_suspect:
@@ -506,8 +509,8 @@ class LivenessMonitor:
         return min(candidates, key=lambda item: (item[2], item[0])) if candidates else None
 
     def _drop_outbound(self, peer_id: str) -> None:
-        connection = self._connections.pop(peer_id, None)
         with self._lock:
+            connection = self._connections.pop(peer_id, None)
             instance_id = self._connection_instances.pop(peer_id, None)
             self._connection_started.pop(peer_id, None)
             if instance_id is not None:
@@ -516,6 +519,38 @@ class LivenessMonitor:
             return
         self.registry.set_observer_topology_stable(False)
         connection.close()
+
+    def resolve_duplicate_observer(self, instance_id: str) -> bool:
+        """Keep one TCP session when both peers initiated an observation."""
+        _, own_instance_id = self.state.identity()
+        with self._lock:
+            inbound = self._observers.get(instance_id)
+            outbound_peer = next((
+                peer_id for peer_id, connected_instance in
+                self._connection_instances.items()
+                if connected_instance == instance_id
+            ), None)
+            if inbound is None or outbound_peer is None:
+                return False
+            if own_instance_id < instance_id:
+                # Both sides choose the smaller instance as the initiator.
+                self._observers.pop(instance_id, None)
+                discarded = inbound.get("session")
+                outbound_peer = None
+            else:
+                discarded = None
+        if outbound_peer is not None:
+            self._drop_outbound(outbound_peer)
+        elif discarded is not None:
+            discarded.close()
+        self.registry.set_observer_topology_stable(False)
+        self._update_registry_neighbors()
+        logging.info(
+            "[存活] 去除重复观察连接: own=%s peer=%s retained=%s",
+            own_instance_id, instance_id,
+            "outbound" if outbound_peer is None else "inbound",
+        )
+        return outbound_peer is None
 
     def _observe(self, peer_id: str, peer: dict[str, Any]) -> None:
         connection = self._connections.get(peer_id)
@@ -580,6 +615,7 @@ class LivenessMonitor:
                     self._peer_observation.pop(peer["instance_id"], None)
             # observe_ack 证明同一实例仍可达，不能继续沿用最初发现时间触发 TTL。
             self.registry.refresh_if_unchanged(peer_id, peer)
+            self.resolve_duplicate_observer(peer["instance_id"])
         except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as error:
             self._drop_outbound(peer_id)
             logging.info(
@@ -587,7 +623,10 @@ class LivenessMonitor:
                 peer.get("instance_id"),
                 error,
             )
-            self._publish_suspect(peer)
+            with self._lock:
+                still_observed = peer.get("instance_id") in self._observers
+            if not still_observed:
+                self._publish_suspect(peer)
 
     def _own_snapshot_locked(self, desired: set[str]) -> dict[str, Any]:
         node_id, instance_id = self.state.identity()

@@ -12,9 +12,8 @@ T = TypeVar("T", bound="SeoPlannedLinkMonitorType0")
 
 @_attrs_define
 class SeoPlannedLinkMonitorType0:
-    """The last monthly check of a placed link (DAY-1100), null before the first one: the target link is still on the page,
-    still followed, and whether Google has the page (`indexed` null = the index check could not answer, never "not
-    indexed").
+    """The last monthly check of a placed link, null before the first one: the target link is still on the page, still
+    followed, and whether Google has the page (`indexed` null = the index check could not answer, never "not indexed").
 
         Attributes:
             present (bool):

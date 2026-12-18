@@ -1332,6 +1332,8 @@ class CayuApp(
         self._notice_store = notice_store
         # Set when an agent registers a wake tool; task workers then reconcile wakes.
         self._uses_session_wakes = False
+        # And when one may wake a call early (``may_wake_early``): its notices and sweep.
+        self._early_wakes: Any = None
         self._external_wait_hosting: ExternalWaitHosting | None = None
         self._tool_authorization_grant_hosting: ToolAuthorizationGrantHosting | None = None
         self._tool_call_preauthorization_hosting: ToolCallPreauthorizationHosting | None = None
@@ -1398,6 +1400,8 @@ class CayuApp(
         self._runtime_hooks = tuple(hooks)
         self._loop_policies = tuple(policies)
         self._configure_human_review(human_review_policy, self._public_authority_alias_codec)
+        codec = self._public_authority_alias_codec
+        self._knowledge_checks._bind_application(None if codec is None else codec.keyring, clock)
         self._loop_policy_execution_profile_identities = policy_execution_profile_identities
         self._mcp_manifest_policy = manifest_policy
         self._tool_result_projection_policy = result_projection_policy
@@ -2020,6 +2024,8 @@ class CayuApp(
             foreground_gate_policy_owner=self._foreground_gate_policy_owner,
             require_participant_execution=self._require_participant_execution,
             task_store=self.task_store,
+            linked_continuation_task_id=self._session_tasks.linked_continuation_task_id,
+            require_continuation_task_authority=self._session_tasks.require_continuation_task_authority,
             fail_deadline_task=self._session_tasks.fail_task_for_execution_deadline,
             event_writer=self._event_writer,
             session_control=self._session_control,
@@ -5889,6 +5895,7 @@ class CayuApp(
             *self._session_control.stopped_handoff_heartbeats(),
             *abandoned_task_lease_operations(self._admission),
             *retained_local_execution_tasks(self._admission),
+            *(self._early_wakes.pending() if self._early_wakes is not None else ()),
         }
 
     def _detached_recovery_work(self) -> set[asyncio.Future[Any]]:
@@ -8936,6 +8943,7 @@ class CayuApp(
         task_handoff_id = response.task_handoff_id
         admission = DeadlineOutcomeAdmission()
         stream = self._recovery_coordinator.resolve_user_input(
+            task_id=task_id,
             on_admitted=admission.observe,
             response=response,
             participant_context=participant_context,
@@ -9051,6 +9059,7 @@ class CayuApp(
         task_worker_id = request.task_worker_id
         task_handoff_id = request.task_handoff_id
         stream = self._recovery_coordinator.recover_user_input_request(
+            task_id=task_id,
             request=request,
             participant_context=participant_context,
             before_mutation=lambda: self._require_continuation_recovery_execution(
@@ -9674,6 +9683,7 @@ class CayuApp(
         task_worker_id = request.task_worker_id
         task_handoff_id = request.task_handoff_id
         stream = self._recovery_coordinator.recover_tool_round_request(
+            task_id=task_id,
             request=request,
             participant_context=participant_context,
             before_mutation=lambda: self._require_continuation_recovery_execution(

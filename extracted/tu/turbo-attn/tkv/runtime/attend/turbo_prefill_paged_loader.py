@@ -679,6 +679,44 @@ def turbo_prefill_from_paged_cache_varlen(
             # (int8_served.mixed_runs). Every choice reads host values only.
             from tkv.kernels.cuda.prefill.int8_served import served_int8_launch
 
+            if (
+                num_splits > 1
+                and block_table_i32.shape[0] == 1
+                and q.shape[0] in (8, 16)
+                and H_kv == 2
+                and k_bit_width == v_bit_width == 4
+                and vq_mode_k
+                and vq_mode_v
+                and causal
+                and fresh_key is None
+                and fresh_value is None
+                and ancestor_mask is None
+                and block_sparse is None
+                and learnable_sink is None
+                and rel_bias is None
+                and alibi_slopes is None
+                and not softcap
+                and lse_out is None
+                and window_size_left in (None, -1)
+                and window_size_right in (None, -1, 0)
+            ):
+                from tkv.runtime.attend.compact_select import measured
+
+                compact = measured(
+                    q,
+                    kv_cache,
+                    block_table_i32,
+                    cu_seqlens_k_i32,
+                    stock=num_splits,
+                    ring=ring,
+                    out=out,
+                    kc=k_centroids,
+                    vc=v_centroids,
+                    scale=head_dim**-0.5 if softmax_scale is None else softmax_scale,
+                )
+                if compact is not None:
+                    _record_route("compact_verify", k_bit_width, v_bit_width, kv_cache)
+                    return compact
             _record_route("turbo_attn_int8", k_bit_width, v_bit_width, kv_cache)
             return served_int8_launch(
                 q,

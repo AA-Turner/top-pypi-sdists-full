@@ -79,7 +79,7 @@ class PlatformTransfer:
             (`source_url`, `source_access`, `source_credentials`, `target_url`, `target_access`, `target_credentials`,
             `contact_email`). Empty when complete.
         intake_completed_at (datetime.datetime | None | Unset):
-        preview_url (str | Unset): The free preview to check
+        preview_url (str | Unset): The free preview to check, once ready.
         events (list[PlatformTransferEvent] | Unset): The customer-visible trail only. Staff notes name vendors and what
             a job cost us, and never appear here.
     """

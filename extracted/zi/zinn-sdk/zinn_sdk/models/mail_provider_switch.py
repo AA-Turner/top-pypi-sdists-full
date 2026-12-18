@@ -19,10 +19,9 @@ T = TypeVar("T", bound="MailProviderSwitch")
 class MailProviderSwitch:
     """
     Attributes:
-        provider (MailProvider): Which provider serves a domain's mail. `custom` is **the reseller's own provider**
-            (W40-MAIL, owner ruling 2026-09-06): a white-label reseller sells mail they buy elsewhere, declares its MX / SPF
-            / DKIM / autodiscover / client hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is
-            defaulted for it.
+        provider (MailProvider): Which provider serves a domain's mail. `custom` is **the reseller's own provider**: a
+            white-label reseller sells mail they buy elsewhere, declares its MX / SPF / DKIM / autodiscover / client
+            hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for it.
         provider_config (MailProviderConfig | None | Unset): Required in effect when `provider` is `custom` (an empty MX
             list is refused); ignored otherwise. A `custom` → `custom` call with **different** values is a re-declaration —
             the corrected records are published — rather than the no-op.

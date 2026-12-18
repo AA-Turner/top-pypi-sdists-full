@@ -1,25 +1,26 @@
 Metadata-Version: 2.4
 Name: sqlbuild
-Version: 0.377.0
+Version: 0.381.0
 Requires-Dist: duckdb==2.0.0
 Requires-Dist: filelock>=3.20.3
 Requires-Dist: orjson>=3.11.7
 Requires-Dist: packaging>=24
 Requires-Dist: pydantic-settings>=2,<3
 Requires-Dist: pyyaml>=6.0.2
-Requires-Dist: sqlbuild-cli==0.377.0
-Requires-Dist: sqlload-api==0.100.0
-Requires-Dist: sqlbabel==0.93.0
+Requires-Dist: sqlbuild-cli==0.381.0
+Requires-Dist: sqlload-api==0.104.0
+Requires-Dist: sqlbabel==0.100.0
 Requires-Dist: google-cloud-bigquery>=3.37.0 ; extra == 'bigquery'
 Requires-Dist: clickhouse-connect>=0.15 ; extra == 'clickhouse'
 Requires-Dist: dagster>=1.13.0 ; extra == 'dagster'
 Requires-Dist: dagster-webserver>=1.13.0 ; extra == 'dagster'
+Requires-Dist: databricks-sdk>=0.47.0 ; extra == 'databricks'
 Requires-Dist: databricks-sql-connector[pyarrow]>=4.2.6 ; extra == 'databricks'
 Requires-Dist: jinja2>=3.1 ; extra == 'dbt'
 Requires-Dist: psycopg[binary]>=3.2.0 ; extra == 'postgres'
 Requires-Dist: rivers>=0.1.4 ; extra == 'rivers'
 Requires-Dist: snowflake-connector-python>=4.7.1,<5 ; extra == 'snowflake'
-Requires-Dist: pymssql>=2.3.0 ; extra == 'sqlserver'
+Requires-Dist: mssql-python>=1.19.0,<2 ; extra == 'sqlserver'
 Provides-Extra: bigquery
 Provides-Extra: clickhouse
 Provides-Extra: dagster

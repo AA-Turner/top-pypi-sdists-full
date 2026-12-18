@@ -75,8 +75,8 @@ def sync_detailed(
 
      Creates the board **and a working default pipeline** — Requests · Backlog · In progress · Review ·
     Done — with *Requests* marked as the client intake column and *Requests*, *In progress* and *Done*
-    already client-visible. ⛔ Not a placeholder (§2.41): the board is usable by an agency and by its
-    client the moment it exists, rather than after a configuration step nobody documents.
+    already client-visible. ⛔ Not a placeholder: the board is usable by an agency and by its client the
+    moment it exists, rather than after a configuration step nobody documents.
 
     Requires the `agency_project_board` entitlement on the acting org.
 
@@ -111,8 +111,8 @@ def sync(
 
      Creates the board **and a working default pipeline** — Requests · Backlog · In progress · Review ·
     Done — with *Requests* marked as the client intake column and *Requests*, *In progress* and *Done*
-    already client-visible. ⛔ Not a placeholder (§2.41): the board is usable by an agency and by its
-    client the moment it exists, rather than after a configuration step nobody documents.
+    already client-visible. ⛔ Not a placeholder: the board is usable by an agency and by its client the
+    moment it exists, rather than after a configuration step nobody documents.
 
     Requires the `agency_project_board` entitlement on the acting org.
 
@@ -142,8 +142,8 @@ async def asyncio_detailed(
 
      Creates the board **and a working default pipeline** — Requests · Backlog · In progress · Review ·
     Done — with *Requests* marked as the client intake column and *Requests*, *In progress* and *Done*
-    already client-visible. ⛔ Not a placeholder (§2.41): the board is usable by an agency and by its
-    client the moment it exists, rather than after a configuration step nobody documents.
+    already client-visible. ⛔ Not a placeholder: the board is usable by an agency and by its client the
+    moment it exists, rather than after a configuration step nobody documents.
 
     Requires the `agency_project_board` entitlement on the acting org.
 
@@ -176,8 +176,8 @@ async def asyncio(
 
      Creates the board **and a working default pipeline** — Requests · Backlog · In progress · Review ·
     Done — with *Requests* marked as the client intake column and *Requests*, *In progress* and *Done*
-    already client-visible. ⛔ Not a placeholder (§2.41): the board is usable by an agency and by its
-    client the moment it exists, rather than after a configuration step nobody documents.
+    already client-visible. ⛔ Not a placeholder: the board is usable by an agency and by its client the
+    moment it exists, rather than after a configuration step nobody documents.
 
     Requires the `agency_project_board` entitlement on the acting org.
 

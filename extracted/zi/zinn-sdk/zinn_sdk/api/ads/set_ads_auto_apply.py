@@ -87,7 +87,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SetAdsAutoApplyBody,
 ) -> Response[AdsChange | Error]:
-    """Switch one of Google's auto-apply types off, or back on (za-194).
+    """Switch one of Google's auto-apply types off, or back on.
 
      Gated on `ads.manage`. Sets the account's recommendation subscription for `type` to `PAUSED`
     (`enabled: false`) or `ENABLED`, as an approve-first change approved by the caller and sent by the
@@ -124,7 +124,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SetAdsAutoApplyBody,
 ) -> AdsChange | Error | None:
-    """Switch one of Google's auto-apply types off, or back on (za-194).
+    """Switch one of Google's auto-apply types off, or back on.
 
      Gated on `ads.manage`. Sets the account's recommendation subscription for `type` to `PAUSED`
     (`enabled: false`) or `ENABLED`, as an approve-first change approved by the caller and sent by the
@@ -156,7 +156,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SetAdsAutoApplyBody,
 ) -> Response[AdsChange | Error]:
-    """Switch one of Google's auto-apply types off, or back on (za-194).
+    """Switch one of Google's auto-apply types off, or back on.
 
      Gated on `ads.manage`. Sets the account's recommendation subscription for `type` to `PAUSED`
     (`enabled: false`) or `ENABLED`, as an approve-first change approved by the caller and sent by the
@@ -191,7 +191,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SetAdsAutoApplyBody,
 ) -> AdsChange | Error | None:
-    """Switch one of Google's auto-apply types off, or back on (za-194).
+    """Switch one of Google's auto-apply types off, or back on.
 
      Gated on `ads.manage`. Sets the account's recommendation subscription for `type` to `PAUSED`
     (`enabled: false`) or `ENABLED`, as an approve-first change approved by the caller and sent by the

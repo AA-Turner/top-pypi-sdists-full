@@ -96,16 +96,16 @@ def sync_detailed(
     limit: int | Unset = 50,
 ) -> Response[AdsAcquisitionQuality | Error]:
     """Customer quality per keyword, ad group and country — bad-customer rate against the rest of the
-    account (za-215).
+    account.
 
      Gated on `ads.view`. Refreshed by the connection's daily audit — never a network call in the
     request. Every paid customer is traced to the keyword, ad group and country that acquired them; a
     customer is BAD when (per `basis`) they were refunded, charged back, cancelled within
     `rule.early_cancel_days` days, or opened many support tickets. A customer's account reads only its
-    own checkout connectors' sales (za-119): a connector reports refunds only, so its `basis` is
-    `[refund]` and it has no country rows. Rates are integer basis points; `baseline_bp` on a row is the
-    REST of the account (the term left out). `verdict`: `finding` (an open one-click suggestion to pause
-    the keyword or ad group, or exclude the country; Apply is `POST …/findings/{id}/apply`, with Undo),
+    own checkout connectors' sales: a connector reports refunds only, so its `basis` is `[refund]` and
+    it has no country rows. Rates are integer basis points; `baseline_bp` on a row is the REST of the
+    account (the term left out). `verdict`: `finding` (an open one-click suggestion to pause the keyword
+    or ad group, or exclude the country; Apply is `POST …/findings/{id}/apply`, with Undo),
     `owner_locked`, `held_sample` (fewer than `rule.min_bad` bad customers), `held_baseline` (the rest
     of the account has fewer than `rule.min_baseline_paid` paid customers), `held_rate` (below
     `rule.rate_factor` times the rest). No buyer is ever named. Paged, never capped: `total` is every
@@ -147,16 +147,16 @@ def sync(
     limit: int | Unset = 50,
 ) -> AdsAcquisitionQuality | Error | None:
     """Customer quality per keyword, ad group and country — bad-customer rate against the rest of the
-    account (za-215).
+    account.
 
      Gated on `ads.view`. Refreshed by the connection's daily audit — never a network call in the
     request. Every paid customer is traced to the keyword, ad group and country that acquired them; a
     customer is BAD when (per `basis`) they were refunded, charged back, cancelled within
     `rule.early_cancel_days` days, or opened many support tickets. A customer's account reads only its
-    own checkout connectors' sales (za-119): a connector reports refunds only, so its `basis` is
-    `[refund]` and it has no country rows. Rates are integer basis points; `baseline_bp` on a row is the
-    REST of the account (the term left out). `verdict`: `finding` (an open one-click suggestion to pause
-    the keyword or ad group, or exclude the country; Apply is `POST …/findings/{id}/apply`, with Undo),
+    own checkout connectors' sales: a connector reports refunds only, so its `basis` is `[refund]` and
+    it has no country rows. Rates are integer basis points; `baseline_bp` on a row is the REST of the
+    account (the term left out). `verdict`: `finding` (an open one-click suggestion to pause the keyword
+    or ad group, or exclude the country; Apply is `POST …/findings/{id}/apply`, with Undo),
     `owner_locked`, `held_sample` (fewer than `rule.min_bad` bad customers), `held_baseline` (the rest
     of the account has fewer than `rule.min_baseline_paid` paid customers), `held_rate` (below
     `rule.rate_factor` times the rest). No buyer is ever named. Paged, never capped: `total` is every
@@ -193,16 +193,16 @@ async def asyncio_detailed(
     limit: int | Unset = 50,
 ) -> Response[AdsAcquisitionQuality | Error]:
     """Customer quality per keyword, ad group and country — bad-customer rate against the rest of the
-    account (za-215).
+    account.
 
      Gated on `ads.view`. Refreshed by the connection's daily audit — never a network call in the
     request. Every paid customer is traced to the keyword, ad group and country that acquired them; a
     customer is BAD when (per `basis`) they were refunded, charged back, cancelled within
     `rule.early_cancel_days` days, or opened many support tickets. A customer's account reads only its
-    own checkout connectors' sales (za-119): a connector reports refunds only, so its `basis` is
-    `[refund]` and it has no country rows. Rates are integer basis points; `baseline_bp` on a row is the
-    REST of the account (the term left out). `verdict`: `finding` (an open one-click suggestion to pause
-    the keyword or ad group, or exclude the country; Apply is `POST …/findings/{id}/apply`, with Undo),
+    own checkout connectors' sales: a connector reports refunds only, so its `basis` is `[refund]` and
+    it has no country rows. Rates are integer basis points; `baseline_bp` on a row is the REST of the
+    account (the term left out). `verdict`: `finding` (an open one-click suggestion to pause the keyword
+    or ad group, or exclude the country; Apply is `POST …/findings/{id}/apply`, with Undo),
     `owner_locked`, `held_sample` (fewer than `rule.min_bad` bad customers), `held_baseline` (the rest
     of the account has fewer than `rule.min_baseline_paid` paid customers), `held_rate` (below
     `rule.rate_factor` times the rest). No buyer is ever named. Paged, never capped: `total` is every
@@ -242,16 +242,16 @@ async def asyncio(
     limit: int | Unset = 50,
 ) -> AdsAcquisitionQuality | Error | None:
     """Customer quality per keyword, ad group and country — bad-customer rate against the rest of the
-    account (za-215).
+    account.
 
      Gated on `ads.view`. Refreshed by the connection's daily audit — never a network call in the
     request. Every paid customer is traced to the keyword, ad group and country that acquired them; a
     customer is BAD when (per `basis`) they were refunded, charged back, cancelled within
     `rule.early_cancel_days` days, or opened many support tickets. A customer's account reads only its
-    own checkout connectors' sales (za-119): a connector reports refunds only, so its `basis` is
-    `[refund]` and it has no country rows. Rates are integer basis points; `baseline_bp` on a row is the
-    REST of the account (the term left out). `verdict`: `finding` (an open one-click suggestion to pause
-    the keyword or ad group, or exclude the country; Apply is `POST …/findings/{id}/apply`, with Undo),
+    own checkout connectors' sales: a connector reports refunds only, so its `basis` is `[refund]` and
+    it has no country rows. Rates are integer basis points; `baseline_bp` on a row is the REST of the
+    account (the term left out). `verdict`: `finding` (an open one-click suggestion to pause the keyword
+    or ad group, or exclude the country; Apply is `POST …/findings/{id}/apply`, with Undo),
     `owner_locked`, `held_sample` (fewer than `rule.min_bad` bad customers), `held_baseline` (the rest
     of the account has fewer than `rule.min_baseline_paid` paid customers), `held_rate` (below
     `rule.rate_factor` times the rest). No buyer is ever named. Paged, never capped: `total` is every

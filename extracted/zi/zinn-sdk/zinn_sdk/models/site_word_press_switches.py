@@ -19,7 +19,7 @@ class SiteWordPressSwitches:
             search_engines_visible (bool | Unset): False when WordPress's "Discourage search engines" is ticked
                 (`blog_public` = 0).
             debug_mode (bool | Unset): True when `WP_DEBUG` is on in `wp-config.php`.
-            debug_log (bool | Unset): True when `WP_DEBUG_LOG` is on or names a log file (P3-076).
+            debug_log (bool | Unset): True when `WP_DEBUG_LOG` is on or names a log file.
             debug_display (bool | Unset): True when `WP_DEBUG_DISPLAY` is on. An absent constant reads true, as WordPress
                 itself defaults it.
             script_debug (bool | Unset): True when `SCRIPT_DEBUG` is on.

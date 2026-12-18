@@ -14,7 +14,7 @@ T = TypeVar("T", bound="MeEmailState")
 
 @_attrs_define
 class MeEmailState:
-    """The address we mail a person at, and whether mail to it bounces (P1-030).
+    """The address we mail a person at, and whether mail to it bounces.
 
     Attributes:
         email (str):

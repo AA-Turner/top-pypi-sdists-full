@@ -19,7 +19,7 @@ TransportPreference = TypeAliasType(
 )
 TransportMode = TypeAliasType(
     "TransportMode",
-    Literal["quic", "quic_punch", "relay", "wss_tunnel"],
+    Literal["quic", "quic_punch", "livelink", "relay", "wss_tunnel"],
 )
 RunStopReason = TypeAliasType(
     "RunStopReason",

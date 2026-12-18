@@ -9,8 +9,10 @@ from collections.abc import Sequence
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildConcept, BuildDatasource, BuildWhereClause
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.join_key_groups import (
     coalescing_axis_group,
@@ -31,10 +33,8 @@ from trilogy.core.processing.utility import walk_lineage
 from trilogy.core.processing.v4_helper.condition_injection import condition_row_args
 from trilogy.core.processing.v4_helper.constants import ROW_SHAPE_BARRIER_DERIVATIONS
 from trilogy.core.processing.v4_helper.history import V4History
-from trilogy.core.processing.v4_helper.network_build import (
-    build_source_network,
-    terminal_addresses,
-)
+from trilogy.core.processing.v4_helper.network_build import build_source_network
+from trilogy.core.processing.v4_helper.network_inputs import terminal_addresses
 from trilogy.core.processing.v4_helper.network_model import SearchResult, SourceNetwork
 from trilogy.core.processing.v4_helper.network_search import search_sources
 from trilogy.core.processing.v4_helper.source_request import (

@@ -22,6 +22,7 @@ classifiers = [
     'Programming Language :: Python :: 3.12',
     'Programming Language :: Python :: 3.13',
     'Programming Language :: Python :: 3.14',
+    'Programming Language :: Python :: 3.15',
     'Operating System :: OS Independent',
     'Topic :: Text Processing :: Markup :: XML'
 ]
@@ -281,7 +282,7 @@ docstring-quotes = "double"
 [tool.mypy]
 # Warn when a # type: ignore comment does not specify any error codes
 enable_error_code = "ignore-without-code"
-python_version = "3.14"
+python_version = "3.15"
 show_error_codes = true
 strict = true
 # Others are not included in repo, but commonly copied into working directory by devs.
@@ -402,15 +403,12 @@ module = [
     'arelle.plugin.OimTaxonomy.XbrlTypes',
     'arelle.plugin.OimTaxonomy.XbrlUnit',
     'arelle.plugin.profileCmdLine',
-    'arelle.plugin.saveCHComponentFile',
     'arelle.plugin.saveDTS',
     'arelle.plugin.saveLoadableExcel',
     'arelle.plugin.saveLoadableOIM',
     'arelle.plugin.saveSKOS',
-    'arelle.plugin.saveSampleInstance',
     'arelle.plugin.security.cryptAES_CBC',
     'arelle.plugin.security.cryptAES_EAX',
-    'arelle.plugin.streamingExtensions',
     'arelle.plugin.transforms.tester',
     'arelle.plugin.unpackSecEisFile',
     'arelle.plugin.validate.CIPC',
@@ -418,7 +416,6 @@ module = [
     'arelle.plugin.validate.FERC',
     'arelle.plugin.validate.ROS.*',
     'arelle.plugin.validate.UK',
-    'arelle.plugin.xbrlDB',
     'arelle.plugin.xbrlDB.DialogRssWatchExtender',
     'arelle.plugin.xbrlDB.SqlDb',
     'arelle.plugin.xbrlDB.XbrlDpmSqlDB',
@@ -445,6 +442,7 @@ ignore_errors = true
 # the py.typed marker here
 [[tool.mypy.overrides]]
 module = [
+    'exrex',
     'google.appengine.api.*',
     'gtk',
     'isodate.*',

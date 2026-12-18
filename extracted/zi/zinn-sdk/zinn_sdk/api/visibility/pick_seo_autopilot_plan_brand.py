@@ -93,11 +93,11 @@ def sync_detailed(
 ) -> Response[Error | SeoAutopilotPlanBindings]:
     """Pick the brand a paid SEO Autopilot plan is for.
 
-     DAY-1118: the same plan may be bought once per brand. A paid plan that the fulfilment could not bind
-    (several brands without a plan) is bound here to one of the organisation's brands. `409` when the
-    plan already pays for a brand, no longer grants, or the brand already has a paid plan (changing a
-    brand's plan is never a silent swap); `404` for another organisation's purchase or brand. Spends
-    nothing. Audit-logged.
+     The same plan may be bought once per brand. A paid plan that the fulfilment could not bind (several
+    brands without a plan) is bound here to one of the organisation's brands. `409` when the plan
+    already pays for a brand, no longer grants, or the brand already has a paid plan (changing a brand's
+    plan is never a silent swap); `404` for another organisation's purchase or brand. Spends nothing.
+    Audit-logged.
 
     Args:
         purchase_id (UUID):
@@ -131,11 +131,11 @@ def sync(
 ) -> Error | SeoAutopilotPlanBindings | None:
     """Pick the brand a paid SEO Autopilot plan is for.
 
-     DAY-1118: the same plan may be bought once per brand. A paid plan that the fulfilment could not bind
-    (several brands without a plan) is bound here to one of the organisation's brands. `409` when the
-    plan already pays for a brand, no longer grants, or the brand already has a paid plan (changing a
-    brand's plan is never a silent swap); `404` for another organisation's purchase or brand. Spends
-    nothing. Audit-logged.
+     The same plan may be bought once per brand. A paid plan that the fulfilment could not bind (several
+    brands without a plan) is bound here to one of the organisation's brands. `409` when the plan
+    already pays for a brand, no longer grants, or the brand already has a paid plan (changing a brand's
+    plan is never a silent swap); `404` for another organisation's purchase or brand. Spends nothing.
+    Audit-logged.
 
     Args:
         purchase_id (UUID):
@@ -164,11 +164,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoAutopilotPlanBindings]:
     """Pick the brand a paid SEO Autopilot plan is for.
 
-     DAY-1118: the same plan may be bought once per brand. A paid plan that the fulfilment could not bind
-    (several brands without a plan) is bound here to one of the organisation's brands. `409` when the
-    plan already pays for a brand, no longer grants, or the brand already has a paid plan (changing a
-    brand's plan is never a silent swap); `404` for another organisation's purchase or brand. Spends
-    nothing. Audit-logged.
+     The same plan may be bought once per brand. A paid plan that the fulfilment could not bind (several
+    brands without a plan) is bound here to one of the organisation's brands. `409` when the plan
+    already pays for a brand, no longer grants, or the brand already has a paid plan (changing a brand's
+    plan is never a silent swap); `404` for another organisation's purchase or brand. Spends nothing.
+    Audit-logged.
 
     Args:
         purchase_id (UUID):
@@ -200,11 +200,11 @@ async def asyncio(
 ) -> Error | SeoAutopilotPlanBindings | None:
     """Pick the brand a paid SEO Autopilot plan is for.
 
-     DAY-1118: the same plan may be bought once per brand. A paid plan that the fulfilment could not bind
-    (several brands without a plan) is bound here to one of the organisation's brands. `409` when the
-    plan already pays for a brand, no longer grants, or the brand already has a paid plan (changing a
-    brand's plan is never a silent swap); `404` for another organisation's purchase or brand. Spends
-    nothing. Audit-logged.
+     The same plan may be bought once per brand. A paid plan that the fulfilment could not bind (several
+    brands without a plan) is bound here to one of the organisation's brands. `409` when the plan
+    already pays for a brand, no longer grants, or the brand already has a paid plan (changing a brand's
+    plan is never a silent swap); `404` for another organisation's purchase or brand. Spends nothing.
+    Audit-logged.
 
     Args:
         purchase_id (UUID):

@@ -21,8 +21,8 @@ class SubscriptionPaymentOutcome:
         covered_to (datetime.datetime):
         outcome (SubscriptionPaymentOutcomeOutcome): `extended`: paid through a future date. `still_lapsed`: the date
             moved but is still in the past (or a recorded debt keeps the services paused), so services stay paused.
-            `not_moved`: the date did not move. `debt_paid` (GAP-9): the payment settled a recorded debt and the
-            subscription is paid through a future date.
+            `not_moved`: the date did not move. `debt_paid`: the payment settled a recorded debt and the subscription is
+            paid through a future date.
     """
 
     at: datetime.datetime

@@ -17,7 +17,7 @@ T = TypeVar("T", bound="CreateAdsChatChannelResponse201")
 class CreateAdsChatChannelResponse201:
     """
     Attributes:
-        data (AdsChatChannel): A Slack or Microsoft Teams channel the organisation's Zinn® Ads alerts go to (za-198).
+        data (AdsChatChannel): A Slack or Microsoft Teams channel the organisation's Zinn® Ads alerts go to.
     """
 
     data: AdsChatChannel

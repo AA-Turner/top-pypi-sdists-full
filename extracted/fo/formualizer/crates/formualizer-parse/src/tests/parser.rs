@@ -2695,6 +2695,82 @@ mod reference_tests {
     }
 
     #[test]
+    fn test_table_column_name_with_bang_is_not_sheet_qualified() {
+        use crate::parser::SpecialItem;
+
+        let ReferenceType::Table(table_ref) = ReferenceType::from_string("Table1[!x]").unwrap()
+        else {
+            panic!("Expected Table reference");
+        };
+        assert_eq!(table_ref.name, "Table1");
+        assert_eq!(
+            table_ref.specifier,
+            Some(TableSpecifier::Column("!x".to_string()))
+        );
+
+        let ReferenceType::Table(table_ref) =
+            ReferenceType::from_string("Table1[[#This Row],[!0-year T.Bonds]]").unwrap()
+        else {
+            panic!("Expected Table reference");
+        };
+        assert_eq!(table_ref.name, "Table1");
+        let Some(TableSpecifier::Combination(parts)) = table_ref.specifier else {
+            panic!("Expected Combination specifier");
+        };
+        let parts: Vec<TableSpecifier> = parts.into_iter().map(|p| *p).collect();
+        assert_eq!(
+            parts,
+            vec![
+                TableSpecifier::SpecialItem(SpecialItem::ThisRow),
+                TableSpecifier::Column("!0-year T.Bonds".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_table_column_name_with_escaped_bracket_and_bang() {
+        // `']` is an escaped `]` inside the column name, so the following `!`
+        // is still inside the brackets.
+        let ReferenceType::Table(table_ref) = ReferenceType::from_string("Table1[a']!b]").unwrap()
+        else {
+            panic!("Expected Table reference");
+        };
+        assert_eq!(table_ref.name, "Table1");
+        assert_eq!(
+            table_ref.specifier,
+            Some(TableSpecifier::Column("a]!b".to_string()))
+        );
+    }
+
+    #[test]
+    fn test_table_column_name_with_bang_in_formula() {
+        let ast = Parser::new("=SUM(Table1[[#This Row],[!0-year T.Bonds]])")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let ASTNodeType::Function { args, .. } = &ast.node_type else {
+            panic!("expected SUM");
+        };
+        let ASTNodeType::Reference { reference, .. } = &args[0].node_type else {
+            panic!("expected a reference");
+        };
+        assert!(
+            matches!(reference, ReferenceType::Table(t) if t.name == "Table1"),
+            "expected Table reference, got {reference:?}"
+        );
+    }
+
+    #[test]
+    fn test_bang_after_external_book_bracket_is_sheet_separator() {
+        let ReferenceType::External(ext) = ReferenceType::from_string("[1]Sheet1!A1").unwrap()
+        else {
+            panic!("Expected External reference");
+        };
+        assert_eq!(ext.book, ExternalBookRef::Token("[1]".to_string()));
+        assert_eq!(ext.sheet, "Sheet1");
+    }
+
+    #[test]
     fn test_table_multiple_item_specifiers() {
         // Test a table reference with multiple item specifiers
         let reference = "Table1[[#Headers],[#Data]]";
@@ -4867,6 +4943,94 @@ mod double_ref_error_tests {
                         Ok(ReferenceType::NamedRange(_))
                     ),
                 "{bad} must not normalize into a valid range"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod range_operator_operands {
+    use crate::parser::{ASTNode, ASTNodeType, ReferenceType, parse};
+
+    fn range_operands(ast: &ASTNode) -> (&ReferenceType, &ASTNode) {
+        let ASTNodeType::Function { args, .. } = &ast.node_type else {
+            panic!("expected a call, got {ast:?}");
+        };
+        let ASTNodeType::BinaryOp { op, left, right } = &args[0].node_type else {
+            panic!("expected a range operator, got {:?}", args[0]);
+        };
+        assert_eq!(*op, crate::parser::BinaryOperator::Range);
+        let ASTNodeType::Reference { reference, .. } = &left.node_type else {
+            panic!("expected a reference, got {left:?}");
+        };
+        (reference, right)
+    }
+
+    #[test]
+    fn a_parenthesized_right_end_is_not_a_function_call() {
+        for formula in ["=SUM(A1:(C3))", "=SUM($A$1:(C3))", "=SUM(Sheet1!A1:(C3))"] {
+            let ast = parse(formula).unwrap_or_else(|e| panic!("{formula}: {e}"));
+            let (left, right) = range_operands(&ast);
+            assert!(
+                matches!(left, ReferenceType::Cell { row: 1, col: 1, .. }),
+                "{formula}: {left:?}"
+            );
+            assert!(
+                matches!(
+                    &right.node_type,
+                    ASTNodeType::Reference {
+                        reference: ReferenceType::Cell { row: 3, col: 3, .. },
+                        ..
+                    }
+                ),
+                "{formula}: {right:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_absolute_cell_before_a_quoted_sheet_is_not_a_3d_span() {
+        let ast = parse("=SUM($A$1:'Sheet 1'!B2)").unwrap();
+        let (left, right) = range_operands(&ast);
+        assert!(
+            matches!(
+                left,
+                ReferenceType::Cell {
+                    sheet: None,
+                    row: 1,
+                    col: 1,
+                    ..
+                }
+            ),
+            "{left:?}"
+        );
+        assert!(
+            matches!(&right.node_type, ASTNodeType::Reference { reference: ReferenceType::Cell { sheet: Some(s), row: 2, col: 2, .. }, .. } if s == "Sheet 1"),
+            "{right:?}"
+        );
+        // sheet spans themselves still parse as 3-D references (including
+        // unquoted sheet names like `Q3:Q1!A1` that resemble cell addresses)
+        for formula in [
+            "=SUM(Sheet1:Sheet3!A1)",
+            "=SUM('Sheet 1:Sheet 3'!A1:B2)",
+            "=SUM(Jan:Mar!B2)",
+            "=SUM(Q1:'Q 2'!A1)",
+            "=SUM(Q3:Q1!A1)",
+        ] {
+            let ast = parse(formula).unwrap();
+            let ASTNodeType::Function { args, .. } = &ast.node_type else {
+                panic!()
+            };
+            assert!(
+                matches!(
+                    &args[0].node_type,
+                    ASTNodeType::Reference {
+                        reference: ReferenceType::Cell3D { .. } | ReferenceType::Range3D { .. },
+                        ..
+                    }
+                ),
+                "{formula}: {:?}",
+                args[0]
             );
         }
     }

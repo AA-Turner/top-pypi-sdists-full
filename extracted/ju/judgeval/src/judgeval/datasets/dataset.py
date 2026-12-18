@@ -40,17 +40,17 @@ def _batch_examples(
 def example_to_dataset_entry(example: Example) -> Dict[str, Any]:
     """Serialize an `Example` into the dataset example payload shape.
 
-    The example's custom properties become the example data fields;
-    `example_id` and `created_at` are lifted to the top level. For a
-    trace-typed column (declared `{"type": "trace"}` in the dataset
-    schema), set the field to the trace id string.
+    The example's custom properties are nested under `data`, beside
+    `example_id` and `created_at`, so a column may have any name, even one
+    the server reads at the top level such as `name` or `metadata`. For a
+    trace-typed column (declared `{"type": "trace"}` in the dataset schema),
+    set the field to the trace id string.
     """
-    entry: Dict[str, Any] = {
+    return {
         "example_id": example.example_id,
         "created_at": example.created_at,
+        "data": dict(example._properties),
     }
-    entry.update(example._properties)
-    return entry
 
 
 def example_from_dataset_entry(entry: Mapping[str, Any]) -> Example:
@@ -71,7 +71,8 @@ def example_from_dataset_entry(entry: Mapping[str, Any]) -> Example:
     example = Example(
         example_id=entry.get("example_id", "") or "",
         created_at=entry.get("created_at", "") or "",
-        name=entry.get("name"),
+        name=entry.get("name")
+        or (data["name"] if isinstance(data.get("name"), str) else None),
     )
     for key, value in data.items():
         example._properties[key] = value
@@ -409,7 +410,17 @@ class Dataset:
         file_name = save_name or datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         complete_path = os.path.join(dir_path, f"{file_name}.{file_type}")
 
-        examples_data = [e.to_dict() for e in self.examples] if self.examples else []
+        # An export keeps every column as stored, even one named like the
+        # row's own metadata.
+        examples_data = [
+            {
+                "example_id": e.example_id,
+                "created_at": e.created_at,
+                "name": e.name,
+                **e.properties,
+            }
+            for e in self.examples or []
+        ]
 
         if file_type == "json":
             serialized = dump_json({"examples": examples_data}, indent=2)

@@ -113,9 +113,18 @@ class RunReadsMixin:
         run_type: str | None = None,
         hidden: bool | None = None,
         email_alerts: bool | None = None,
+        exit_code: int | None = None,
+        exit_reason: str | None = None,
+        write_epoch: int | None = None,
         can_queue: bool = False,
     ) -> dict | None:
         """PATCH /v1/runs/{id} — amend a run's authored fields, status, type or flags.
+
+        ``exit_code`` / ``exit_reason`` record how the run's process ended as seen from outside it (`kubectl
+        describe pod`: 137, ``OOMKilled``): the run's failure reason reads them. A server that does not declare
+        ``run_exit_record`` would drop them with a 200, so they raise `ValidationError` there, nothing sent.
+        ``write_epoch``: the attempt the write belongs to (a `run start` lease's); Probe refuses it (409) once the run
+        moved past that attempt, so a superseded attempt's exit never lands on the one that took over.
 
         ``expected_name`` makes a ``name`` write a compare-and-set: the name read before it, so a rename
         meanwhile refuses the write (409) instead of being overwritten. It marks the script's own name
@@ -162,12 +171,22 @@ class RunReadsMixin:
                 "run_type": to_run_type(run_type) if run_type is not None else None,
                 "hidden": bool(hidden) if hidden is not None else None,
                 "email_alerts": bool(email_alerts) if email_alerts is not None else None,
+                "exit_code": exit_code,
+                "exit_reason": exit_reason,
             }.items()
             if value is not None
         }
         if not body:
             raise ValueError(
-                "update_run needs at least one of name/description/notes/status/run_type/hidden/email_alerts"
+                "update_run needs at least one of name/description/notes/status/run_type/hidden/email_alerts/"
+                "exit_code/exit_reason"
+            )
+        if write_epoch is not None:  # a fence input, never a field to set
+            body["write_epoch"] = write_epoch
+        if (exit_code is not None or exit_reason is not None) and not self.supports_feature("run_exit_record"):
+            raise errors.ValidationError(
+                "this Probe server cannot record a run's exit code or reason yet (feature run_exit_record); "
+                "nothing was sent"
             )
         if status in ("completed", "failed", "canceled", "crashed"):
             from ....run.metrics.values import _now

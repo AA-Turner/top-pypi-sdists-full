@@ -321,6 +321,9 @@ class FakeLifecycle:
     def is_server_running(self, server_id: str, is_config: bool = False) -> bool:
         return False
 
+    def given_since(self, server_id: str, given: dict[str, str]) -> set[str]:
+        return set()
+
     def is_start_under_way(self, server_id: str) -> bool:
         return False
 
@@ -780,7 +783,9 @@ def test_mcp_servers_start_sets_a_launched_application_s_secrets_before_its_agen
             json={**body, "env_vars": ACCOUNT},
         )
         assert refused.status_code == 422, refused.text
-        assert "needs TAVILY_API_KEY" in (agents.set_up_refused("web-investigator") or "")
+        assert "needs TAVILY_API_KEY" in (
+            agents.set_up_refused("web-investigator") or ""
+        )
 
 
 # --- a running kernel gives back what a configure takes away -------------------
@@ -1117,6 +1122,9 @@ async def test_a_server_that_declares_one_is_not_started_with_it(
     class Lifecycle:
         def is_server_running(self, *_: Any, **__: Any) -> bool:
             return False
+
+        def given_since(self, *_: Any) -> set[str]:
+            return set()
 
         def is_start_under_way(self, *_: Any) -> bool:
             return False

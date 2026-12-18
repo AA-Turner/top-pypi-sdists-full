@@ -18,7 +18,7 @@ class SiteFolderUsage:
     false the walk ran out of time: `folders` holds what was measured and `total_bytes`/`files_bytes` are null.
 
         Attributes:
-            path (str): The folder measured
+            path (str): The folder measured, relative to the root.
             complete (bool):
             total_bytes (int | None):
             files_bytes (int | None): The loose files directly in this folder (not in a sub-folder).

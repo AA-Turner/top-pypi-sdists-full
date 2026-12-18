@@ -23,12 +23,11 @@ class SeoAnalyticsReportRequest:
     Attributes:
         date_ranges (list[SeoAnalyticsReportRequestDateRangesItem]):
         metrics (list[SeoAnalyticsReportRequestMetricsItem]): `totalAdRevenue`, `publisherAdClicks` and
-            `publisherAdImpressions` are filled when the property is linked to AdSense (zs-711).
+            `publisherAdImpressions` are filled when the property is linked to AdSense.
         dimensions (list[SeoAnalyticsReportRequestDimensionsItem] | Unset):
         channel (str | Unset): e.g. Organic Search.
         ai_referrals (bool | Unset): Only sessions an AI assistant sent (ChatGPT, Perplexity, Gemini, Copilot, Claude,
-            DeepSeek, Meta AI), matched on `sessionSource` by one fixed pattern (zs-708). Replaces `channel`. Default:
-            False.
+            DeepSeek, Meta AI), matched on `sessionSource` by one fixed pattern. Replaces `channel`. Default: False.
         limit (int | Unset):  Default: 1000.
         offset (int | Unset):  Default: 0.
     """

@@ -3,7 +3,6 @@ from typing import AsyncGenerator, Callable, List, Sequence, Type
 
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
-from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 
 from mistralai.workflows.core._events.event_activities import (
     _emit_events_batch,
@@ -39,7 +38,7 @@ from mistralai.workflows.core.execution.sticky_session.get_sticky_worker_session
 )
 from mistralai.workflows.core.execution.sticky_session.sticky_worker_session import StickyWorkerSession
 from mistralai.workflows.core.execution.workflow_run_config import _record_workflow_run_config
-from mistralai.workflows.core.sandbox import get_sandbox_restrictions
+from mistralai.workflows.core.sandbox import get_workflow_runner
 
 
 def get_internal_activities() -> list[Callable]:
@@ -124,9 +123,7 @@ async def create_test_worker(
             workflows=prepared_workflows,
             activities=all_activities,
             interceptors=interceptors or [],
-            workflow_runner=SandboxedWorkflowRunner(
-                restrictions=get_sandbox_restrictions(),
-            ),
+            workflow_runner=get_workflow_runner(env.client.data_converter),
             workflow_failure_exception_types=workflow_failure_exception_types,
         )
 
@@ -168,9 +165,7 @@ async def create_test_worker_with_events(
             workflows=prepared_workflows,
             activities=all_activities,
             interceptors=[*(interceptors or []), EventInterceptor()],
-            workflow_runner=SandboxedWorkflowRunner(
-                restrictions=get_sandbox_restrictions(),
-            ),
+            workflow_runner=get_workflow_runner(env.client.data_converter),
         )
 
         needed_deps = DependencyInjector.collect_dependencies(all_activities)

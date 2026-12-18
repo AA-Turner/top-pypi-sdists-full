@@ -23,6 +23,7 @@ __all__ = [
     "CommandData",
     "CommandKind",
     "CommandState",
+    "DisplayText",
     "EditActorKind",
     "EditCounts",
     "EditOp",
@@ -46,6 +47,7 @@ __all__ = [
     "RunType",
     "ScaleArgs",
     "SetConfigArgs",
+    "SetDisplayArgs",
     "SetPassMarkArgs",
     "ShiftStepArgs",
     "ShiftTimeArgs",
@@ -179,6 +181,7 @@ class EditOp(StrEnum):
     MOVE_SERIES = "move_series"
     SET_CONFIG = "set_config"
     SET_PASS_MARK = "set_pass_mark"
+    SET_DISPLAY = "set_display"
     REVERT = "revert"
 
 
@@ -203,12 +206,15 @@ class EditPhase(StrEnum):
 
 
 class EditActorKind(StrEnum):
-    """Who made an edit: a person in the dashboard or CLI, a coding agent, the SDK (config, rewind), an import."""
+    """Who made an edit: a person in the dashboard or CLI, a coding agent, the SDK (config, rewind), an import, or
+    Probe itself (a generated title or description).
+    """
 
     PERSON = "person"
     AGENT = "agent"
     SDK = "sdk"
     IMPORT = "import"
+    PROBE = "probe"
 
 
 class CommandKind(StrEnum):
@@ -324,6 +330,25 @@ class SetPassMarkArgs(BaseModel):
     """
 
     mark: float | None
+
+
+class DisplayText(BaseModel):
+    """A run's name or description as it stood: its text and who composed it (`FieldSource`: `human`, `agent`,
+    `lane`; None: undeclared), and whether a model wrote it (`is_generated`: search's generation stamp; None: not read).
+    """
+
+    text: str | None = None
+    source: str | None = None
+    is_generated: bool | None = None
+
+
+class SetDisplayArgs(BaseModel):
+    """The run's name and description after the change, only the fields it changed (`RunEdit.display_before`
+    holds them before). The server records it; it is never sent as an edit: rename through the run's PATCH.
+    """
+
+    name: DisplayText | None = None
+    description: DisplayText | None = None
 
 
 class RevertArgs(BaseModel):
@@ -554,6 +579,7 @@ class RunEdit(BaseModel):
     reverted_by: UUID | None = None
     counts: EditCounts
     config_before: dict | None = None
+    display_before: dict | None = None
     error: str | None = None
     created_at: datetime
     applied_at: datetime | None = None

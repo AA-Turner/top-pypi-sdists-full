@@ -73,3 +73,283 @@ class TestJavaScriptNestedStructures(unittest.TestCase):
             [('(anonymous)', 0), ('(anonymous)', 0), ('load', 0),
              ('(anonymous)', 1), ('retry', 1)],
             self.nested_structures("a.js", code))
+
+    def test_else_if_chain_is_one_structure(self):
+        """Issue #574: an `else if` chain does not add nesting"""
+        code = (
+            'function chain(a) {\n'
+            '  if (a === 1) { return 1; } else if (a === 2) { return 2; }'
+            ' else if (a === 3) { return 3; } else { return 4; }\n'
+            '}\n'
+        )
+        self.assertEqual(
+            [('chain', 1)], self.nested_structures("a.js", code))
+
+    def test_callback_in_a_braceless_if_keeps_the_else_at_the_same_depth(self):
+        for filename in ('jobs.js', 'jobs.ts'):
+            for call in ('forEach(job => { job() })',
+                         'forEach(function (job) { job() })',
+                         'forEach(function (job) { job() }, this)',
+                         'map(job => { return job() }).reverse()'):
+                for end in ('', ';'):
+                    with self.subTest(filename=filename, call=call, end=end):
+                        code = f"""
+                        function run(ready, jobs) {{
+                          if (ready) jobs.{call}{end}
+                          else for (const job of jobs) job()
+                        }}
+                        function next() {{}}
+                        """
+                        result = self.nested_structures(filename, code)
+
+                        self.assertEqual([('(anonymous)', 0), ('run', 2), ('next', 0)], result)
+
+    def test_function_declaration_as_a_braceless_if_body(self):
+        code = """
+        function configure(custom, jobs) {
+          if (custom) function handle() {}
+          else for (const job of jobs) run(job)
+        }
+        """
+        self.assertEqual(
+            [('handle', 0), ('configure', 2)],
+            self.nested_structures("a.cjs", code))
+
+
+class TestJavaScriptNestedStructuresWithoutSemicolons(unittest.TestCase):
+    """A statement that ends at a line break closes its structures,
+    as a statement that ends with ';' does."""
+
+    def test_sibling_braceless_ifs_do_not_nest(self):
+        self.assertEqual(1, self.nested_structures("""
+        function role(user) {
+          if (user.banned) return 'banned'
+          if (user.admin) return 'admin'
+          if (user.staff) return 'staff'
+          return 'user'
+        }
+        """))
+
+    def test_braceless_body_on_the_next_line(self):
+        self.assertEqual(1, self.nested_structures("""
+        function role(user) {
+          if (user.banned)
+            return 'banned'
+          if (user.admin)
+            return 'admin'
+          if (user.staff)
+            return 'staff'
+          return 'user'
+        }
+        """))
+
+    def test_nested_braceless_structures_still_nest(self):
+        self.assertEqual(3, self.nested_structures("""
+        function notify(user, devices) {
+          if (user.active)
+            for (const device of devices)
+              if (device.online) device.push(user)
+          if (user.email) send(user.email)
+        }
+        """))
+
+    def test_braceless_else_on_the_next_line(self):
+        self.assertEqual(1, self.nested_structures("""
+        function notify(user) {
+          if (user.email) send(user.email)
+          else log(user)
+          if (user.phone)
+            call(user.phone)
+          else
+            log(user)
+          if (user.admin) audit(user)
+        }
+        """))
+
+    def test_else_uses_the_depth_of_its_matching_if(self):
+        code = """
+        function nestedElse(ready, cached, job, queue) {
+          if (ready)
+            if (cached) job.run()
+            else job.options = null
+          else
+            for (const next of queue) next.run()
+        }
+        function deeperElse(retry, queue) {
+          if (retry)
+            for (const job of queue) job.options = null
+          else
+            for (const job of queue)
+              while (job.ready) job.run()
+        }
+        function configure(custom, handlers) {
+          if (custom) handlers.run = function () {};
+          else for (const handler of handlers) handler();
+        }
+        """
+        for filename in ('queue.js', 'queue.ts'):
+            with self.subTest(filename=filename):
+                functions = FileAnalyzer(get_extensions([NestedStructure()])).analyze_source_code(
+                    filename, code).function_list
+                self.assertEqual([('nestedElse', 2), ('deeperElse', 3),
+                                  ('handlers.run', 0), ('configure', 2)],
+                                 [(f.name, f.max_nested_structures) for f in functions])
+
+    def test_braceless_else_if_chain(self):
+        self.assertEqual(1, self.nested_structures("""
+        function role(user) {
+          if (user.banned) return 'banned'
+          else if (user.admin) return 'admin'
+          else if (user.staff) return 'staff'
+          else return 'user'
+        }
+        """))
+
+    def test_do_while_loop(self):
+        self.assertEqual(1, self.nested_structures("""
+        function drain(queue, log) {
+          do {
+            queue.pop()
+          } while (queue.length)
+          if (log) log.flush()
+          if (queue.closed) return 1
+          return 0
+        }
+        """))
+
+    def test_braces_on_their_own_line(self):
+        self.assertEqual(2, self.nested_structures("""
+        function notify(user, devices)
+        {
+          if (user.active)
+          {
+            for (const device of devices)
+            {
+              device.push(user)
+            }
+          }
+          try
+          {
+            send(user.email)
+          }
+          catch (error)
+          {
+            report(error)
+          }
+        }
+        """))
+
+    def test_catch_without_a_binding_before_its_block(self):
+        self.assertEqual(2, self.nested_structures("""
+        function load(file) {
+          try {
+            open(file);
+          } catch
+          {
+            if (file.optional) skip();
+          }
+        }
+        """))
+
+    def test_line_break_before_the_await_of_a_for_loop(self):
+        self.assertEqual(3, self.nested_structures("""
+        async function send(batch, rows) {
+          if (batch.open) for
+            await (const row of rows) if (row.ready) batch.add(row);
+        }
+        """))
+
+    def test_while_loop_as_the_body_of_a_do_loop(self):
+        self.assertEqual(3, self.nested_structures("""
+        function drain(queue, log) {
+          do while (queue.busy) if (log) log.wait(); while (queue.length);
+        }
+        """))
+
+    def test_property_with_the_name_of_an_operator(self):
+        self.assertEqual(1, self.nested_structures("""
+        function scope(token, list) {
+          if (token) return token.in
+          if (list) return list.of
+          return null
+        }
+        """))
+
+    def test_typescript_non_null_assertion_at_a_line_end(self):
+        self.assertEqual(1, self.nested_structures("""
+        function owner(first: Item | null, second: Item | null) {
+          if (first) return first.owner!
+          if (second) return second.owner!
+          return null
+        }
+        """, "a.ts"))
+
+    def test_semicolon_on_the_line_after_return(self):
+        self.assertEqual(2, self.nested_structures("""
+        function next(queue, retry) {
+          if (queue.empty) return
+          ; else if (retry) if (queue.failed) queue.restart();
+        }
+        """))
+
+    def test_label_before_the_body_of_a_do_loop(self):
+        self.assertEqual(3, self.nested_structures("""
+        function drain(queue, log) {
+          do retry: while (queue.busy) if (log) log.wait(); while (queue.length);
+        }
+        """))
+
+    def test_yield_ends_its_statement_at_a_line_break(self):
+        self.assertEqual(1, self.nested_structures("""
+        function* pages(book, cover) {
+          if (cover) yield
+          if (book.open) yield book.page
+        }
+        """))
+
+    def test_typescript_non_null_assertion_after_a_property(self):
+        self.assertEqual(1, self.nested_structures("""
+        function scope(first: Token | null, second: Token | null) {
+          if (second) return second.of!!
+          if (first) return first.in!
+          return null
+        }
+        """, "a.ts"))
+
+    def test_typescript_const_assertion_at_a_line_end(self):
+        self.assertEqual(1, self.nested_structures("""
+        function side(left: Side | null, right: Side | null) {
+          if (left) return [left, 'left'] as const
+          if (right) return [right, 'right'] as const
+          return null
+        }
+        """, "a.ts"))
+
+    def test_typescript_void_return_type(self):
+        self.assertEqual(1, self.nested_structures("""
+        function close(file: File | null, force: boolean): void {
+          if (!file) return
+          if (force) file.destroy()
+        }
+        """, "a.ts"))
+
+    def test_tsx_generic_return_type(self):
+        self.assertEqual(1, self.nested_structures("""
+        async function refresh(cached: boolean, offline: boolean): Promise<void> {
+          if (cached) return
+          if (offline) return
+        }
+        """, "a.tsx"))
+
+    def test_typescript_return_type_that_ends_in_a_keyword_property(self):
+        self.assertEqual(1, self.nested_structures("""
+        function theme(dark: boolean, saved: Theme | null): typeof themes.default {
+          if (saved) return saved
+          if (dark) return themes.dark
+        }
+        """, "a.ts"))
+
+    def nested_structures(self, code, filename="a.js"):
+        analyzer = FileAnalyzer(get_extensions([NestedStructure()]))
+        functions = analyzer.analyze_source_code(filename, code).function_list
+        return functions[0].max_nested_structures

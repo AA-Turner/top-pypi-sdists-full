@@ -1,6 +1,6 @@
 [project]
 name = "blaxel"
-version = "0.4.34"
+version = "0.4.35"
 description = "Blaxel - AI development platform SDK"
 readme = "README.md"
 authors = [{ name = "cploujoux", email = "cploujoux@blaxel.ai" }]

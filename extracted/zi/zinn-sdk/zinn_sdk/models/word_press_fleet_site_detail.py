@@ -41,14 +41,14 @@ class WordPressFleetSiteDetail:
         deploy_target (str):
         status (str):
         php_version (str):
-        quarantine (WordPressFleetSiteQuarantine): P3-077: why the manager has this site QUARANTINED, or `""` when it
-            does not. `malware` = a completed scan still holds live findings (a clean did not finish); `wordpress_config` /
+        quarantine (WordPressFleetSiteQuarantine): Why the manager has this site QUARANTINED, or `""` when it does not.
+            `malware` = a completed scan still holds live findings (a clean did not finish); `wordpress_config` /
             `wordpress_database` = WordPress is there and cannot start (its wp-config.php, or its database). Derived on
             read, so it clears on the fix. A quarantined site is skipped by WordPress-changing bulk jobs (`quarantined`). It
             never blocks visitors by itself.
-        ssl (WordPressFleetSiteSsl): P3-082: the site's HTTPS state, as `GET /v1/sites/{siteId}/certificate` reads it.
-            `active` = an issued certificate covers the site's name (its own or the shared one); `pending` / `failed` = the
-            latest attempt when nothing covers it; `none` = nothing has been attempted.
+        ssl (WordPressFleetSiteSsl): The site's HTTPS state, as `GET /v1/sites/{siteId}/certificate` reads it. `active`
+            = an issued certificate covers the site's name (its own or the shared one); `pending` / `failed` = the latest
+            attempt when nothing covers it; `none` = nothing has been attempted.
         plan_name (str): The plan a customer would recognise, or `""`. Never an id.
         site_url (str):
         admin_url (str):
@@ -67,15 +67,15 @@ class WordPressFleetSiteDetail:
             from wp-cli (our own boxes, over SSH) or the vendor API, and on 2026-08-15 a production site answered every one
             of those with real plugins, real users and a clean checksum while its homepage returned **500 with an empty
             body** — the stale CDN copy being the only thing keeping it up. `unknown` means nobody has probed it, which is
-            not `ok`. `maintenance` (P3-088) is a `503` that is the customer's own maintenance or coming-soon page (the
+            not `ok`. `maintenance` is a `503` that is the customer's own maintenance or coming-soon page (the
             `maintenance_on` health finding): the site is answering with the state its owner chose, so it is never counted
             as not answering.
         http_status (int | None):
         http_error_code (WordPressProbeErrorCode): Why the homepage request did not complete, blank when it did
             (whatever the status). A code rather than a sentence, because a sentence composed in the engine is English for
-            ever (§2.19) and this one is rendered on a customer's screen — and because these are four different fixes on
-            four different days: an expired certificate, a domain that does not resolve, nothing listening, and a server
-            that never answered.
+            ever and this one is rendered on a customer's screen — and because these are four different fixes on four
+            different days: an expired certificate, a domain that does not resolve, nothing listening, and a server that
+            never answered.
         http_checked_at (datetime.datetime | None):
         can_install (bool): Whether software can be installed on this site's platform at all. ⛔ `false` for every
             managed hosting site — this platform exposes no shell and no install endpoint across its API — so a client greys
@@ -101,17 +101,16 @@ class WordPressFleetSiteDetail:
         thumbnail_url (str): A presigned, short-lived (minutes) URL of the site's newest real-browser picture of its
             home page, or `""` when none is held — a site the public cannot reach has no picture. Minted per read; never
             store it.
-        groups (list[WordPressSiteLabel]): The site's site groups, shown as labels in the WordPress Manager (P3-064).
-            Labels ARE site groups: managed on `/v1/site-groups`, never a second tagging system. Sorted by name. A group
-            only counts while the site belongs to the group's organisation (a transferred site does not carry the sender's
-            labels).
+        groups (list[WordPressSiteLabel]): The site's site groups, shown as labels in the WordPress Manager. Labels ARE
+            site groups: managed on `/v1/site-groups`, never a second tagging system. Sorted by name. A group only counts
+            while the site belongs to the group's organisation (a transferred site does not carry the sender's labels).
         plugins (list[WordPressComponent]):
         themes (list[WordPressComponent]):
         admins (list[WordPressAdmin]):
-        site_mode (None | Unset | WordPressFleetSiteSiteModeType0): P3-136: the site is showing its coming-soon or
-            maintenance page. `null` when live.
+        site_mode (None | Unset | WordPressFleetSiteSiteModeType0): The site is showing its coming-soon or maintenance
+            page. `null` when live.
         adopted_installs (list[WordPressAdoptedInstallSummary] | Unset): The WordPress copies in this site's sub-folders
-            that are managed here (P3-062), by path. Empty for most sites. Manage them with `scanWordPressInstalls`,
+            that are managed here, by path. Empty for most sites. Manage them with `scanWordPressInstalls`,
             `adoptWordPressInstall` and `detachWordPressInstall`.
     """
 

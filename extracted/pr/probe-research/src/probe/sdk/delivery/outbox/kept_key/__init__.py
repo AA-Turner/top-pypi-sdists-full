@@ -8,6 +8,7 @@ from probe.sdk.delivery.outbox.kept_key.kept_key import (
     get_kept_env,
     keep_key_while_queued,
     list_kept_key_queues,
+    list_unheld_kept_key_queues,
     pick_own_variables,
     use_kept_key,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "get_kept_env",
     "keep_key_while_queued",
     "list_kept_key_queues",
+    "list_unheld_kept_key_queues",
     "pick_own_variables",
     "use_kept_key",
 ]

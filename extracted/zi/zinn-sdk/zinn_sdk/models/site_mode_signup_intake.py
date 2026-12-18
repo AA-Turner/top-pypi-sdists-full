@@ -21,7 +21,7 @@ class SiteModeSignupIntake:
         consent (bool): Must be `true` (the visitor ticked the box); anything else is a 422 and nothing is stored.
         ts (int): Unix seconds; a body older than five minutes is refused.
         locale (str | Unset):
-        ip (str | Unset): The visitor's address; only a salted hash is kept
+        ip (str | Unset): The visitor's address; only a salted hash is kept, for the rate limit.
     """
 
     site_id: UUID

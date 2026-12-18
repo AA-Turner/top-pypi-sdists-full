@@ -19,9 +19,9 @@ T = TypeVar("T", bound="EmailMarketingCampaignReportTimeline")
 
 @_attrs_define
 class EmailMarketingCampaignReportTimeline:
-    """P5-014: distinct people who opened / clicked in each hour (each day once the events span more than 72 hours), from
-    the first event to the last, quiet buckets as zeros. Frozen with the totals when the events are rolled up; a
-    campaign rolled up before the timeline existed returns no points.
+    """Distinct people who opened / clicked in each hour (each day once the events span more than 72 hours), from the first
+    event to the last, quiet buckets as zeros. Frozen with the totals when the events are rolled up; a campaign rolled
+    up before the timeline existed returns no points.
 
         Attributes:
             unit (EmailMarketingCampaignReportTimelineUnit):

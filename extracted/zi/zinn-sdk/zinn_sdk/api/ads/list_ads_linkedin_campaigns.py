@@ -88,8 +88,8 @@ def sync_detailed(
     `null` when it has none) and its spend over the last `days` days. `write` is the connection's
     `linkedin_write` (whether LinkedIn granted `rw_ads`, so a change can be sent). Refusals (`422`):
     `noSuchConnection` (not a LinkedIn connection), `needsReconnect` (LinkedIn refused the sign-in:
-    revoked or expired), `linkedinReadFailed` (LinkedIn did not answer; the error carries the §2.57
-    `failure` class and, on an outage, LinkedIn's status board).
+    revoked or expired), `linkedinReadFailed` (LinkedIn did not answer, the error carries the `failure`
+    class and, on an outage, LinkedIn's status board).
 
     Args:
         connection_id (UUID):
@@ -125,8 +125,8 @@ def sync(
     `null` when it has none) and its spend over the last `days` days. `write` is the connection's
     `linkedin_write` (whether LinkedIn granted `rw_ads`, so a change can be sent). Refusals (`422`):
     `noSuchConnection` (not a LinkedIn connection), `needsReconnect` (LinkedIn refused the sign-in:
-    revoked or expired), `linkedinReadFailed` (LinkedIn did not answer; the error carries the §2.57
-    `failure` class and, on an outage, LinkedIn's status board).
+    revoked or expired), `linkedinReadFailed` (LinkedIn did not answer, the error carries the `failure`
+    class and, on an outage, LinkedIn's status board).
 
     Args:
         connection_id (UUID):
@@ -157,8 +157,8 @@ async def asyncio_detailed(
     `null` when it has none) and its spend over the last `days` days. `write` is the connection's
     `linkedin_write` (whether LinkedIn granted `rw_ads`, so a change can be sent). Refusals (`422`):
     `noSuchConnection` (not a LinkedIn connection), `needsReconnect` (LinkedIn refused the sign-in:
-    revoked or expired), `linkedinReadFailed` (LinkedIn did not answer; the error carries the §2.57
-    `failure` class and, on an outage, LinkedIn's status board).
+    revoked or expired), `linkedinReadFailed` (LinkedIn did not answer, the error carries the `failure`
+    class and, on an outage, LinkedIn's status board).
 
     Args:
         connection_id (UUID):
@@ -192,8 +192,8 @@ async def asyncio(
     `null` when it has none) and its spend over the last `days` days. `write` is the connection's
     `linkedin_write` (whether LinkedIn granted `rw_ads`, so a change can be sent). Refusals (`422`):
     `noSuchConnection` (not a LinkedIn connection), `needsReconnect` (LinkedIn refused the sign-in:
-    revoked or expired), `linkedinReadFailed` (LinkedIn did not answer; the error carries the §2.57
-    `failure` class and, on an outage, LinkedIn's status board).
+    revoked or expired), `linkedinReadFailed` (LinkedIn did not answer, the error carries the `failure`
+    class and, on an outage, LinkedIn's status board).
 
     Args:
         connection_id (UUID):

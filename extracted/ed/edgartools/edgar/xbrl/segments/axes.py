@@ -7,14 +7,14 @@ Investment Banking" segment is a segment, not a corporate reconciling item (desi
 from __future__ import annotations
 
 import difflib
-from typing import Iterable, Optional, Tuple
+from typing import Optional, Tuple
 
 from edgar.exceptions import ValidationError
 
 __all__ = [
     "SEGMENT_AXIS", "SUBSEGMENT_AXIS", "CONSOLIDATION_AXIS", "OPERATING_SEGMENTS",
     "STANDARD_RECONCILING_MEMBERS", "AXIS_ALIASES", "SUPPORTED_ALIASES",
-    "dim_column", "axis_from_column", "resolve_axis", "local_name",
+    "dim_column", "axis_from_column", "resolve_axis", "local_name", "row_noun",
 ]
 
 SEGMENT_AXIS = "us-gaap:StatementBusinessSegmentsAxis"
@@ -38,12 +38,31 @@ AXIS_ALIASES = {
     "subsegment": SUBSEGMENT_AXIS,
     "product": "srt:ProductOrServiceAxis",
     "geography": "srt:StatementGeographicalAxis",
+    # The taxonomy has no axis for revenue by industry; filers that break revenue down by
+    # industry group (ACN, EPAM) use this one, named for investments.
+    "industry": "us-gaap:EquitySecuritiesByIndustryAxis",
     "customer": "srt:MajorCustomersAxis",
 }
 
-# Aliases the engine answers today. The others are reserved names for views that are
-# planned but not built, and asking for one says so instead of guessing.
-SUPPORTED_ALIASES = ("segment",)
+# Aliases the engine answers today. The others are reserved names, and asking for one says
+# why instead of guessing.
+SUPPORTED_ALIASES = ("segment", "geography", "product", "industry")
+_CHOICES = "by=" + ", ".join(repr(a) for a in SUPPORTED_ALIASES[:-1]) + f" or {SUPPORTED_ALIASES[-1]!r}"
+
+_NOT_SUPPORTED = {
+    "customer": "major customers are tagged almost only as a percentage of revenue "
+                "(us-gaap:ConcentrationRiskPercentage1), and the few amounts tagged never add up "
+                "to the total, so there is nothing to reconcile",
+    "subsegment": "subsegments are shown under their reportable segment by by='segment'",
+}
+
+# What the rows of a breakdown are called in messages ('segments tie to the consolidated total').
+_ROW_NOUNS = {"segment": "segments", "geography": "geographic areas", "product": "products and services",
+              "industry": "industry groups"}
+
+
+def row_noun(alias: Optional[str]) -> str:
+    return _ROW_NOUNS.get(alias or "segment", "members")
 
 
 def dim_column(axis: str) -> str:
@@ -60,18 +79,16 @@ def local_name(qname: str) -> str:
     return qname.split(":", 1)[-1]
 
 
-def resolve_axis(by, available_axes: Iterable[str] = ()) -> Tuple[str, str]:
-    """Resolve `by=` to (axis QName, alias). Raises ValidationError for anything else.
-
-    `available_axes` are the axis QNames present in the filing; they feed the close-match
-    suggestions for a misspelt name.
-    """
+def resolve_axis(by) -> Tuple[str, str]:
+    """Resolve `by=`, an alias or the QName of an alias's axis, to (axis QName, alias).
+    Raises ValidationError for anything else."""
     if isinstance(by, (list, tuple, set)):
         raise ValidationError(
-            "Two-axis cross-cuts (by=[...]) are not supported yet; pass one axis, by='segment'.",
-            parameter="by", invalid_value=by, suggestions=["by='segment'"])
+            "Two-axis cross-cuts (by=[...]) are not supported yet; pass one axis, such as "
+            "by='segment' or by='geography'.",
+            parameter="by", invalid_value=by, suggestions=["by='segment'", "by='geography'"])
     if not isinstance(by, str) or not by.strip():
-        raise ValidationError("by= must be an axis alias such as 'segment'.",
+        raise ValidationError(f"by must be an axis alias: {_CHOICES}.",
                               parameter="by", invalid_value=by, suggestions=["by='segment'"])
     name = by.strip()
     alias: Optional[str] = None
@@ -85,15 +102,15 @@ def resolve_axis(by, available_axes: Iterable[str] = ()) -> Tuple[str, str]:
             axis = matches.pop()
             alias = next(k for k, v in AXIS_ALIASES.items() if v == axis)
         else:
-            candidates = list(AXIS_ALIASES) + sorted(set(available_axes))
+            candidates = list(SUPPORTED_ALIASES) + [AXIS_ALIASES[a] for a in SUPPORTED_ALIASES]
             close = difflib.get_close_matches(name, candidates, n=3, cutoff=0.5)
             raise ValidationError(
-                f"Unknown breakdown axis {by!r}. Use by='segment' or the axis QName "
-                f"'{SEGMENT_AXIS}'.",
+                f"Unknown breakdown axis {by!r}. Use {_CHOICES}, or the QName of one of "
+                f"their axes, such as '{SEGMENT_AXIS}'.",
                 parameter="by", invalid_value=by, suggestions=close or ["segment"])
     if alias not in SUPPORTED_ALIASES:
         raise ValidationError(
-            f"by={alias!r} ({axis}) is not supported yet: this release breaks a concept down "
-            f"by reportable segment only. Use by='segment'.",
-            parameter="by", invalid_value=by, suggestions=["segment"])
+            f"by={alias!r} ({axis}) is not supported: {_NOT_SUPPORTED[alias]}. "
+            f"Use {_CHOICES}.",
+            parameter="by", invalid_value=by, suggestions=list(SUPPORTED_ALIASES))
     return axis, alias

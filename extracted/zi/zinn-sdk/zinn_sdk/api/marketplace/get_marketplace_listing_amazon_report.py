@@ -68,7 +68,7 @@ def sync_detailed(
 ) -> Response[Error | GetMarketplaceListingAmazonReportResponse200]:
     """Whether your Amazon FBA listing can take an Amazon report, and what is stamped now.
 
-     `available` is false while the feature switch is off or the listing is not an Amazon FBA business.
+     `Available` is false while the feature switch is off or the listing is not an Amazon FBA business.
     `current` is the stamped figures (or null). `supported_languages` lists the Seller Central languages
     the reader understands.
 
@@ -101,7 +101,7 @@ def sync(
 ) -> Error | GetMarketplaceListingAmazonReportResponse200 | None:
     """Whether your Amazon FBA listing can take an Amazon report, and what is stamped now.
 
-     `available` is false while the feature switch is off or the listing is not an Amazon FBA business.
+     `Available` is false while the feature switch is off or the listing is not an Amazon FBA business.
     `current` is the stamped figures (or null). `supported_languages` lists the Seller Central languages
     the reader understands.
 
@@ -129,7 +129,7 @@ async def asyncio_detailed(
 ) -> Response[Error | GetMarketplaceListingAmazonReportResponse200]:
     """Whether your Amazon FBA listing can take an Amazon report, and what is stamped now.
 
-     `available` is false while the feature switch is off or the listing is not an Amazon FBA business.
+     `Available` is false while the feature switch is off or the listing is not an Amazon FBA business.
     `current` is the stamped figures (or null). `supported_languages` lists the Seller Central languages
     the reader understands.
 
@@ -160,7 +160,7 @@ async def asyncio(
 ) -> Error | GetMarketplaceListingAmazonReportResponse200 | None:
     """Whether your Amazon FBA listing can take an Amazon report, and what is stamped now.
 
-     `available` is false while the feature switch is off or the listing is not an Amazon FBA business.
+     `Available` is false while the feature switch is off or the listing is not an Amazon FBA business.
     `current` is the stamped figures (or null). `supported_languages` lists the Seller Central languages
     the reader understands.
 

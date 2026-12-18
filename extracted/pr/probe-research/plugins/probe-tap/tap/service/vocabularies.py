@@ -64,6 +64,9 @@ class Cap:
     #: The v2 shim (`probe-hooks-2`) sends `wait_ms`, `budget_ms`, `cut` and acks receipts only to a
     #: service whose hello lists this (SHIM-V2 §3; `hook_shim.CAP_SHIM2`, its twin).
     HOOKS_PROXY_SHIM2 = "hooks.proxy.shim2"
+    #: This service writes a Mac's own hint (`entry.write_host_key`) the v3 shim (`probe-hooks-3`) finds its folder
+    #: by; a move to v3 needs it (machine-key-binding N-D11).
+    HOOKS_PROXY_SHIM3 = "hooks.proxy.shim3"
 
 
     #: The service drains outbox journals with its own code (plan D8): `outbox.drain`
@@ -89,7 +92,7 @@ class Cap:
 
 
 CAPS = frozenset({
-    Cap.ACTION_SANDBOX, Cap.HOOKS_PROXY, Cap.HOOKS_PROXY_V2, Cap.HOOKS_PROXY_SHIM2,
+    Cap.ACTION_SANDBOX, Cap.HOOKS_PROXY, Cap.HOOKS_PROXY_V2, Cap.HOOKS_PROXY_SHIM2, Cap.HOOKS_PROXY_SHIM3,
     Cap.OUTBOX_JOURNAL, Cap.SDK_RELAY, Cap.SDK_RELAY_STREAM, Cap.MESSAGE_PARTIAL, Cap.SDK_FENCED,
     Cap.DROP_BODIES,
 })
@@ -99,6 +102,9 @@ DELIVERY_CAPS = frozenset({Cap.OUTBOX_JOURNAL, Cap.SDK_RELAY, Cap.SDK_RELAY_STRE
 #: refuses them `sandboxed`, and the SDK process moves to a service of its own (`handoff.check_own_service_first`,
 #: `handoff.request`). Here, not in `handoff`, so the service's policy reads it without loading the SDK's client door.
 FENCED_SDK_METHODS = frozenset({"api.call", "files.hash", "credentials.hold", "outbox.drain", "box.watch"})
+#: The first SDK that moves a sandboxed job to a Probe service of its own (12-13 PR1a); a `sandboxed` refusal of an
+#: older one names the upgrade (plan anthrogen-reports-12-17 D1).
+FENCED_SDK_MIN_VERSION = "0.857.0"
 
 
 class ServiceRole(_StrEnum):
@@ -317,11 +323,34 @@ class BackgroundState:
     RUNNING = "running"  # this service's child for it runs already
 
 
+class StallCause:
+    """Why a drain the service started has not begun sending (G1b): `outbox.drain`'s `stuck.cause`, the
+    `background` report's `facts.cause` and `service.status`'s `background.stuck.cause`."""
+
+    HOME_FROZEN = "home_frozen"  # the folder its code loads from did not answer: it waits for the home
+    START_HUNG = "start_hung"  # that folder answers: its start hangs on something else
+
+
+class DrainEnded(_StrEnum):
+    """How a stuck drain stopped being stuck (G1b): the `background` recovery report's `facts.ended` (the server's
+    `app/ops/diagnostics/notify.py` `DrainEnded`)."""
+
+    TOOK_LEASE = "took_lease"  # it began sending
+    EXITED = "exited"  # the stuck one ended (or its waiting start's fork failed)
+    STARTED = "started"  # its start waited on its interpreter, and only its fork returned
+
+
+#: `outbox.drain`'s answer field, present while a drain of that folder is stuck: `{cause, since}` (epoch s).
+STUCK_FIELD = "stuck"
+
+
 class BackgroundRefusal:
     """`{accepted: false, reason}`: nothing started; the journal waits for the next ask."""
 
     SANDBOXED = "sandboxed"  # an older service's refusal of a fenced caller (outbox.drain and box.watch are served now)
-    BUSY = "busy"  # this service runs as many as it takes, or the lease was blocked by a paused check
+    #: Nothing started by this answer (at its limits, the lease blocked by a paused check, no thread for its start, or
+    #: a check not done in time): the next ask tries again.
+    BUSY = "busy"
     FAILING = "failing"  # a child for it exited at its start lately
     STOPPING = "stopping"  # this service is on its way out
     UNUSABLE = "unusable"  # the folder or interpreter named is not this user's to run

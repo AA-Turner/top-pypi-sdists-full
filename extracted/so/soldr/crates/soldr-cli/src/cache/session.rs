@@ -107,7 +107,7 @@ pub(crate) async fn run_session_start_command(
     // setup-soldr can call session-start repeatedly without spawning
     // orphan sessions.
     if id.is_none() {
-        if let Ok(existing) = std::env::var(crate::cache_lib::ZCCACHE_SESSION_ID_ENV_VAR) {
+        if let Ok(existing) = crate::core::EnvKey::ZccacheSessionId.var() {
             let trimmed = existing.trim();
             if !trimmed.is_empty() {
                 validate_session_id(trimmed)?;
@@ -189,10 +189,22 @@ fn validate_session_id(session_id: &str) -> Result<(), SoldrError> {
 }
 
 /// Query the soldr-daemon embedded zccache service for its cumulative
+/// compile counters, preserving the failure reason for callers that diagnose
+/// unreachable daemons (soldr#4982).
+fn embedded_compile_stats_result(paths: &SoldrPaths) -> Result<CompileStatsInfo, String> {
+    let sock = crate::daemon::server::server_sock_path(paths);
+    crate::daemon::client::compile_stats(&sock).map_err(|err| {
+        format!(
+            "soldr-daemon compile_stats failed at {}: {err:?}",
+            sock.display()
+        )
+    })
+}
+
+/// Query the soldr-daemon embedded zccache service for its cumulative
 /// compile counters. `None` when the daemon is not reachable.
 fn embedded_compile_stats(paths: &SoldrPaths) -> Option<CompileStatsInfo> {
-    let sock = crate::daemon::server::server_sock_path(paths);
-    crate::daemon::client::compile_stats(&sock).ok()
+    embedded_compile_stats_result(paths).ok()
 }
 
 fn session_baseline_path(
@@ -229,17 +241,9 @@ fn read_session_baseline(
     serde_json::from_str(&raw).ok()
 }
 
-/// soldr#1538: number of rustc-wrapper invocations (cache hits + misses +
-/// non-cacheable) the daemon has recorded for this session since
-/// [`capture_build_baseline`] snapshotted the baseline, without consuming
-/// (removing) the baseline file — unlike [`finalize_build_session_stats`],
-/// which is still the sole owner of that cleanup and runs later in the
-/// invocation. Used by the rust-plan save-tail (issue #1538) to prove that
-/// a just-finished cargo invocation could not have written anything new
-/// into `target/`: `Some(0)` only when the daemon was reachable at both
-/// baseline and now, so a real zero was observed rather than assumed.
-/// `None` when the daemon was unreachable at either end — callers must
-/// treat that as "unproven" and never skip on it.
+/// Daemon-wide compilation delta for the rust-plan save decision (soldr#1538).
+/// Only an observed zero permits skipping a save. Concurrent builds can force
+/// an extra save. Finalization consumes the baseline after this check.
 pub(crate) fn compilations_since_baseline(
     zccache_dir: &std::path::Path,
     session_id: &str,
@@ -260,13 +264,8 @@ fn compilation_delta(baseline: &CompileStatsInfo, current: &CompileStatsInfo) ->
         .checked_sub(baseline.total_compilations)
 }
 
-/// soldr#1368 observability restore — build-start half. Snapshot the
-/// embedded zccache compile counters (via the soldr-daemon) so
-/// [`finalize_build_session_stats`] can diff them into per-build
-/// hit/miss figures. Best-effort: if the daemon isn't up yet no baseline
-/// is written, and the finalize step then treats the baseline as all
-/// zero — correct because a daemon that starts fresh for this build has
-/// cumulative counters equal to this build's stats.
+/// Capture daemon-wide counters for cache save decisions and auxiliary
+/// timing deltas. The build's own hit/miss counts arrive at finalization.
 pub(crate) fn capture_build_baseline(zccache_dir: &std::path::Path, session_id: &str) {
     if validate_session_id(session_id).is_err() {
         return;
@@ -279,51 +278,118 @@ pub(crate) fn capture_build_baseline(zccache_dir: &std::path::Path, session_id: 
     }
 }
 
-/// soldr#1368 observability restore — build-end half. Diff the embedded
-/// zccache compile counters against the build-start baseline and write
-/// the per-build hit/miss summary to `last-session-stats.json`, the
-/// artifact `soldr cache report` (and the perf harness) read. Restores
-/// the reporting the pre-#1368 managed `zccache session-end` path used
-/// to produce. A missing baseline is treated as all-zero (fresh daemon).
-/// No-op when the daemon is unreachable at end (nothing to report) — which
-/// leaves the *previous* invocation's file in place, so what is written is
-/// keyed with [`key_session_stats`] and readers reject a file from another
-/// session (soldr#3540).
-pub(crate) fn finalize_build_session_stats(zccache_dir: &std::path::Path, session_id: &str) {
-    if validate_session_id(session_id).is_err() {
-        return;
-    }
-    let Ok(paths) = SoldrPaths::new() else {
-        return;
-    };
-    let Some(current) = embedded_compile_stats(&paths) else {
-        return;
-    };
-    let baseline = read_session_baseline(zccache_dir, session_id).unwrap_or_default();
-    if let Some(stats) = compute_session_stats(Some(&baseline), Some(&current)) {
-        let path = crate::cache_lib::session_stats_path(zccache_dir);
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let stats = key_session_stats(stats, session_id);
-        if let Ok(json) = serde_json::to_string(&stats) {
-            let _ = std::fs::write(&path, json);
+/// Only the session lifecycle can attribute outcomes to this invocation.
+/// zccache exposes time saved and staged telemetry only daemon-wide. Keep
+/// these auxiliary measurements when the interval covers just this build.
+fn scoped_session_stats(
+    scoped: &CompileStatsInfo,
+    baseline: &CompileStatsInfo,
+    current: Option<&CompileStatsInfo>,
+) -> Option<serde_json::Value> {
+    let mut stats = compute_session_stats(Some(&CompileStatsInfo::default()), Some(scoped))?;
+    if let Some(current) = current {
+        if compilation_delta(baseline, current) == Some(scoped.total_compilations) {
+            let delta = compute_session_stats(Some(baseline), Some(current))?;
+            stats["time_saved_ms"] = delta["time_saved_ms"].clone();
+            if let Some(profile) = delta.get("phase_profile") {
+                stats["phase_profile"] = profile.clone();
+            }
         }
     }
-    if let Ok(path) = session_baseline_path(zccache_dir, session_id) {
-        let _ = std::fs::remove_file(path);
+    Some(stats)
+}
+
+/// Publish the latest report atomically, retaining our own copy across
+/// concurrent finalization by other Cargo invocations (soldr#4966).
+///
+/// soldr#4982: never silently drop `last-session-stats.json` when the daemon
+/// is unreachable or fails to return compile statistics — log loudly so
+/// benchmark and CI consumers see why stats were not captured.
+pub(crate) fn finalize_build_session_stats(
+    session: &crate::build_cache_session::BuildCacheSession,
+    scoped: Option<CompileStatsInfo>,
+) {
+    let result = finalize_build_session_stats_with(session, scoped, || {
+        let paths = SoldrPaths::new().map_err(|err| format!("SoldrPaths::new failed: {err}"))?;
+        embedded_compile_stats_result(&paths)
+    });
+    if let Err(reason) = result {
+        kernal_api::log::tracing::warn!(
+            session_id = %session.session_id,
+            stats_path = %session.session_stats_path.display(),
+            "{reason}"
+        );
+        eprintln!("soldr: warning: {reason}");
     }
 }
 
-/// soldr#3540: stamp the baseline-diff with the session that produced it.
-///
-/// `last-session-stats.json` is a fixed name shared by every front-door
-/// invocation, so the counters alone cannot say *which* build they came from.
-/// When [`finalize_build_session_stats`] no-ops — the daemon is unreachable
-/// at end of build — the file still holds the previous invocation's numbers;
-/// keying it lets `read_build_cache_summary` tell that stale file from this
-/// session's own and report "no stats for this session" instead of repeating
-/// the prior build's figures verbatim.
+fn finalize_build_session_stats_with(
+    session: &crate::build_cache_session::BuildCacheSession,
+    scoped: Option<CompileStatsInfo>,
+    query_current: impl FnOnce() -> Result<CompileStatsInfo, String>,
+) -> Result<(), String> {
+    use std::io::Write as _;
+    let (root, id) = (&session.cache_dir, &session.session_id);
+    let path = session_baseline_path(root, id)
+        .map_err(|err| format!("cannot resolve baseline path for session {id}: {err}"))?;
+    let baseline = read_session_baseline(root, id).unwrap_or_default();
+    let _ = std::fs::remove_file(path);
+    let Some(scoped) = scoped else {
+        let probe = match query_current() {
+            Ok(_) => "daemon reachable, but BuildSessionEnd returned no compile stats".to_string(),
+            Err(err) => err,
+        };
+        return Err(format!(
+            "last-session-stats.json not written for session {id}: {probe}"
+        ));
+    };
+    let (current, current_warning) = match query_current() {
+        Ok(stats) => (Some(stats), None),
+        Err(err) => (None, Some(err)),
+    };
+    let Some(stats) = scoped_session_stats(&scoped, &baseline, current.as_ref()) else {
+        return Err(format!(
+            "last-session-stats.json not written for session {id}: failed to compute scoped stats"
+        ));
+    };
+    let json = serde_json::to_string(&key_session_stats(stats, id))
+        .map_err(|err| format!("failed to serialize last-session-stats.json: {err}"))?;
+    let json = session.final_stats.get_or_init(|| json);
+    let Some(parent) = session.session_stats_path.parent() else {
+        return Err(format!(
+            "last-session-stats.json path has no parent directory: {}",
+            session.session_stats_path.display()
+        ));
+    };
+    let mut temp = kernal_api::fs::TemporaryFile::new_in(parent).map_err(|err| {
+        format!(
+            "failed to create temp file for {}: {err}",
+            session.session_stats_path.display()
+        )
+    })?;
+    temp.write_all(json.as_bytes()).map_err(|err| {
+        format!(
+            "failed to write {}: {err}",
+            session.session_stats_path.display()
+        )
+    })?;
+    temp.persist(&session.session_stats_path).map_err(|err| {
+        format!(
+            "failed to persist {}: {err}",
+            session.session_stats_path.display()
+        )
+    })?;
+    if let Some(warning) = current_warning {
+        return Err(format!(
+            "wrote scoped {} without auxiliary daemon timings: {warning}",
+            session.session_stats_path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Stamp the shared report so readers can detect a stale or concurrent
+/// writer if this build could not finalize its own statistics (soldr#3540).
 fn key_session_stats(mut stats: serde_json::Value, session_id: &str) -> serde_json::Value {
     stats["session_id"] = serde_json::json!(session_id);
     stats
@@ -423,7 +489,8 @@ pub(crate) fn run_session_end_command(
     json: bool,
 ) -> Result<(), SoldrError> {
     let session_id = match id.or_else(|| {
-        std::env::var(crate::cache_lib::ZCCACHE_SESSION_ID_ENV_VAR)
+        crate::core::EnvKey::ZccacheSessionId
+            .var()
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
@@ -517,6 +584,102 @@ fn clear_session_artifacts(zccache_dir: &std::path::Path) -> Result<bool, SoldrE
     Ok(removed_any)
 }
 
+/// Capture final session statistics from the live daemon and resolve the
+/// session identifier before `cache shutdown` stops the daemon or archives
+/// logs (soldr#4615).
+///
+/// Without this, `setup-soldr` post-step invocations where `ZCCACHE_SESSION_ID`
+/// is unset (or where `last-session-stats.json` was missing/0) shut down the
+/// daemon first, archive under `no-session`, and leave `verify-compile-cache`
+/// reading `0/0` even though compiles ran through zccache.
+pub(super) fn resolve_shutdown_session_and_persist_stats(
+    zccache_dir: &std::path::Path,
+    env_session_id: Option<&str>,
+    live_stats: Option<&CompileStatsInfo>,
+    notes: &mut Vec<String>,
+) -> Result<Option<String>, SoldrError> {
+    use std::io::Write as _;
+
+    let stats_path = crate::cache_lib::session_stats_path(zccache_dir);
+    let existing_json = std::fs::read_to_string(&stats_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw.trim()).ok());
+    let existing_session_id = existing_json
+        .as_ref()
+        .and_then(|val| val.get("session_id"))
+        .and_then(|val| val.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "no-session" && validate_session_id(id).is_ok())
+        .map(str::to_owned);
+    let existing_compilations = existing_json
+        .as_ref()
+        .map(|val| {
+            let comps = val
+                .get("compilations")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let hits = val
+                .get("hits")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let misses = val
+                .get("misses")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            comps.max(hits.saturating_add(misses))
+        })
+        .unwrap_or(0);
+
+    let baseline = env_session_id.and_then(|id| read_session_baseline(zccache_dir, id));
+    let mut effective_session_id = env_session_id.map(str::to_owned).or(existing_session_id);
+
+    if let Some(current) = live_stats {
+        let base_ref = baseline.as_ref().cloned().unwrap_or_default();
+        if let Some(stats) = compute_session_stats(Some(&base_ref), Some(current)) {
+            let delta_compilations = stats
+                .get("compilations")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            if delta_compilations > 0 && (baseline.is_some() || existing_compilations == 0) {
+                let stats_session_id = effective_session_id.clone().unwrap_or_else(mint_session_id);
+                let json = serde_json::to_string(&key_session_stats(stats, &stats_session_id))
+                    .map_err(|err| {
+                        SoldrError::Other(format!(
+                            "failed to serialize last-session-stats.json: {err}"
+                        ))
+                    })?;
+                if let Some(parent) = stats_path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                    let mut temp =
+                        kernal_api::fs::TemporaryFile::new_in(parent).map_err(|err| {
+                            SoldrError::Other(format!(
+                                "failed to create temp file for {}: {err}",
+                                stats_path.display()
+                            ))
+                        })?;
+                    temp.write_all(json.as_bytes())?;
+                    temp.persist(&stats_path).map_err(|err| {
+                        SoldrError::Other(format!(
+                            "failed to persist {}: {err}",
+                            stats_path.display()
+                        ))
+                    })?;
+                }
+                effective_session_id = Some(stats_session_id);
+                notes.push(
+                    "persisted live daemon session stats to last-session-stats.json before shutdown"
+                        .into(),
+                );
+            }
+        }
+    }
+
+    if let Some(session_id) = env_session_id {
+        let _ = std::fs::remove_file(session_baseline_path(zccache_dir, session_id)?);
+    }
+    Ok(effective_session_id)
+}
+
 #[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
 pub(crate) async fn run_cache_shutdown_command(
     archive_logs: Option<std::path::PathBuf>,
@@ -556,7 +719,8 @@ pub(crate) async fn run_cache_shutdown_command(
     };
     let mut failure = None;
 
-    let env_session_id = std::env::var(crate::cache_lib::ZCCACHE_SESSION_ID_ENV_VAR)
+    let env_session_id = crate::core::EnvKey::ZccacheSessionId
+        .var()
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty());
@@ -566,10 +730,16 @@ pub(crate) async fn run_cache_shutdown_command(
 
     // End the active session (consume its stats baseline) so a following
     // `session end` is a clean no-op.
-    if let Some(session_id) = env_session_id.as_deref() {
-        let _ = std::fs::remove_file(session_baseline_path(&zccache_dir, session_id)?);
-        output.session_id = Some(session_id.to_string());
-    }
+    let live_stats = daemon_pid
+        .is_some()
+        .then(|| embedded_compile_stats(&paths))
+        .flatten();
+    output.session_id = resolve_shutdown_session_and_persist_stats(
+        &zccache_dir,
+        env_session_id.as_deref(),
+        live_stats.as_ref(),
+        &mut notes,
+    )?;
 
     let sock = crate::daemon::server::server_sock_path(&paths);
     if no_depgraph_save {
@@ -804,163 +974,5 @@ fn incomplete_flush_message(report: &CacheFlushInfo) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::report::zccache_analyze_failure_note;
-    use super::super::{output_snippet, ANALYZE_NOTE_LIMIT};
-    use super::{
-        clear_session_artifacts, compilation_delta, compute_session_stats, key_session_stats,
-        session_baseline_path, validate_session_id,
-    };
-
-    fn compile_stats(total_compilations: u64) -> crate::daemon::protocol::CompileStatsInfo {
-        crate::daemon::protocol::CompileStatsInfo {
-            total_compilations,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn session_ids_cannot_escape_baseline_or_archive_directories() {
-        for invalid in [
-            "",
-            ".",
-            "..",
-            "../escape",
-            "nested/path",
-            r"nested\path",
-            "contains space",
-        ] {
-            assert!(
-                validate_session_id(invalid).is_err(),
-                "{invalid:?} must be rejected"
-            );
-        }
-        let root = std::path::Path::new("/cache");
-        assert_eq!(
-            session_baseline_path(root, "build-1.main_ok").expect("valid id"),
-            root.join("logs/session-build-1.main_ok.baseline.json")
-        );
-    }
-
-    #[test]
-    fn compilation_delta_accepts_monotonic_zero_and_nonzero_counts() {
-        assert_eq!(
-            compilation_delta(&compile_stats(41), &compile_stats(41)),
-            Some(0)
-        );
-        assert_eq!(
-            compilation_delta(&compile_stats(41), &compile_stats(44)),
-            Some(3)
-        );
-    }
-
-    #[test]
-    fn compilation_delta_rejects_daemon_counter_reset() {
-        assert_eq!(
-            compilation_delta(&compile_stats(41), &compile_stats(0)),
-            None,
-            "a daemon restart must be unproven, never misreported as zero compiles"
-        );
-    }
-
-    /// soldr#3540: whatever a finalize writes must carry the id of the
-    /// session that finalized it — the file name is fixed, so the key is the
-    /// only thing that lets a later front door refuse these numbers as stale.
-    #[test]
-    fn session_stats_are_keyed_to_the_session_that_wrote_them() {
-        let mut baseline = compile_stats(10);
-        baseline.cache_hits = 400;
-        baseline.cache_misses = 9;
-        let mut current = compile_stats(460);
-        current.cache_hits = 442;
-        current.cache_misses = 9;
-        let stats = compute_session_stats(Some(&baseline), Some(&current)).expect("stats");
-        let keyed = key_session_stats(stats, "build-session-7f3a");
-        assert_eq!(keyed["session_id"], serde_json::json!("build-session-7f3a"));
-        assert_eq!(keyed["status"], serde_json::json!("ok"));
-        assert_eq!(keyed["hits"], serde_json::json!(42));
-        assert_eq!(keyed["misses"], serde_json::json!(0));
-    }
-
-    #[test]
-    fn session_stats_diff_phase_profile_counters() {
-        let mut baseline = compile_stats(10);
-        baseline.staged_profile = Some(crate::daemon::protocol::StagedProfileInfo {
-            counters: [("published".to_string(), 3)].into(),
-            timings_ns: [("publish".to_string(), 100)].into(),
-            bytes: [("copied".to_string(), 20)].into(),
-            failures: Default::default(),
-        });
-        let mut current = compile_stats(15);
-        current.staged_profile = Some(crate::daemon::protocol::StagedProfileInfo {
-            counters: [("published".to_string(), 7), ("salvaged".to_string(), 1)].into(),
-            timings_ns: [("publish".to_string(), 160)].into(),
-            bytes: [("copied".to_string(), 45)].into(),
-            failures: [("copy".to_string(), 1)].into(),
-        });
-
-        let stats = compute_session_stats(Some(&baseline), Some(&current)).expect("stats");
-        assert_eq!(stats["phase_profile"]["staged"]["counters"]["published"], 4);
-        assert_eq!(stats["phase_profile"]["staged"]["counters"]["salvaged"], 1);
-        assert_eq!(
-            stats["phase_profile"]["staged"]["timings_ns"]["publish"],
-            60
-        );
-        assert_eq!(stats["phase_profile"]["staged"]["bytes"]["copied"], 25);
-        assert_eq!(stats["phase_profile"]["staged"]["failures"]["copy"], 1);
-    }
-
-    #[test]
-    fn clear_session_artifacts_removes_existing_files_only() {
-        let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-        let zccache_dir = tmp.path();
-        std::fs::create_dir_all(zccache_dir.join("logs")).expect("logs dir");
-
-        // Only the log file exists; the journal and stats files are absent.
-        let log = crate::cache_lib::session_log_path(zccache_dir);
-        std::fs::write(&log, b"hello").expect("write log");
-
-        let removed = clear_session_artifacts(zccache_dir).expect("clear");
-        assert!(removed, "expected at least one file to be removed");
-        assert!(!log.exists(), "log file should be gone");
-
-        // Calling again on an empty state must succeed and report nothing
-        // removed (idempotency contract for `session-end --clear`).
-        let removed_again = clear_session_artifacts(zccache_dir).expect("clear-twice");
-        assert!(!removed_again, "second clear should be a no-op");
-    }
-
-    #[test]
-    fn output_snippet_omits_empty_output() {
-        assert_eq!(output_snippet(b""), None);
-        assert_eq!(output_snippet(b" \n\t "), None);
-    }
-
-    #[test]
-    fn output_snippet_compacts_whitespace() {
-        assert_eq!(
-            output_snippet(b"  first line\n\nsecond\tline  ").as_deref(),
-            Some("first line second line")
-        );
-    }
-
-    #[test]
-    fn output_snippet_truncates_long_output() {
-        let output = "x".repeat(ANALYZE_NOTE_LIMIT + 10);
-        let snippet = output_snippet(output.as_bytes()).unwrap();
-        assert_eq!(snippet.chars().count(), ANALYZE_NOTE_LIMIT + 3);
-        assert!(snippet.ends_with("..."));
-    }
-
-    #[test]
-    fn zccache_analyze_failure_note_includes_stdout_and_stderr() {
-        let note = zccache_analyze_failure_note(
-            Some(1),
-            br#"{"status":"error","error":"bad input"}"#,
-            b"expected compile journal JSONL\n",
-        );
-        assert!(note.contains("rollups: zccache analyze exited with status Some(1)"));
-        assert!(note.contains("stderr: expected compile journal JSONL"));
-        assert!(note.contains(r#"stdout: {"status":"error","error":"bad input"}"#));
-    }
-}
+#[path = "session_tests.rs"]
+mod tests;

@@ -35,7 +35,7 @@ class DnsRecordList:
                 'TLSA', 'SVCB', 'HTTPS'].
             apex_alias (bool | Unset): Whether this zone's DNS network answers a `CNAME` at the zone apex (`@`) as the
                 target's addresses (an ALIAS, or CNAME flattening). An editor offers an `ALIAS` record only when this is `true`,
-                and writes it as `CNAME` at `@` (P6e-023). When `false`, an apex `CNAME` write is refused with `422`
+                and writes it as `CNAME` at `@`. When `false`, an apex `CNAME` write is refused with `422`
                 (`refusal.dns.apexAliasNotSupported`). Absent on a `?not_hosted=empty` answer. Example: True.
     """
 

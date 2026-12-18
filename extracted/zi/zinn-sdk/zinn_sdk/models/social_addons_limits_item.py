@@ -18,7 +18,8 @@ class SocialAddonsLimitsItem:
         key (SocialAddonsLimitsItemKey):
         base (int):
         added (int):
-        total (int): -1 is unlimited
+        total (int): -1 is unlimited. For social_workspaces it is the CLIENT workspaces the plan sells (0 on plans below
+            Agency), the same unit as used.
         used (int | None):
     """
 

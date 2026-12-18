@@ -13,15 +13,15 @@ T = TypeVar("T", bound="CdnConfigPremiumHeldPlanType0")
 
 @_attrs_define
 class CdnConfigPremiumHeldPlanType0:
-    """P6e-055. The Premium CDN plan this site holds, read off the same purchase as `premium_held_code`: what that purchase
-    bills (`price_minor` in its own `currency`, integer minor units) and on which term (`interval`). Null when no plan
-    is held. The tier confirm names this plan and price; `price_minor` at the top level is the legacy single Premium
-    add-on and is never what a held plan costs.
+    """The Premium CDN plan this site holds, read off the same purchase as `premium_held_code`: what that purchase bills
+    (`price_minor` in its own `currency`, integer minor units) and on which term (`interval`). Null when no plan is
+    held. The tier confirm names this plan and price; `price_minor` at the top level is the legacy single Premium add-on
+    and is never what a held plan costs.
 
         Attributes:
             code (str):
             allowance_gb (int):
-            price_minor (int): The held purchase's price per term
+            price_minor (int): The held purchase's price per term, integer minor units.
             currency (str): ISO-4217 code of price_minor (the purchase's currency).
             interval (CdnConfigPremiumHeldPlanType0Interval): The held purchase's billing term.
     """

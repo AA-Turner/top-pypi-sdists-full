@@ -105,6 +105,20 @@ def take(store, tid: int, fresh: bool = False, carried=(), upto: int = None, ski
     upto = top(store, tid) if upto is None else upto
     skip = set(skip) | (set(IN_BRIEF) if fresh else set())
     rows = [e for e in pending(store, tid, upto) if e['kind'] not in skip and not (e['kind'] == 'message' and e.get('mid') in set(carried))]
+    # A message can arrive before Trust or before the connector fills in the recipients.
+    # Resolve only messages this turn can hear, including events saved before this change.
+    emails = [e for e in rows if e['kind'] == 'message' and str(e.get('channel')).lower() == 'email']
+    if emails:
+        from .origin import stranger
+        from .outbound import visible_recipients, reply_audience
+        restricted = stranger(store, tid)
+        for e in emails:
+            e.pop('audience', None)
+            if restricted or e.get('elsewhere') or not e.get('mid'): continue
+            m = store.get_message(e['mid'])
+            if not m or m.get('TaskId') != tid: continue
+            options = '' if e.get('own') or e.get('mine') else reply_audience(store, m)
+            e['audience'] = '\n'.join(filter(None, (visible_recipients(m), options)))
     return render(rows[-FRESH_N:] if fresh else rows, fresh), upto
 FRESH_N = 40                    # ...a brief said afresh carries the newest of them: the task's own record holds the rest
 
@@ -148,7 +162,7 @@ def _message(e) -> str:
     if e.get('elsewhere'): head += f", filed on {e['elsewhere']}"
     text = str(e.get('text') or '')
     from .general import reply_line
-    return f"{head}:\n" + ''.join(f'{r}\n' for r in [reply_line(e.get('parent'))] if r) + \
+    return f"{head}:\n" + ''.join(f'{r}\n' for r in [e.get('audience'), reply_line(e.get('parent'))] if r) + \
         f"{text if e.get('own') or e.get('mine') else fence(text)}" + _files(e.get('files'))
 
 
@@ -160,7 +174,7 @@ def _card(e) -> str:
     s, by, note, st = e.get('status'), e.get('by') or '', _flat(e.get('note')), e.get('state') or ''
     # ...WHOSE PRESS IT WAS, read off the decision the event already holds - never a field of its own, so a card unchanged since an upgrade
     # writes no new event (Codex's review, 2026-12-16)
-    his = by in OWNER_ACTORS and (e.get('mark') == 'approved' or st == 'pending' and bool(e.get('error')))
+    his = by in OWNER_ACTORS and (e.get('mark') == 'approved' or st in ('pending', 'failed') and bool(e.get('error')))
     head = f"Card rv{e.get('rid')}" + (f" ({e['what']})" if e.get('what') else '')
     said = str(e.get('said') or s or 'changed')
     if e.get('back'): said += ' (up for his press again)'
@@ -382,7 +396,7 @@ def audited(store, et: str, eid, action: str, actor: str, detail) -> None:
     # the same write, right after it, is no press of his
     typed = lambda: [r['Action'] for r in store._rows("SELECT Action FROM audit WHERE EntityType='task' AND EntityId=? AND Action IN ('reopened','reopen','reopened_by_typing') "
                                                       "ORDER BY Id DESC LIMIT 2", (eid,))][1:] == ['reopened_by_typing']
-    if actor not in OWNER_ACTORS or action not in general.PRESSES or d.get('review') or action in ('reopened', 'reopen') and typed(): return
+    if actor not in OWNER_ACTORS or action not in general.PRESSES or d.get('review') or action == 'reopened' and typed(): return
     add(store, eid, 'press', what=general.PRESSES[action](d))
 
 

@@ -25,7 +25,7 @@ class EmailMarketingDedicatedIpListItemsItem:
         ip_address (None | str): Shown once the IP is in your pool.
         warmup_day (int | None): Day of the ramp while `warming`.
         warmup_days_total (int):
-        release_at (datetime.datetime | None): While `held`
+        release_at (datetime.datetime | None): While `held`, when the IP goes back to our pool.
     """
 
     id: UUID

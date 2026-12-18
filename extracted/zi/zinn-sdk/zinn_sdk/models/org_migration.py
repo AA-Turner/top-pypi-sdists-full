@@ -56,19 +56,18 @@ class OrgMigration:
         site_status (str):
         status_reason (str | Unset): A machine code the dashboard renders through its own catalogue — never an English
             sentence composed by the engine, which could be shown to none of the other 57 locales. When `status` is
-            `failed`, the code says why the run stopped (P4-043): `destination_out_of_space` (the site's disk allowance
-            filled while restoring; change plan or free space), `insufficient_disk` / `insufficient_inodes` (refused before
-            restoring because the move does not fit the plan; `fit_shortfall` names the plan that fits),
-            `source_connection_lost` (the old host closed the connection; start again), `step_timed_out` (one step ran past
-            its deadline; start again), `url_rewrite_incomplete` (ours; contact support), `destination_site_failed`,
-            `nothing_transferred_to_apply`, `platform_cannot_apply_bundle`, the source refusal codes, or `workflow_error`
-            (ours, unclassified). The full set and each code's next action is `FAILED_JOB_ACTIONS` in
-            `engine/hosting/sitemigration/failure_class.py`.
+            `failed`, the code says why the run stopped: `destination_out_of_space` (the site's disk allowance filled while
+            restoring; change plan or free space), `insufficient_disk` / `insufficient_inodes` (refused before restoring
+            because the move does not fit the plan; `fit_shortfall` names the plan that fits), `source_connection_lost` (the
+            old host closed the connection; start again), `step_timed_out` (one step ran past its deadline; start again),
+            `url_rewrite_incomplete` (ours; contact support), `destination_site_failed`, `nothing_transferred_to_apply`,
+            `platform_cannot_apply_bundle`, the source refusal codes, or `workflow_error` (ours, unclassified). The full set
+            and each code's next action is `FAILED_JOB_ACTIONS` in `engine/hosting/sitemigration/failure_class.py`.
         source_host (str | Unset): The hostname the estate is being pulled from. Host only: no port, no username, and
             never a secret.
-        fit_shortfall (None | SiteMigrationFitShortfallType0 | Unset): P4-044: set only when the move was refused
-            because the site's plan is too small for it (`status_reason` `insufficient_disk` or `insufficient_inodes`),
-            checked before anything is written to the site. `null` on every other job.
+        fit_shortfall (None | SiteMigrationFitShortfallType0 | Unset): Set only when the move was refused because the
+            site's plan is too small for it (`status_reason` `insufficient_disk` or `insufficient_inodes`), checked before
+            anything is written to the site. `null` on every other job.
         mail_synced_at (datetime.datetime | None | Unset): When the mail delta last ran. `null` and a timestamp are
             different states, and the cutover control reads this to tell them apart.
         dns_records_captured (int | Unset): How many records were read off the source's zone and will be published on
@@ -105,15 +104,15 @@ class OrgMigration:
             had one.
         rolled_back_at (datetime.datetime | None | Unset): When the customer put the site back. Set once — restoring the
             pre-migration archive over a site that is already the pre-migration archive can only lose work done since.
-        resync_of (None | Unset | UUID): P4-052: the finished move this one repeats ("Copy the latest changes from your
-            old host"); `null` for an ordinary move.
+        resync_of (None | Unset | UUID): The finished move this one repeats ("Copy the latest changes from your old
+            host"); `null` for an ordinary move.
         rollback (MigrationRollback | Unset): Whether this migration can be put back, and — when it cannot — why not. ⛔⛔
             `reason` travels with `available`, always. Six different facts render as the same absent button otherwise, and a
             customer looking at a migration that replaced their shop is owed the specific one.
         started_at (datetime.datetime | None | Unset):
         finished_at (datetime.datetime | None | Unset):
-        estimate (MigrationEstimate | None | Unset): P4-048. How long this move should take and whether it is running
-            long. `null` unless the move is running (pending through verifying).
+        estimate (MigrationEstimate | None | Unset): How long this move should take and whether it is running long.
+            `null` unless the move is running (pending through verifying).
     """
 
     id: UUID

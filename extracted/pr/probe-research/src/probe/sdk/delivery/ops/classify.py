@@ -7,6 +7,7 @@ from typing import Any, Callable
 from ... import errors
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...secret_gate import CredentialBlocked
+from ...routes import get_route_template
 
 # Transient-when-status statuses beyond the typed transport/server errors.
 _TRANSIENT_STATUSES = {408, 429}
@@ -232,6 +233,31 @@ def _edge_already_there(op: dict, exc: Exception) -> bool:
     if not is_http_op(op) or op.get("method") != "POST" or op.get("path") != "/v1/edges":
         return False
     return edge_already_exists(exc)
+
+
+#: The server's 409 `code` for a paper add sent with ``if_source_absent`` whose source the project already
+#: records (twin: app/knowledge/papers/router.py `PAPER_EXISTS`).
+PAPER_EXISTS = "paper_exists"
+
+
+def get_existing_paper_id(exc: BaseException) -> str | None:
+    """The recorded paper's id when ``exc`` is the server's `paper_exists` 409, else None.
+    One rule for the outbox (`_is_paper_recorded`) and `probe paper add`."""
+    if not isinstance(exc, errors.ConflictError) or not exc.existing_id:
+        return None
+    detail = exc.detail if isinstance(exc.detail, dict) else {}
+    return str(exc.existing_id) if detail.get("code") == PAPER_EXISTS else None
+
+
+def _is_paper_recorded(op: dict, exc: Exception) -> bool:
+    """A queued paper add sent with ``if_source_absent`` that the server answered `paper_exists`: the paper
+    is recorded, so the write is done, on a FIRST attempt too (D8, feedback 12-16 §4)."""
+    route = get_route_template(op.get("method") or "", op.get("path"))
+    if not is_http_op(op) or route != "POST /v1/projects/{id}/papers":
+        return False
+    body = op.get("body")  # a damaged or other op's body may be any JSON value
+    is_flagged = isinstance(body, dict) and body.get("if_source_absent") is True
+    return is_flagged and get_existing_paper_id(exc) is not None
 
 
 #: On a dead letter the drain moved to failed/ for a first-attempt 409 naming ``existing_id``.

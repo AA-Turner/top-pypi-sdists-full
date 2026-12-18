@@ -81,8 +81,8 @@ def sync_detailed(
 ) -> Response[Error | RemoveAdsAudienceCrmFeedResponse202]:
     """Stop filling a list from the CRM; everyone it added is removed.
 
-     za-95. Gated on `ads.manage`; audit action `ads.audience_crm_feed_removed`. The list stays and can
-    take uploads again.
+     Gated on `ads.manage`; audit action `ads.audience_crm_feed_removed`. The list stays and can take
+    uploads again.
 
     Args:
         connection_id (UUID):
@@ -116,8 +116,8 @@ def sync(
 ) -> Error | RemoveAdsAudienceCrmFeedResponse202 | None:
     """Stop filling a list from the CRM; everyone it added is removed.
 
-     za-95. Gated on `ads.manage`; audit action `ads.audience_crm_feed_removed`. The list stays and can
-    take uploads again.
+     Gated on `ads.manage`; audit action `ads.audience_crm_feed_removed`. The list stays and can take
+    uploads again.
 
     Args:
         connection_id (UUID):
@@ -146,8 +146,8 @@ async def asyncio_detailed(
 ) -> Response[Error | RemoveAdsAudienceCrmFeedResponse202]:
     """Stop filling a list from the CRM; everyone it added is removed.
 
-     za-95. Gated on `ads.manage`; audit action `ads.audience_crm_feed_removed`. The list stays and can
-    take uploads again.
+     Gated on `ads.manage`; audit action `ads.audience_crm_feed_removed`. The list stays and can take
+    uploads again.
 
     Args:
         connection_id (UUID):
@@ -179,8 +179,8 @@ async def asyncio(
 ) -> Error | RemoveAdsAudienceCrmFeedResponse202 | None:
     """Stop filling a list from the CRM; everyone it added is removed.
 
-     za-95. Gated on `ads.manage`; audit action `ads.audience_crm_feed_removed`. The list stays and can
-    take uploads again.
+     Gated on `ads.manage`; audit action `ads.audience_crm_feed_removed`. The list stays and can take
+    uploads again.
 
     Args:
         connection_id (UUID):

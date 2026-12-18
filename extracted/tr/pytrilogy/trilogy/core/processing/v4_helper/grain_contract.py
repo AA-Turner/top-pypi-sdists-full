@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import (
     Collection,
     Iterable,
+    Sequence,
 )
 from dataclasses import dataclass
 
@@ -13,11 +14,9 @@ from trilogy.core.enums import (
     Derivation,
     Granularity,
 )
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildWhereClause,
-)
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
     _is_rollable_aggregate,
     pending_rollups,
@@ -100,6 +99,22 @@ def _filter_built_columns(
         pending -= derived
 
 
+def _filter_group_keys(node: StrategyNode) -> frozenset[str] | None:
+    """The keys a filter built off one group's rows alone is unique at: that
+    group's, whatever grain it claims (`Filters.filter_over_groups_keys_them`)."""
+    if len(node.parents) != 1:
+        return None
+    parent = node.parents[0]
+    if not isinstance(parent, GroupNode):
+        return None
+    keys = frozenset(c.address for c in parent.output_concepts if not c.is_aggregate)
+    passed_finer = any(
+        c.is_aggregate and not set(c.grain.components) <= keys
+        for c in parent.output_concepts
+    )
+    return None if passed_finer else keys
+
+
 def _input_contract_projection_grain(
     group_attrs: GroupAttrs, parent_group_ids: set[str] | None = None
 ) -> frozenset[str]:
@@ -172,6 +187,7 @@ def _satisfy_parent_projection_contract(
     projection_grain_components: frozenset[str],
     environment: BuildEnvironment,
     supplied: list[set[str]],
+    kept: Sequence[set[str]] = (),
 ) -> list[StrategyNode]:
     """Physically satisfy a declared parent projection-grain contract.
 
@@ -182,6 +198,8 @@ def _satisfy_parent_projection_contract(
     shaped: it is never projected, and with none shaped nothing is.
     `supplied[i]` is what parent `i` supplies its siblings: in a per-group
     merge, what its group renders (`renders`), not what its node outputs.
+    `kept[i]` are columns a projection of parent `i` keeps whatever a
+    sibling claims.
     """
     if len(parents) <= 1 or not projection_grain_components:
         return parents
@@ -220,8 +238,10 @@ def _satisfy_parent_projection_contract(
             projection_grain_components,
             environment,
             own if constants_only and not parent.parents else None,
-            set().union(*(held for j, held in enumerate(supplied) if j != idx)),
+            [held for j, held in enumerate(supplied) if j != idx],
         )
+        if decision is not None and kept:
+            decision = _keeping(decision, kept[idx], parent, environment)
         if decision is None:
             projected.append(parent)
         elif decision.regroup:
@@ -249,6 +269,26 @@ class _ParentProjection:
     regroup: bool = False
 
 
+def _keeping(
+    decision: _ParentProjection,
+    kept: set[str],
+    parent: StrategyNode,
+    environment: BuildEnvironment,
+) -> _ParentProjection:
+    """`decision` carrying the `kept` columns it would drop that are values of
+    the columns it keeps (`Filters.elected_value_is_kept`). One keyed off a
+    column it drops, a sibling renders by that key."""
+    columns = {c.address for c in decision.concepts}
+    dropped = (kept & {o.address for o in parent.usable_outputs}) - columns
+    dropped = _fd_at_grain_addresses(dropped, frozenset(columns), environment)
+    if not dropped:
+        return decision
+    return _ParentProjection(
+        decision.concepts + _concepts_at(environment, sorted(dropped)),
+        decision.regroup,
+    )
+
+
 def _fd_at_grain_addresses(
     addresses: set[str], grain: frozenset[str], environment: BuildEnvironment
 ) -> set[str]:
@@ -260,17 +300,44 @@ def _fd_at_grain_addresses(
     }
 
 
+def _unbridged(
+    projected: set[str], siblings: list[set[str]], environment: BuildEnvironment
+) -> list[set[str]]:
+    """The siblings a parent projected to `projected` does not meet: neither
+    sharing a column with it nor paired with a sibling that does. Siblings
+    pair on unfiltered columns: a filtered value is NULL on the rows it
+    rejects."""
+    pairing = [
+        {
+            a
+            for a in held
+            if (c := _concept_at(environment, a)) is None
+            or c.derivation != Derivation.FILTER
+        }
+        for held in siblings
+    ]
+    reached: set[str] = set().union(
+        *(pairs for held, pairs in zip(siblings, pairing) if held & projected)
+    )
+    pending = [held for held in siblings if not held & projected]
+    while met := [held for held in pending if held & reached]:
+        pending = [held for held in pending if not held & reached]
+        reached = reached.union(*met)
+    return pending
+
+
 def _bridge_projection(
     parent: StrategyNode,
     fd_needed: set[str],
     carry: set[str],
     available: set[str],
-    other_outputs: set[str],
+    siblings: list[set[str]],
     projection_grain_components: frozenset[str],
     environment: BuildEnvironment,
 ) -> _ParentProjection | None:
     """The parent regrouped to keep its bridge to a barrier sibling it
-    shares no projected key with, or None when it shares one."""
+    shares no projected key with, or None when it shares one with each."""
+    other_outputs: set[str] = set().union(*siblings)
     # When the dimension's projected grain (fd_needed) shares NO key with the
     # barrier sibling, the post-projection merge has nothing to join on and
     # cross-joins ON 1=1: the bridge between the two is a projection-grain
@@ -290,7 +357,12 @@ def _bridge_projection(
         and (c := _concept_at(environment, addr)) is not None
         and concept_satisfiable(c, available)
     }
-    if not join_keys or not fd_needed.isdisjoint(other_outputs):
+    # a key shared with one sibling pairs only the siblings that one meets:
+    # one holding `city` beside one holding `species` and `tree_form` meets
+    # the parent's `tree_form` on nothing
+    # (`Filters.split_keys_pair_on_the_row_stream`)
+    unbridged = _unbridged(fd_needed, siblings, environment)
+    if not any(join_keys & held for held in unbridged):
         return None
     # The GroupNode reads from `parent`, so its grain may only include
     # concepts the parent actually outputs. `fd_needed` is derived from
@@ -314,12 +386,13 @@ def _projection_for(
     projection_grain_components: frozenset[str],
     environment: BuildEnvironment,
     available: set[str] | None,
-    other_outputs: set[str],
+    siblings: list[set[str]],
 ) -> _ParentProjection | None:
     """How one unshaped parent is projected to the contract grain beside
-    siblings supplying `other_outputs`; None keeps it as built. `available`
-    overrides what the parent's own parents offer it."""
+    `siblings`, each given as what it supplies; None keeps it as built.
+    `available` overrides what the parent's own parents offer it."""
     grain = projection_grain_components
+    other_outputs: set[str] = set().union(*siblings)
     own_outputs = {output.address for output in parent.usable_outputs}
     if available is None:
         available = parent_output_addresses(parent)
@@ -366,7 +439,7 @@ def _projection_for(
         return None
     concepts.extend(_concepts_at(environment, sorted(carry)))
     bridged = _bridge_projection(
-        parent, fd_needed, carry, available, other_outputs, grain, environment
+        parent, fd_needed, carry, available, siblings, grain, environment
     )
     return bridged or _ParentProjection(concepts)
 

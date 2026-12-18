@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: slack_cli_hooks
-Version: 0.4.0
+Version: 0.4.1
 Summary: The Slack CLI contract implementation for Bolt Python
 Author-email: "Slack Technologies, LLC" <opensource@slack.com>
 License: MIT
@@ -88,11 +88,13 @@ Below is an example `.slack/hooks.json` file that overrides the default `start`:
 ```json
 {
   "hooks": {
-    "get-hooks": "python3 -m slack_cli_hooks.hooks.get_hooks",
-    "start": "python3 app.py"
+    "get-hooks": "python -m slack_cli_hooks.hooks.get_hooks",
+    "start": "python app.py"
   }
 }
 ```
+
+These commands use `python` from the project's activated virtual environment. Outside of a virtual environment, macOS and Linux might only include `python3`.
 
 ## Contributing
 

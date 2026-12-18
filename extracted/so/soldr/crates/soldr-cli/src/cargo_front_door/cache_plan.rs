@@ -1,5 +1,6 @@
 use crate::build_cache_session::BuildCacheSession;
 use crate::cargo_front_door::profile_debug::CargoProfileDebugDefault;
+use crate::core::CommandEnvExt as _;
 use crate::core::{SoldrError, SoldrPaths};
 use crate::native_cc;
 use crate::zccache::{prepare_rustc_wrapper_plan, RustcWrapperPlan};
@@ -157,8 +158,8 @@ impl CargoCachePlan {
         command: &mut std::process::Command,
         explicit_target: Option<&str>,
     ) -> Result<(), SoldrError> {
-        command.env(
-            crate::cache_lib::CACHE_ENABLED_ENV_VAR,
+        command.env_key(
+            crate::core::EnvKey::SoldrCacheEnabled,
             crate::cache_lib::cache_enabled_env_value(self.cache_enabled_for_cargo),
         );
 
@@ -183,6 +184,7 @@ impl CargoCachePlan {
     pub(crate) fn finish_zccache_session(
         &self,
         command_lifetime_shutdown_timeout: Option<std::time::Duration>,
+        scoped: Option<crate::daemon::protocol::CompileStatsInfo>,
     ) -> Result<(), SoldrError> {
         if self.zccache_session().is_none() {
             return Ok(());
@@ -221,15 +223,8 @@ impl CargoCachePlan {
                 }
             }
         }
-        // soldr#1368 observability restore: diff the embedded zccache
-        // compile counters against the build-start baseline and write the
-        // per-build hit/miss summary to `last-session-stats.json` so
-        // `soldr cache report` (and the perf harness) surface the hit rate
-        // again. The pre-#1368 managed `zccache session-end` path used to
-        // produce this artifact; the embedded service does not, so soldr
-        // writes it from the daemon's live `CompileStats`.
         if let Some(session) = self.zccache_session() {
-            crate::cache::finalize_build_session_stats(&session.cache_dir, &session.session_id);
+            crate::cache::finalize_build_session_stats(session, scoped);
         }
         Ok(())
     }
@@ -250,34 +245,7 @@ mod tests {
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    struct EnvGuard {
-        key: &'static str,
-        previous: Option<OsString>,
-    }
-
-    impl EnvGuard {
-        fn set(key: &'static str, value: impl AsRef<OsStr>) -> Self {
-            let previous = std::env::var_os(key);
-            std::env::set_var(key, value);
-            Self { key, previous }
-        }
-
-        fn remove(key: &'static str) -> Self {
-            let previous = std::env::var_os(key);
-            std::env::remove_var(key);
-            Self { key, previous }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            if let Some(value) = &self.previous {
-                std::env::set_var(self.key, value);
-            } else {
-                std::env::remove_var(self.key);
-            }
-        }
-    }
+    type EnvGuard = soldr_core::test_util::ScopedEnv;
 
     fn command_env_override(
         command: &std::process::Command,
@@ -295,6 +263,7 @@ mod tests {
             session_id: "session-1".into(),
             session_log_path: std::path::PathBuf::from("/tmp/soldr-zccache/log"),
             journal_path: std::path::PathBuf::from("/tmp/soldr-zccache/journal"),
+            final_stats: Default::default(),
             session_stats_path: std::path::PathBuf::from("/tmp/soldr-zccache/stats.json"),
         }
     }
@@ -306,6 +275,7 @@ mod tests {
                 path_remap: Some("auto"),
                 worktree_root: Some(std::path::PathBuf::from("/tmp/worktree")),
                 materialization_mode: None,
+                frontend_jobs: None,
             },
             wrapper_path: std::path::PathBuf::from("/tmp/soldr-shims/rustc"),
             daemon_path: std::path::PathBuf::from("/tmp/soldr-daemon"),
@@ -318,7 +288,7 @@ mod tests {
         let _lock = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _native = EnvGuard::set(native_cc::NATIVE_CACHE_ENV_VAR, "0");
+        let _native = EnvGuard::set(crate::core::EnvKey::SoldrNativeCache, "0");
         let mut command = std::process::Command::new("cargo");
         let plan = CargoCachePlan {
             cache_enabled_for_cargo: true,
@@ -375,9 +345,9 @@ mod tests {
         let _lock = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _native = EnvGuard::set(native_cc::NATIVE_CACHE_ENV_VAR, "0");
-        let _cc = EnvGuard::remove("CC");
-        let _cxx = EnvGuard::remove("CXX");
+        let _native = EnvGuard::set(crate::core::EnvKey::SoldrNativeCache, "0");
+        let _cc = EnvGuard::remove(crate::core::EnvKey::Cc);
+        let _cxx = EnvGuard::remove(crate::core::EnvKey::Cxx);
         let mut command = std::process::Command::new("cargo");
         let plan = CargoCachePlan {
             cache_enabled_for_cargo: true,
@@ -396,10 +366,13 @@ mod tests {
         let _lock = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _native = EnvGuard::set(native_cc::NATIVE_CACHE_ENV_VAR, "0");
-        let _cc = EnvGuard::set("CC_x86_64_pc_windows_gnu", "C:\\soldr\\mingw\\bin\\gcc.exe");
+        let _native = EnvGuard::set(crate::core::EnvKey::SoldrNativeCache, "0");
+        let _cc = EnvGuard::set(
+            crate::core::EnvFamily::Cc.with_segment("x86_64_pc_windows_gnu"),
+            "C:\\soldr\\mingw\\bin\\gcc.exe",
+        );
         let _cxx = EnvGuard::set(
-            "CXX_x86_64_pc_windows_gnu",
+            crate::core::EnvFamily::Cxx.with_segment("x86_64_pc_windows_gnu"),
             "C:\\soldr\\mingw\\bin\\g++.exe",
         );
         let mut command = std::process::Command::new("cargo");
@@ -435,12 +408,12 @@ mod tests {
     #[test]
     fn custom_wrapper_plan_sets_wrapper_and_clears_managed_zccache_env() {
         let mut command = std::process::Command::new("cargo");
-        command.env(crate::cache_lib::ZCCACHE_BINARY_ENV_VAR, "/old/zccache");
-        command.env(
-            crate::cache_lib::MANAGED_ZCCACHE_CACHE_DIR_ENV_VAR,
+        crate::core::env::seed_stale_wrapper_for_test(&mut command);
+        command.env_key(
+            crate::core::EnvKey::SoldrManagedZccacheCacheDir,
             "/old/cache",
         );
-        command.env(crate::cache_lib::ZCCACHE_SESSION_ID_ENV_VAR, "old-session");
+        command.env_key(crate::core::EnvKey::ZccacheSessionId, "old-session");
         let plan = CargoCachePlan {
             cache_enabled_for_cargo: true,
             rustc_wrapper: Some(RustcWrapperPlan::Custom {
@@ -474,9 +447,9 @@ mod tests {
     #[test]
     fn disabled_wrapper_plan_removes_wrapper_and_managed_zccache_env() {
         let mut command = std::process::Command::new("cargo");
-        command.env("RUSTC_WRAPPER", "old-wrapper");
-        command.env(crate::cache_lib::ZCCACHE_BINARY_ENV_VAR, "/old/zccache");
-        command.env(crate::cache_lib::ZCCACHE_SESSION_ID_ENV_VAR, "old-session");
+        command.env_key(crate::core::EnvKey::RustcWrapper, "old-wrapper");
+        crate::core::env::seed_stale_wrapper_for_test(&mut command);
+        command.env_key(crate::core::EnvKey::ZccacheSessionId, "old-session");
         let plan = CargoCachePlan {
             cache_enabled_for_cargo: true,
             rustc_wrapper: Some(RustcWrapperPlan::Disabled),
@@ -502,13 +475,16 @@ mod tests {
         let _lock = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _cc = EnvGuard::set("CC_x86_64_pc_windows_gnu", "C:\\soldr\\mingw\\bin\\gcc.exe");
+        let _cc = EnvGuard::set(
+            crate::core::EnvFamily::Cc.with_segment("x86_64_pc_windows_gnu"),
+            "C:\\soldr\\mingw\\bin\\gcc.exe",
+        );
         let _cxx = EnvGuard::set(
-            "CXX_x86_64_pc_windows_gnu",
+            crate::core::EnvFamily::Cxx.with_segment("x86_64_pc_windows_gnu"),
             "C:\\soldr\\mingw\\bin\\g++.exe",
         );
         let mut command = std::process::Command::new("cargo");
-        command.env("RUSTC_WRAPPER", "old-wrapper");
+        command.env_key(crate::core::EnvKey::RustcWrapper, "old-wrapper");
         let plan = CargoCachePlan {
             cache_enabled_for_cargo: true,
             rustc_wrapper: Some(RustcWrapperPlan::Disabled),
@@ -533,7 +509,7 @@ mod tests {
     #[test]
     fn non_cacheable_plan_marks_cache_disabled_without_touching_wrapper() {
         let mut command = std::process::Command::new("cargo");
-        command.env("RUSTC_WRAPPER", "inherited-wrapper");
+        command.env_key(crate::core::EnvKey::RustcWrapper, "inherited-wrapper");
         let plan = CargoCachePlan {
             cache_enabled_for_cargo: false,
             rustc_wrapper: None,

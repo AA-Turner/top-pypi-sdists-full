@@ -79,7 +79,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsPluginFeed | Error]:
-    """The plugin conversion actions on your own ad account and what each recorded (za-96).
+    """The plugin conversion actions on your own ad account and what each recorded.
 
      Gated on `ads.view`. Read from our database only (no network call). For a plugin seller: four
     conversion actions on the account — the purchase is PRIMARY (what the campaigns bid on), the trial,
@@ -117,7 +117,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsPluginFeed | Error | None:
-    """The plugin conversion actions on your own ad account and what each recorded (za-96).
+    """The plugin conversion actions on your own ad account and what each recorded.
 
      Gated on `ads.view`. Read from our database only (no network call). For a plugin seller: four
     conversion actions on the account — the purchase is PRIMARY (what the campaigns bid on), the trial,
@@ -150,7 +150,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsPluginFeed | Error]:
-    """The plugin conversion actions on your own ad account and what each recorded (za-96).
+    """The plugin conversion actions on your own ad account and what each recorded.
 
      Gated on `ads.view`. Read from our database only (no network call). For a plugin seller: four
     conversion actions on the account — the purchase is PRIMARY (what the campaigns bid on), the trial,
@@ -186,7 +186,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsPluginFeed | Error | None:
-    """The plugin conversion actions on your own ad account and what each recorded (za-96).
+    """The plugin conversion actions on your own ad account and what each recorded.
 
      Gated on `ads.view`. Read from our database only (no network call). For a plugin seller: four
     conversion actions on the account — the purchase is PRIMARY (what the campaigns bid on), the trial,

@@ -5,18 +5,6 @@
 
 use super::*;
 
-fn test_daemon_identity() -> DaemonProcess {
-    use running_process::broker::protocol::Endpoint;
-    DaemonProcess::current_process(
-        Endpoint {
-            namespace_id: "soldr-zccache-harness-test".to_string(),
-            path: "soldr-zccache-harness-test.sock".to_string(),
-        },
-        None,
-    )
-    .expect("current test process identity")
-}
-
 #[test]
 fn soldr_admits_test_harnesses_explicitly() {
     // Explicit, so neither environment's `ZCCACHE_CACHE_TEST_BINS` can
@@ -44,7 +32,7 @@ async fn repeated_test_harness_compiles_hit_the_cache() {
     .expect("write source");
 
     // A client that asks zccache to refuse harnesses must not win.
-    let mut compile_env: Vec<(String, String)> = std::env::vars().collect();
+    let mut compile_env: Vec<(String, String)> = soldr_core::core::snapshot_vars().collect();
     compile_env.push(("ZCCACHE_CACHE_TEST_BINS".into(), "0".into()));
 
     // The two `--test` shapes cargo produces: the harness link (`cargo test`)
@@ -55,7 +43,7 @@ async fn repeated_test_harness_compiles_hit_the_cache() {
         ("check", "--emit=dep-info,metadata"),
     ];
     let paths = SoldrPaths::with_root(temp.path().join("root"));
-    let service = SoldrZccacheService::start(&paths, &test_daemon_identity())
+    let service = SoldrZccacheService::start(&paths)
         .await
         .expect("start embedded service");
     for (label, emit) in shapes {

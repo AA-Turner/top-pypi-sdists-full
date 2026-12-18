@@ -721,6 +721,32 @@ def _bake_prefill_split_combine(args) -> None:
             sys.exit(2)
 
 
+def _compact_verify_entries(args, per_variant, combos):
+    """Plan the compact verify arms that the boot race can request."""
+    from functools import partial
+
+    from tkv.kernels.turbo_attn_decode import build_capabilities
+
+    widths = verify_widths(args.num_spec_tokens, getattr(args, "verify_rows", ()))
+    if (
+        not tkv_flags().prefill_int8
+        or not {8, 16}.intersection(widths)
+        or BwCombo(4, 4, True, True) not in combos
+        or (8, 9) not in build_capabilities()
+    ):
+        return []
+    from tkv.kernels.cuda.prefill.compact_launch import compile_compact
+
+    # The cache page size is chosen at boot. The ring and verify width
+    # are launch arguments, so each of the two layouts needs one build.
+    return [
+        (f"  compact verify D{dim} page={page}", partial(compile_compact, dim, page), None)
+        for dim, _vec, hkv, gqa in per_variant
+        if dim in (128, 256) and hkv == 2 and hkv * gqa * dim == 4096
+        for page in (4, 128)
+    ]
+
+
 def _bake_prefill_turbo_attn_int8(args, head_dims: set[int] | None = None) -> None:
     "Build served turbo_attn_int8 prefill kernel variants when enabled."
     flags = tkv_flags()
@@ -983,7 +1009,7 @@ def main():
     # compress-store / SWA / MTP builds ran one core at a time.
     from functools import partial
 
-    pending: list = []
+    pending: list = _compact_verify_entries(args, per_variant, bw_combos)
 
     def _on_pending_fail(e: Exception, fusion) -> None:
         if fusion is None or primary_of.get(fusion, True):
@@ -1171,6 +1197,8 @@ def main():
                         # what the runtime MTP dispatch resolves, or
                         # the baked .so key drifts and verify re-JITs
                         # on first use.
+                        from tkv.kernels.verify_shape import mixed_verify_oscar_outs
+
                         _tts = mtp_tile_tokens_candidates(mtp_bm, gqa_ratio, vec_size)
                         for mtp_tt, rw, mods in itertools.product(
                             _tts, mtp_reduce_nwarps_candidates(), _mod_sets
@@ -1192,25 +1220,35 @@ def main():
                                 emit_aging_scores=bool(ag),
                                 ring=int(rg),
                             )
-                            # A card's stream-K verify is a build of its own.
-                            _builds = verify_bake_builds(
-                                _rt,
-                                mtp_bm,
-                                gqa_ratio,
-                                vec_size,
-                                k_bw,
-                                v_bw,
-                                ring=int(rg),
-                                capabilities=build_capabilities(),
-                                logical_head_dim=_logical or head_dim,
-                                score_mod=bool(mods),
-                                oscar_out=bool(fusion.fuse_oscar_out),
+                            # A card's stream-K verify (and its arithmetic) is a build of its own,
+                            # and so is the unfused output a mixed step launches.
+                            _oos = mixed_verify_oscar_outs(
+                                fusion.fuse_oscar_out, mtp_bm, relbias=bool(mods.get("relbias"))
                             )
-                            for _sk, _sk_rt in _builds:
+                            _builds = [
+                                (_oo, *_b)
+                                for _oo in _oos
+                                for _b in verify_bake_builds(
+                                    _rt,
+                                    mtp_bm,
+                                    gqa_ratio,
+                                    vec_size,
+                                    k_bw,
+                                    v_bw,
+                                    ring=int(rg),
+                                    capabilities=build_capabilities(),
+                                    logical_head_dim=_logical or head_dim,
+                                    score_mod=bool(mods),
+                                    oscar_out=bool(_oo),
+                                )
+                            ]
+                            for _oo, _sk, _sk_i8, _sk_rt in _builds:
                                 label = (
                                     f"  split-K MTP g{gqa_ratio} v{vec_size} "
                                     f"k{k_bw} v{v_bw} m{mtp_bm} tt{mtp_tt} "
-                                    f"rw{rw} rt{_sk_rt}{' sk' if _sk else ''} ({tag})"
+                                    f"rw{rw} rt{_sk_rt}{' sk' if _sk else ''}"
+                                    f"{'i8' if _sk_i8 else ''}"
+                                    f"{' mixed' if _oo != fusion.fuse_oscar_out else ''} ({tag})"
                                 )
                                 from tkv.kernels.turbo_attn_decode import (
                                     _get_unified_splitk_mtp_module,
@@ -1227,11 +1265,12 @@ def main():
                                             v_bw,
                                             block_m=mtp_bm,
                                             tile_tokens=mtp_tt,
-                                            **fusion._asdict(),
+                                            **fusion._replace(fuse_oscar_out=_oo)._asdict(),
                                             emit_aging_scores=ag,
                                             reduce_nwarps=rw,
                                             row_tile=_sk_rt,
                                             streamk=_sk,
+                                            streamk_int8=_sk_i8,
                                             vq_mode_k=vq_k,
                                             vq_mode_v=vq_v,
                                             ring=rg,

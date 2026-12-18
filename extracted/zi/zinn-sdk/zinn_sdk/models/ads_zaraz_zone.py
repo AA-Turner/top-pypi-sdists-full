@@ -11,7 +11,7 @@ T = TypeVar("T", bound="AdsZarazZone")
 
 @_attrs_define
 class AdsZarazZone:
-    """One Cloudflare zone a Zaraz token reaches (za-131).
+    """One Cloudflare zone a Zaraz token reaches.
 
     Attributes:
         zone_id (str):

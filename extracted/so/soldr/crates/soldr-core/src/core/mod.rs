@@ -27,6 +27,7 @@ pub mod clud;
 pub mod cpu_topology;
 /// soldr#4200 — central typed environment-variable key registry (`EnvKey`).
 pub mod env;
+pub mod env_family;
 pub mod env_flag;
 pub mod git;
 pub mod installer_watchdog;
@@ -38,17 +39,22 @@ pub mod jobs;
 pub mod materialization_mode;
 mod paths;
 pub mod quiet;
+pub mod rustup_home_lock;
 /// soldr#4308 -- `SOLDR_SCOPE` and the read-only `SOLDR_TOOLCHAIN_LOWER`.
 pub mod scope;
 /// soldr#3098 -- staged-write / child-spawn exclusion (re-export of the
 /// platform leaf's lock).
 pub mod spawn_exclusion;
+/// soldr#4780 -- macOS Spotlight `.metadata_never_index` exclusion marker.
+pub mod spotlight;
 mod target_triple;
 mod temp;
 pub mod tool_output;
+pub mod toolchain_homes;
 pub mod toolchain_install_tripwire;
 mod toolchain_manifest;
 mod toolchain_resolve;
+pub mod toolchain_verify;
 pub mod wire;
 
 /// Encode bytes as lowercase hexadecimal.
@@ -66,20 +72,25 @@ pub fn hex_lower(bytes: &[u8]) -> String {
 pub use canonical_targets::{canonical_targets, is_canonical, CANONICAL_TARGETS};
 pub use clud::{running_under_clud, CLUD_SESSION_ENV_VAR};
 pub use env::{
-    CommandEnvExt, EnvKey, EnvKeyMeta, EnvOwner, EnvParseError, EnvValue, EnvValueKind,
-    EnvVisibility,
+    snapshot_vars, snapshot_vars_os, CommandEnvExt, EnvKey, EnvKeyMeta, EnvOwner, EnvParseError,
+    EnvValue, EnvValueKind, EnvVisibility,
+};
+pub use env_family::{
+    cargo_target_segment, is_linux_bundle_scoped_base, CommandTargetEnvExt, EnvFamily, EnvName,
+    TargetEnvKey,
 };
 pub use env_flag::{flag, flag_value, foreign_flag, foreign_flag_value, is_off_value};
 pub use installer_watchdog::{
     installer_safety_timeout, installer_stall_timeout, run_installer_command,
-    run_installer_command_output, InstallerWatchdogConfig, DEFAULT_INSTALLER_SAFETY_TIMEOUT_SECS,
-    DEFAULT_INSTALLER_STALL_TIMEOUT_SECS, INSTALLER_SAFETY_TIMEOUT_ENV_VAR,
-    INSTALLER_STALL_TIMEOUT_ENV_VAR,
+    run_installer_command_output, run_installer_command_with_stderr_tail, InstallerWatchdogConfig,
+    DEFAULT_INSTALLER_SAFETY_TIMEOUT_SECS, DEFAULT_INSTALLER_STALL_TIMEOUT_SECS,
+    INSTALLER_SAFETY_TIMEOUT_ENV_VAR, INSTALLER_STALL_TIMEOUT_ENV_VAR,
 };
 pub use paths::{
-    resolve_cargo_home, resolve_rustup_home, AutoGcConfig, CookConfig, GcConfig, InstallConfig,
-    PinsConfig, SoldrConfig, SoldrConfigLoadError, SoldrPaths, MANAGED_SHIM_VERSION,
-    SMALL_TOOL_LOG_FILE, SOLDR_CACHE_DIR_ENV_VAR, SOLDR_TOOLCHAIN_STORE_ENV_VAR,
+    default_root, resolve_cargo_home, resolve_rustup_home, AutoGcConfig, CookConfig, GcConfig,
+    InstallConfig, PinsConfig, PruneConfig, RustupHomeAnchor, SoldrConfig, SoldrConfigLoadError,
+    SoldrPaths, MANAGED_SHIM_VERSION, SMALL_TOOL_LOG_FILE, SOLDR_CACHE_DIR_ENV_VAR,
+    SOLDR_RUSTUP_HOME_ENV_VAR, SOLDR_SHARED_TOOLS_DIR_ENV_VAR, SOLDR_TOOLCHAIN_STORE_ENV_VAR,
 };
 pub use scope::{
     current_scope, toolchain_lower, ReadOnlyLowerError, ScopeId, SOLDR_SCOPE_ENV_VAR,
@@ -95,7 +106,7 @@ pub use toolchain_install_tripwire::{
 };
 pub use toolchain_manifest::{
     read_rust_toolchain_manifest, read_rust_toolchain_manifest_from_ancestors, PluginSpec,
-    RustToolchainManifest, SoldrCookManifest, SoldrManifestSection,
+    RustToolchainManifest, SoldrCookManifest, SoldrManifestSection, SoldrTestManifest,
 };
 pub use toolchain_resolve::{
     apply_implicit_rustup_home, apply_implicit_toolchain_homes, find_rust_toolchain_manifest,
@@ -153,8 +164,12 @@ pub enum SoldrError {
 // Version
 // ---------------------------------------------------------------------------
 
+/// The version this binary reports: the Cargo version, plus `+<suffix>` when
+/// it was built with `SOLDR_VERSION_SUFFIX` (a locally patched build, e.g. the
+/// Dell override `0.9.67+dell.<sha12>`). Compatibility checks that must match
+/// the release line use `env!("CARGO_PKG_VERSION")` directly.
 pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    env!("SOLDR_DISPLAY_VERSION")
 }
 
 /// The git commit this binary was built from, when the build stamped one.
@@ -437,7 +452,8 @@ fn join_pipe_reader(
 }
 
 pub fn command_output_timeout() -> Duration {
-    std::env::var(COMMAND_OUTPUT_TIMEOUT_ENV_VAR)
+    crate::core::EnvKey::SoldrCommandOutputTimeoutSecs
+        .var()
         .ok()
         .and_then(|value| command_output_timeout_from_str(&value))
         .unwrap_or_else(|| Duration::from_secs(DEFAULT_COMMAND_OUTPUT_TIMEOUT_SECS))
@@ -508,7 +524,7 @@ mod tests {
         let error = command_output_with_timeout_duration(
             Command::new("sh")
                 .args(["-c", "sleep 60 & echo $! > \"$DESCENDANT_PID\"; wait"])
-                .env("DESCENDANT_PID", &pid_file),
+                .env_key(crate::core::EnvKey::DescendantPid, &pid_file),
             "probe with descendant",
             Duration::from_secs(1),
         )
@@ -602,7 +618,11 @@ mod tests {
             // regression rather than a tiny timing assertion.
             Duration::from_secs(10)
         } else {
-            Duration::from_secs(2)
+            // Give Unix >3s of scheduling slack per 1s progress chunk (5s
+            // budget, 7 chunks) so heavy concurrent Nextest + Dylint load does
+            // not falsely trip the silence watchdog while still proving
+            // `started.elapsed() > budget` (soldr#5007).
+            Duration::from_secs(5)
         }
     }
 
@@ -614,7 +634,7 @@ mod tests {
     fn a_command_that_keeps_producing_output_outlives_the_budget() {
         let budget = generic_chatty_inactivity_budget();
         let budget_secs = budget.as_secs().to_string();
-        let _guard = EnvGuard::set(COMMAND_OUTPUT_TIMEOUT_ENV_VAR, &budget_secs);
+        let _guard = EnvGuard::timeout(&budget_secs);
         let chunks = usize::try_from(budget.as_secs() + 2).expect("short test budget");
         let mut command = chatty_command(chunks, 1);
         let started = Instant::now();
@@ -636,7 +656,7 @@ mod tests {
     /// The other half: silence still expires, and the message says so.
     #[test]
     fn a_silent_command_still_expires_and_names_the_silence() {
-        let _guard = EnvGuard::set(COMMAND_OUTPUT_TIMEOUT_ENV_VAR, "1");
+        let _guard = EnvGuard::timeout("1");
         let mut command = if host_is_windows() {
             let mut c = Command::new("cmd");
             c.arg("/C").arg(windows_sleep(30));
@@ -659,32 +679,22 @@ mod tests {
     /// Scoped env mutation for the two tests above. They are the only users,
     /// and both set the same variable, so one barrier covers it.
     struct EnvGuard {
-        key: &'static str,
-        previous: Option<String>,
+        _value: crate::test_util::ScopedEnv,
         _lock: std::sync::MutexGuard<'static, ()>,
     }
 
     impl EnvGuard {
-        fn set(key: &'static str, value: &str) -> Self {
+        fn timeout(value: &str) -> Self {
             static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let lock = LOCK
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let previous = std::env::var(key).ok();
-            std::env::set_var(key, value);
             Self {
-                key,
-                previous,
+                _value: crate::test_util::ScopedEnv::set(
+                    EnvKey::SoldrCommandOutputTimeoutSecs,
+                    value,
+                ),
                 _lock: lock,
-            }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            match self.previous.take() {
-                Some(value) => std::env::set_var(self.key, value),
-                None => std::env::remove_var(self.key),
             }
         }
     }

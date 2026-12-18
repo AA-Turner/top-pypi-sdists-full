@@ -24,9 +24,8 @@ class WalletSettings:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         currency (str):
         low_balance_threshold_minor (int): Warn when spendable credit falls below this. **`0` means our default**
-            (`low_balance_threshold_default_minor`), never off: the low-credit warning is on by default, always (owner
-            ruling 2026-11-25). Judged after every spend from credit. Edge-triggered — one warning per crossing, re-armed
-            once the balance recovers.
+            (`low_balance_threshold_default_minor`), never off: the low-credit warning is on by default, always. Judged
+            after every spend from credit. Edge-triggered — one warning per crossing, re-armed once the balance recovers.
         low_balance_threshold_default_minor (int): The default a `0` threshold stands for, in this currency's minor
             units: USD 10.00 converted with the stored exchange rate and rounded up (ten whole units of the currency when no
             rate is stored).

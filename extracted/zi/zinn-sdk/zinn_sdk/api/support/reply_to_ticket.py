@@ -100,10 +100,10 @@ def sync_detailed(
     it. A **closed** ticket is rejected with a `422` whose error code is the stable `TICKET_CLOSED`, so
     a client can offer "reopen" without string-matching a translated message. Requires `tickets.reply`.
 
-    ⭐ Spam guard (s1014 TICKETSPAM): the same message as the customer's previous, still-unanswered one
-    is kept once (`200`, nothing written). After the unanswered-reply limit the customer waits for an
-    answer — `429` with `details[0].code` = `replies_waiting` (V1's follow-up limit), which the
-    dashboard renders translated.
+    ⭐ Spam guard: the same message as the customer's previous, still-unanswered one is kept once (`200`,
+    nothing written). After the unanswered-reply limit the customer waits for an answer — `429` with
+    `details[0].code` = `replies_waiting` (V1's follow-up limit), which the dashboard renders
+    translated.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -142,10 +142,10 @@ def sync(
     it. A **closed** ticket is rejected with a `422` whose error code is the stable `TICKET_CLOSED`, so
     a client can offer "reopen" without string-matching a translated message. Requires `tickets.reply`.
 
-    ⭐ Spam guard (s1014 TICKETSPAM): the same message as the customer's previous, still-unanswered one
-    is kept once (`200`, nothing written). After the unanswered-reply limit the customer waits for an
-    answer — `429` with `details[0].code` = `replies_waiting` (V1's follow-up limit), which the
-    dashboard renders translated.
+    ⭐ Spam guard: the same message as the customer's previous, still-unanswered one is kept once (`200`,
+    nothing written). After the unanswered-reply limit the customer waits for an answer — `429` with
+    `details[0].code` = `replies_waiting` (V1's follow-up limit), which the dashboard renders
+    translated.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -179,10 +179,10 @@ async def asyncio_detailed(
     it. A **closed** ticket is rejected with a `422` whose error code is the stable `TICKET_CLOSED`, so
     a client can offer "reopen" without string-matching a translated message. Requires `tickets.reply`.
 
-    ⭐ Spam guard (s1014 TICKETSPAM): the same message as the customer's previous, still-unanswered one
-    is kept once (`200`, nothing written). After the unanswered-reply limit the customer waits for an
-    answer — `429` with `details[0].code` = `replies_waiting` (V1's follow-up limit), which the
-    dashboard renders translated.
+    ⭐ Spam guard: the same message as the customer's previous, still-unanswered one is kept once (`200`,
+    nothing written). After the unanswered-reply limit the customer waits for an answer — `429` with
+    `details[0].code` = `replies_waiting` (V1's follow-up limit), which the dashboard renders
+    translated.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -219,10 +219,10 @@ async def asyncio(
     it. A **closed** ticket is rejected with a `422` whose error code is the stable `TICKET_CLOSED`, so
     a client can offer "reopen" without string-matching a translated message. Requires `tickets.reply`.
 
-    ⭐ Spam guard (s1014 TICKETSPAM): the same message as the customer's previous, still-unanswered one
-    is kept once (`200`, nothing written). After the unanswered-reply limit the customer waits for an
-    answer — `429` with `details[0].code` = `replies_waiting` (V1's follow-up limit), which the
-    dashboard renders translated.
+    ⭐ Spam guard: the same message as the customer's previous, still-unanswered one is kept once (`200`,
+    nothing written). After the unanswered-reply limit the customer waits for an answer — `429` with
+    `details[0].code` = `replies_waiting` (V1's follow-up limit), which the dashboard renders
+    translated.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

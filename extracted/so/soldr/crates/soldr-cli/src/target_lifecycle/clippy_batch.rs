@@ -2,6 +2,14 @@ use super::{
     apply_to_process_target_scoped, flag_global_key, merge_flag_values, BlessedPrep, SoldrError,
 };
 
+/// Cargo subcommands that prepare every requested `--target` into one shared,
+/// target-scoped environment. Dylint forwards each `--target` verbatim to a
+/// single `cargo check`, so it batches exactly like Clippy (soldr#4779);
+/// without this, a multi-target Dylint prepared only its first target.
+pub(crate) fn batches_multiple_targets(subcommand: Option<&str>) -> bool {
+    matches!(subcommand, Some("clippy" | "dylint"))
+}
+
 /// These catalogue bundles provide absolute compiler paths and target-specific
 /// flags, so their tool directories need not be added to a shared PATH.
 pub(crate) fn supports_clippy_batch_target(target: &str) -> bool {
@@ -17,11 +25,7 @@ pub(crate) fn supports_clippy_batch_target(target: &str) -> bool {
 pub(crate) fn scope_linux_bundle_env(env: &mut [(String, String)], target: &str) {
     let suffix = target.replace('-', "_");
     for (key, _) in env {
-        if key == "PKG_CONFIG_LIBDIR"
-            || key.starts_with("CMAKE_")
-            || key.starts_with("SOLDR_GNU_LINUX_")
-            || key.starts_with("SOLDR_MUSL_LINUX_")
-        {
+        if crate::core::is_linux_bundle_scoped_base(key) {
             // cmake-rs gets its compiler and sysroot flags from the scoped
             // CC/CXX/CFLAGS/CXXFLAGS entries. Keep the bundle metadata scoped
             // as well so it cannot affect another target or a host build script.
@@ -49,7 +53,7 @@ pub(crate) fn apply_clippy_batch_prep(
             if let Some((_, existing)) = batch.env.iter().find(|(name, _)| name == &key) {
                 if existing != &value {
                     return Err(SoldrError::Other(format!(
-                        "conflicting SDK environment for batched Clippy: {key}"
+                        "conflicting SDK environment for a batched multi-target lint: {key}"
                     )));
                 }
             } else {
@@ -63,7 +67,7 @@ pub(crate) fn apply_clippy_batch_prep(
         }
         batch.cargo_args.extend(prep.cargo_args.iter().cloned());
     }
-    apply_to_process_target_scoped(&batch);
+    apply_to_process_target_scoped(&batch)?;
     Ok(crate::cli_dispatch::insert_cargo_config_args(
         args,
         &batch.cargo_args,

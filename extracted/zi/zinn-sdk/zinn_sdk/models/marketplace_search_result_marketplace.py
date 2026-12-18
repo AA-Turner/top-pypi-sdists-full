@@ -19,9 +19,7 @@ class MarketplaceSearchResultMarketplace:
         key (str):
         name (str):
         storefront_layout (MarketplaceStorefrontLayout): How a vertical's results are laid out on the public storefront.
-            Owner instruction 2026-08-08: *"layouts suited to what is sold — a guest post is a list/table, not a product
-            card."* A column on the vertical rather than a constant in the frontend, so adding a vertical stays admin data
-            entry.
+            A column on the vertical rather than a constant in the frontend, so adding a vertical stays admin data entry.
         tagline (str | Unset): The operator's one-line description of the vertical. May be empty.
     """
 

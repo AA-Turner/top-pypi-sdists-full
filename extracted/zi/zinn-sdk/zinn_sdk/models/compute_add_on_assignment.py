@@ -26,7 +26,7 @@ class ComputeAddOnAssignment:
             panel_login_step (str): PLESK-SSO self-serve: `""` idle, `enabling` while a customer-consented enable run holds
                 their one-time access, otherwise the reason token the last run stopped on (`panel_unreachable`,
                 `panel_key_refused`, `egress_not_pinned`, …). A token the client translates, never a sentence.
-            panel_connection_id (None | UUID): the panel connection behind **Open Plesk** on this machine. `null` until the
+            panel_connection_id (None | UUID): The panel connection behind **Open Plesk** on this machine. `null` until the
                 platform's Plesk key is enrolled and the panel has proved it can mint a one-time login. The click calls `POST
                 /v1/panels/connections/{id}/login-link` — single-use, audited. ⛔ An id, never a URL or a credential.
             kind (ComputeAddOnAssignmentKind):
@@ -38,9 +38,8 @@ class ComputeAddOnAssignment:
                 `failed` means the vendor refused, or the install did not succeed — the machine is unaffected and `message` says
                 why in a sentence the customer reads.
 
-                `queued` means it is bought and **waiting for a licence** somebody has to free. ⚖️ Owner ruling 2026-08-31: an
-                empty seat pool queues the order rather than refusing it, so the customer keeps their place. Nothing is charged
-                in this state.
+                `queued` means it is bought and **waiting for a licence** somebody has to free. An empty seat pool queues the
+                order rather than refusing it, so the customer keeps their place. Nothing is charged in this state.
 
                 `installing` means the install is running **on the machine right now**. A real state and not a spinner: a Plesk
                 install is around fifteen minutes and a CloudLinux conversion restarts the box, so a customer refreshing the
@@ -50,12 +49,12 @@ class ComputeAddOnAssignment:
                 `not_enough_disk`, `unsupported_os`, `no_network`, `install_failed`, `reboot_no_return`, `not_installed`,
                 `unestablished`, `vendor_refused`, `refused`, `vendor_unavailable`, `error`). Empty before an install starts.
 
-                ⛔ **A machine-readable token, never a sentence.** The dashboard owns the wording in every locale it ships
-                (§2.19); an English string here would reach a customer untranslated at the exact moment we are refusing them
-                something they tried to buy.
+                ⛔ **A machine-readable token, never a sentence.** The dashboard owns the wording in every locale it ships; an
+                English string here would reach a customer untranslated at the exact moment we are refusing them something they
+                tried to buy.
 
                 ⛔ `unestablished` means the preflight ran and its answer could not be parsed — deliberately **not** collapsed
-                into the nearest real reason. A refusal we cannot name has established nothing (§2.44).
+                into the nearest real reason. A refusal we cannot name has established nothing.
             install_started_at (datetime.datetime | None): When the install run began on the box. ⛔ Distinct from when it
                 was bought and from `activated_at`: a queued order has been bought and has neither of the others, which is
                 exactly the state a customer needs to see.

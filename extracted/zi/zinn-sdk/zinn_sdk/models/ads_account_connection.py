@@ -47,59 +47,52 @@ class AdsAccountConnection:
     """One of the organisation's connected ad accounts. The token is never served.
 
     Attributes:
-        rsa_tests (bool): RSATEST (za-197) — RSA A/B tests in the daily audit: the two ads of an ad group rotate evenly,
-            a winner is called only at `rsa_test_confidence_pct` with the minimum data, and the loser is replaced through
-            the `ads` mode and the za-171 ad-quality gate. Recommended on.
-        rsa_test_confidence_pct (int): RSATEST (za-197) — the confidence a winner needs (p below 1 - this/100).
-            Recommended 95.
-        rsa_test_min_impressions (int): RSATEST (za-197) — impressions EACH variant needs before any verdict.
-            Recommended 1000.
-        rsa_test_min_clicks (int): RSATEST (za-197) — clicks EACH variant needs before any verdict. Recommended 50.
-        rsa_test_min_days (int): RSATEST (za-197) — days measured (from the day rotation is even) before any verdict.
-            Recommended 14.
-        rsa_test_metric (AdsAccountConnectionRsaTestMetric): RSATEST (za-197) — clicks per impression, or conversions
-            per impression. Recommended `ctr`.
-        rsa_test_recommended (AdsRsaTestSettings): RSATEST (za-197) — a connection's RSA A/B test settings (stored, or
-            the Recommended).
-        reach_min_searches (int): za-86 (PARITY86) — the measured monthly searches a phrase needs before it broadens a
-            campaign that cannot enter the auction (added as a PHRASE keyword through the `keywords` mode). Recommended 10.
-        reach_test_days (int): za-86 (PARITY86) — days of the reach test after a broadening; still no impression at the
-            end → paused (Automatic `pauses`) or offered as one click (Ask me first). Recommended 14.
-        reach_recommended (AdsReachSettings): za-86 (PARITY86) — a connection's reach settings for campaigns that cannot
-            enter the auction (stored, or the Recommended).
-        waste_threshold_minor (int | None): WASTEFIX r3 (za-79, owner 2026-10-30 "they should be able to edit all things
-            like this with their own values and we honour it") — the spend, in minor units of the account currency, after
-            which a search that never converted counts as waste (blocked or suggested). null = the recommended value, what
-            one conversion costs on this account (`AdsAutopilot.own_values.waste_threshold_recommended_minor`), the default.
-        cluster_min_terms (int | None): WASTEFIX r3 (za-79) — how many small searches that never converted must share a
-            word before that word is blocked as a cluster negative. null = the recommended 5, the default.
-        focus_min_conversions (int | None): ADSFOCUS-GUARD (za-258) — the conversions the account's enabled primary
-            actions must record in 30 days before a Google campaign bidding for clicks is moved to Maximise conversions with
-            no target. null = the recommended 15, the default.
-        conversion_lag_days (int | None): PARITY-B (za-93) — the customer's own trial or sales window in days: a sales
-            verdict waits for trials and leads still inside it (counted pending, never "no sale"). null = sales are judged
-            at once, the default.
-        cta_words (list[str]): PARITY-B (za-92) — the words a landing-page button must say ("Book a call"); an ad whose
-            page has no button saying any of them is an `lp_cta_wrong` finding. [] = not checked, the default.
-        free_plan_campaigns (list[str]): za-251 (NEGPLAN): the Google campaign ids whose product has a free plan or free
-            listing — the customer's tickbox. Those campaigns get no "free" starter negatives and a "free" search there is
-            not a waste class (judged on its spend like any other). [] = none, the default: "free" searches are blocked
-            everywhere.
-        offer_profiles (AdsAccountConnectionOfferProfiles): per Google campaign id, what the campaign sells. `auto` is
+        rsa_tests (bool): RSA A/B tests in the daily audit: the two ads of an ad group rotate evenly, a winner is called
+            only at `rsa_test_confidence_pct` with the minimum data, and the loser is replaced through the `ads` mode and
+            the ad-quality gate. Recommended on.
+        rsa_test_confidence_pct (int): The confidence a winner needs (p below 1 - this/100). Recommended 95.
+        rsa_test_min_impressions (int): Impressions EACH variant needs before any verdict. Recommended 1000.
+        rsa_test_min_clicks (int): Clicks EACH variant needs before any verdict. Recommended 50.
+        rsa_test_min_days (int): Days measured (from the day rotation is even) before any verdict. Recommended 14.
+        rsa_test_metric (AdsAccountConnectionRsaTestMetric): Clicks per impression, or conversions per impression.
+            Recommended `ctr`.
+        rsa_test_recommended (AdsRsaTestSettings): A connection's RSA A/B test settings (stored, or the Recommended).
+        reach_min_searches (int): The measured monthly searches a phrase needs before it broadens a campaign that cannot
+            enter the auction (added as a PHRASE keyword through the `keywords` mode). Recommended 10.
+        reach_test_days (int): Days of the reach test after a broadening; still no impression at the end → paused
+            (Automatic `pauses`) or offered as one click (Ask me first). Recommended 14.
+        reach_recommended (AdsReachSettings): A connection's reach settings for campaigns that cannot enter the auction
+            (stored, or the Recommended).
+        waste_threshold_minor (int | None): WASTEFIX r3 — the spend, in minor units of the account currency, after which
+            a search that never converted counts as waste (blocked or suggested). null = the recommended value, what one
+            conversion costs on this account (`AdsAutopilot.own_values.waste_threshold_recommended_minor`), the default.
+        cluster_min_terms (int | None): WASTEFIX r3 — how many small searches that never converted must share a word
+            before that word is blocked as a cluster negative. null = the recommended 5, the default.
+        focus_min_conversions (int | None): The conversions the account's enabled primary actions must record in 30 days
+            before a Google campaign bidding for clicks is moved to Maximise conversions with no target. null = the
+            recommended 15, the default.
+        conversion_lag_days (int | None): The customer's own trial or sales window in days: a sales verdict waits for
+            trials and leads still inside it (counted pending, never "no sale"). null = sales are judged at once, the
+            default.
+        cta_words (list[str]): The words a landing-page button must say ("Book a call"); an ad whose page has no button
+            saying any of them is an `lp_cta_wrong` finding. [] = not checked, the default.
+        free_plan_campaigns (list[str]): The Google campaign ids whose product has a free plan or free listing — the
+            customer's tickbox. Those campaigns get no "free" starter negatives and a "free" search there is not a waste
+            class (judged on its spend like any other). [] = none, the default: "free" searches are blocked everywhere.
+        offer_profiles (AdsAccountConnectionOfferProfiles): Per Google campaign id, what the campaign sells. `auto` is
             the profile the daily audit read from its ads, keywords and landing pages (null until the first audit); `edit`
             is the customer's own words, which win when present. Every search and own keyword is judged against the profile
             in force: a search judged off it is blocked EXACT from its first click, an off-offer keyword, a tighter match
             type and a PHRASE negative are one-click proposals.
-        excluded_countries (list[str]): ZWASTE1 (za-175): countries this account never serves (ISO 3166-1 alpha-2). Each
-            day every enabled campaign that does not already exclude one gets it as a negative location, through the
-            `negatives` mode (approve-first unless Automatic).
-        country_waste_mode (AdsAccountConnectionCountryWasteMode): ZWASTE1 (za-175 / za-176): countries that spent with
-            no FIRST-PARTY outcome (an activation, a real install, a real domain live, a sale — never a platform sign-up or
-            trial) over 60 days, while expected to have brought at least 2 at the account's own rate. `suggest` (the
-            default) queues the exclusion for approval; `auto` makes it inside the `negatives` mode (a country in `markets`
-            still waits for a person); `off` does not look. An account whose deeper signals recorded nothing is never
-            judged.
-        country_cut_on (bool): on by default. Inside an enabled campaign that serves several countries, a country with
+        excluded_countries (list[str]): Countries this account never serves (ISO 3166-1 alpha-2). Each day every enabled
+            campaign that does not already exclude one gets it as a negative location, through the `negatives` mode
+            (approve-first unless Automatic).
+        country_waste_mode (AdsAccountConnectionCountryWasteMode): Countries that spent with no FIRST-PARTY outcome (an
+            activation, a real install, a real domain live, a sale — never a platform sign-up or trial) over 60 days, while
+            expected to have brought at least 2 at the account's own rate. `suggest` (the default) queues the exclusion for
+            approval; `auto` makes it inside the `negatives` mode (a country in `markets` still waits for a person); `off`
+            does not look. An account whose deeper signals recorded nothing is never judged.
+        country_cut_on (bool): On by default. Inside an enabled campaign that serves several countries, a country with
             no sale is excluded from THAT campaign when, over `country_cut_window_days`, it spent at least
             `country_cut_spend_minor`, or it took more than `country_cut_share_pct` of the campaign's spend while converting
             below `country_cut_rate_pct` of the campaign's rate — once its clicks are enough to judge it. Applied on
@@ -114,12 +107,12 @@ class AdsAccountConnection:
         country_cut_keep (list[str]): Pinned countries (ISO 3166-1 alpha-2) — never cut.
         country_cut_recommended (AdsCountryCutRecommended): COUNTRYCUT — our recommended values, in the connection's
             currency.
-        business_type (AdsBusinessType): BUILDL2 (za-153) — the kind of business the account sells for; it decides which
-            conversion action is each signal-ladder stage's signal by default (by Google's conversion-action category) and
-            how long the truth (stage 3) takes to arrive. `""` = not chosen (every category is read). Changes what is
-            measured, never what is written.
-        ladder_signals (AdsLadderSignals): BUILDL2 (za-153) — the customer's own choice of signal per stage: `"1"`
-            (sign-up / lead), `"2"` (activation / qualified), `"3"` (paid) → conversion action resource names
+        business_type (AdsBusinessType): The kind of business the account sells for; it decides which conversion action
+            is each signal-ladder stage's signal by default (by Google's conversion-action category) and how long the truth
+            (stage 3) takes to arrive. `""` = not chosen (every category is read). Changes what is measured, never what is
+            written.
+        ladder_signals (AdsLadderSignals): The customer's own choice of signal per stage: `"1"` (sign-up / lead), `"2"`
+            (activation / qualified), `"3"` (paid) → conversion action resource names
             (`customers/<id>/conversionActions/<id>`), at most 50 each, an action on one stage only; a stage left out
             follows the business type. `422 badLadderSetting` otherwise.
         campaign_ladder (AdsCampaignLadder): BUILDL3 (gap a) — one account can sell two kinds of thing (hosting judged
@@ -135,23 +128,23 @@ class AdsAccountConnection:
             before it is a warning (default 10).
         pacing_target_minor (int | None): za-N17: the month's spend target in minor units of the account's currency;
             null = what the enabled daily budgets plan for the month, never above the monthly ceiling.
-        pacing_strategy (AdsPacingStrategy): za-199 (BUDGETMV1) — how the month's money is spread over its days: `even`
-            (the same each day), `day_of_week` (the account's own weekday pattern over the last 28 days; the forecast runs
-            on it too), `front_loaded` (each day weighted by the days left, the 1st heaviest). The correction scales the
-            budgets to today's share of what is left.
-        pacing_change_cap_pct (int): za-199 — the most one pacing run changes a budget, percent (default 30).
-        pacing_rollover (bool): za-199 — carry last month's unspent spend target into this month (an explicit
+        pacing_strategy (AdsPacingStrategy): How the month's money is spread over its days: `even` (the same each day),
+            `day_of_week` (the account's own weekday pattern over the last 28 days; the forecast runs on it too),
+            `front_loaded` (each day weighted by the days left, the 1st heaviest). The correction scales the budgets to
+            today's share of what is left.
+        pacing_change_cap_pct (int): The most one pacing run changes a budget, percent (default 30).
+        pacing_rollover (bool): Carry last month's unspent spend target into this month (an explicit
             `pacing_target_minor` only, never chained, never past the monthly ceiling).
-        pacing_pause_over (bool): za-199 — once the month has spent its monthly ceiling, pause the campaigns that spend
-            (through the `pauses` mode, with Undo) and resume them on the 1st. Off by default: under the ceiling the budgets
-            are trimmed and the account is never paused.
-        pacing_minimums (AdsAccountConnectionPacingMinimums): za-199 — Google campaign id → minimum daily budget in
-            minor units; a pacing cut never takes the campaign under it.
+        pacing_pause_over (bool): Once the month has spent its monthly ceiling, pause the campaigns that spend (through
+            the `pauses` mode, with Undo) and resume them on the 1st. Off by default: under the ceiling the budgets are
+            trimmed and the account is never paused.
+        pacing_minimums (AdsAccountConnectionPacingMinimums): Google campaign id → minimum daily budget in minor units;
+            a pacing cut never takes the campaign under it.
         tidy_paused_days (int | None): ADMGMT1 "Tidy paused ads after N days": an ad paused this many days (counted from
             the day Zinn® Ads first saw it paused) is deleted, keeping its snapshot and Rebuild. null = off, the default for
             every account.
-        shield_min_clicks (int | None): IPROTATE (za-59): suspected clicks from one address before the click shield
-            proposes excluding it. null = our recommended value (`shield_recommended`).
+        shield_min_clicks (int | None): Suspected clicks from one address before the click shield proposes excluding it.
+            null = our recommended value (`shield_recommended`).
         shield_stale_days (int | None): An exclusion whose source cost money within this many days is never rotated out
             at Google's 500-per-campaign cap. null = recommended.
         shield_waste_min_clicks (int | None): Clicks with cost and no conversion (30 days) before a placement or
@@ -160,43 +153,41 @@ class AdsAccountConnection:
             (shown as "Recommended").
         tidy_paused_mode (AdsAccountConnectionTidyPausedMode): `suggest` (the default) queues each delete for approval;
             `auto` deletes it inside the `ads` mode (`off` still wins; a plan without autopilot queues it instead).
-        auto_bid_switch (bool): LADDERFIX (owner 2026-11-03): "Let Zinn® Ads switch bidding automatically when there's
-            enough data". Default `false`: a move onto Maximise conversions, target CPA, Maximise conversion value or target
-            ROAS needs at least 15 of the campaign's OWN primary conversions in 30 days (with values for a value strategy)
-            and then waits as a pending `bids` change for a person; `true` lets the ladder send it itself (inside the `bids`
-            mode and the plan's autopilot). Never a switch without the data either way.
-        auto_cap_raise (bool): AUTO3 (za-141, owner 2026-10-21: "Auto ON by default"): a converting campaign losing
-            auctions on price gets its CPC cap raised by itself (+20%, once a week, at most twice the cap it started at,
-            never while the month is projected at or over the spend ceiling, with its 30-day Undo) — the one exception to
-            approve-first. `bids` set to `off` still wins; a plan without autopilot queues it for approval instead.
-        auto_push_tests (bool): the autopilot's push tests. A campaign on its own budget that loses at least 20% of its
+        auto_bid_switch (bool): "Let Zinn® Ads switch bidding automatically when there's enough data". Default `false`:
+            a move onto Maximise conversions, target CPA, Maximise conversion value or target ROAS needs at least 15 of the
+            campaign's OWN primary conversions in 30 days (with values for a value strategy) and then waits as a pending
+            `bids` change for a person; `true` lets the ladder send it itself (inside the `bids` mode and the plan's
+            autopilot). Never a switch without the data either way.
+        auto_cap_raise (bool): A converting campaign losing auctions on price gets its CPC cap raised by itself (+20%,
+            once a week, at most twice the cap it started at, never while the month is projected at or over the spend
+            ceiling, with its 30-day Undo) — the one exception to approve-first. `bids` set to `off` still wins; a plan
+            without autopilot queues it for approval instead.
+        auto_push_tests (bool): The autopilot's push tests. A campaign on its own budget that loses at least 20% of its
             searches to budget (14 days, at least 30 clicks) gets a dated budget test: +25% for 14 days, judged on the end
             day (keep, revert or 7 more days). It follows the `budgets` mode: approve-first queues it for a person, `auto`
             starts it (unless "hold until a sale" or the ROAS target holds it), `off` writes nothing. A campaign is not
             tested again within 90 days of its last test.
         push_test_max_running (int): Push tests waiting or running at once on the account (default 2).
-        push_test_confidence_pct (int): the confidence a budget test's result needs: a test is called worse only when
+        push_test_confidence_pct (int): The confidence a budget test's result needs: a test is called worse only when
             its results per click moved with p below 1 - this/100. Recommended 90 (`push_test_confidence_recommended`).
-        push_test_confidence_recommended (int): PUSHTESTS (za-16) — the Recommended `push_test_confidence_pct` ("Reset
-            to recommended").
-        budget_raise_mode (AdsBudgetRaiseMode): za-144 — a converting campaign held back by its budget (≥50% of
-            impressions lost to budget at a cost per conversion at or below the account's, 7 days): `auto` raises it +25% by
-            itself, `suggest` (the default) queues the raise for approval, `off` only flags it (za-142). Never a budget
-            changed in the last 7 days; the spend ceiling always wins.
-        budget_raise_scope (AdsAccountConnectionBudgetRaiseScope): za-144: `all` — `budget_raise_mode` for every
-            campaign; `campaigns` — only the campaigns in `budget_raise_campaigns`, each with its own mode (the rest are
-            flagged).
+        push_test_confidence_recommended (int): The Recommended `push_test_confidence_pct` ("Reset to recommended").
+        budget_raise_mode (AdsBudgetRaiseMode): A converting campaign held back by its budget (≥50% of impressions lost
+            to budget at a cost per conversion at or below the account's, 7 days): `auto` raises it +25% by itself,
+            `suggest` (the default) queues the raise for approval, `off` only flags it. Never a budget changed in the last 7
+            days; the spend ceiling always wins.
+        budget_raise_scope (AdsAccountConnectionBudgetRaiseScope): `All` — `budget_raise_mode` for every campaign;
+            `campaigns` — only the campaigns in `budget_raise_campaigns`, each with its own mode (the rest are flagged).
         budget_raise_campaigns (AdsAccountConnectionBudgetRaiseCampaigns): Google campaign id → its budget-raise mode
             (used when the scope is `campaigns`).
-        budget_raise_built (bool): za-111 (default on): a campaign Zinn® Ads built for this account (an applied, not
-            undone, campaign create) is raised by itself while the autopilot is on; the account's own campaigns keep
-            `budget_raise_mode`. An explicit per-campaign choice, `off`, the spend ceiling, good standing, the geo hold-out
-            and the 7-day guard still win. Counted from the moment it was turned on — no older flag is raised by it.
-        warm_start_until (datetime.datetime | None): za-264: the end of a NEW Google connection's learning period (14
-            days from connect; `null` for an account connected before za-264, or one whose learning was ended). Until then
-            an automatic bid, budget, pause or keyword change is proposed for a person instead of sent (a person's approval
-            still sends it); a guarded automatic negative still applies by itself (owner rule); and no bid-strategy switch
-            is proposed or sent by itself. End it early with `endAdsWarmStart`.
+        budget_raise_built (bool): A campaign Zinn® Ads built for this account (an applied, not undone, campaign create)
+            is raised by itself while the autopilot is on; the account's own campaigns keep `budget_raise_mode`. An explicit
+            per-campaign choice, `off`, the spend ceiling, good standing, the geo hold-out and the 7-day guard still win.
+            Counted from the moment it was turned on — no older flag is raised by it.
+        warm_start_until (datetime.datetime | None): The end of a NEW Google connection's learning period (14 days from
+            connect, `null` for an account connected, or one whose learning was ended). Until then an automatic bid, budget,
+            pause or keyword change is proposed for a person instead of sent (a person's approval still sends it); a guarded
+            automatic negative still applies by itself; and no bid-strategy switch is proposed or sent by itself. End it
+            early with `endAdsWarmStart`.
         hold_until_sale (bool): "Hold until a sale" (default on): the autopilot never raises a budget by itself while
             the account had no conversion in the last 30 days; the raise waits for approval.
         roas_target_pct (int | None): The 30-day return (conversion value per unit of spend, as a percentage: 400 =
@@ -204,14 +195,13 @@ class AdsAccountConnection:
         markets (list[AdsBuildMarket]): Where new campaigns may run; empty = no limit. Launch skips the rest.
         competitor_automation (bool): Competitor campaigns are launched only while this is on AND the plan includes
             competitor groups (Pro and above).
-        collision_mode (AdsAccountConnectionCollisionMode): za-70: what happens to a negative keyword or keyword the
-            collision simulator says would block this account's own keywords or the searches that bring results. `approve`
-            (default): never sent by itself — it waits for a person with the collisions shown
-            (`AdsChange.summary.collision`). `refuse`: never sent, whoever asked (`error` `collides`). Every such change is
-            replayed either way.
-        auto_new_countries (bool): AUTO1 (za-105): when a country brings enough conversions cheaply inside campaigns
-            that are not its own, propose it a campaign of its own (excluded from its parents in the same change). Goes
-            through the `campaigns` mode — approve-first by default.
+        collision_mode (AdsAccountConnectionCollisionMode): What happens to a negative keyword or keyword the collision
+            simulator says would block this account's own keywords or the searches that bring results. `approve` (default):
+            never sent by itself — it waits for a person with the collisions shown (`AdsChange.summary.collision`).
+            `refuse`: never sent, whoever asked (`error` `collides`). Every such change is replayed either way.
+        auto_new_countries (bool): When a country brings enough conversions cheaply inside campaigns that are not its
+            own, propose it a campaign of its own (excluded from its parents in the same change). Goes through the
+            `campaigns` mode — approve-first by default.
         new_country_max_per_month (int): At most this many new-country campaigns proposed (or made) per calendar month.
         new_country_budget_minor (int | None): Starting daily budget in minor units of the account currency; null = five
             whole units, raised to the country's measured spend before the split.
@@ -227,25 +217,24 @@ class AdsAccountConnection:
         modes (AdsModes): The mode per action class. A class the account never set reads `approve`, except `negatives`,
             which reads `auto`: the audit blocks clear waste (searches that spent the money of a sale or the account's
             clicks with no conversion, off-intent consumer searches and wasteful clusters whose negatives pass the collision
-            guard) by itself, each with its 30-day Undo (owner 2026-10-30, WASTEFIX). A stored mode is kept.
+            guard) by itself, each with its 30-day Undo. A stored mode is kept.
         daily_ceiling_minor (int | None):
         monthly_ceiling_minor (int | None):
         ceiling_currency (str):
         account_currency (str): The ad account's own ISO 4217 currency.
         datamanager_granted (bool): DMAPI2: this connection's conversions can be uploaded through the Data Manager API —
-            the Google sign-in its token came from granted the `auth/datamanager` scope, or (za-238) it is the platform's
-            own Google account, whose uploads run on the platform credential rather than a sign-in. Always false for
-            Microsoft, Meta and X connections.
+            the Google sign-in its token came from granted the `auth/datamanager` scope, or it is the platform's own Google
+            account, whose uploads run on the platform credential rather than a sign-in. Always false for Microsoft, Meta
+            and X connections.
         uploads_need_reconnect (bool): DMAPI2: show "reconnect to enable conversion uploads" — a live Google connection
             whose grant lacks `auth/datamanager` while Connect asks for that scope. Signing in again and picking the same
             account replaces its token.
-        needs_reconnect (bool): ADSUI1 (za-243): the connection DROPPED — its latest finished read with its own token
-            (the daily audit; for Meta the campaigns read) failed because the customer's credential was revoked or expired,
-            or the token is gone or refused at refresh. Only a new sign-in fixes it: signing in again and picking the same
-            account replaces its token (settings and history stay). Clears by itself on the next successful read.
-        grant_ref (str): ADSUI1 (za-246): the sign-in (OAuth grant) this connection's token came from. Accounts picked
-            from one sign-in share it, so the dashboard groups accounts by network, then by sign-in. Empty for the house
-            connection.
+        needs_reconnect (bool): The connection DROPPED — its latest finished read with its own token (the daily audit;
+            for Meta the campaigns read) failed because the customer's credential was revoked or expired, or the token is
+            gone or refused at refresh. Only a new sign-in fixes it: signing in again and picking the same account replaces
+            its token (settings and history stay). Clears by itself on the next successful read.
+        grant_ref (str): The sign-in (OAuth grant) this connection's token came from. Accounts picked from one sign-in
+            share it, so the dashboard groups accounts by network, then by sign-in. Empty for the house connection.
         pending_changes (int):
         created_at (datetime.datetime):
         disconnected_at (datetime.datetime | None):

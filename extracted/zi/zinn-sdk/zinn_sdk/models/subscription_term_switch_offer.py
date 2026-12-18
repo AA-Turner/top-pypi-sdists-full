@@ -19,10 +19,13 @@ T = TypeVar("T", bound="SubscriptionTermSwitchOffer")
 @_attrs_define
 class SubscriptionTermSwitchOffer:
     """Whether a live monthly subscription can switch to annual billing now, and the figures every "Pay yearly and save"
-    prompt prints (P1-086). Integer minor units (never a float).
+    prompt prints. Integer minor units (never a float).
 
         Attributes:
             available (bool):
+            paypal_rejoin (bool): The subscription is billed by a PayPal agreement. The switch ends that agreement and opens
+                a yearly one; the switch result carries `paypal_approval_url` and the customer approves it at PayPal (abandoned,
+                the yearly plan renews by invoice). The prompt says so before the customer confirms.
             reason (SubscriptionTermSwitchOfferReason): Empty when available; otherwise one stable code.
             currency (str): ISO 4217 currency of every figure.
             interval (str): The term switched to (`annual`), empty when not available.
@@ -33,6 +36,7 @@ class SubscriptionTermSwitchOffer:
     """
 
     available: bool
+    paypal_rejoin: bool
     reason: SubscriptionTermSwitchOfferReason
     currency: str
     interval: str
@@ -46,6 +50,8 @@ class SubscriptionTermSwitchOffer:
         from ..models.site_plan_quote import SitePlanQuote  # noqa: PLC0415
 
         available = self.available
+
+        paypal_rejoin = self.paypal_rejoin
 
         reason = self.reason.value
 
@@ -74,6 +80,7 @@ class SubscriptionTermSwitchOffer:
         field_dict.update(
             {
                 "available": available,
+                "paypal_rejoin": paypal_rejoin,
                 "reason": reason,
                 "currency": currency,
                 "interval": interval,
@@ -92,6 +99,8 @@ class SubscriptionTermSwitchOffer:
 
         d = dict(src_dict)
         available = d.pop("available")
+
+        paypal_rejoin = d.pop("paypal_rejoin")
 
         reason = SubscriptionTermSwitchOfferReason(d.pop("reason"))
 
@@ -135,6 +144,7 @@ class SubscriptionTermSwitchOffer:
 
         subscription_term_switch_offer = cls(
             available=available,
+            paypal_rejoin=paypal_rejoin,
             reason=reason,
             currency=currency,
             interval=interval,

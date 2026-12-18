@@ -84,7 +84,7 @@ def sync_detailed(
      Blocked countries, blocked addresses, hotlink rules and password-protected folders, in **one** read.
     One endpoint rather than four, deliberately: each vendor read costs a driver build and an HTTP
     transport, the card renders all four together, and four endpoints would be four transports and four
-    package lookups per render on an API that rate-limits per source IP (§2.16).
+    package lookups per render on an API that rate-limits per source IP.
 
     The `*_permitted` flags travel with the state so a screen never offers a control whose request is
     already known to be refused. `hotlink_allow_direct` is **null** when the vendor did not state it —
@@ -125,7 +125,7 @@ def sync(
      Blocked countries, blocked addresses, hotlink rules and password-protected folders, in **one** read.
     One endpoint rather than four, deliberately: each vendor read costs a driver build and an HTTP
     transport, the card renders all four together, and four endpoints would be four transports and four
-    package lookups per render on an API that rate-limits per source IP (§2.16).
+    package lookups per render on an API that rate-limits per source IP.
 
     The `*_permitted` flags travel with the state so a screen never offers a control whose request is
     already known to be refused. `hotlink_allow_direct` is **null** when the vendor did not state it —
@@ -161,7 +161,7 @@ async def asyncio_detailed(
      Blocked countries, blocked addresses, hotlink rules and password-protected folders, in **one** read.
     One endpoint rather than four, deliberately: each vendor read costs a driver build and an HTTP
     transport, the card renders all four together, and four endpoints would be four transports and four
-    package lookups per render on an API that rate-limits per source IP (§2.16).
+    package lookups per render on an API that rate-limits per source IP.
 
     The `*_permitted` flags travel with the state so a screen never offers a control whose request is
     already known to be refused. `hotlink_allow_direct` is **null** when the vendor did not state it —
@@ -200,7 +200,7 @@ async def asyncio(
      Blocked countries, blocked addresses, hotlink rules and password-protected folders, in **one** read.
     One endpoint rather than four, deliberately: each vendor read costs a driver build and an HTTP
     transport, the card renders all four together, and four endpoints would be four transports and four
-    package lookups per render on an API that rate-limits per source IP (§2.16).
+    package lookups per render on an API that rate-limits per source IP.
 
     The `*_permitted` flags travel with the state so a screen never offers a control whose request is
     already known to be refused. `hotlink_allow_direct` is **null** when the vendor did not state it —

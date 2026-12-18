@@ -16,8 +16,8 @@ T = TypeVar("T", bound="AdsSmartBidHealthItem")
 
 @_attrs_define
 class AdsSmartBidHealthItem:
-    """za-329: one conversion-health check that holds a step up onto a conversion strategy. `failing`: the check found a
-    problem (fix it); `unreadable`: it could not be read, which holds too (never a pass).
+    """One conversion-health check that holds a step up onto a conversion strategy. `failing`: the check found a problem
+    (fix it); `unreadable`: it could not be read, which holds too (never a pass).
 
         Attributes:
             code (AdsSmartBidHealthItemCode):

@@ -1,6 +1,7 @@
 //! soldr#4308: `rustup component add` / `target add`, made aware of the
 //! read-only `SOLDR_TOOLCHAIN_LOWER`. A provided toolchain is never mutated.
 
+use crate::core::CommandEnvExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::apply_implicit_toolchain_homes;
@@ -67,9 +68,155 @@ fn lower_toolchain_add(
     )))
 }
 
+/// soldr#4934: documentation components never take part in a build, so a read-only
+/// lower without one is not worth a failed job (or a writable copy of the whole
+/// toolchain, 2.4 GB per slot on the Dells). Anything else, and everything under
+/// `SOLDR_TOOLCHAIN_LOWER_STRICT`, still fails with the typed read-only error.
+/// `SOLDR_TOOLCHAIN_LOWER_STRICT`: a lower miss fails instead of being tolerated.
+fn lower_is_strict() -> bool {
+    crate::core::env::EnvKey::SoldrToolchainLowerStrict
+        .var()
+        .is_ok_and(|value| crate::core::flag_value(&value))
+}
+
+const OPTIONAL_DOC_COMPONENTS: [&str; 4] = [
+    "rust-docs",
+    "rust-docs-json",
+    "rust-docs-json-preview",
+    "rustc-docs",
+];
+
+/// True (after logging which component and which lower) when `component` is a
+/// documentation component the lower toolchain `dir` lacks and the caller may
+/// skip it. A present component, a build component and strict mode are never skipped.
+fn skip_optional_component_missing_from_lower(
+    dir: &Path,
+    host: &str,
+    channel: &str,
+    component: &str,
+    strict: bool,
+) -> bool {
+    if strict
+        || !OPTIONAL_DOC_COMPONENTS.contains(&component)
+        || crate::core::scope::lower_toolchain_has_component(dir, host, component)
+    {
+        return false;
+    }
+    eprintln!(
+        "soldr: skipping optional component {component} for {channel}: the read-only toolchain lower {} \
+         does not have it, and it is not needed to build (no writable copy of the toolchain is made; \
+         set SOLDR_TOOLCHAIN_LOWER_STRICT=1 to fail instead, or add {component} to the lower image)",
+        dir.display(),
+    );
+    true
+}
+
+/// soldr#4851: make room for a writable `channel` toolchain in `home` when
+/// the one there is a link into the read-only `lower_root`.
+///
+/// Returns `Ok(true)` when the link was removed: the caller then installs
+/// the toolchain into `home` and adds `what` to it. The lower is never
+/// written. `Ok(false)` means `home`'s toolchain is not lower-backed.
+///
+/// The typed read-only error is kept in two cases: `strict`
+/// (`SOLDR_TOOLCHAIN_LOWER_STRICT`), and a lower entry named `<channel>`
+/// without the host. rustup installs to `<channel>-<host>`, so a bare
+/// `<channel>` link would be mounted again and shadow the writable copy.
+pub(crate) fn detach_lower_link(
+    home: &Path,
+    channel: &str,
+    host: &str,
+    lower_root: &Path,
+    strict: bool,
+    what: &str,
+) -> Result<bool, SoldrError> {
+    let Some(lower_dir) = crate::core::scope::lower_toolchain_dir_in(lower_root, channel, host)
+    else {
+        return Ok(false);
+    };
+    let read_only = || {
+        SoldrError::ToolchainLowerReadOnly(crate::core::ReadOnlyLowerError {
+            what: what.to_string(),
+            channel: channel.to_string(),
+            lower: lower_root.display().to_string(),
+        })
+    };
+    let qualified = format!("{channel}-{host}");
+    for name in [channel, qualified.as_str()] {
+        let link = home.join("toolchains").join(name);
+        let is_link = std::fs::symlink_metadata(&link)
+            .is_ok_and(|meta| crate::platform::fs::links::is_link_or_reparse(&meta));
+        if !is_link || !same_canonical_dir(&link, &lower_dir) {
+            continue;
+        }
+        if strict || name == channel {
+            return Err(read_only());
+        }
+        crate::platform::fs::links::remove_if_exists(&link)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// soldr#4851: when `home`'s `channel` toolchain is the read-only lower and
+/// it lacks `what`, replace the link with a writable install so the caller's
+/// `rustup target add` / `component add` can succeed. A no-op without a
+/// lower, or when `home` already has its own toolchain. The caller holds
+/// the home lock.
+pub(crate) fn provision_writable_on_lower_miss(
+    home: &Path,
+    cargo_home: &Path,
+    channel: &str,
+    what: &str,
+) -> Result<(), SoldrError> {
+    let Some(lower_root) = crate::core::toolchain_lower() else {
+        return Ok(());
+    };
+    let host = crate::pyo3_detect::host_triple();
+    let strict = lower_is_strict();
+    if !detach_lower_link(home, channel, host, &lower_root, strict, what)? {
+        return Ok(());
+    }
+    eprintln!(
+        "soldr: the read-only toolchain lower {} has {channel} but not {what}; installing a \
+         writable {channel} in {} (the lower is left untouched). Add {what} to the lower image \
+         to avoid this download, or set SOLDR_TOOLCHAIN_LOWER_STRICT=1 to fail instead.",
+        lower_root.display(),
+        home.display(),
+    );
+    let context = format!("rustup toolchain install {channel}");
+    crate::core::forbid_toolchain_install_tripwire(&context)?;
+    let mut command = std::process::Command::new(rustup_binary());
+    command.args([
+        "toolchain",
+        "install",
+        channel,
+        "--profile",
+        "minimal",
+        "--no-self-update",
+    ]);
+    command.env_key(crate::core::EnvKey::CargoHome, cargo_home);
+    command.env_key(crate::core::EnvKey::RustupHome, home);
+    suppress_windows_console_window(&mut command);
+    let status = crate::exit_guard::run_child_command(
+        &mut command,
+        &context,
+        "toolchain-install",
+        crate::core::InstallerWatchdogConfig::from_env(
+            crate::toolchain::TOOLCHAIN_COMMAND_TIMEOUT_ENV_VAR,
+        ),
+    )?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(SoldrError::Other(format!("{context} exited with {status}")))
+    }
+}
+
 fn effective_rustup_home_for_lower() -> Option<PathBuf> {
-    if let Some(explicit) =
-        std::env::var_os(crate::core::RUSTUP_HOME_ENV_VAR).filter(|value| !value.is_empty())
+    if let Some(explicit) = crate::core::toolchain_homes::ToolchainEnv::from_process()
+        .rustup_home
+        .filter(|value| !value.is_empty())
     {
         return Some(PathBuf::from(explicit));
     }
@@ -107,7 +254,7 @@ pub(crate) fn rustup_component_remove_for_dylint(
         "rustup component remove {component} --toolchain {channel}"
     ))?;
     let mut command = build_rustup_component_command(Some(home), "remove", channel, component);
-    let status = run_toolchain_command(
+    let status = crate::toolchain_funnel::run_mutation(
         &mut command,
         &format!("rustup component remove {component} --toolchain {channel}"),
     )?;
@@ -124,7 +271,7 @@ fn build_rustup_component_command(
     command.args(["component", verb, "--toolchain", channel, component]);
     apply_implicit_toolchain_homes(&mut command);
     if let Some(home) = home {
-        command.env(crate::core::RUSTUP_HOME_ENV_VAR, home);
+        command.env_key(crate::core::EnvKey::RustupHome, home);
     }
     suppress_windows_console_window(&mut command);
     command
@@ -138,6 +285,18 @@ fn rustup_component_add_at(
     let use_lower = lower_toolchain_dir(channel).filter(|lower_dir| {
         !home.is_some_and(|h| home_has_distinct_toolchain(h, channel, lower_dir))
     });
+    if let Some(lower_dir) = &use_lower {
+        let strict = lower_is_strict();
+        if skip_optional_component_missing_from_lower(
+            lower_dir,
+            crate::pyo3_detect::host_triple(),
+            channel,
+            component,
+            strict,
+        ) {
+            return Ok(0);
+        }
+    }
     if use_lower.is_some() {
         let host = crate::pyo3_detect::host_triple();
         if let Some(result) =
@@ -152,7 +311,7 @@ fn rustup_component_add_at(
         "rustup component add {component} --toolchain {channel}"
     ))?;
     let mut command = build_rustup_component_command(home, "add", channel, component);
-    let status = run_toolchain_command(
+    let status = crate::toolchain_funnel::run_mutation(
         &mut command,
         &format!("rustup component add {component} --toolchain {channel}"),
     )?;
@@ -222,7 +381,7 @@ fn build_rustup_targets_add_command(
     command.args(targets);
     apply_implicit_toolchain_homes(&mut command);
     if let Some(home) = home {
-        command.env(crate::core::RUSTUP_HOME_ENV_VAR, home);
+        command.env_key(crate::core::EnvKey::RustupHome, home);
     }
     suppress_windows_console_window(&mut command);
     command
@@ -258,7 +417,7 @@ fn rustup_targets_add_at(
         "rustup target add {joined} --toolchain {channel}"
     ))?;
     let mut command = build_rustup_targets_add_command(home, channel, targets);
-    let status = run_toolchain_command(
+    let status = crate::toolchain_funnel::run_mutation(
         &mut command,
         &format!("rustup target add {joined} --toolchain {channel}"),
     )?;
@@ -339,5 +498,132 @@ mod tests {
             channel,
             &lower_dir
         ));
+    }
+
+    /// A lower holding a stamped host-qualified toolchain, and a home whose
+    /// toolchain is a link to it.
+    fn lower_backed_home(root: &Path, name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let lower = root.join("lower");
+        let lower_dir = lower.join("toolchains").join(name);
+        write_stub_toolchain(&lower_dir);
+        std::fs::write(
+            lower_dir.join(crate::core::scope::LOWER_TOOLCHAIN_STAMP),
+            "",
+        )
+        .unwrap();
+        let home = root.join("home");
+        link_lower_into_rustup_home(&home, &lower_dir).unwrap();
+        (lower, home, lower_dir)
+    }
+
+    fn listing(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files = Vec::new();
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().filter_map(Result::ok) {
+                if entry.path().is_dir() {
+                    pending.push(entry.path());
+                } else {
+                    files.push((entry.path(), std::fs::read(entry.path()).unwrap()));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    /// soldr#4851: a miss on a host-qualified lower toolchain removes only
+    /// the home's link; the lower is byte-identical afterwards.
+    #[test]
+    fn a_lower_miss_detaches_the_link_and_leaves_the_lower_untouched() {
+        let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let (channel, host) = ("nightly-2026-08-15", "x86_64-unknown-linux-gnu");
+        let name = format!("{channel}-{host}");
+        let (lower, home, lower_dir) = lower_backed_home(root.path(), &name);
+        let before = listing(&lower);
+
+        let detached = detach_lower_link(&home, channel, host, &lower, false, "target wasm32");
+        assert!(detached.unwrap());
+        assert!(std::fs::symlink_metadata(home.join("toolchains").join(&name)).is_err());
+        assert!(lower_dir.is_dir());
+        assert_eq!(listing(&lower), before);
+        // Nothing left to detach.
+        assert!(!detach_lower_link(&home, channel, host, &lower, false, "x").unwrap());
+    }
+
+    #[test]
+    fn strict_and_bare_named_lowers_keep_the_typed_error_and_the_link() {
+        let (channel, host) = ("nightly-2026-08-15", "x86_64-unknown-linux-gnu");
+        for (name, strict) in [
+            (format!("{channel}-{host}"), true),
+            (channel.to_string(), false),
+        ] {
+            let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+            let (lower, home, _) = lower_backed_home(root.path(), &name);
+            let error = detach_lower_link(&home, channel, host, &lower, strict, "target wasm32")
+                .unwrap_err();
+            assert!(
+                matches!(&error, SoldrError::ToolchainLowerReadOnly(e) if e.what == "target wasm32"),
+                "{error:?}"
+            );
+            assert!(std::fs::symlink_metadata(home.join("toolchains").join(&name)).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_home_with_its_own_toolchain_is_not_lower_backed() {
+        let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let (channel, host) = ("nightly-2026-08-15", "x86_64-unknown-linux-gnu");
+        let name = format!("{channel}-{host}");
+        let lower = root.path().join("lower");
+        let lower_dir = lower.join("toolchains").join(&name);
+        write_stub_toolchain(&lower_dir);
+        std::fs::write(
+            lower_dir.join(crate::core::scope::LOWER_TOOLCHAIN_STAMP),
+            "",
+        )
+        .unwrap();
+        let home = root.path().join("home");
+        write_stub_toolchain(&home.join("toolchains").join(&name));
+        assert!(!detach_lower_link(&home, channel, host, &lower, true, "x").unwrap());
+        // No lower entry for the channel at all.
+        assert!(!detach_lower_link(&home, "1.90.0", host, &lower, true, "x").unwrap());
+    }
+
+    /// soldr#4934: a lower without rust-docs skips it (no error, no writable copy);
+    /// build components, a present component and strict mode keep the old behaviour.
+    #[test]
+    fn a_lower_without_a_doc_component_skips_it_but_not_build_components() {
+        let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let (channel, host) = ("nightly-2026-08-15", "x86_64-unknown-linux-gnu");
+        let (lower, _home, lower_dir) =
+            lower_backed_home(root.path(), &format!("{channel}-{host}"));
+        let before = listing(&lower);
+        for doc in OPTIONAL_DOC_COMPONENTS {
+            assert!(
+                skip_optional_component_missing_from_lower(&lower_dir, host, channel, doc, false),
+                "{doc}"
+            );
+            assert!(
+                !skip_optional_component_missing_from_lower(&lower_dir, host, channel, doc, true),
+                "strict keeps the typed error for {doc}"
+            );
+        }
+        for build in [
+            "clippy",
+            "rustfmt",
+            "rust-src",
+            "rustc-dev",
+            "llvm-tools-preview",
+        ] {
+            assert!(
+                !skip_optional_component_missing_from_lower(
+                    &lower_dir, host, channel, build, false
+                ),
+                "{build} is a build component"
+            );
+        }
+        // Nothing was written: no copy, no link removed.
+        assert_eq!(listing(&lower), before);
     }
 }

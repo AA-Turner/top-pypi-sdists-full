@@ -9,12 +9,12 @@ use crate::postgres_source::models::ReadColumn;
 use crate::project::models::MaskMethod;
 use crate::schema_plan::models::DesiredColumn;
 use crate::sql_api::models::SqlClient;
-use crate::stage_api::models::DriverSession;
 use crate::stage_api::models::StageInfo;
 use crate::store_paths::models::Location;
 use crate::streaming_api::models::StreamingClient;
 use sqlload_auth::auth::models::Authenticator;
 use sqlload_auth::auth::models::{AuthConfig, SnowflakeConfig};
+use sqlload_auth::snowflake_session::models::DriverSession;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -111,6 +111,7 @@ pub struct SnowflakeAccount {
     pub warehouse: Option<String>,
     pub database: String,
     pub base_url: Option<String>,
+    pub session: sqlload_auth::auth::models::SnowflakeSessionSettings,
     pub stage: ForcedStage,
 }
 

@@ -16,7 +16,7 @@ T = TypeVar("T", bound="SurgeEpisode")
 
 @_attrs_define
 class SurgeEpisode:
-    """One measured surge and what was done about it (P7-260).
+    """One measured surge and what was done about it.
 
     Attributes:
         episode_id (UUID):

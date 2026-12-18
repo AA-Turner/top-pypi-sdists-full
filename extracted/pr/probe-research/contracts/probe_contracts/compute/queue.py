@@ -18,7 +18,7 @@ from pydantic import (
 
 from ..compat import StrEnum
 from .compute import ENV_ALLOWLIST
-from .enrollment import ClusterEvidence
+from .enrollment import ClusterEvidence, check_ip_address
 
 #: A queue report names at most this many jobs; only jobs carrying an allowlisted run key are sent.
 MAX_QUEUED_JOBS = 1_000
@@ -43,6 +43,14 @@ MAX_HOLD_BY_CHARS = 128
 MAX_HOLD_REASON_CHARS = 128
 #: A reader's scope names at most this many workspaces or namespaces.
 MAX_SCOPE_NAMES = 256
+
+#: A Kubernetes namespace and pod name are at most this long (a DNS label, a DNS subdomain).
+MAX_NAMESPACE_CHARS = 63
+MAX_POD_NAME_CHARS = 253
+#: An ended job's exit code: a process's own (0-255; 128+N is signal N).
+MAX_EXIT_CODE = 255
+#: `QueuedJob.process_job_id` is at most this long (Ray's hex job id is 8 characters).
+MAX_PROCESS_JOB_ID_CHARS = 64
 
 #: Recoveries and accelerator counts stop here (stored as Postgres INTEGER / JSON numbers).
 MAX_JOB_COUNT = 1_000_000
@@ -70,6 +78,8 @@ class SchedulerKind(StrEnum):
     SLURM = "slurm"
     KUBERNETES = "kubernetes"
     SKYPILOT = "skypilot"
+    #: A Ray cluster's job list, read from its head node's dashboard API (Jobs API and state API).
+    RAY = "ray"
 
 
 class QueuedJob(BaseModel):
@@ -109,6 +119,21 @@ class QueuedJob(BaseModel):
     #: The scheduler's own placement word (SkyPilot `ManagedJobScheduleState`: `WAITING`, `LAUNCHING`, `ALIVE`).
     schedule_state: _WordText | None = None
     priority: int | None = Field(default=None, ge=MIN_JOB_PRIORITY, le=MAX_JOB_PRIORITY)
+    #: How the job's work ended, as the scheduler saw it (D10; Kubernetes: a terminated pod's container state, its
+    #: finish in `end_at`). `exit_reason` is the scheduler's word (`OOMKilled`, `Error`, `Evicted`); each None
+    #: when it gave none. Its run's exit, `source: cluster`, once the queue ends the silent run (`ends.py`).
+    exit_code: int | None = Field(default=None, ge=0, le=MAX_EXIT_CODE)
+    exit_reason: _WordText | None = None
+    #: The pod, for a job sent without a run id (D10): the server finds its run by the pod its writer beat named
+    #: (`run_writers` pod_uid = `job_id`, else namespace and name). None: not a Kubernetes pod.
+    k8s_namespace: Annotated[str, StringConstraints(max_length=MAX_NAMESPACE_CHARS), _NoNul] | None = None
+    pod_name: Annotated[str, StringConstraints(max_length=MAX_POD_NAME_CHARS), _NoNul] | None = None
+    #: The id the job's own processes carry when `job_id` is another one (Ray: the hex job id its workers see as
+    #: `RAY_JOB_ID`, beside `job_id` = its submission id). The occupancy join ties a GPU process to the job by it
+    #: (`MatchRule.RAY`). None: the scheduler names none, or the job has not started a process yet.
+    process_job_id: (
+        Annotated[str, StringConstraints(min_length=1, max_length=MAX_PROCESS_JOB_ID_CHARS), _NoNul] | None
+    ) = None
 
     @field_validator("env")
     @classmethod
@@ -152,6 +177,35 @@ class ListedMachine(BaseModel):
     #: The scheduler keeps new work off it. None: it does not, or the reader predates holds (the server stores
     #: what each listing says, so None clears an earlier hold).
     held: MachineHold | None = None
+    #: The address the scheduler knows it by, when that is how it names machines (Ray's `node_ip`): the node whose
+    #: `NodeInventory.ip_addresses` alone holds it is the machine's.
+    ip_address: str | None = None
+
+    @field_validator("ip_address")
+    @classmethod
+    def check_ip(cls, value: str | None) -> str | None:
+        return None if value is None else check_ip_address(value)
+
+
+class EndedMachine(BaseModel):
+    """A machine the scheduler lists as ended (Ray: a node `DEAD` in its state API), with the scheduler's own word
+    for why (Ray's `NodeDeathInfo.Reason`). The server's scheduler variant reads which words are a release on purpose
+    (an autoscaler scale-down, a drain): such a machine's node reads `released` when it goes quiet, not `silent`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The scheduler's name for it, as in `ListedMachine.name`.
+    name: str = Field(min_length=1, max_length=253)
+    ip_address: str | None = None
+    #: Why it ended, in the scheduler's word (`EXPECTED_TERMINATION`, `AUTOSCALER_DRAIN_IDLE`, ...).
+    reason: Annotated[_WordText, StringConstraints(min_length=1)]
+    #: When it ended, by the scheduler's clock.
+    ended_at: AwareDatetime
+
+    @field_validator("ip_address")
+    @classmethod
+    def check_ip(cls, value: str | None) -> str | None:
+        return None if value is None else check_ip_address(value)
 
 
 class MachineList(BaseModel):
@@ -169,6 +223,9 @@ class MachineList(BaseModel):
     #: Whose machines these are. None on a queue report: the reporting node's own cluster. `probe compute
     #: connect` always names it; SkyPilot's reader (T5) names each SkyPilot cluster it started here.
     cluster: ClusterEvidence | None = None
+    #: Machines the scheduler lists as ended lately (Ray's reader: nodes dead within the last hour, on the first
+    #: page). Not part of the listing (`total` never counts them). Empty: none, or a reader that sends none.
+    ended: list[EndedMachine] = Field(default_factory=list, max_length=MACHINES_PER_PAGE)
 
     @model_validator(mode="after")
     def check_page_in_range(self) -> MachineList:

@@ -94,7 +94,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: DecideAdsGrowSuggestionBody,
 ) -> Response[DecideAdsGrowSuggestionResponse200 | Error]:
-    """Mark a suggestion done or dismissed, or open again (za-85).
+    """Mark a suggestion done or dismissed, or open again.
 
      Gated on `ads.manage`; audit action `ads.grow_decide`. `decision` is `done`, `dismissed` or `open`
     (`422 suggestionBadDecision` otherwise). A note for the people on the account: it changes nothing in
@@ -133,7 +133,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: DecideAdsGrowSuggestionBody,
 ) -> DecideAdsGrowSuggestionResponse200 | Error | None:
-    """Mark a suggestion done or dismissed, or open again (za-85).
+    """Mark a suggestion done or dismissed, or open again.
 
      Gated on `ads.manage`; audit action `ads.grow_decide`. `decision` is `done`, `dismissed` or `open`
     (`422 suggestionBadDecision` otherwise). A note for the people on the account: it changes nothing in
@@ -167,7 +167,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: DecideAdsGrowSuggestionBody,
 ) -> Response[DecideAdsGrowSuggestionResponse200 | Error]:
-    """Mark a suggestion done or dismissed, or open again (za-85).
+    """Mark a suggestion done or dismissed, or open again.
 
      Gated on `ads.manage`; audit action `ads.grow_decide`. `decision` is `done`, `dismissed` or `open`
     (`422 suggestionBadDecision` otherwise). A note for the people on the account: it changes nothing in
@@ -204,7 +204,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: DecideAdsGrowSuggestionBody,
 ) -> DecideAdsGrowSuggestionResponse200 | Error | None:
-    """Mark a suggestion done or dismissed, or open again (za-85).
+    """Mark a suggestion done or dismissed, or open again.
 
      Gated on `ads.manage`; audit action `ads.grow_decide`. `decision` is `done`, `dismissed` or `open`
     (`422 suggestionBadDecision` otherwise). A note for the people on the account: it changes nothing in

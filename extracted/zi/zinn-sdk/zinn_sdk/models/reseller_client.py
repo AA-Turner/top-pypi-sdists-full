@@ -19,7 +19,7 @@ T = TypeVar("T", bound="ResellerClient")
 
 @_attrs_define
 class ResellerClient:
-    """One of your client accounts (P5-159).
+    """One of your client accounts.
 
     Attributes:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.

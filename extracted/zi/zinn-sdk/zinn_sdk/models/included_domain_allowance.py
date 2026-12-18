@@ -12,7 +12,7 @@ T = TypeVar("T", bound="IncludedDomainAllowance")
 
 @_attrs_define
 class IncludedDomainAllowance:
-    """The free domains an organization has left to claim (P1-105).
+    """The free domains an organization has left to claim.
 
     Attributes:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.

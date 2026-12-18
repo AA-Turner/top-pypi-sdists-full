@@ -34,9 +34,38 @@ use polars_plan::{
 use serde::{Deserialize, Serialize};
 
 pub mod accuracy;
+pub(crate) mod options;
+pub(crate) mod permute;
+pub mod preflight;
 
 #[cfg(test)]
 mod test;
+
+/// Recursively check a dtype, including nested containers.
+fn dtype_contains(
+    dtype: &polars::prelude::DataType,
+    predicate: fn(&polars::prelude::DataType) -> bool,
+) -> bool {
+    use polars::prelude::DataType;
+    predicate(dtype)
+        || match dtype {
+            DataType::Array(inner, _) | DataType::List(inner) => dtype_contains(inner, predicate),
+            DataType::Struct(fields) => fields
+                .iter()
+                .any(|field| dtype_contains(field.dtype(), predicate)),
+            _ => false,
+        }
+}
+
+pub(crate) fn contains_float(dtype: &polars::prelude::DataType) -> bool {
+    use polars::prelude::DataType;
+    dtype_contains(dtype, DataType::is_float)
+}
+
+pub(crate) fn contains_categorical(dtype: &polars::prelude::DataType) -> bool {
+    use polars::prelude::DataType;
+    dtype_contains(dtype, |dtype| matches!(dtype, DataType::Categorical(_, _)))
+}
 
 // this trait is used to make the Deserialize trait bound conditional on the feature flag
 #[cfg(not(feature = "ffi"))]
@@ -56,6 +85,18 @@ pub(crate) trait OpenDPPlugin:
 #[cfg(feature = "ffi")]
 static OPENDP_LIB_NAME: &str = "opendp";
 
+#[cfg(feature = "ffi")]
+static POLARS_PLUGIN_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(feature = "ffi")]
+#[unsafe(no_mangle)]
+pub extern "C" fn _set_polars_plugin_path(path: *const std::ffi::c_char) -> bool {
+    let Ok(path) = crate::ffi::util::to_str(path) else {
+        return false;
+    };
+    POLARS_PLUGIN_PATH.get_or_init(|| path.to_owned()) == path
+}
+
 pub(crate) fn match_plugin<'e, KW>(expr: &'e Expr) -> Fallible<Option<&'e Vec<Expr>>>
 where
     KW: OpenDPPlugin,
@@ -73,9 +114,15 @@ where
                 },
             ..
         } => {
-            // check that the plugin is from the opendp library and the plugin has a matching name
             if !lib.contains(OPENDP_LIB_NAME) || symbol.as_str() != KW::NAME {
                 return Ok(None);
+            }
+            // FFI plugins must be rebound to the registered OpenDP library.
+            if POLARS_PLUGIN_PATH.get().is_none() {
+                return fallible!(
+                    FailedFunction,
+                    "OpenDP Polars plugin path is not configured"
+                );
             }
 
             if kwargs.len() > 3 {
@@ -122,9 +169,15 @@ where
                 },
             ..
         } => {
-            // check that the plugin is from the opendp library and the plugin has a matching name
             if !lib.contains(OPENDP_LIB_NAME) || symbol.as_str() != KW::NAME {
                 return Ok(None);
+            }
+            // FFI plugins must be rebound to the registered OpenDP library.
+            if POLARS_PLUGIN_PATH.get().is_none() {
+                return fallible!(
+                    FailedFunction,
+                    "OpenDP Polars plugin path is not configured"
+                );
             }
             let args = serde_pickle::from_slice(kwargs.as_ref(), Default::default())
                 .map_err(|e| err!(FailedFunction, "{}", e))?;
@@ -189,33 +242,27 @@ pub(crate) fn apply_plugin<KW: OpenDPPlugin>(
         #[cfg(feature = "ffi")]
         Expr::Function {
             input: _, // ignore the input, as it is replaced with input_expr
-            function,
-        } => {
-            let lib = if let Ok(path) = std::env::var("OPENDP_POLARS_LIB_PATH") {
-                path.into()
-            } else if let FunctionExpr::FfiPlugin { lib, .. } = function {
-                lib
-            } else {
-                unreachable!("plugin expressions are always an FfiPlugin")
-            };
-
-            Expr::Function {
-                input: input_exprs,
-                function: FunctionExpr::FfiPlugin {
-                    flags: KW::function_options(),
-                    lib,
-                    symbol: KW::NAME.into(),
-                    kwargs: if KW::SHIM {
-                        Default::default()
-                    } else {
-                        serde_pickle::to_vec(&kwargs_new, Default::default())
-                            .expect("pickling does not fail")
-                            .as_slice()
-                            .into()
-                    },
+            function: FunctionExpr::FfiPlugin { .. },
+        } => Expr::Function {
+            input: input_exprs,
+            function: FunctionExpr::FfiPlugin {
+                flags: KW::function_options(),
+                lib: POLARS_PLUGIN_PATH
+                    .get()
+                    .expect("plugin path is registered before matching")
+                    .as_str()
+                    .into(),
+                symbol: KW::NAME.into(),
+                kwargs: if KW::SHIM {
+                    Default::default()
+                } else {
+                    serde_pickle::to_vec(&kwargs_new, Default::default())
+                        .expect("pickling does not fail")
+                        .as_slice()
+                        .into()
                 },
-            }
-        }
+            },
+        },
         // handle the case where the expression is an AnonymousFunction from Rust
         Expr::AnonymousFunction { .. } => Expr::AnonymousFunction {
             input: input_exprs,
@@ -361,12 +408,20 @@ impl PrivacyNamespace for Expr {
 
 pub struct DPExpr(Expr);
 impl DPExpr {
+    /// Return a uniformly random permutation of this expression's rows.
+    ///
+    /// Randomness is cryptographically secure. This operation materializes
+    /// its input and an O(n) index buffer.
+    pub fn permute(self) -> Expr {
+        permute::apply_permute(self.0)
+    }
+
     /// Add noise to the expression.
     ///
     /// `scale` must not be negative or inf.
     /// Scale and distribution may be left None, to be filled later by [`make_private_lazyframe`].
     /// The noise distribution is chosen according to the privacy definition:
-    ///    
+    ///
     /// * Pure-DP: Laplace noise, where `scale` == standard_deviation / sqrt(2)
     /// * zCDP: Gaussian noise, where `scale` == standard_devation
     ///
@@ -504,27 +559,62 @@ pub enum OnceFrameAnswer {
 
 pub(crate) struct ExtractLazyFrame;
 
+/// Extracts the DP plan once without executing it. Not HBC-gated; callers
+/// must follow the requirements documented on `OnceFrame::lazyframe`.
+pub(crate) struct TakeLazyFrame;
+
 pub type OnceFrame = Queryable<OnceFrameQuery, OnceFrameAnswer>;
+
+pub(crate) fn shuffle_dataframe(dataframe: DataFrame) -> Fallible<DataFrame> {
+    use crate::traits::samplers::Shuffle;
+    use polars::prelude::{IdxCa, IdxSize};
+
+    let n = IdxSize::try_from(dataframe.height())
+        .map_err(|_| err!(FailedFunction, "DataFrame is too large to shuffle"))?;
+    let mut indices = Vec::new();
+    indices
+        .try_reserve_exact(n as usize)
+        .map_err(|e| err!(FailedFunction, "Unable to allocate shuffle indices: {}", e))?;
+    indices.extend(0..n);
+    indices.shuffle()?;
+    dataframe
+        .take(&IdxCa::from_vec("".into(), indices))
+        .map_err(Into::into)
+}
 
 impl From<LazyFrame> for OnceFrame {
     fn from(value: LazyFrame) -> Self {
         let mut state = Some(value);
         Self::new_raw(move |_self: &Self, query: Query<OnceFrameQuery>| {
-            let Some(lazyframe) = state.clone() else {
-                return fallible!(FailedFunction, "OnceFrame has been exhausted");
-            };
             Ok(match query {
+                // Python owns lazy execution in FFI builds.
+                #[cfg(feature = "polars-ffi")]
+                Query::External(_) => {
+                    return fallible!(
+                        FailedFunction,
+                        "Rust-side OnceFrame collection is unsupported with polars-ffi"
+                    );
+                }
+                #[cfg(not(feature = "polars-ffi"))]
                 Query::External(q_external) => Answer::External(match q_external {
                     OnceFrameQuery::Collect => {
-                        let dataframe = lazyframe.collect()?;
-                        let n = dataframe.height();
-                        let dataframe = dataframe.sample_n_literal(n, false, true, None)?;
-                        state.take();
+                        let Some(lazyframe) = state.take() else {
+                            return fallible!(FailedFunction, "OnceFrame has been exhausted");
+                        };
+                        let dataframe = shuffle_dataframe(lazyframe.collect()?)?;
                         OnceFrameAnswer::Collect(dataframe)
                     }
                 }),
                 Query::Internal(q_internal) => Answer::Internal({
-                    if q_internal.downcast_ref::<ExtractLazyFrame>().is_some() {
+                    if q_internal.downcast_ref::<TakeLazyFrame>().is_some() {
+                        let Some(lazyframe) = state.take() else {
+                            return fallible!(FailedFunction, "OnceFrame has been exhausted");
+                        };
+                        Box::new(lazyframe)
+                    } else if q_internal.downcast_ref::<ExtractLazyFrame>().is_some() {
+                        let Some(lazyframe) = state.clone() else {
+                            return fallible!(FailedFunction, "OnceFrame has been exhausted");
+                        };
                         Box::new(lazyframe)
                     } else {
                         return fallible!(FailedFunction, "Unrecognized internal query");
@@ -556,11 +646,11 @@ impl OnceFrame {
     ///
     /// 1. The LazyFrame (compute plan) is only ever executed once.
     /// 2. The analyst does not observe ordering of rows in the output.
-    ///    
+    ///
     /// To ensure that row ordering is not observed:
     ///
     /// 1. Do not extend the compute plan with order-sensitive computations.
-    /// 2. Shuffle the output once collected ([in Polars sample all, with shuffling enabled](https://docs.rs/polars/latest/polars/frame/struct.DataFrame.html#method.sample_n_literal)).
+    /// 2. Shuffle the output once collected with a cryptographically secure uniform permutation.
     #[cfg(feature = "honest-but-curious")]
     pub fn lazyframe(&mut self) -> LazyFrame {
         let answer = self.eval_query(Query::Internal(&ExtractLazyFrame)).unwrap();

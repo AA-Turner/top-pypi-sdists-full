@@ -165,8 +165,11 @@ GAPS_SUFFIX = ".gaps"
 OFF_TIMES_SUFFIX = ".offtimes"
 #: This machine's off-times start, beside the sessions folder (`off_times.OFF_TIMES_START_NAME`).
 OFF_TIMES_START_NAME = "off-times-since"
-#: What a kept session keeps: its gap file and its switch (what says it was off).
-KEPT_SUFFIXES = (GAPS_SUFFIX, ".state")
+#: The files that go with a chat's `.state`: pruned with it, never before it. A kept `full` whose `.inline` and
+#: `.profile` went reads as a closed chat on resume (D15, report 2d636b4c).
+SWITCH_SUFFIXES = (".inline", ".inline-log", ".state-source", ".profile", ".moved-by", ".tracking")
+#: What a kept session keeps: its gap file and its whole switch (what says it was off).
+KEPT_SUFFIXES = (GAPS_SUFFIX, ".state") + SWITCH_SUFFIXES
 #: A gap file that names no transcript (or does not read) goes after this long.
 UNKNOWN_TRANSCRIPT_KEEP_SECONDS = 90 * 86400
 #: Per-session suffixes of two parts, read whole (`_get_session_id`): the gap
@@ -226,7 +229,7 @@ def prune(max_age_seconds: float = MAX_AGE_SECONDS) -> None:
     and silently descends into nothing.
 
     A session whose gap file still holds a gap (`_keeps_gaps`) keeps that file
-    and its `.state` (what says it was off) whatever their age; its other
+    and its switch files (`KEPT_SUFFIXES`) whatever their age; its other
     files go as any session's do. A gap file that is done with goes now. An
     off-times record that still holds a stretch or a later `since`
     (`_should_keep_off_times`) is kept whatever its age, and goes as any file does once it does not. A
@@ -268,6 +271,8 @@ def prune(max_age_seconds: float = MAX_AGE_SECONDS) -> None:
                     continue
                 if not entry.is_file() or entry.stat().st_mtime >= cutoff:
                     continue
+                if suffix in SWITCH_SUFFIXES and _is_state_kept(entry.name[: -len(suffix)], cutoff):
+                    continue
                 if entry.name.endswith(OFF_TIMES_SUFFIX) and _should_keep_off_times(entry.path, start):
                     continue
                 session_id = _get_session_id(entry.name)
@@ -279,6 +284,14 @@ def prune(max_age_seconds: float = MAX_AGE_SECONDS) -> None:
                 continue
     except OSError:
         pass
+
+
+def _is_state_kept(session_id: str, cutoff: float) -> bool:
+    """Does this chat's `.state` outlive this prune (written since `cutoff`)? Its switch files stay with it."""
+    try:
+        return state_path(session_id).stat().st_mtime >= cutoff
+    except OSError:
+        return False
 
 
 def _get_session_id(file_name: str) -> str:

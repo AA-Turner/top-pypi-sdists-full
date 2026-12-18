@@ -16,6 +16,7 @@
 
 use std::fs::File;
 use std::io;
+use std::panic::Location;
 use std::process::{Child, Command, ExitStatus};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread::JoinHandle;
@@ -35,6 +36,10 @@ pub const NETWORK_PROBE: Duration = Duration::from_secs(5 * 60);
 /// Budget for joining a helper thread whose work is itself bounded (a pipe
 /// reader whose child was already reaped, a worker told to stop).
 pub const HELPER_JOIN: Duration = Duration::from_secs(60);
+
+/// Budget for joining a helper thread driving a bounded network fetch or
+/// toolchain provisioning operation (30 min, rather than 24 h `LONG_CHILD`).
+pub const OPERATION_JOIN: Duration = Duration::from_secs(30 * 60);
 
 /// Budget for driving one whole CLI command (a top-level `block_on`): the
 /// same ceiling as [`LONG_CHILD`], since a command can wrap a whole build.
@@ -80,7 +85,10 @@ fn backoff_sleep(backoff: &mut Duration, deadline: Instant) {
 // ---------------------------------------------------------------------------
 
 /// Receive one value, waiting at most `bound`.
+#[track_caller]
+#[must_use = "wait::recv_for timeout/disconnect errors must be handled explicitly"]
 pub fn recv_for<T>(rx: &Receiver<T>, bound: Duration) -> Result<T, WaitError> {
+    let _ticket = super::sync::WaitTicket::enter("wait::recv_for", Location::caller(), bound);
     rx.recv_timeout(bound).map_err(|error| match error {
         RecvTimeoutError::Timeout => WaitError::TimedOut(bound),
         RecvTimeoutError::Disconnected => WaitError::Disconnected,
@@ -89,7 +97,10 @@ pub fn recv_for<T>(rx: &Receiver<T>, bound: Duration) -> Result<T, WaitError> {
 
 /// Send one value on a bounded channel, waiting at most `bound` for room.
 /// On failure the value is returned with the reason.
+#[track_caller]
+#[must_use = "wait::send_for timeout/disconnect errors must be handled explicitly"]
 pub fn send_for<T>(tx: &SyncSender<T>, value: T, bound: Duration) -> Result<(), (T, WaitError)> {
+    let _ticket = super::sync::WaitTicket::enter("wait::send_for", Location::caller(), bound);
     let deadline = Instant::now() + bound;
     let mut backoff = Duration::from_micros(50);
     let mut value = value;
@@ -115,10 +126,13 @@ pub fn send_for<T>(tx: &SyncSender<T>, value: T, bound: Duration) -> Result<(), 
 /// Join a thread, waiting at most `bound` for it to finish. On timeout the
 /// handle is returned so the caller can decide (detach, retry, report).
 /// A panicked thread is reported as [`WaitError::Disconnected`].
+#[track_caller]
+#[must_use = "wait::join_for timeout/panic results must be handled explicitly"]
 pub fn join_for<T>(
     handle: JoinHandle<T>,
     bound: Duration,
 ) -> Result<T, (Option<JoinHandle<T>>, WaitError)> {
+    let _ticket = super::sync::WaitTicket::enter("wait::join_for", Location::caller(), bound);
     let deadline = Instant::now() + bound;
     let mut backoff = Duration::from_micros(50);
     while !handle.is_finished() {
@@ -139,6 +153,7 @@ pub fn join_for<T>(
 /// Wait at most `bound` for an already-spawned child. Close its stdin and
 /// return `None` on timeout so the caller can continue supervising the child
 /// or apply its own process-tree cleanup.
+#[must_use = "wait::try_wait_for timeout/status results must be handled explicitly"]
 pub fn try_wait_for(child: &mut Child, bound: Duration) -> io::Result<Option<ExitStatus>> {
     drop(child.stdin.take());
     let started = Instant::now();
@@ -158,6 +173,7 @@ pub fn try_wait_for(child: &mut Child, bound: Duration) -> io::Result<Option<Exi
 
 /// Wait for a child to exit, at most `bound`. On timeout the child is
 /// killed and reaped (bounded) and `TimedOut` is returned.
+#[must_use = "wait::wait_for timeout/status results must be handled explicitly"]
 pub fn wait_for(child: &mut Child, bound: Duration) -> io::Result<ExitStatus> {
     if let Some(status) = try_wait_for(child, bound)? {
         return Ok(status);
@@ -172,6 +188,7 @@ pub fn wait_for(child: &mut Child, bound: Duration) -> io::Result<ExitStatus> {
 /// and its process group is terminated on expiry. For crates
 /// below soldr-core; others use soldr-core's `command_output_with_timeout*`,
 /// which add inactivity budgets and context-rich errors.
+#[must_use = "wait::output_for timeout/output results must be handled explicitly"]
 pub fn output_for(
     command: &mut std::process::Command,
     bound: Duration,
@@ -216,6 +233,35 @@ pub(crate) fn spawn_for_output(command: &mut Command) -> io::Result<Child> {
 /// Capture both pipes and report each line as it is read.
 pub fn output_for_observed(
     command: &mut std::process::Command,
+    bound: Duration,
+    capture_limit: Option<usize>,
+    on_line: impl Fn(bool, &[u8]) -> io::Result<()> + Send + Sync + 'static,
+) -> io::Result<std::process::Output> {
+    observe_output(spawn_for_output(command)?, bound, capture_limit, on_line)
+}
+
+/// Observe both output pipes while preserving the command's stdin configuration.
+/// With a terminal on stdin, keep the child in the foreground process group
+/// so a lint extra can read from the terminal as it did with inherited output.
+pub fn output_for_observed_with_stdin(
+    command: &mut std::process::Command,
+    bound: Duration,
+    on_line: impl Fn(bool, &[u8]) -> io::Result<()> + Send + Sync + 'static,
+) -> io::Result<std::process::Output> {
+    use std::io::IsTerminal as _;
+    use std::process::Stdio;
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = if std::io::stdin().is_terminal() {
+        let _spawn = super::process::spawn_exclusion::spawn_shared();
+        command.spawn()?
+    } else {
+        spawn_owned(command)?
+    };
+    observe_output(child, bound, None, on_line)
+}
+
+fn observe_output(
+    mut child: std::process::Child,
     bound: Duration,
     capture_limit: Option<usize>,
     on_line: impl Fn(bool, &[u8]) -> io::Result<()> + Send + Sync + 'static,
@@ -267,7 +313,6 @@ pub fn output_for_observed(
         }
     }
 
-    let mut child = spawn_for_output(command)?;
     let started = Instant::now();
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
@@ -349,6 +394,7 @@ fn terminate_owned(child: &mut Child) {
 
 /// Run `command` with its stdio as configured (typically inherited) and wait
 /// at most `bound` for it to exit; the timeout-only `Command::status()`.
+#[must_use = "wait::status_for timeout/status results must be handled explicitly"]
 pub fn status_for(command: &mut std::process::Command, bound: Duration) -> io::Result<ExitStatus> {
     let mut child = command.spawn()?;
     wait_for(&mut child, bound)
@@ -361,8 +407,10 @@ pub fn status_for(command: &mut std::process::Command, bound: Duration) -> io::R
 fn lock_for(
     file: &File,
     bound: Duration,
+    site: &'static Location<'static>,
     try_lock: impl Fn(&File) -> io::Result<()>,
 ) -> io::Result<()> {
+    let _ticket = super::sync::WaitTicket::enter("wait::file_lock_for", site, bound);
     let deadline = Instant::now() + bound;
     let mut backoff = Duration::from_micros(50);
     loop {
@@ -385,14 +433,28 @@ fn is_lock_contention(error: &io::Error) -> bool {
 
 /// Take an exclusive advisory lock on `file`, waiting at most `bound`.
 /// The lock remains held until the file is closed or explicitly unlocked.
+#[track_caller]
+#[must_use = "wait::lock_exclusive_for errors must be handled explicitly"]
 pub fn lock_exclusive_for(file: &File, bound: Duration) -> io::Result<()> {
-    lock_for(file, bound, kernal_api::fs_try_lock_exclusive)
+    lock_for(
+        file,
+        bound,
+        Location::caller(),
+        kernal_api::fs_try_lock_exclusive,
+    )
 }
 
 /// Take a shared advisory lock on `file`, waiting at most `bound`.
 /// The lock remains held until the file is closed or explicitly unlocked.
+#[track_caller]
+#[must_use = "wait::lock_shared_for errors must be handled explicitly"]
 pub fn lock_shared_for(file: &File, bound: Duration) -> io::Result<()> {
-    lock_for(file, bound, kernal_api::fs_try_lock_shared)
+    lock_for(
+        file,
+        bound,
+        Location::caller(),
+        kernal_api::fs_try_lock_shared,
+    )
 }
 
 /// Like [`lock_exclusive_for`], announcing on stderr when another process
@@ -409,7 +471,14 @@ pub fn lock_exclusive_announced(file: &File, bound: Duration, what: &str) -> io:
 // Barrier
 // ---------------------------------------------------------------------------
 
-/// A reusable rendezvous whose wait is bounded.
+/// Test-only reusable rendezvous whose wait is bounded (`soldr#4767`).
+///
+/// Do NOT use in production code: if one party times out it decrements the
+/// arrival count and can permanently strand remaining parties with longer
+/// timeouts. Production fan-out/fan-in must use monotonic joins
+/// (`std::thread::JoinHandle` + [`join_for`], `rayon::scope`, or a done-token
+/// channel).
+#[doc(hidden)]
 #[derive(Debug)]
 pub struct Barrier {
     parties: usize,
@@ -429,6 +498,7 @@ impl Barrier {
 
     /// Arrive and wait for the rest of this generation, at most `bound`.
     #[allow(clippy::disallowed_methods)]
+    #[must_use = "Barrier::wait_for timeout must be handled explicitly"]
     pub fn wait_for(&self, bound: Duration) -> Result<(), WaitError> {
         let deadline = Instant::now() + bound;
         let mut state = self
@@ -464,6 +534,7 @@ impl Barrier {
 // ---------------------------------------------------------------------------
 
 /// Drive `future` to completion on `runtime`, at most `bound`.
+#[must_use = "wait::block_on_for timeout errors must be handled explicitly"]
 pub fn block_on_for<F: std::future::Future>(
     runtime: &kernal_api::rt::tokio::runtime::Runtime,
     future: F,
@@ -476,6 +547,7 @@ pub fn block_on_for<F: std::future::Future>(
 }
 
 /// Bridge from a blocking worker to an async operation with a time limit.
+#[must_use = "wait::block_on_handle_for timeout errors must be handled explicitly"]
 pub fn block_on_handle_for<F: std::future::Future>(
     runtime: &kernal_api::rt::tokio::runtime::Handle,
     future: F,

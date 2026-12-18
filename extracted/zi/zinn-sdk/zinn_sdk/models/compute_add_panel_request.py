@@ -10,7 +10,7 @@ T = TypeVar("T", bound="ComputeAddPanelRequest")
 
 @_attrs_define
 class ComputeAddPanelRequest:
-    """P3-008. `confirm` must be the server's exact name (checked server-side).
+    """`Confirm` must be the server's exact name (checked server-side).
 
     Attributes:
         confirm (str):

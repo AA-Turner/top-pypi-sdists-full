@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsRulesResponse200]:
-    """The account's own rules — "if a figure over a window then an action" (za-196).
+    """The account's own rules — "if a figure over a window then an action".
 
      Gated on `ads.view`. Every rule of the connection (newest first) with its last run, and the closed
     sets a rule is built from (`catalogue`: metrics with their unit, windows, comparators, actions, the
@@ -110,7 +110,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsRulesResponse200 | None:
-    """The account's own rules — "if a figure over a window then an action" (za-196).
+    """The account's own rules — "if a figure over a window then an action".
 
      Gated on `ads.view`. Every rule of the connection (newest first) with its last run, and the closed
     sets a rule is built from (`catalogue`: metrics with their unit, windows, comparators, actions, the
@@ -139,7 +139,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsRulesResponse200]:
-    """The account's own rules — "if a figure over a window then an action" (za-196).
+    """The account's own rules — "if a figure over a window then an action".
 
      Gated on `ads.view`. Every rule of the connection (newest first) with its last run, and the closed
     sets a rule is built from (`catalogue`: metrics with their unit, windows, comparators, actions, the
@@ -171,7 +171,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsRulesResponse200 | None:
-    """The account's own rules — "if a figure over a window then an action" (za-196).
+    """The account's own rules — "if a figure over a window then an action".
 
      Gated on `ads.view`. Every rule of the connection (newest first) with its last run, and the closed
     sets a rule is built from (`catalogue`: metrics with their unit, windows, comparators, actions, the

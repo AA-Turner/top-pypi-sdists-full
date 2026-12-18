@@ -16,13 +16,13 @@ T = TypeVar("T", bound="AdsAutopilotStepsItem")
 class AdsAutopilotStepsItem:
     """
     Attributes:
-        step (AdsAutopilotStepsItemStep): za-72 `compare_page`: a competitor ad moved onto the customer's own comparison
-            page for its rival, under the `ads` mode.
+        step (AdsAutopilotStepsItemStep): `compare_page`: a competitor ad moved onto the customer's own comparison page
+            for its rival, under the `ads` mode.
         ledger (str): The Zinn® Ads feature id that brought the step to customers.
         classes (list[str]): The action classes (modes) that govern its writes.
-        mode (AdsAutopilotStepsItemMode): The account's mode for the step. za-78 `goals` is approve-first always: `auto`
-            on its `conversions` class still queues each change, so it reads `approve`.
-        does (str): What the step does
+        mode (AdsAutopilotStepsItemMode): The account's mode for the step. `goals` is approve-first always: `auto` on
+            its `conversions` class still queues each change, so it reads `approve`.
+        does (str): What the step does, in one line (English; the dashboard shows its own translated copy).
     """
 
     step: AdsAutopilotStepsItemStep

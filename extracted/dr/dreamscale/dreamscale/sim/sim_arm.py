@@ -1069,15 +1069,13 @@ class SimArm:
 
     def _send_window_ahead(self) -> None:
         """A model that sends its window ahead, on a server that takes history frames: each frame
-        goes out once and requests name them. World-model LIBERO (``wm_libero.SENDS_AHEAD``)
-        sends every frame as it is rendered; a model whose sim sets ``send_ahead_kept`` (a long
-        sparse window) only the frames its next window names."""
+        goes out once and requests name them. A model whose sim sets ``send_ahead_kept`` (a long
+        sparse window) sends only the frames its next window names."""
         from dreamscale_transport.websocket_client import HISTORY_FRAMES_CAPABILITY
-        from dreamscale_transport.wm_libero import SENDS_AHEAD
 
         send_ahead = getattr(self._env, "send_frames_ahead", None)
         kept = _SIMS[self.model].send_ahead_kept if self.model in _SIMS else None
-        if ((self.model not in SENDS_AHEAD and kept is None) or send_ahead is None
+        if (kept is None or send_ahead is None
                 or HISTORY_FRAMES_CAPABILITY not in getattr(self._transport, "capabilities", ())):
             return
 
@@ -1089,10 +1087,7 @@ class SimArm:
             sent.add_done_callback(lambda future: future.exception())  # a lost frame repeats
             return True
 
-        if kept is not None:
-            send_ahead(send, kept=kept)
-        else:
-            send_ahead(send)
+        send_ahead(send, kept=kept)
 
     def do(self, max_steps: int = DEFAULT_SIM_MAX_STEPS, *, tui: bool = True,
            real_time: bool = True,

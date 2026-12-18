@@ -21,6 +21,9 @@ pub(super) struct StoreOutcomeRequest<'a> {
     pub(super) state_arc: &'a Arc<SharedState>,
     pub(super) sid: &'a SessionId,
     pub(super) context_key: &'a ContextKey,
+    /// soldr#3860: the exact key and `OUT_DIR` of a compile whose defines
+    /// were shared; the object bytes pick between it and `context_key`.
+    pub(super) out_dir_exact: Option<(&'a ContextKey, &'a str)>,
     pub(super) source_path: &'a NormalizedPath,
     pub(super) output_path: &'a NormalizedPath,
     pub(super) compiler_output_path: NormalizedPath,
@@ -48,6 +51,7 @@ pub(super) struct StoreOutcomeRequest<'a> {
     pub(super) stderr: Arc<Vec<u8>>,
     pub(super) exit_code: i32,
     pub(super) depfile_strategy: DepfileStrategy,
+    pub(super) is_plain_assembly: bool,
     pub(super) compiler_dependency_scan: Option<crate::depgraph::ScanResult>,
     /// Issue #401: pre-compile hashes already produced by `hash_and_verify`
     /// on the cc/cpp miss path. `None` means the pre-compile hash phase did
@@ -167,6 +171,7 @@ pub(super) async fn store_successful_compile(req: StoreOutcomeRequest<'_>) -> Op
         state_arc,
         sid,
         context_key,
+        out_dir_exact,
         source_path,
         output_path,
         mut compiler_output_path,
@@ -190,6 +195,7 @@ pub(super) async fn store_successful_compile(req: StoreOutcomeRequest<'_>) -> Op
         stderr,
         exit_code,
         depfile_strategy,
+        is_plain_assembly,
         compiler_dependency_scan,
         pre_hashed,
         compiler_priority_decision,
@@ -300,6 +306,7 @@ pub(super) async fn store_successful_compile(req: StoreOutcomeRequest<'_>) -> Op
         CompileOutputCollection::Rustc(outputs) => (Vec::new(), Some(outputs)),
         CompileOutputCollection::Bytes(data) => (data, None),
     };
+    let context_key = super::out_dir_defines::store_key(context_key, out_dir_exact, &output_data);
     let collect_outputs_ns = t_collect_outputs.elapsed().as_nanos() as u64;
     let rust_output_count = rustc_all_outputs.as_ref().map_or(1, Vec::len);
     let rust_output_bytes: u64 = rustc_all_outputs
@@ -343,6 +350,7 @@ pub(super) async fn store_successful_compile(req: StoreOutcomeRequest<'_>) -> Op
         source_path: source_path.clone(),
         cwd_path: cwd_path.clone(),
         depfile_strategy,
+        is_plain_assembly,
         compiler_dependency_scan,
         include_search: ctx.include_search.clone(),
         scan_cache: Arc::clone(&state.include_scan_cache),

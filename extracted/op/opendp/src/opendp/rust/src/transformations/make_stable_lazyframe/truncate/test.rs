@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::{
     domains::{AtomDomain, LazyFrameDomain, Margin, OptionDomain, SeriesDomain},
     metrics::SymmetricDistance,
@@ -57,5 +59,331 @@ fn test_filter_fail_with_non_bool_predicate() -> Fallible<()> {
 
     assert_eq!(variant, ErrorVariant::MakeTransformation);
 
+    Ok(())
+}
+
+#[test]
+fn test_group_by_domain_rejects_duplicate_output_key_names() -> Fallible<()> {
+    let domain = DslPlanDomain::new(vec![
+        SeriesDomain::new("ID", AtomDomain::<i32>::default()),
+        SeriesDomain::new("A", AtomDomain::<i32>::default()),
+        SeriesDomain::new("B", AtomDomain::<i32>::default()),
+    ])?;
+    let error = prepare_group_by(
+        &domain,
+        &[col("ID"), col("A"), col("A") + col("B")],
+        &mut [],
+    )
+    .unwrap_err();
+
+    // Both A and A + B emit column A, so no unambiguous output schema or
+    // partition certificates can be constructed for this query.
+    assert_eq!(error.variant, ErrorVariant::MakeTransformation);
+    Ok(())
+}
+
+#[test]
+fn test_truncate_computed_key_bound_after_group_by() -> Fallible<()> {
+    let lf = df!(
+        "ID" => [7i32; 4],
+        "A" => [20i32, 18, 16, 14],
+        "B" => [0i32, 1, 2, 3],
+    )?
+    .lazy();
+    let domain = LazyFrameDomain::new_from_schema((*lf.clone().collect_schema()?).clone())?;
+    let key = col("A") + col("B");
+    let domain = domain.with_margin(Margin::by([key.clone()]).with_max_groups(4))?;
+    let predicate = key
+        .clone()
+        .rank(
+            RankOptions {
+                method: RankMethod::Dense,
+                descending: false,
+            },
+            None,
+        )
+        .over([col("ID")])
+        .lt_eq(lit(4));
+    let plan = lf
+        .clone()
+        .filter(predicate)
+        .group_by([col("ID"), key.clone()])
+        .agg([col("B").sum()]);
+    let t: Transformation<_, _, _, FrameDistance<SymmetricDistance>> = make_stable_lazyframe(
+        domain,
+        SymmetricIdDistance {
+            identifier: col("ID"),
+        },
+        plan,
+    )?;
+
+    assert!(
+        t.output_domain
+            .margins
+            .contains(&Margin::by([col("A")]).with_max_groups(4))
+    );
+    let output_bounds = t.map(&1)?;
+    assert!(output_bounds.0.iter().all(|b| !b.by.contains(&key)));
+    let materialized_bound = output_bounds.get_bound(&HashSet::from([col("A")]));
+    assert_eq!(materialized_bound.per_group, Some(1));
+    // Dense ranks start at one, so <= 4 bounds the number of groups to four.
+    assert_eq!(materialized_bound.num_groups, Some(4));
+    let recomputed_bound = output_bounds.get_bound(&HashSet::from([key.clone()]));
+    assert!(recomputed_bound.per_group.is_none_or(|bound| bound >= 4));
+
+    let output = t.invoke(&lf)?.group_by([key]).agg([len()]).collect()?;
+    assert_eq!(output.column("len")?.u32()?.get(0), Some(4));
+    Ok(())
+}
+
+#[test]
+fn test_truncate_input_bounds_use_original_group_key() -> Fallible<()> {
+    let lf = df!("ID" => [7i32, 7], "A" => [1i32, 2], "B" => [2i32, 3])?.lazy();
+    let domain = LazyFrameDomain::new_from_schema((*lf.clone().collect_schema()?).clone())?;
+    let key = (col("A") + col("B")).alias("key");
+    let plan = lf.group_by([col("ID"), key.clone()]).agg([col("B").sum()]);
+    let t: Transformation<_, _, _, FrameDistance<SymmetricDistance>> = make_stable_lazyframe(
+        domain,
+        FrameDistance(SymmetricIdDistance {
+            identifier: col("ID"),
+        }),
+        plan,
+    )?;
+    let input_bounds = Bounds(vec![
+        Bound::default().with_per_group(2),
+        Bound::by([key]).with_per_group(1).with_num_groups(4),
+    ]);
+    let output = t.map(&input_bounds)?;
+    let bound = output.get_bound(&HashSet::from([col("key")]));
+
+    // The input certificate applies to the original expression, so its
+    // tighter one-ID bound must be read before relabeling the output key.
+    assert_eq!(bound.per_group, Some(1));
+    assert_eq!(bound.num_groups, Some(4));
+    Ok(())
+}
+
+#[test]
+fn test_deferred_sort_key_validation() -> Fallible<()> {
+    use crate::polars::PrivacyNamespace;
+
+    let lf = df!("ID" => [7i32, 7], "A" => [1i32, 2])?.lazy();
+    let domain = LazyFrameDomain::new_from_schema((*lf.clone().collect_schema()?).clone())?;
+    let rank = |key: Expr| {
+        as_struct(vec![
+            key.alias("__sort"),
+            int_range(lit(0), len(), 1, DataType::Int64)
+                .dp()
+                .permute()
+                .alias("__tie"),
+        ])
+        .rank(
+            RankOptions {
+                method: RankMethod::Ordinal,
+                descending: false,
+            },
+            None,
+        )
+        .over([col("ID")])
+        .lt_eq(lit(1))
+    };
+    let stabilize = |plan| {
+        make_stable_lazyframe::<_, FrameDistance<SymmetricDistance>>(
+            domain.clone(),
+            SymmetricIdDistance {
+                identifier: col("ID"),
+            },
+            plan,
+        )
+    };
+    let valid = rank(col("A"));
+    let invalid = rank(int_range(lit(0), len(), 1, DataType::Int64));
+
+    assert!(stabilize(lf.clone().filter(valid.clone())).is_ok());
+    for plan in [
+        lf.clone().filter(valid.clone().and(invalid.clone())),
+        lf.clone().filter(valid.clone()).filter(invalid.clone()),
+        lf.clone().filter(invalid).filter(valid),
+    ] {
+        let error = stabilize(plan)
+            .err()
+            .expect("positional key must be rejected");
+        assert!(
+            error
+                .message
+                .unwrap()
+                .contains("SortBy truncation keys must be permutation-equivariant")
+        );
+    }
+
+    // The prior transformation creates a column not in the input schema.
+    let computed = lf.with_column(col("A").cast(DataType::Float64).alias("score"));
+    assert!(stabilize(computed.filter(rank(-col("score")))).is_ok());
+    Ok(())
+}
+
+#[test]
+fn test_truncate_rejects_contiguous_group_bys() -> Fallible<()> {
+    let plan = df!("ID" => [7i32], "A" => [1i32])?
+        .lazy()
+        .group_by([col("ID"), col("A")])
+        .agg([])
+        .group_by([col("ID"), col("A")])
+        .agg([]);
+    let error = match_truncations(plan.logical_plan, &col("ID")).unwrap_err();
+    assert!(
+        error
+            .message
+            .unwrap()
+            .starts_with("Groupby truncation must be the last truncation in the plan.")
+    );
+    Ok(())
+}
+
+#[test]
+fn test_truncate_materializes_each_bound_grouping_subset() -> Fallible<()> {
+    let lf = df!(
+        "ID" => [7i32; 4],
+        "A" => [10i32, 9, 8, 7],
+        "B" => [0i32, 1, 2, 3],
+        "C" => [0i32, 1, 2, 3],
+    )?
+    .lazy();
+    let domain = LazyFrameDomain::new_from_schema((*lf.clone().collect_schema()?).clone())?;
+    let key = col("A") + col("B");
+    let predicate = key
+        .clone()
+        .rank(
+            RankOptions {
+                method: RankMethod::Dense,
+                descending: false,
+            },
+            None,
+        )
+        .over([col("ID")])
+        .lt_eq(lit(1));
+    let plan = lf
+        .clone()
+        .filter(predicate)
+        .group_by([col("ID"), key, col("C")])
+        .agg([col("B").sum()]);
+    let t: Transformation<_, _, _, FrameDistance<SymmetricDistance>> = make_stable_lazyframe(
+        domain,
+        SymmetricIdDistance {
+            identifier: col("ID"),
+        },
+        plan,
+    )?;
+
+    let bounds = t.map(&1)?;
+    let subset_bound = bounds.get_bound(&HashSet::from([col("A")]));
+    // Dense ranks start at one, so <= 1 retains at most one group.
+    assert_eq!(subset_bound.num_groups, Some(1));
+    assert_eq!(subset_bound.per_group, None);
+    let full_bound = bounds.get_bound(&HashSet::from([col("A"), col("C")]));
+    assert_eq!(full_bound.per_group, Some(1));
+
+    // The rank filter limits A + B groups, while the groupby emits one row
+    // per (A + B, C). Four different C values still contribute to output A.
+    let output = t.invoke(&lf)?.group_by([col("A")]).agg([len()]).collect()?;
+    assert_eq!(output.column("len")?.u32()?.get(0), Some(4));
+    Ok(())
+}
+
+#[test]
+fn test_truncate_rejects_positional_identifier() -> Fallible<()> {
+    use crate::polars::PrivacyNamespace;
+
+    let lf = df!("ID" => [1i32, 1, 2], "A" => [10i32, 20, 30])?.lazy();
+    let domain = LazyFrameDomain::new_from_schema((*lf.clone().collect_schema()?).clone())?;
+    let identifier = col("ID").shift(lit(1));
+    let predicate = int_range(lit(0), len(), 1, DataType::Int64)
+        .dp()
+        .permute()
+        .over([identifier.clone()])
+        .lt(lit(1));
+    for plan in [
+        lf.clone().filter(predicate),
+        lf.group_by([identifier.clone()]).agg([col("A").sum()]),
+    ] {
+        assert!(
+            make_stable_lazyframe::<_, FrameDistance<SymmetricDistance>>(
+                domain.clone(),
+                SymmetricIdDistance {
+                    identifier: identifier.clone(),
+                },
+                plan,
+            )
+            .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn test_truncate_rewrites_grouping_keys() -> Fallible<()> {
+    let lf = df!(
+        "ID" => [7i32, 7, 7],
+        "text" => ["1", "2", "not a number"],
+        "value" => [10i32, 20, 30],
+    )?
+    .lazy();
+    let domain = LazyFrameDomain::new_from_schema((*lf.clone().collect_schema()?).clone())?;
+    let strict_key = col("text").strict_cast(DataType::Int64);
+    let stable_key = col("text").cast(DataType::Int64);
+    let stabilize = |plan| {
+        make_stable_lazyframe::<_, FrameDistance<SymmetricDistance>>(
+            domain.clone(),
+            SymmetricIdDistance {
+                identifier: col("ID"),
+            },
+            plan,
+        )
+    };
+    let rank = strict_key
+        .clone()
+        .rank(
+            RankOptions {
+                method: RankMethod::Dense,
+                descending: false,
+            },
+            None,
+        )
+        .over([col("ID")])
+        .lt_eq(lit(1));
+
+    let t = stabilize(lf.clone().filter(rank.clone()))?;
+    assert_eq!(t.invoke(&lf)?.collect()?.height(), 1);
+    let bounds = t.map(&1)?;
+    assert!(
+        bounds
+            .0
+            .iter()
+            .any(|b| b.by == HashSet::from([stable_key.clone()]))
+    );
+    assert!(bounds.0.iter().all(|b| !b.by.contains(&strict_key)));
+
+    // Syntactically distinct keys agree after stabilization.
+    let plan = lf
+        .clone()
+        .filter(rank)
+        .group_by([col("ID"), stable_key])
+        .agg([col("value").sum()]);
+    let t = stabilize(plan)?;
+    assert_eq!(t.invoke(&lf)?.collect()?.height(), 1);
+    assert!(
+        t.map(&1)?
+            .0
+            .iter()
+            .any(|b| b.by == HashSet::from([col("text")]))
+    );
+
+    // The invalid cast becomes null instead of raising on private data.
+    let plan = lf
+        .clone()
+        .group_by([col("ID"), strict_key])
+        .agg([col("value").sum()]);
+    let t = stabilize(plan)?;
+    assert_eq!(t.invoke(&lf)?.collect()?.column("text")?.null_count(), 1);
     Ok(())
 }

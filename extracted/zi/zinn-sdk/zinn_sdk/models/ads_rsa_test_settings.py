@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AdsRsaTestSettings")
 
 @_attrs_define
 class AdsRsaTestSettings:
-    """RSATEST (za-197) — a connection's RSA A/B test settings (stored, or the Recommended).
+    """A connection's RSA A/B test settings (stored, or the Recommended).
 
     Attributes:
         rsa_tests (bool):

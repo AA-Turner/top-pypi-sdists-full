@@ -15,14 +15,13 @@ T = TypeVar("T", bound="SeoTargetToolCatalogueProductsItem")
 class SeoTargetToolCatalogueProductsItem:
     """
     Attributes:
-        code (SeoProductCode): `geo_grid` local rank grid (zs-520) · `reviews` Google/Trustpilot/Tripadvisor reviews
-            (zs-521) · `shopping` Google Shopping price and position (zs-522) · `traffic` competitor traffic and top pages
-            (zs-523) · `snapshot` results-page copy and picture (zs-524) · `youtube` YouTube rankings (zs-525) · `amazon`
-            Amazon rankings (zs-526) · `sentiment` brand sentiment (zs-527) · `technology` technology lookup (zs-528) ·
-            `questions` "People also ask" (zs-529) · `brief` content brief from the top ten (zs-530) · `domain_overview` any
-            domain's traffic, keywords, top pages and backlink summary (zs-653, billed in `domain_report`) · `visibility`
-            share of search visibility over a phrase set (zs-654, `rank_check` per phrase) · `trends` Google Trends
-            interest, seasonality and related searches (zs-709, `trends_check` per request).
+        code (SeoProductCode): `geo_grid` local rank grid · `reviews` Google/Trustpilot/Tripadvisor reviews · `shopping`
+            Google Shopping price and position · `traffic` competitor traffic and top pages · `snapshot` results-page copy
+            and picture · `youtube` YouTube rankings · `amazon` Amazon rankings · `sentiment` brand sentiment · `technology`
+            technology lookup · `questions` "People also ask" · `brief` content brief from the top ten · `domain_overview`
+            any domain's traffic, keywords, top pages and backlink summary (billed in `domain_report`) · `visibility` share
+            of search visibility over a phrase set (`rank_check` per phrase) · `trends` Google Trends interest, seasonality
+            and related searches (`trends_check` per request).
         unit (str): The unit it is billed in (`geo_point`, `review_read` …).
         feature (str): The Zinn® SEO feature id.
         watchable (bool): Whether it can run on a schedule.

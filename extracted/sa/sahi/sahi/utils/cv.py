@@ -4,11 +4,13 @@ import copy
 import os
 import random
 import time
+import urllib.request
 from collections.abc import Generator
 from io import BytesIO
+from typing import Literal, overload
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, TiffImagePlugin
 
 from sahi.logger import logger
 from sahi.utils.file import Path
@@ -177,7 +179,7 @@ def read_large_image(image_path: str) -> tuple[np.ndarray, bool]:
         # convert to rgb (cv2 reads in bgr)
         img_cv2 = _imread(image_path, 1)
         assert img_cv2 is not None, f"Failed to read image: {image_path}"
-        image0 = cv2.cvtColor(img_cv2, cv2.COLOR_BGR2RGB)
+        img = cv2.cvtColor(img_cv2, cv2.COLOR_BGR2RGB)
     except Exception as e:
         logger.error(f"OpenCV failed reading image with error {e}, trying skimage instead")
         try:
@@ -186,9 +188,9 @@ def read_large_image(image_path: str) -> tuple[np.ndarray, bool]:
             raise ImportError(
                 'Please run "pip install -U scikit-image" to install scikit-image first for large image handling.'
             )
-        image0 = skimage.io.imread(image_path, as_grey=False).astype(np.uint8)  # [::-1]
+        img = skimage.io.imread(image_path).astype(np.uint8)
         use_cv2 = False
-    return image0, use_cv2
+    return img, use_cv2
 
 
 def read_image(image_path: str) -> np.ndarray:
@@ -228,13 +230,43 @@ def _to_hwc(arr: np.ndarray) -> np.ndarray:
     return a
 
 
+def rgb_to_bgr(image: np.ndarray) -> np.ndarray:
+    """Convert an HWC RGB array to a contiguous BGR array in one pass."""
+    if image.ndim == 3 and image.shape[2] == 3 and image.dtype in (np.uint8, np.uint16, np.float32):
+        return cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
+    return np.ascontiguousarray(image[:, :, ::-1])
+
+
 # EXIF orientation tag; values 5-8 rotate by a quarter turn and so swap width and height.
 _EXIF_ORIENTATION_TAG = 0x0112
 _EXIF_QUARTER_TURNS = frozenset({5, 6, 7, 8})
 
 # Modes Pillow converts to RGB the way OpenCV does. Deeper samples do not, and the
 # dtype only says so once the whole file has been decoded, which is the cost being cut.
-_ARRAY_DECODE_MODES = frozenset({"1", "CMYK", "L", "LA", "P", "PA", "RGB", "RGBA"})
+# CMYK is left to Pillow too, OpenCV rounds its RGB conversion differently.
+_ARRAY_DECODE_MODES = frozenset({"1", "L", "LA", "P", "PA", "RGB", "RGBA"})
+
+
+def _orientation_outside_exif(image: Image.Image) -> bool:
+    """Whether Pillow finds an orientation that is not in the EXIF block, e.g. one set only in XMP."""
+    orientation = image.getexif().get(_EXIF_ORIENTATION_TAG)
+    if orientation in (None, 1):
+        return False
+    if image.format == "TIFF":
+        # TIFF keeps its orientation in the IFD itself, not in info["exif"]
+        return getattr(image, "tag_v2", {}).get(_EXIF_ORIENTATION_TAG) != orientation
+    exif = Image.Exif()
+    raw_exif = image.info.get("exif")
+    if raw_exif:
+        exif.load(raw_exif)
+    return exif.get(_EXIF_ORIENTATION_TAG) != orientation
+
+
+def _download_bytes(url: str) -> bytes:
+    """Download the content of a URL with the standard library."""
+    request = urllib.request.Request(url, headers={"User-Agent": "sahi"})
+    with urllib.request.urlopen(request) as response:
+        return response.read()
 
 
 def _read_local_image_as_arr(path: str, exif_fix: bool = True) -> np.ndarray | None:
@@ -262,6 +294,9 @@ def _read_local_image_as_arr(path: str, exif_fix: bool = True) -> np.ndarray | N
             if header.format == "TIFF" and header.getexif().get(_EXIF_ORIENTATION_TAG) in _EXIF_QUARTER_TURNS:
                 # Pillow's TIFF plugin turns a quarter-turned image whatever exif_fix
                 # says, so OpenCV is not guaranteed to land on the same pixels.
+                return None
+            if exif_fix and _orientation_outside_exif(header):
+                # Pillow also reads the orientation from XMP, OpenCV only from EXIF
                 return None
     except Exception:
         # Whatever the PIL path would have to handle itself, including what only
@@ -309,7 +344,7 @@ def read_image_size(image: Image.Image | str | os.PathLike | np.ndarray, exif_fi
         return image.size
     if str(image).startswith("http"):
         # remote images have no local header to peek at, so there is nothing to save
-        return read_image_as_pil(image, exif_fix=exif_fix).size  # type: ignore[union-attr]
+        return read_image_as_pil(image, exif_fix=exif_fix).size
 
     # https://stackoverflow.com/questions/56174099/how-to-load-images-larger-than-max-image-pixels-with-pil
     Image.MAX_IMAGE_PIXELS = None
@@ -317,8 +352,12 @@ def read_image_size(image: Image.Image | str | os.PathLike | np.ndarray, exif_fi
         with Image.open(image) as image_pil:
             width, height = image_pil.size
             if image_pil.getexif().get(_EXIF_ORIENTATION_TAG) in _EXIF_QUARTER_TURNS:
-                stored = (image_pil.tag_v2.get(256), image_pil.tag_v2.get(257))
-                if image_pil.format == "TIFF" and None not in stored:
+                stored = (
+                    (image_pil.tag_v2.get(256), image_pil.tag_v2.get(257))
+                    if isinstance(image_pil, TiffImagePlugin.TiffImageFile)
+                    else (None, None)
+                )
+                if None not in stored:
                     # a TIFF turns inside the plugin whatever exif_fix says, and tags 256/257 keep the stored size
                     swap = stored == (width, height)
                 else:
@@ -330,8 +369,33 @@ def read_image_size(image: Image.Image | str | os.PathLike | np.ndarray, exif_fi
     except Exception as error:
         # read_image_as_pil falls back to skimage, so sizing must not be stricter than decoding
         logger.debug(f"header read of {image} failed ({error}), sizing from a full decode instead")
-        return read_image_as_pil(image, exif_fix=exif_fix).size  # type: ignore[union-attr]
+        return read_image_as_pil(image, exif_fix=exif_fix).size
     return width, height
+
+
+@overload
+def read_image_as_pil(
+    image: Image.Image | str | os.PathLike | np.ndarray,
+    exif_fix: bool = True,
+    return_arr: Literal[False] = False,
+) -> Image.Image: ...
+
+
+@overload
+def read_image_as_pil(
+    image: Image.Image | str | os.PathLike | np.ndarray,
+    exif_fix: bool = True,
+    *,
+    return_arr: Literal[True],
+) -> np.ndarray: ...
+
+
+@overload
+def read_image_as_pil(
+    image: Image.Image | str | os.PathLike | np.ndarray,
+    exif_fix: bool = True,
+    return_arr: bool = False,
+) -> Image.Image | np.ndarray: ...
 
 
 def read_image_as_pil(
@@ -373,11 +437,8 @@ def read_image_as_pil(
                 return image_arr
         # read image if str image path is provided
         try:
-            import requests
-
-            image_pil = Image.open(
-                BytesIO(requests.get(image, stream=True).content) if str(image).startswith("http") else image
-            ).convert("RGB")
+            source = BytesIO(_download_bytes(image)) if image.startswith("http") else image
+            image_pil = Image.open(source).convert("RGB")
             if exif_fix:
                 ImageOps.exif_transpose(image_pil, in_place=True)
         except Exception as e:  # handle large/tiff image reading
@@ -480,7 +541,7 @@ def get_video_reader(
     # one frame is yielded per frame_skip_interval + 1 source frames
     num_frames = int(video_capture.get(cv2.CAP_PROP_FRAME_COUNT)) // (frame_skip_interval + 1)
 
-    def read_video_frame(video_capture: cv2.VideoCapture, frame_skip_interval: int) -> Generator[Image.Image]:  # type: ignore[type-arg]
+    def read_video_frame(video_capture: cv2.VideoCapture, frame_skip_interval: int) -> Generator[Image.Image]:
         if view_visual:
             window_name = f"Prediction of {video_file_name!s}"
             cv2.namedWindow(window_name, cv2.WINDOW_AUTOSIZE)
@@ -533,7 +594,7 @@ def get_video_reader(
         w = int(video_capture.get(cv2.CAP_PROP_FRAME_WIDTH))
         h = int(video_capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
         size = (w, h)
-        fourcc = cv2.VideoWriter_fourcc(*"mp4v")  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+        fourcc = cv2.VideoWriter.fourcc(*"mp4v")
         video_writer = cv2.VideoWriter(os.path.join(save_dir, video_file_name), fourcc, fps, size)
     else:
         video_writer = None
@@ -719,7 +780,7 @@ def visualize_object_predictions(
                 cv2.polylines(image, [points], isClosed=True, color=color or (0, 0, 0), thickness=rect_th)
 
                 if not hide_labels:
-                    lowest_point = points[points[:, :, 1].argmax()][0]
+                    lowest_point = points[int(np.argmax(points[:, :, 1]))][0]
                     box_width, box_height = cv2.getTextSize(label, 0, fontScale=text_size, thickness=text_th)[0]
                     outside = lowest_point[1] - box_height - 3 >= 0
                     text_bg_point1 = (
@@ -808,20 +869,22 @@ def get_coco_segmentation_from_bool_mask(bool_mask: np.ndarray) -> list[list[flo
     covering columns 0 to 9 gives a polygon from x=0 to x=10 with the same area and bbox as the mask.
     """
     # Generate polygons from mask
-    mask = np.squeeze(bool_mask)
-    mask = mask.astype(np.uint8)
+    # drop batch or channel axes only, so a mask that is one row or one column tall stays 2D
+    mask = bool_mask
+    while mask.ndim > 2 and 1 in mask.shape:
+        mask = mask.squeeze(axis=mask.shape.index(1))
     rows = np.flatnonzero(mask.any(axis=1))
     cols = np.flatnonzero(mask.any(axis=0))
     if len(rows) == 0:
         return []
     # OpenCV traces the centers of the border pixels. At twice the size every pixel is split in
     # two, so each traced point lies on one side of a pixel edge and maps back onto that edge.
-    mask = mask[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1]
+    mask = mask[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1].astype(np.uint8)
     mask = cv2.resize(mask, (mask.shape[1] * 2, mask.shape[0] * 2), interpolation=cv2.INTER_NEAREST)
     mask = cv2.copyMakeBorder(mask, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=(0, 0, 0))
     offset = (2 * int(cols[0]) - 1, 2 * int(rows[0]) - 1)
     contour_result = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE, offset=offset)
-    polygons = contour_result[0] if len(contour_result) == 2 else contour_result[1]  # type: ignore[index]
+    polygons = contour_result[0] if len(contour_result) == 2 else contour_result[1]
     # Convert polygon to coco segmentation
     coco_segmentation = []
     for polygon in polygons:
@@ -893,11 +956,6 @@ def get_bbox_from_bool_mask(bool_mask: np.ndarray) -> list[int] | None:
 
     ymin, ymax = np.where(rows)[0][[0, -1]]
     xmin, xmax = np.where(cols)[0][[0, -1]]
-    width = xmax - xmin
-    height = ymax - ymin
-
-    if width == 0 or height == 0:
-        return None
 
     return [xmin, ymin, xmax, ymax]
 
@@ -969,9 +1027,9 @@ def ipython_display(image: np.ndarray) -> None:
     If input image is in range 0..1, please first multiply img by 255
     Assumes image is ndarray of shape [height, width, channels] where channels can be 1, 3 or 4
     """
-    import IPython
+    import IPython.display
 
     image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
     _, ret = cv2.imencode(".png", image)
-    i = IPython.display.Image(data=ret)  # type: ignore[attr-defined]
-    IPython.display.display(i)  # type: ignore[attr-defined]
+    i = IPython.display.Image(data=ret)
+    IPython.display.display(i)

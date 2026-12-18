@@ -17,7 +17,7 @@ class UnbilledBucket:
     Attributes:
         client_id (None | UUID):
         currency (str):
-        value_minor (int): Hourly work
+        value_minor (int): Hourly work, in minor units.
         total_minor (int):
         minutes (int):
         billable (bool):

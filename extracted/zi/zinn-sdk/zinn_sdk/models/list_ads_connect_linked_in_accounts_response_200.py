@@ -21,8 +21,8 @@ class ListAdsConnectLinkedInAccountsResponse200:
     """
     Attributes:
         data (list[AdsGrantAccount]):
-        failure (None | Unset | VendorFailure): Why the list is empty when LinkedIn REFUSED it (the §2.57 class, never
-            the raw vendor text). `null` when LinkedIn answered.
+        failure (None | Unset | VendorFailure): Why the list is empty when LinkedIn REFUSED it (the class, never the raw
+            vendor text). `null` when LinkedIn answered.
     """
 
     data: list[AdsGrantAccount]

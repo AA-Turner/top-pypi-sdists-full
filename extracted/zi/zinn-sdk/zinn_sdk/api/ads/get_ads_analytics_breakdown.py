@@ -180,8 +180,7 @@ def sync_detailed(
     offset: int | Unset = 0,
     limit: int | Unset = 25,
 ) -> Response[Error | GetAdsAnalyticsBreakdownResponse200]:
-    """Zinn® Ads analytics leaderboard by network, account, campaign, country, device or product/site
-    (za-280, za-282).
+    """Zinn® Ads analytics leaderboard by network, account, campaign, country, device or product/site.
 
      Rows sorted by spend, paged with `offset` and `limit` (`total` counts every row), each with its
     comparison figures and a spend sparkline. Gated on `ads.view` over the organisations the person can
@@ -190,7 +189,7 @@ def sync_detailed(
     each account's currency is converted at the CURRENT stored rate, named in `fx`; a currency with no
     rate is left out of the blended figures and listed in `unconverted`. Conversions are thousandths;
     ROAS, CTR and conversion rate are basis points; CPA and CPC are micros; a ratio with no denominator
-    is null (za-280).
+    is null.
 
     Args:
         org_id (UUID | Unset):
@@ -269,8 +268,7 @@ def sync(
     offset: int | Unset = 0,
     limit: int | Unset = 25,
 ) -> Error | GetAdsAnalyticsBreakdownResponse200 | None:
-    """Zinn® Ads analytics leaderboard by network, account, campaign, country, device or product/site
-    (za-280, za-282).
+    """Zinn® Ads analytics leaderboard by network, account, campaign, country, device or product/site.
 
      Rows sorted by spend, paged with `offset` and `limit` (`total` counts every row), each with its
     comparison figures and a spend sparkline. Gated on `ads.view` over the organisations the person can
@@ -279,7 +277,7 @@ def sync(
     each account's currency is converted at the CURRENT stored rate, named in `fx`; a currency with no
     rate is left out of the blended figures and listed in `unconverted`. Conversions are thousandths;
     ROAS, CTR and conversion rate are basis points; CPA and CPC are micros; a ratio with no denominator
-    is null (za-280).
+    is null.
 
     Args:
         org_id (UUID | Unset):
@@ -353,8 +351,7 @@ async def asyncio_detailed(
     offset: int | Unset = 0,
     limit: int | Unset = 25,
 ) -> Response[Error | GetAdsAnalyticsBreakdownResponse200]:
-    """Zinn® Ads analytics leaderboard by network, account, campaign, country, device or product/site
-    (za-280, za-282).
+    """Zinn® Ads analytics leaderboard by network, account, campaign, country, device or product/site.
 
      Rows sorted by spend, paged with `offset` and `limit` (`total` counts every row), each with its
     comparison figures and a spend sparkline. Gated on `ads.view` over the organisations the person can
@@ -363,7 +360,7 @@ async def asyncio_detailed(
     each account's currency is converted at the CURRENT stored rate, named in `fx`; a currency with no
     rate is left out of the blended figures and listed in `unconverted`. Conversions are thousandths;
     ROAS, CTR and conversion rate are basis points; CPA and CPC are micros; a ratio with no denominator
-    is null (za-280).
+    is null.
 
     Args:
         org_id (UUID | Unset):
@@ -440,8 +437,7 @@ async def asyncio(
     offset: int | Unset = 0,
     limit: int | Unset = 25,
 ) -> Error | GetAdsAnalyticsBreakdownResponse200 | None:
-    """Zinn® Ads analytics leaderboard by network, account, campaign, country, device or product/site
-    (za-280, za-282).
+    """Zinn® Ads analytics leaderboard by network, account, campaign, country, device or product/site.
 
      Rows sorted by spend, paged with `offset` and `limit` (`total` counts every row), each with its
     comparison figures and a spend sparkline. Gated on `ads.view` over the organisations the person can
@@ -450,7 +446,7 @@ async def asyncio(
     each account's currency is converted at the CURRENT stored rate, named in `fx`; a currency with no
     rate is left out of the blended figures and listed in `unconverted`. Conversions are thousandths;
     ROAS, CTR and conversion rate are basis points; CPA and CPC are micros; a ratio with no denominator
-    is null (za-280).
+    is null.
 
     Args:
         org_id (UUID | Unset):

@@ -22,23 +22,22 @@ class FxRate:
             currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             base (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             rate_vs_usd (str): How many units of `currency` one unit of `base` buys — a **string** decimal, never a JSON
-                float, so no floating-point value represents the rate (§2.8). Example: 0.9200000000.
+                float, so no floating-point value represents the rate. Example: 0.9200000000.
             fetched_at (datetime.datetime): When the feed produced this rate — the "as of" a price locks against.
             decimals (int): ISO-4217 minor-unit digits for `currency` — 2 for USD/EUR, 0 for JPY/KRW/VND. From the currency
-                registry, **not** the feed. Drives integer minor-unit maths (§2.8) on both sides: a client that hardcodes `/100`
-                over-states a JPY price 100×. (ISO also defines 3-digit currencies — BHD/KWD/OMR/… — and two 4-digit index
-                units, hence the range; none are enabled for sale today.) Example: 2.
+                registry, **not** the feed. Drives integer minor-unit maths on both sides: a client that hardcodes `/100` over-
+                states a JPY price 100×. (ISO also defines 3-digit currencies — BHD/KWD/OMR/… — and two 4-digit index units,
+                hence the range; none are enabled for sale today.) Example: 2.
             rounding (FxRateRounding): The charm-rounding rule to apply to a converted price so it stays stable and "nice".
                 Mirrors `engine.registries.currency.RoundingRule` exactly — one spelling, both sides.
 
                 This is the rule the engine applies when converting a USD base price **into** `currency`, which is not always
                 the same as that currency's catalogue charm-rounding style: for the base currency itself the engine applies
-                none, so USD publishes `exact` here while its registry entry stays `charm_99` for domain/TLD sell pricing.
-                See.1-a.
+                none, so USD publishes `exact` here while its registry entry stays `charm_99` for domain/TLD sell pricing. See
 
                 **The exact algorithm, because a client that guesses it will disagree with the engine on real prices.** Given a
                 USD base amount in minor units `usd_minor`, compute `major = (usd_minor / 100) * rate_vs_usd` as an exact
-                decimal (never a float, §2.8), then:
+                decimal (never a float), then:
 
                 1. **If `major <= 0`, the result is 0** — for *every* rule, including `charm_99`. A free or fully-discounted
                 line stays free. Skipping this clamp is the single most likely divergence: naive charm-rounding turns `0.00`

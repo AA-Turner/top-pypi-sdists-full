@@ -85,8 +85,8 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Delete one contact, with its list memberships and consent records.
 
-     P6b-026. Gated on `email_marketing.manage`. The contact's own delivery rows go with it; a sent
-    campaign keeps its totals. A contact who unsubscribed, bounced or complained is refused with `409`
+     Gated on `email_marketing.manage`. The contact's own delivery rows go with it; a sent campaign keeps
+    its totals. A contact who unsubscribed, bounced or complained is refused with `409`
     `CAMPAIGNS_DELETESUPPRESSEDCONTACT`: that record is the suppression. Audit action
     `email_marketing.contact.delete`.
 
@@ -123,8 +123,8 @@ def sync(
 ) -> Any | Error | None:
     """Delete one contact, with its list memberships and consent records.
 
-     P6b-026. Gated on `email_marketing.manage`. The contact's own delivery rows go with it; a sent
-    campaign keeps its totals. A contact who unsubscribed, bounced or complained is refused with `409`
+     Gated on `email_marketing.manage`. The contact's own delivery rows go with it; a sent campaign keeps
+    its totals. A contact who unsubscribed, bounced or complained is refused with `409`
     `CAMPAIGNS_DELETESUPPRESSEDCONTACT`: that record is the suppression. Audit action
     `email_marketing.contact.delete`.
 
@@ -156,8 +156,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Delete one contact, with its list memberships and consent records.
 
-     P6b-026. Gated on `email_marketing.manage`. The contact's own delivery rows go with it; a sent
-    campaign keeps its totals. A contact who unsubscribed, bounced or complained is refused with `409`
+     Gated on `email_marketing.manage`. The contact's own delivery rows go with it; a sent campaign keeps
+    its totals. A contact who unsubscribed, bounced or complained is refused with `409`
     `CAMPAIGNS_DELETESUPPRESSEDCONTACT`: that record is the suppression. Audit action
     `email_marketing.contact.delete`.
 
@@ -192,8 +192,8 @@ async def asyncio(
 ) -> Any | Error | None:
     """Delete one contact, with its list memberships and consent records.
 
-     P6b-026. Gated on `email_marketing.manage`. The contact's own delivery rows go with it; a sent
-    campaign keeps its totals. A contact who unsubscribed, bounced or complained is refused with `409`
+     Gated on `email_marketing.manage`. The contact's own delivery rows go with it; a sent campaign keeps
+    its totals. A contact who unsubscribed, bounced or complained is refused with `409`
     `CAMPAIGNS_DELETESUPPRESSEDCONTACT`: that record is the suppression. Audit action
     `email_marketing.contact.delete`.
 

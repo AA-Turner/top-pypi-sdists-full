@@ -103,13 +103,12 @@ def sync_detailed(
 ) -> Response[AgencySeoOverview | Error]:
     """Every connected Zinn® SEO site of the organization, with scores, alerts and spend.
 
-     Zinn® SEO stage E5 (zs-422). One row per connected site (cursor-paginated, newest first): latest
-    rank, site-health, AI-visibility and backlink figures, the newest index-check batch, open SEO Guard
-    incidents, work held for credit, this month's credit spend against the site's cap, and the report
-    client whose domains cover it. `summary` covers the whole organization: balance, 30-day forecast,
-    hold, totals. ⛔ Spend is read from the credit ledger (debits less refunds), never from an audit's
-    `charged_micros`, which is 0 for credit-funded runs. Needs `billing.view` (`org_id` or `X-Zinn-
-    Org`).
+     Zinn® SEO stage E5. One row per connected site (cursor-paginated, newest first): latest rank, site-
+    health, AI-visibility and backlink figures, the newest index-check batch, open SEO Guard incidents,
+    work held for credit, this month's credit spend against the site's cap, and the report client whose
+    domains cover it. `summary` covers the whole organization: balance, 30-day forecast, hold, totals. ⛔
+    Spend is read from the credit ledger (debits less refunds), never from an audit's `charged_micros`,
+    which is 0 for credit-funded runs. Needs `billing.view` (`org_id` or `X-Zinn-Org`).
 
     Args:
         cursor (str | Unset):
@@ -150,13 +149,12 @@ def sync(
 ) -> AgencySeoOverview | Error | None:
     """Every connected Zinn® SEO site of the organization, with scores, alerts and spend.
 
-     Zinn® SEO stage E5 (zs-422). One row per connected site (cursor-paginated, newest first): latest
-    rank, site-health, AI-visibility and backlink figures, the newest index-check batch, open SEO Guard
-    incidents, work held for credit, this month's credit spend against the site's cap, and the report
-    client whose domains cover it. `summary` covers the whole organization: balance, 30-day forecast,
-    hold, totals. ⛔ Spend is read from the credit ledger (debits less refunds), never from an audit's
-    `charged_micros`, which is 0 for credit-funded runs. Needs `billing.view` (`org_id` or `X-Zinn-
-    Org`).
+     Zinn® SEO stage E5. One row per connected site (cursor-paginated, newest first): latest rank, site-
+    health, AI-visibility and backlink figures, the newest index-check batch, open SEO Guard incidents,
+    work held for credit, this month's credit spend against the site's cap, and the report client whose
+    domains cover it. `summary` covers the whole organization: balance, 30-day forecast, hold, totals. ⛔
+    Spend is read from the credit ledger (debits less refunds), never from an audit's `charged_micros`,
+    which is 0 for credit-funded runs. Needs `billing.view` (`org_id` or `X-Zinn-Org`).
 
     Args:
         cursor (str | Unset):
@@ -192,13 +190,12 @@ async def asyncio_detailed(
 ) -> Response[AgencySeoOverview | Error]:
     """Every connected Zinn® SEO site of the organization, with scores, alerts and spend.
 
-     Zinn® SEO stage E5 (zs-422). One row per connected site (cursor-paginated, newest first): latest
-    rank, site-health, AI-visibility and backlink figures, the newest index-check batch, open SEO Guard
-    incidents, work held for credit, this month's credit spend against the site's cap, and the report
-    client whose domains cover it. `summary` covers the whole organization: balance, 30-day forecast,
-    hold, totals. ⛔ Spend is read from the credit ledger (debits less refunds), never from an audit's
-    `charged_micros`, which is 0 for credit-funded runs. Needs `billing.view` (`org_id` or `X-Zinn-
-    Org`).
+     Zinn® SEO stage E5. One row per connected site (cursor-paginated, newest first): latest rank, site-
+    health, AI-visibility and backlink figures, the newest index-check batch, open SEO Guard incidents,
+    work held for credit, this month's credit spend against the site's cap, and the report client whose
+    domains cover it. `summary` covers the whole organization: balance, 30-day forecast, hold, totals. ⛔
+    Spend is read from the credit ledger (debits less refunds), never from an audit's `charged_micros`,
+    which is 0 for credit-funded runs. Needs `billing.view` (`org_id` or `X-Zinn-Org`).
 
     Args:
         cursor (str | Unset):
@@ -237,13 +234,12 @@ async def asyncio(
 ) -> AgencySeoOverview | Error | None:
     """Every connected Zinn® SEO site of the organization, with scores, alerts and spend.
 
-     Zinn® SEO stage E5 (zs-422). One row per connected site (cursor-paginated, newest first): latest
-    rank, site-health, AI-visibility and backlink figures, the newest index-check batch, open SEO Guard
-    incidents, work held for credit, this month's credit spend against the site's cap, and the report
-    client whose domains cover it. `summary` covers the whole organization: balance, 30-day forecast,
-    hold, totals. ⛔ Spend is read from the credit ledger (debits less refunds), never from an audit's
-    `charged_micros`, which is 0 for credit-funded runs. Needs `billing.view` (`org_id` or `X-Zinn-
-    Org`).
+     Zinn® SEO stage E5. One row per connected site (cursor-paginated, newest first): latest rank, site-
+    health, AI-visibility and backlink figures, the newest index-check batch, open SEO Guard incidents,
+    work held for credit, this month's credit spend against the site's cap, and the report client whose
+    domains cover it. `summary` covers the whole organization: balance, 30-day forecast, hold, totals. ⛔
+    Spend is read from the credit ledger (debits less refunds), never from an audit's `charged_micros`,
+    which is 0 for credit-funded runs. Needs `billing.view` (`org_id` or `X-Zinn-Org`).
 
     Args:
         cursor (str | Unset):

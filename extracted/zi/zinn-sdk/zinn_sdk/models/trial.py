@@ -43,18 +43,17 @@ class Trial:
             currency (`X-Zinn-Currency`, falling back to the org default). ⛔ `null` when the template names no target or
             when there is no price in that currency — the screen must then offer a plan picker and **never** derive a target
             of its own. An offer we cannot honour at checkout is worse than no offer.
-        switch_deadline (datetime.datetime | None | Unset): s1014 L58 (owner 2026-10-16). Until when this trial may
-            still be switched to another product (`POST /v1/trials/{trial_id}/switch`): its first three days. `null` when it
-            cannot be — not running, already the result of a switch, or the window is over.
-        app (str | Unset): s1014 APPTRIAL — the app picked at trial start, empty when none was.
-        plan (None | TrialPlanType0 | Unset): s1014 L70. The plan this trial was started for (the one the customer
-            clicked) and the application it installs, so the create-site form opens on that application — a "Moodle Pro"
-            trial opens on Moodle, not WordPress. `null` when no plan was recorded (a staff grant); the form then keeps its
-            own default.
-        end_timeline (None | TrialEndTimelineType0 | Unset): P1-071. What happens to the trial's sites after it ends,
-            read from the rules that apply it (the template's grace days and the live keep window): the day they stop
-            serving and the earliest day they and all their backups are deleted. `null` for a trial that is converted,
-            cancelled or switched.
+        switch_deadline (datetime.datetime | None | Unset): Until when this trial may still be switched to another
+            product (`POST /v1/trials/{trial_id}/switch`): its first three days. `null` when it cannot be — not running,
+            already the result of a switch, or the window is over.
+        app (str | Unset): The app picked at trial start, empty when none was.
+        plan (None | TrialPlanType0 | Unset): The plan this trial was started for (the one the customer clicked) and the
+            application it installs, so the create-site form opens on that application — a "Moodle Pro" trial opens on
+            Moodle, not WordPress. `null` when no plan was recorded (a staff grant); the form then keeps its own default.
+        end_timeline (None | TrialEndTimelineType0 | Unset): What happens to the trial's sites after it ends, read from
+            the rules that apply it (the template's grace days and the live keep window): the day they stop serving and the
+            earliest day they and all their backups are deleted. `null` for a trial that is converted, cancelled or
+            switched.
     """
 
     id: UUID

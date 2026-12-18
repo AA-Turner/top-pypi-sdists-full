@@ -22,10 +22,10 @@ class DatabaseLineConfig:
     organisation already uses or an account out of good standing is a `422` at add-to-cart — while the customer can
     still fix it, and before any money moves.
 
-    `label` and `size` are required for a new database. P5-211: a line with `read_copy_of` buys a READ COPY of that
-    existing PostgreSQL database instead; it is priced at the copied database's own plan, takes its label and size from
-    it, and is refused with a `422` for MySQL (read copies need a 3-member cluster), a database that is not available
-    yet, or one already at the read-copy limit.
+    `label` and `size` are required for a new database.: a line with `read_copy_of` buys a READ COPY of that existing
+    PostgreSQL database instead; it is priced at the copied database's own plan, takes its label and size from it, and
+    is refused with a `422` for MySQL (read copies need a 3-member cluster), a database that is not available yet, or
+    one already at the read-copy limit.
 
         Attributes:
             read_copy_of (UUID | Unset): The id of an existing PostgreSQL database to buy a read copy of. When set, `label`,

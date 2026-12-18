@@ -11,9 +11,9 @@ T = TypeVar("T", bound="AdsBuildSite")
 
 @_attrs_define
 class AdsBuildSite:
-    """What the scan read (pages, sentence count, brand, language) and, za-106, every language the site declares
-    (`languages`, each with its address and where it was found) and the translation plugin serving them
-    (`language_plugin`). Full reads only.
+    """What the scan read (pages, sentence count, brand, language) and, every language the site declares (`languages`, each
+    with its address and where it was found) and the translation plugin serving them (`language_plugin`). Full reads
+    only.
 
     """
 

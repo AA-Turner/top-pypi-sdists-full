@@ -25,11 +25,11 @@ class SiteDnsChoice:
         managed (bool): The platform chooses the **vendor**, and does not disclose which; `vendors` is then empty and a
             client renders no picker rather than a disabled one.
 
-            ⛔ It is `false` on every line today, including Footprint-Free (owner ruling, 2026-09-09). A Footprint-Free
-            customer chooses the CDN vendor exactly as V1 let them; what stays ours and undisclosed is **which account** of
-            that vendor their site lands on, which is where the footprint actually comes from. Naming the vendor costs none
-            of it — a `dig` reveals it in a second — while naming the account would defeat the rotation the line is sold on.
-            The field remains because a future line may genuinely not offer the choice. Example: False.
+            ⛔ It is `false` on every line today, including Footprint-Free. A Footprint-Free customer chooses the CDN vendor
+            exactly as V1 let them; what stays ours and undisclosed is **which account** of that vendor their site lands on,
+            which is where the footprint actually comes from. Naming the vendor costs none of it — a `dig` reveals it in a
+            second — while naming the account would defeat the rotation the line is sold on. The field remains because a
+            future line may genuinely not offer the choice. Example: False.
         vendors (list[str]): Vendor keys with a usable account serving this organization. Example: ['bunnycdn',
             'cdn77'].
         paired_with_cdn (str): The CDN vendor the DNS list above was narrowed for, or empty if it was not narrowed.
@@ -55,22 +55,21 @@ class SiteDnsChoice:
         refused_by_cdn (SiteDnsChoiceRefusedByCdn | Unset): The complement of `allowed_by_cdn`, with the reason: for
             each offered CDN vendor, every DNS provider (free pool and paid upgrades) it cannot work with, mapped to a
             reason code the client renders in its own language. A picker shows every DNS provider and disables these with
-            the reason (DAY-0900, "every DNS option"), rather than hiding them. `cdn_runs_dns`: the CDN is the authoritative
-            zone itself (Cloudflare); `incompatible`: a named vendor pair that cannot work; `no_apex`: the bare domain could
-            not resolve through that DNS. Example: {'cloudflare': {'hetzner_dns': 'cdn_runs_dns', 'route53':
-            'cdn_runs_dns'}, '*': ['azure_dns', 'cloudflare', 'cloudns', 'desec', 'hetzner_dns']}.
+            the reason ("every DNS option"), rather than hiding them. `cdn_runs_dns`: the CDN is the authoritative zone
+            itself (Cloudflare); `incompatible`: a named vendor pair that cannot work; `no_apex`: the bare domain could not
+            resolve through that DNS. Example: {'cloudflare': {'hetzner_dns': 'cdn_runs_dns', 'route53': 'cdn_runs_dns'},
+            '*': ['azure_dns', 'cloudflare', 'cloudns', 'desec', 'hetzner_dns']}.
         registrar_scoped (list[SiteDnsChoiceRegistrarScopedItem] | Unset): A registrar's own DNS (today Namecheap,
             `namecheap_dns`, and GoDaddy, `godaddy_dns`), offered only for the `domain` query parameter and only when a
             registrar account this organization connected holds that domain. Such a DNS can host only names registered in
             that same account, so it is never in `vendors` (the general pool) and `createSite` refuses it (422
             `NOT_IN_REGISTRAR`) for any other name. Empty when `domain` is omitted and on every line but Footprint-Free (the
             only line that names a DNS vendor). Vendor key and a machine reason only, never an account identifier.
-        paid (list[SiteDnsChoicePaidItem] | Unset): DNS providers sold as a PAID upgrade (today Amazon Route 53, add-on
-            `dns_route53_pool`, owner ruling 2026-11-26: priced per zone per month, on any line), each with its priced
-            catalogue row. ⛔ Never named as `dns_vendor` at create (`createSite` refuses it, 422 `PAID_ADDON`): the site is
-            created on a free provider, then the add-on is bought for it (`purchaseExtra` with `site_id`) and its fulfilment
-            moves the zone (`getSiteDnsMove`). Empty while the add-on's launch switch does not offer it to this
-            organization, and for an organization whose DNS is its own account.
+        paid (list[SiteDnsChoicePaidItem] | Unset): DNS providers sold as a PAID upgrade, each with its priced catalogue
+            row. ⛔ Never named as `dns_vendor` at create (`createSite` refuses it, 422 `PAID_ADDON`): the site is created on
+            a free provider, then the add-on is bought for it (`purchaseExtra` with `site_id`) and its fulfilment moves the
+            zone (`getSiteDnsMove`). Empty while the add-on's launch switch does not offer it to this organization, and for
+            an organization whose DNS is its own account.
     """
 
     managed: bool

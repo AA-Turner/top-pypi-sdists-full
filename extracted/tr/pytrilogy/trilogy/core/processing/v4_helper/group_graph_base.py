@@ -8,12 +8,10 @@ from functools import cached_property
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildDatasource,
-    BuildWhereClause,
-)
-from trilogy.core.models.build_environment import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
 from trilogy.core.models.keyspace import Keyspace
@@ -22,8 +20,8 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_determines_all,
 )
 
-from .concept_graph import computed_origin_relation_members
 from .concept_graph_base import _statement_scoped_relation_members
+from .concept_graph_relations import computed_origin_relation_members
 from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,
@@ -36,6 +34,7 @@ from .edges import (
     lineage_edges,
     lineage_predecessors,
 )
+from .functional_dependency import AttrClosures
 from .models import (
     ConceptAttrs,
     GroupAttrs,
@@ -286,6 +285,10 @@ class Demand:
     # Read off the concept graph, the select and the environment, which no
     # step after the concept graph is built changes: each is stated once,
     # whichever step reads it first.
+    @cached_property
+    def attr_closures(self) -> AttrClosures:
+        return AttrClosures(self.concept_attrs)
+
     @cached_property
     def output_addresses(self) -> frozenset[str]:
         return frozenset(c.address for c in self.mandatory_list)

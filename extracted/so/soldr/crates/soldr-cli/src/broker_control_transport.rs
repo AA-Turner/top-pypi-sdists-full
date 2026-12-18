@@ -10,6 +10,7 @@ use running_process::broker::protocol::{
     encode_framed, Frame, FrameKind, PayloadEncoding, ENVELOPE_VERSION, MAX_FRAME_BYTES,
     PROTOCOL_VERSION,
 };
+use std::cell::RefCell;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,6 +22,30 @@ use crate::broker_server::{
 };
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    static CONTROL_SERVICE_OVERRIDE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Temporarily route daemon control RPCs on the current thread to a specific
+/// broker `service_name` (used to inspect/stop a live foreign generation that
+/// owns the active `SOLDR_CACHE_DIR` root, soldr#4757).
+pub(crate) fn with_service_override<T>(service_name: &str, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<String>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CONTROL_SERVICE_OVERRIDE.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let prev =
+        CONTROL_SERVICE_OVERRIDE.with(|slot| slot.borrow_mut().replace(service_name.to_string()));
+    let _reset = Reset(prev);
+    f()
+}
+
+fn current_service_override() -> Option<String> {
+    CONTROL_SERVICE_OVERRIDE.with(|slot| slot.borrow().clone())
+}
 
 pub(crate) fn install() -> Result<(), &'static str> {
     crate::daemon::client::install_control_connector(Arc::new(BrokerControlConnector))
@@ -37,7 +62,10 @@ impl crate::daemon::client::ControlConnector for BrokerControlConnector {
         // Route derivation may hash a freshly-built daemon image. Complete it
         // before connecting so the broker's post-connect first-frame deadline
         // measures transport responsiveness, not client-side preparation.
-        let service_name = crate::daemon::backend_handle_adoption::broker_service_name()?;
+        let service_name = match current_service_override() {
+            Some(service) => service,
+            None => crate::daemon::backend_handle_adoption::broker_service_name()?,
+        };
         let endpoint =
             crate::broker_identity::ResolvedBrokerEndpoint::resolve().map_err(io::Error::other)?;
         // A replacement broker performs one exact BackendHandle verification
@@ -46,8 +74,24 @@ impl crate::daemon::client::ControlConnector for BrokerControlConnector {
         // for a large debug image. The route handshake gets a separate bounded
         // allowance; once accepted, restore the caller's request timeout.
         let route_timeout = route_handshake_timeout(timeout);
-        let stream = crate::platform::ipc::control::connect(endpoint.bind_endpoint, route_timeout)?;
-        let mut stream = negotiate_control_tunnel(stream, route_timeout, service_name)?;
+        let mut attempts = 0usize;
+        let mut stream = loop {
+            attempts += 1;
+            let stream = crate::platform::ipc::control::connect(
+                endpoint.bind_endpoint.clone(),
+                route_timeout,
+            )?;
+            match negotiate_control_tunnel(stream, route_timeout, service_name.clone()) {
+                Ok(stream) => break stream,
+                Err(error)
+                    if attempts < 8
+                        && crate::daemon::service_definition::strip_refused_daemon_env_label_default(
+                            &service_name,
+                            &error.to_string(),
+                        ) => {}
+                Err(error) => return Err(error),
+            }
+        };
         crate::platform::ipc::control::configure_timeouts(
             &mut stream,
             timeout.max(Duration::from_millis(200)),

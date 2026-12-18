@@ -24,9 +24,8 @@ class AdsMarketLanguage:
         ok (bool):
         code (AdsMarketLanguageCode):
         url (str): Where this market's ads land (its language's page).
-        reach_via (list[str]): Languages Google serves that reach the country instead (za-113).
-        offer (AdsMarketLanguageOfferType0 | None): The Tranzly offer for a language the site has no version in
-            (za-108).
+        reach_via (list[str]): Languages Google serves that reach the country instead.
+        offer (AdsMarketLanguageOfferType0 | None): The Tranzly offer for a language the site has no version in.
     """
 
     country: str

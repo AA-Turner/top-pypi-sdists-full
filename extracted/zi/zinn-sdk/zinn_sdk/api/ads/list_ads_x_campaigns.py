@@ -81,14 +81,14 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsXCampaignsResponse200]:
-    """An X Ads account's campaigns with their daily and total budgets and 7-day spend (za-43).
+    """An X Ads account's campaigns with their daily and total budgets and 7-day spend.
 
      Gated on `ads.view`. Read from X now ("Budgets"): one row per campaign with its status, currency,
     daily and total budget (micros of the account currency, `null` when the campaign has none) and its
     spend over the last `days` days. `sandbox` is true for an X sandbox account. `422 xBudgetsXOnly` for
     a connection that is not X, `422 xReadFailed` when X did not answer (try again), `422
-    needsReconnect` when X refused the token. An `xReadFailed` refusal carries `error.failure` (§2.57
-    `VendorFailure`): `provider_outage` with X's status board for a 5xx, a rate limit or no answer,
+    needsReconnect` when X refused the token. An `xReadFailed` refusal carries `error.failure`
+    (`VendorFailure`): `provider_outage` with X's status board for a 5xx, a rate limit or no answer,
     `credential_problem` with X's billing door for a 402, `our_fault` for any other 4xx or our own
     deadline. `needsReconnect` (401/403, or X's token codes on a 400) carries none: its remedy is
     "connect it again", which the refusal says.
@@ -120,14 +120,14 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsXCampaignsResponse200 | None:
-    """An X Ads account's campaigns with their daily and total budgets and 7-day spend (za-43).
+    """An X Ads account's campaigns with their daily and total budgets and 7-day spend.
 
      Gated on `ads.view`. Read from X now ("Budgets"): one row per campaign with its status, currency,
     daily and total budget (micros of the account currency, `null` when the campaign has none) and its
     spend over the last `days` days. `sandbox` is true for an X sandbox account. `422 xBudgetsXOnly` for
     a connection that is not X, `422 xReadFailed` when X did not answer (try again), `422
-    needsReconnect` when X refused the token. An `xReadFailed` refusal carries `error.failure` (§2.57
-    `VendorFailure`): `provider_outage` with X's status board for a 5xx, a rate limit or no answer,
+    needsReconnect` when X refused the token. An `xReadFailed` refusal carries `error.failure`
+    (`VendorFailure`): `provider_outage` with X's status board for a 5xx, a rate limit or no answer,
     `credential_problem` with X's billing door for a 402, `our_fault` for any other 4xx or our own
     deadline. `needsReconnect` (401/403, or X's token codes on a 400) carries none: its remedy is
     "connect it again", which the refusal says.
@@ -154,14 +154,14 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsXCampaignsResponse200]:
-    """An X Ads account's campaigns with their daily and total budgets and 7-day spend (za-43).
+    """An X Ads account's campaigns with their daily and total budgets and 7-day spend.
 
      Gated on `ads.view`. Read from X now ("Budgets"): one row per campaign with its status, currency,
     daily and total budget (micros of the account currency, `null` when the campaign has none) and its
     spend over the last `days` days. `sandbox` is true for an X sandbox account. `422 xBudgetsXOnly` for
     a connection that is not X, `422 xReadFailed` when X did not answer (try again), `422
-    needsReconnect` when X refused the token. An `xReadFailed` refusal carries `error.failure` (§2.57
-    `VendorFailure`): `provider_outage` with X's status board for a 5xx, a rate limit or no answer,
+    needsReconnect` when X refused the token. An `xReadFailed` refusal carries `error.failure`
+    (`VendorFailure`): `provider_outage` with X's status board for a 5xx, a rate limit or no answer,
     `credential_problem` with X's billing door for a 402, `our_fault` for any other 4xx or our own
     deadline. `needsReconnect` (401/403, or X's token codes on a 400) carries none: its remedy is
     "connect it again", which the refusal says.
@@ -191,14 +191,14 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsXCampaignsResponse200 | None:
-    """An X Ads account's campaigns with their daily and total budgets and 7-day spend (za-43).
+    """An X Ads account's campaigns with their daily and total budgets and 7-day spend.
 
      Gated on `ads.view`. Read from X now ("Budgets"): one row per campaign with its status, currency,
     daily and total budget (micros of the account currency, `null` when the campaign has none) and its
     spend over the last `days` days. `sandbox` is true for an X sandbox account. `422 xBudgetsXOnly` for
     a connection that is not X, `422 xReadFailed` when X did not answer (try again), `422
-    needsReconnect` when X refused the token. An `xReadFailed` refusal carries `error.failure` (§2.57
-    `VendorFailure`): `provider_outage` with X's status board for a 5xx, a rate limit or no answer,
+    needsReconnect` when X refused the token. An `xReadFailed` refusal carries `error.failure`
+    (`VendorFailure`): `provider_outage` with X's status board for a 5xx, a rate limit or no answer,
     `credential_problem` with X's billing door for a 402, `our_fault` for any other 4xx or our own
     deadline. `needsReconnect` (401/403, or X's token codes on a 400) carries none: its remedy is
     "connect it again", which the refusal says.

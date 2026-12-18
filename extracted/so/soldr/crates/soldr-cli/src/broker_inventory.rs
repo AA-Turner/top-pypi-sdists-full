@@ -275,7 +275,7 @@ fn scripted_process_table(path: &Path) -> Vec<ProcessRecord> {
 }
 
 pub(crate) fn process_table() -> Vec<ProcessRecord> {
-    match std::env::var_os(PROCESS_LIST_FILE_ENV) {
+    match crate::core::EnvKey::SoldrTestBrokerProcessListFile.get_os() {
         Some(path) => scripted_process_table(Path::new(&path)),
         None => live_process_table(),
     }
@@ -291,7 +291,7 @@ pub(crate) fn scan() -> Option<Inventory> {
 /// Is `pid` still the soldr process the inventory saw? Guards every signal
 /// `purge` sends against PID reuse between scan and kill.
 pub(crate) fn still_soldr_process(pid: u32, expected_role: Role) -> bool {
-    if let Some(path) = std::env::var_os(PROCESS_LIST_FILE_ENV) {
+    if let Some(path) = crate::core::EnvKey::SoldrTestBrokerProcessListFile.get_os() {
         // The scripted table stands in for the exe check only; liveness is
         // still real, so a purge test can watch its fixture process go away.
         return scripted_process_table(Path::new(&path))
@@ -314,7 +314,8 @@ pub(crate) fn still_soldr_process(pid: u32, expected_role: Role) -> bool {
 pub(crate) const BROKER_PURGE_COMMAND: &str = "soldr broker purge";
 
 fn toast_interval() -> Duration {
-    std::env::var(TOAST_INTERVAL_ENV)
+    crate::core::EnvKey::SoldrBrokerLeakToastIntervalSecs
+        .var()
         .ok()
         .and_then(|value| value.parse().ok())
         .map_or(DEFAULT_TOAST_INTERVAL, Duration::from_secs)
@@ -325,7 +326,7 @@ fn toast_interval() -> Duration {
 /// machine-parsed output mode.
 fn toast_wanted(raw_args: &[String]) -> bool {
     use std::io::IsTerminal;
-    match std::env::var(TOAST_ENV).as_deref() {
+    match crate::core::EnvKey::SoldrBrokerLeakToast.var().as_deref() {
         Ok("0") => return false,
         Ok("always") => {}
         _ if !std::io::stderr().is_terminal() => return false,

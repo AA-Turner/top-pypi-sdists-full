@@ -71,7 +71,7 @@ def sync_detailed(
 ) -> Response[AdsLaunchBrief | Error]:
     """One brief with each network's plan and the networks it could add now.
 
-     Gated on `ads.view`. `can_add` lists the live, connected networks not on the brief yet (za-293).
+     Gated on `ads.view`. `can_add` lists the live, connected networks not on the brief yet.
 
     Args:
         brief_id (UUID):
@@ -102,7 +102,7 @@ def sync(
 ) -> AdsLaunchBrief | Error | None:
     """One brief with each network's plan and the networks it could add now.
 
-     Gated on `ads.view`. `can_add` lists the live, connected networks not on the brief yet (za-293).
+     Gated on `ads.view`. `can_add` lists the live, connected networks not on the brief yet.
 
     Args:
         brief_id (UUID):
@@ -128,7 +128,7 @@ async def asyncio_detailed(
 ) -> Response[AdsLaunchBrief | Error]:
     """One brief with each network's plan and the networks it could add now.
 
-     Gated on `ads.view`. `can_add` lists the live, connected networks not on the brief yet (za-293).
+     Gated on `ads.view`. `can_add` lists the live, connected networks not on the brief yet.
 
     Args:
         brief_id (UUID):
@@ -157,7 +157,7 @@ async def asyncio(
 ) -> AdsLaunchBrief | Error | None:
     """One brief with each network's plan and the networks it could add now.
 
-     Gated on `ads.view`. `can_add` lists the live, connected networks not on the brief yet (za-293).
+     Gated on `ads.view`. `can_add` lists the live, connected networks not on the brief yet.
 
     Args:
         brief_id (UUID):

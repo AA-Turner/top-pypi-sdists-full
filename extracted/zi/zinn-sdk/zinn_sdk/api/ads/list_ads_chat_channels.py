@@ -89,7 +89,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsChatChannelsResponse200]:
-    """The organisation's Slack and Microsoft Teams alert channels (za-198).
+    """The organisation's Slack and Microsoft Teams alert channels.
 
      Gated on `ads.view`. Never returns a webhook URL (it is the credential and lives in Vault); `hint`
     is its host only. `alerts`, `kinds` and `max_items` describe the choices.
@@ -121,7 +121,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsChatChannelsResponse200 | None:
-    """The organisation's Slack and Microsoft Teams alert channels (za-198).
+    """The organisation's Slack and Microsoft Teams alert channels.
 
      Gated on `ads.view`. Never returns a webhook URL (it is the credential and lives in Vault); `hint`
     is its host only. `alerts`, `kinds` and `max_items` describe the choices.
@@ -148,7 +148,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsChatChannelsResponse200]:
-    """The organisation's Slack and Microsoft Teams alert channels (za-198).
+    """The organisation's Slack and Microsoft Teams alert channels.
 
      Gated on `ads.view`. Never returns a webhook URL (it is the credential and lives in Vault); `hint`
     is its host only. `alerts`, `kinds` and `max_items` describe the choices.
@@ -178,7 +178,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsChatChannelsResponse200 | None:
-    """The organisation's Slack and Microsoft Teams alert channels (za-198).
+    """The organisation's Slack and Microsoft Teams alert channels.
 
      Gated on `ads.view`. Never returns a webhook URL (it is the credential and lives in Vault); `hint`
     is its host only. `alerts`, `kinds` and `max_items` describe the choices.

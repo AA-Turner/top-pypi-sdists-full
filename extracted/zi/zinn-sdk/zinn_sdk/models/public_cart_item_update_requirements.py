@@ -11,8 +11,8 @@ T = TypeVar("T", bound="PublicCartItemUpdateRequirements")
 
 @_attrs_define
 class PublicCartItemUpdateRequirements:
-    """P5-140 (g): a `marketplace_package` line's brief, `{question key: answer}`, for the questions in
-    `items[].brief.questions`. Replaces the stored answers.
+    """A `marketplace_package` line's brief, `{question key: answer}`, for the questions in `items[].brief.questions`.
+    Replaces the stored answers.
 
     """
 

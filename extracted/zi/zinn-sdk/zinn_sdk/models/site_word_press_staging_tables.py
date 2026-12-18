@@ -11,7 +11,7 @@ T = TypeVar("T", bound="SiteWordPressStagingTables")
 
 @_attrs_define
 class SiteWordPressStagingTables:
-    """The database tables of a site's staging copy (P3-075).
+    """The database tables of a site's staging copy.
 
     Attributes:
         supported (bool): Whether this site's platform can publish chosen tables.

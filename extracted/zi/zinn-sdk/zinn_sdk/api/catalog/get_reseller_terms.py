@@ -75,8 +75,8 @@ def sync_detailed(
     rate is never public. `discount_bps` is basis points (2500 = 25%). `scope` is
     `platform_product_line` when the line has its own rate, `platform` when it inherits the standard
     one, and empty when no rate is in force (the reseller then pays full list). `included_in_fair_use`
-    marks a hosting line whose client plans cost a reseller on a flat tier nothing per client (owner
-    answer A280). Cacheable: strong `ETag` and `Cache-Control: public, max-age=60`.
+    marks a hosting line whose client plans cost a reseller on a flat tier nothing per client.
+    Cacheable: strong `ETag` and `Cache-Control: public, max-age=60`.
 
     Args:
         if_none_match (str | Unset):
@@ -114,8 +114,8 @@ def sync(
     rate is never public. `discount_bps` is basis points (2500 = 25%). `scope` is
     `platform_product_line` when the line has its own rate, `platform` when it inherits the standard
     one, and empty when no rate is in force (the reseller then pays full list). `included_in_fair_use`
-    marks a hosting line whose client plans cost a reseller on a flat tier nothing per client (owner
-    answer A280). Cacheable: strong `ETag` and `Cache-Control: public, max-age=60`.
+    marks a hosting line whose client plans cost a reseller on a flat tier nothing per client.
+    Cacheable: strong `ETag` and `Cache-Control: public, max-age=60`.
 
     Args:
         if_none_match (str | Unset):
@@ -148,8 +148,8 @@ async def asyncio_detailed(
     rate is never public. `discount_bps` is basis points (2500 = 25%). `scope` is
     `platform_product_line` when the line has its own rate, `platform` when it inherits the standard
     one, and empty when no rate is in force (the reseller then pays full list). `included_in_fair_use`
-    marks a hosting line whose client plans cost a reseller on a flat tier nothing per client (owner
-    answer A280). Cacheable: strong `ETag` and `Cache-Control: public, max-age=60`.
+    marks a hosting line whose client plans cost a reseller on a flat tier nothing per client.
+    Cacheable: strong `ETag` and `Cache-Control: public, max-age=60`.
 
     Args:
         if_none_match (str | Unset):
@@ -185,8 +185,8 @@ async def asyncio(
     rate is never public. `discount_bps` is basis points (2500 = 25%). `scope` is
     `platform_product_line` when the line has its own rate, `platform` when it inherits the standard
     one, and empty when no rate is in force (the reseller then pays full list). `included_in_fair_use`
-    marks a hosting line whose client plans cost a reseller on a flat tier nothing per client (owner
-    answer A280). Cacheable: strong `ETag` and `Cache-Control: public, max-age=60`.
+    marks a hosting line whose client plans cost a reseller on a flat tier nothing per client.
+    Cacheable: strong `ETag` and `Cache-Control: public, max-age=60`.
 
     Args:
         if_none_match (str | Unset):

@@ -35,16 +35,15 @@ class DomainWatch:
             we never received.
         days_until_expiry (int | None | Unset): Whole days, or `null` when `expires_at` is unknown.
         certificate_expires_at (datetime.datetime | None | Unset): When the HTTPS security certificate the name serves
-            runs out, from a verified handshake at the last check (P7-264). `null` means no verifying certificate answered
-            (no website on the name, or an invalid certificate), never "expired".
+            runs out, from a verified handshake at the last check. `null` means no verifying certificate answered (no
+            website on the name, or an invalid certificate), never "expired".
         registrar (str | Unset): As the registry reports it. Empty when redacted or not yet read.
         nameservers (list[str] | Unset):
         status (list[str] | Unset): The EPP status set — `clientHold`, `redemptionPeriod`, `pendingDelete`, …
         last_checked_at (datetime.datetime | None | Unset): When the registry last answered. ⛔ Every value on this row
-            is a snapshot of the outside world taken at this instant, so it is never rendered without this beside it
-            (§2.36).
+            is a snapshot of the outside world taken at this instant, so it is never rendered without this beside it.
         check_failing (bool | Unset): True when the most recent attempt to read the registry failed. Every registry
-            value above is then a stale snapshot, and the domain is shown as "cannot check", never as healthy (P7-264).
+            value above is then a stale snapshot, and the domain is shown as "cannot check", never as healthy.
     """
 
     id: UUID

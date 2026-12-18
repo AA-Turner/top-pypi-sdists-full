@@ -722,6 +722,51 @@ def test_pre_bash_allows_commands_that_print_no_secret(tmp_path, command):
     assert text == ""
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -nE 'uses:|version:' wf.yml",
+        "grep -n -e uses: -e version: wf.yml",
+    ],
+)
+def test_pre_bash_checks_secrets_in_partial_yaml(tmp_path, command):
+    # Without the 'with:' line, the selected lines no longer form valid YAML.
+    workflow = "steps:\n  - uses: actions/checkout@v4\n    with:\n      tool-version: "
+    path = _write(tmp_path / "wf.yml", workflow + "0.6.1\n")
+    _, _, text = _run(tmp_path, "pre-bash", _bash(command), client="claude")
+    assert text == ""
+
+    _write(path, workflow + GITHUB_TOKEN + "\n")
+    _, out, text = _run(tmp_path, "pre-bash", _bash(command), client="claude")
+    spec = out["hookSpecificOutput"]
+    assert spec["permissionDecision"] == "deny"
+    reason = spec["permissionDecisionReason"]
+    assert "1 likely secret(s) (github secret) from wf.yml line(s) 4" in reason
+    _assert_no_secret(text)
+    _assert_no_secret((tmp_path / ".skylos" / "hook.log").read_text(encoding="utf-8"))
+
+
+def test_pre_bash_allows_cut_that_prints_only_yaml_keys(tmp_path):
+    _write(tmp_path / "config.yaml", f"config: {{token: {GITHUB_TOKEN}}}\n")
+    command = "cut -d: -f1-2 config.yaml"
+    _, _, text = _run(tmp_path, "pre-bash", _bash(command), client="claude")
+    assert text == ""
+
+
+def test_pre_bash_keeps_incomplete_checks_on_whole_yaml_files(tmp_path):
+    _write(tmp_path / "config.yaml", "items: [unclosed\n")
+    _, out, _ = _run(tmp_path, "pre-bash", _bash("cat config.yaml"), client="claude")
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_pre_bash_keeps_yaml_scan_limits_on_partial_output(tmp_path, monkeypatch):
+    monkeypatch.setattr("skylos.rules.secrets._MAX_GENERIC_YAML_EVENTS", 32)
+    _write(tmp_path / "config.yaml", "items: [" + "x, " * 40 + "x]\nsize: 41\n")
+    command = "grep items config.yaml"
+    _, out, _ = _run(tmp_path, "pre-bash", _bash(command), client="claude")
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
 def test_pre_bash_line_continuation_does_not_hide_a_secret_read(tmp_path):
     # "cat \\<newline> .env" is one command to the shell.
     _write(tmp_path / ".env", f"AWS_SECRET_ACCESS_KEY={AWS_SECRET}\n")
@@ -1339,6 +1384,45 @@ def test_install_hooks_uninstall_on_fresh_file_removes_hooks_key(tmp_path):
     assert json.loads(settings.read_text()) == {}
 
 
+def test_claude_project_install_explains_steward_on_install_and_rerun(tmp_path):
+    for flags in ({}, {"agent": "claude", "scope": "project"}):
+        code, lines = _install(tmp_path, **flags)
+        assert code == 0
+        message = "\n".join(lines)
+        assert "/steward" in message and "PreToolUse" in message and "Bash" in message
+        assert "skylos agent install-hooks --claude --user" in message
+        assert "outside any checkout" in message
+    assert not (tmp_path / "home" / ".claude").exists()
+
+
+def test_claude_user_install_and_project_removal_are_separate(tmp_path):
+    project = _write(
+        tmp_path / ".claude" / "settings.json", json.dumps(EXISTING_CLAUDE)
+    )
+    assert _install(tmp_path)[0] == 0
+    before = project.read_bytes()
+    code, lines = _install(tmp_path, agent="claude", scope="user")
+    assert code == 0
+    assert "all projects" in "\n".join(lines)
+    assert project.read_bytes() == before
+    user = tmp_path / "home" / ".claude" / "settings.json"
+    installed = user.read_bytes()
+    groups = json.loads(installed)["hooks"]["PreToolUse"]
+    (shell,) = [group for group in groups if group["matcher"] == "Bash|PowerShell"]
+    assert shell["hooks"][0]["command"] == _cmd("pre-bash", "claude")
+
+    code, lines = _install(tmp_path, agent="claude", scope="project", uninstall=True)
+    assert code == 0 and "/steward" not in "\n".join(lines)
+    assert json.loads(project.read_bytes()) == EXISTING_CLAUDE
+    assert user.read_bytes() == installed
+
+
+@pytest.mark.parametrize("agent", ["codex", "cursor"])
+def test_steward_notice_only_applies_to_claude(tmp_path, agent):
+    code, lines = _install(tmp_path, agent=agent)
+    assert code == 0 and "/steward" not in "\n".join(lines)
+
+
 def test_install_hooks_refuses_invalid_json(tmp_path):
     settings = _write(tmp_path / ".claude" / "settings.json", "{ not json")
     code, printed = _install(tmp_path)
@@ -1379,6 +1463,7 @@ def test_install_hooks_cursor_and_codex_shapes(tmp_path):
 def test_install_hooks_dry_run_and_custom_bin(tmp_path):
     code, printed = _install(tmp_path, dry_run=True, skylos_bin="/opt/venv/bin/skylos")
     assert code == 0
+    assert len(printed) == 1
     config = json.loads(printed[-1])
     assert config["hooks"]["Stop"][0]["hooks"][0]["command"] == _cmd(
         "stop", "claude", "/opt/venv/bin/skylos", "echo '{}'"

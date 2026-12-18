@@ -102,13 +102,13 @@ def sync_detailed(
     organization (the old one is deleted from Vault), and every feed that used it moves to the new key
     and runs again. A key the vendor refuses is not stored (`422 refusal.seoData.keyRefused`); a real
     key with no units left is stored and its feeds wait. A refusal that came from the vendor carries
-    `failure` (§57): `credential_problem` with the vendor's `keys_url` for a wrong or revoked key, or
-    its `billing_url` when the account's plan or subscription does not include the API;
-    `provider_outage` (with the vendor's `status_url` where it publishes one) when the vendor is down or
-    asked us to slow down (`503 refusal.seoData.vendorUnavailable`). Zinn®'s own vendor keys are never
-    used for this. Moz takes an API token, or an Access ID with a Secret Key. Each vendor's requests and
-    answers are checked against its published API reference (Semrush, SE Ranking and Moz read
-    2026-10-13). Needs `seo.run`.
+    `failure`: `credential_problem` with the vendor's `keys_url` for a wrong or revoked key, or its
+    `billing_url` when the account's plan or subscription does not include the API; `provider_outage`
+    (with the vendor's `status_url` where it publishes one) when the vendor is down or asked us to slow
+    down (`503 refusal.seoData.vendorUnavailable`). Zinn®'s own vendor keys are never used for this. Moz
+    takes an API token, or an Access ID with a Secret Key. Each vendor's requests and answers are
+    checked against its published API reference (Semrush, SE Ranking and Moz read 2026-10-13). Needs
+    `seo.run`.
 
     Args:
         source (ConnectSeoDataKeySource):
@@ -148,13 +148,13 @@ def sync(
     organization (the old one is deleted from Vault), and every feed that used it moves to the new key
     and runs again. A key the vendor refuses is not stored (`422 refusal.seoData.keyRefused`); a real
     key with no units left is stored and its feeds wait. A refusal that came from the vendor carries
-    `failure` (§57): `credential_problem` with the vendor's `keys_url` for a wrong or revoked key, or
-    its `billing_url` when the account's plan or subscription does not include the API;
-    `provider_outage` (with the vendor's `status_url` where it publishes one) when the vendor is down or
-    asked us to slow down (`503 refusal.seoData.vendorUnavailable`). Zinn®'s own vendor keys are never
-    used for this. Moz takes an API token, or an Access ID with a Secret Key. Each vendor's requests and
-    answers are checked against its published API reference (Semrush, SE Ranking and Moz read
-    2026-10-13). Needs `seo.run`.
+    `failure`: `credential_problem` with the vendor's `keys_url` for a wrong or revoked key, or its
+    `billing_url` when the account's plan or subscription does not include the API; `provider_outage`
+    (with the vendor's `status_url` where it publishes one) when the vendor is down or asked us to slow
+    down (`503 refusal.seoData.vendorUnavailable`). Zinn®'s own vendor keys are never used for this. Moz
+    takes an API token, or an Access ID with a Secret Key. Each vendor's requests and answers are
+    checked against its published API reference (Semrush, SE Ranking and Moz read 2026-10-13). Needs
+    `seo.run`.
 
     Args:
         source (ConnectSeoDataKeySource):
@@ -189,13 +189,13 @@ async def asyncio_detailed(
     organization (the old one is deleted from Vault), and every feed that used it moves to the new key
     and runs again. A key the vendor refuses is not stored (`422 refusal.seoData.keyRefused`); a real
     key with no units left is stored and its feeds wait. A refusal that came from the vendor carries
-    `failure` (§57): `credential_problem` with the vendor's `keys_url` for a wrong or revoked key, or
-    its `billing_url` when the account's plan or subscription does not include the API;
-    `provider_outage` (with the vendor's `status_url` where it publishes one) when the vendor is down or
-    asked us to slow down (`503 refusal.seoData.vendorUnavailable`). Zinn®'s own vendor keys are never
-    used for this. Moz takes an API token, or an Access ID with a Secret Key. Each vendor's requests and
-    answers are checked against its published API reference (Semrush, SE Ranking and Moz read
-    2026-10-13). Needs `seo.run`.
+    `failure`: `credential_problem` with the vendor's `keys_url` for a wrong or revoked key, or its
+    `billing_url` when the account's plan or subscription does not include the API; `provider_outage`
+    (with the vendor's `status_url` where it publishes one) when the vendor is down or asked us to slow
+    down (`503 refusal.seoData.vendorUnavailable`). Zinn®'s own vendor keys are never used for this. Moz
+    takes an API token, or an Access ID with a Secret Key. Each vendor's requests and answers are
+    checked against its published API reference (Semrush, SE Ranking and Moz read 2026-10-13). Needs
+    `seo.run`.
 
     Args:
         source (ConnectSeoDataKeySource):
@@ -233,13 +233,13 @@ async def asyncio(
     organization (the old one is deleted from Vault), and every feed that used it moves to the new key
     and runs again. A key the vendor refuses is not stored (`422 refusal.seoData.keyRefused`); a real
     key with no units left is stored and its feeds wait. A refusal that came from the vendor carries
-    `failure` (§57): `credential_problem` with the vendor's `keys_url` for a wrong or revoked key, or
-    its `billing_url` when the account's plan or subscription does not include the API;
-    `provider_outage` (with the vendor's `status_url` where it publishes one) when the vendor is down or
-    asked us to slow down (`503 refusal.seoData.vendorUnavailable`). Zinn®'s own vendor keys are never
-    used for this. Moz takes an API token, or an Access ID with a Secret Key. Each vendor's requests and
-    answers are checked against its published API reference (Semrush, SE Ranking and Moz read
-    2026-10-13). Needs `seo.run`.
+    `failure`: `credential_problem` with the vendor's `keys_url` for a wrong or revoked key, or its
+    `billing_url` when the account's plan or subscription does not include the API; `provider_outage`
+    (with the vendor's `status_url` where it publishes one) when the vendor is down or asked us to slow
+    down (`503 refusal.seoData.vendorUnavailable`). Zinn®'s own vendor keys are never used for this. Moz
+    takes an API token, or an Access ID with a Secret Key. Each vendor's requests and answers are
+    checked against its published API reference (Semrush, SE Ranking and Moz read 2026-10-13). Needs
+    `seo.run`.
 
     Args:
         source (ConnectSeoDataKeySource):

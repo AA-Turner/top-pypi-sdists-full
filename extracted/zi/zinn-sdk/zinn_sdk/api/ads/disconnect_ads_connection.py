@@ -85,7 +85,7 @@ def sync_detailed(
 
      Gated on `ads.manage`; audit actions `ads.connection_disconnect` and (once a revoke is final)
     `ads.grant_revoke`. Our copy of the token is forgotten and every row of the account's data is
-    deleted (`deleted` counts rows per table). za-97: when this was the LAST live connection, in any
+    deleted (`deleted` counts rows per table).: when this was the LAST live connection, in any
     organisation, made with that person's sign-in, the grant is revoked at the network too (Google,
     Meta, X); a network revoke withdraws the person's WHOLE grant to our app, so it is never sent while
     another connection still uses it (Q475). `revoke` says what happened: `revoked`, `already_invalid`
@@ -127,7 +127,7 @@ def sync(
 
      Gated on `ads.manage`; audit actions `ads.connection_disconnect` and (once a revoke is final)
     `ads.grant_revoke`. Our copy of the token is forgotten and every row of the account's data is
-    deleted (`deleted` counts rows per table). za-97: when this was the LAST live connection, in any
+    deleted (`deleted` counts rows per table).: when this was the LAST live connection, in any
     organisation, made with that person's sign-in, the grant is revoked at the network too (Google,
     Meta, X); a network revoke withdraws the person's WHOLE grant to our app, so it is never sent while
     another connection still uses it (Q475). `revoke` says what happened: `revoked`, `already_invalid`
@@ -164,7 +164,7 @@ async def asyncio_detailed(
 
      Gated on `ads.manage`; audit actions `ads.connection_disconnect` and (once a revoke is final)
     `ads.grant_revoke`. Our copy of the token is forgotten and every row of the account's data is
-    deleted (`deleted` counts rows per table). za-97: when this was the LAST live connection, in any
+    deleted (`deleted` counts rows per table).: when this was the LAST live connection, in any
     organisation, made with that person's sign-in, the grant is revoked at the network too (Google,
     Meta, X); a network revoke withdraws the person's WHOLE grant to our app, so it is never sent while
     another connection still uses it (Q475). `revoke` says what happened: `revoked`, `already_invalid`
@@ -204,7 +204,7 @@ async def asyncio(
 
      Gated on `ads.manage`; audit actions `ads.connection_disconnect` and (once a revoke is final)
     `ads.grant_revoke`. Our copy of the token is forgotten and every row of the account's data is
-    deleted (`deleted` counts rows per table). za-97: when this was the LAST live connection, in any
+    deleted (`deleted` counts rows per table).: when this was the LAST live connection, in any
     organisation, made with that person's sign-in, the grant is revoked at the network too (Google,
     Meta, X); a network revoke withdraws the person's WHOLE grant to our app, so it is never sent while
     another connection still uses it (Q475). `revoke` says what happened: `revoked`, `already_invalid`

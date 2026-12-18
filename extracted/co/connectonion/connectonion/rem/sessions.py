@@ -9,7 +9,7 @@ import tempfile
 import time
 import uuid
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -21,6 +21,7 @@ from .scan import WORKTREE_FOLDER, is_repository, main_checkout, nameable, proje
 from .project_material import REDACTED, page_folders, page_for, retain_cited_sessions
 from .project_pages import CODE_CHURN_DAYS
 from .page_review import _plain, _quoted_in
+from .tags import PRIVATE
 
 AGENTS = {"codex": "Codex", "claude-code": "Claude Code"}
 PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+\b")
@@ -495,7 +496,6 @@ def _excerpt(text: str) -> str:
     return " ".join(re.sub(r"^> ?", "", text, flags=re.M).split())[:300]
 
 
-PRIVATE = re.compile(r"[\[［](?:sensitive|personal)[\]］]", re.I)
 
 
 def _first_line(text: str) -> str:
@@ -685,12 +685,15 @@ def _fold_jobs(notebook: Notebook, progress: dict, counts: dict, skipped: Counte
         said = {"count": len(found), "first": found[0][0], "last": found[-1][0], "path": found[0][1]}
         if jobs.get(job) == said:
             continue
-        jobs[job] = said
         keeper = progress["files"][found[0][1]]
         kind = keeper["session"].split(":", 1)[0]
-        session, why = _read_session(Path(found[0][1]), kind, source.timestamp(keeper["since"]))
+        try:
+            session, why = _read_session(Path(said["path"]), kind, source.timestamp(keeper["since"]))
+        except FileNotFoundError:
+            continue  # Codex may pack the rollout between discovery and this read.
         if why:
             continue  # the first run's transcript is gone or changed: the next import settles it
+        jobs[job] = said
         session["runs"] = said
         day, page = _page(session, notebook, folders, zone)
         record = keeper.get("record") or progress["sessions"].get(keeper["session"]) or _record(session, day)
@@ -700,14 +703,35 @@ def _fold_jobs(notebook: Notebook, progress: dict, counts: dict, skipped: Counte
             counts["changed"].append(record)
 
 
+@contextmanager
+def _import_attempt(name, errors, path):
+    completed = False
+    try:
+        yield
+        completed = True
+    finally:
+        if not completed:
+            errors[name] = "Session import failed"
+            write_json(path, errors)
+
+
+def _import_subscriptions(root, only_source):
+    subscriptions = service.subscriptions(root)
+    if only_source is None:
+        return subscriptions
+    sub = subscriptions.get(only_source, {})
+    if sub.get("kind") not in source.KINDS or not sub.get("enabled") or not sub.get("consented") or sub.get("unsubscribed"):
+        raise RemError("Session source unavailable")
+    return {only_source: sub}
+
+
 def import_sessions(root: Path, *, days: int = 180, now: datetime | None = None,
-                    consented_only: bool = False, lock_held: bool = False, sessions=None) -> dict:
+                    consented_only: bool = False, lock_held: bool = False, sessions=None, only_source=None) -> dict:
     if days < 1:
         raise RemError("Session import days must be positive")
     started = time.monotonic()
     now = now or (sessions.now if sessions is not None else datetime.now(timezone.utc))
     _project_path.cache_clear()
-    since = now - timedelta(days=days)
     notebook = Notebook(root)
     zone = ZoneInfo(config.read_config(root)["schedule"].get("timezone") or config.local_timezone() or "UTC")
     counts = {"imported": 0, "updated": 0, "unchanged": 0, "changed": []}
@@ -716,30 +740,59 @@ def import_sessions(root: Path, *, days: int = 180, now: datetime | None = None,
         progress = read_json(state_path(root, "sessions.json"), {"files": {}, "sessions": {}})
         # Format 5 (#3604): replies on the page, turns typed in the desktop and phone apps, one page per job.
         # Every transcript in the window is read once more; pages keep their names.
+        subscriptions = _import_subscriptions(root, only_source)
+        if only_source is not None:
+            days = progress.get("settings", {}).get("days", days)
+        since = now - timedelta(days=days)
         settings = {"days": days, "timezone": str(zone), "format": 5}
-        if progress.get("settings") != settings:
+        if progress.get("settings") != settings and only_source is None:
             progress["files"] = {}
             progress.pop("jobs", None)
-        progress["settings"] = settings
+        if only_source is None or not progress.get("settings"):
+            progress["settings"] = settings
         folders = page_folders(notebook)
-        for name, sub in service.subscriptions(root).items():
-            kind = sub.get("kind")
-            if kind not in source.KINDS or sub.get("enabled") is False or (consented_only and not sub.get("consented")):
+        errors_path = state_path(root, "session-import-errors.json")
+        errors = read_json(errors_path, {})
+        recovered = []
+        for name, sub in subscriptions.items():
+            if sub.get("kind") not in source.KINDS or sub.get("enabled") is False or (consented_only and not sub.get("consented")):
                 continue
             directory = Path(sub["root"])
             if directory.is_symlink() or not directory.is_dir():
+                if sub.get("consented") and errors.get(name) != "Session folder unavailable":
+                    errors[name] = "Session folder unavailable"
+                    write_json(errors_path, errors)
+                if only_source is not None:
+                    raise RemError("Session folder unavailable")
                 continue
-            paths = sessions.files[name] if sessions is not None else source.session_paths(directory, kind)
-            for path in paths:
-                relative = path.relative_to(directory)
-                if any((directory / parent).is_symlink() for parent in (relative, *relative.parents)) or not path.is_file():
-                    continue
-                why = _import_file(path, kind, since, notebook, folders, zone, progress, counts, sessions,
-                                   evidence_since=now - timedelta(days=CODE_CHURN_DAYS))
-                if why:
-                    skipped[why] += 1
+            with _import_attempt(name, errors, errors_path):
+                paths = sessions.files[name] if sessions is not None else source.session_paths(directory, sub["kind"])
+                for path in paths:
+                    relative = path.relative_to(directory)
+                    if any((directory / parent).is_symlink() for parent in (relative, *relative.parents)) or not path.is_file():
+                        continue
+                    old = progress["files"].get(str(path))
+                    why = _import_file(path, sub["kind"], since, notebook, folders, zone, progress, counts, sessions,
+                                       evidence_since=now - timedelta(days=CODE_CHURN_DAYS))
+                    # A rollout keeps its identity when Codex packs it. Reconcile
+                    # older indexes that already counted both names before folding jobs.
+                    plain = source.progress_name(str(path))
+                    twin = plain if plain != str(path) else plain + source.COMPRESSED
+                    current = progress["files"].get(str(path))
+                    former = progress["files"].get(twin)
+                    packed = former and current and current.get("session") and former.get("session") == current["session"]
+                    if packed:
+                        del progress["files"][twin]
+                    if packed or current is not old:
+                        progress.setdefault("advanced_at", {})[name] = now.isoformat()
+                    if why:
+                        skipped[why] += 1
+            if name in errors:
+                recovered.append(name)
         _fold_jobs(notebook, progress, counts, skipped, folders, zone)
         write_json(state_path(root, "sessions.json"), progress)
+        if recovered:
+            write_json(errors_path, {key: value for key, value in errors.items() if key not in recovered})
     counts.pop("fresh", None)
     return {**counts, "skipped": dict(skipped), "seconds": round(time.monotonic() - started, 3)}
 
@@ -1007,8 +1060,16 @@ def promote_summaries(root: Path, plan: dict) -> list[str]:
     return changed
 
 
-def _save_summaries(root: Path, summaries: list[dict], settings: dict) -> list[str]:
-    return promote_summaries(root, prepare_summaries(root, summaries, settings))
+def summary_additions(root, plan):
+    from .page_runs import _added
+    book = Notebook(root)
+    counts = {}
+    for entry in plan["entries"]:
+        record = entry["snapshot"]["record"]
+        before = book.read(record) if book.exists(record) else ""
+        if lines := _added(before, entry["page"]):
+            counts[record] = len(lines)
+    return counts
 
 
 def summarise_sessions(root: Path, *, limit: int = 40, batch: int = 8, run=None, say=None) -> dict:
@@ -1041,7 +1102,10 @@ def summarise_sessions(root: Path, *, limit: int = 40, batch: int = 8, run=None,
         report["failed"] += len(chosen) - len(result["summaries"])
         with maintenance_lock(root, wait=WRITE_WAIT_SECONDS):
             if result["summaries"]:
-                record["changed"] += _save_summaries(root, result["summaries"], settings)
+                plan = prepare_summaries(root, result["summaries"], settings)
+                additions = summary_additions(root, plan)
+                record["changed"] += promote_summaries(root, plan)
+                record.setdefault("added_lines", {}).update(additions)
             record.update(items=record["items"] + len(chosen), usage=dict(report["usage"]), batches=report["batches"])
             if result.get("error"):
                 record.setdefault("errors", []).append(result["error"])

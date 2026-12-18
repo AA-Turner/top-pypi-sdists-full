@@ -16,7 +16,7 @@ T = TypeVar("T", bound="AdsObjectiveTargets")
 @_attrs_define
 class AdsObjectiveTargets:
     """A campaign objective and its targets. Only the fields the objective uses are kept. Money is integer micros of the
-    account's currency (§2.8).
+    account's currency.
 
         Attributes:
             objective (AdsObjectiveTargetsObjective):
@@ -27,7 +27,7 @@ class AdsObjectiveTargets:
             placement (AdsObjectiveTargetsPlacement | Unset):
             max_cpc_micros (int | Unset): The max-CPC limit; never sent above 3x the campaign's own 30-day average cost per
                 click.
-            max_cpm_micros (int | Unset): Reach only (za-201): the most 1,000 people reached may cost; 0 is no limit.
+            max_cpm_micros (int | Unset): Reach only: the most 1,000 people reached may cost; 0 is no limit.
     """
 
     objective: AdsObjectiveTargetsObjective

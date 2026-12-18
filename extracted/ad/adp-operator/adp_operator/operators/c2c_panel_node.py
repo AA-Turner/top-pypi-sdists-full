@@ -7,7 +7,7 @@ import uuid
 from typing import Optional
 
 from websockets import serve
-from websockets.exceptions import ConnectionClosed, InvalidMessage
+from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
 from adp_operator.c2c.handlers.operator import collect_info
 from adp_operator.c2c.handlers.scan import collect_scan
@@ -20,13 +20,30 @@ from adp_operator.c2c.operator import PermanentOperator
 
 
 class _WebSocketProtocolLogFilter(logging.Filter):
-    """将端口扫描产生的空握手异常压缩成一行日志。"""
+    """将常见的 WebSocket 握手错误压缩成一行可读日志。"""
 
     def filter(self, record: logging.LogRecord) -> bool:
         error = record.exc_info[1] if record.exc_info else None
-        if (
-            record.getMessage() == "opening handshake failed"
-            and isinstance(error, InvalidMessage)
+        if record.getMessage() != "opening handshake failed":
+            return True
+        if isinstance(error, InvalidUpgrade):
+            header = error.name
+            value = error.value
+            detail = (
+                f"{header}={value!r}" if value is not None
+                else f"缺少 {header} 请求头"
+            )
+            record.levelno = logging.WARNING
+            record.levelname = logging.getLevelName(logging.WARNING)
+            record.msg = (
+                "[面板] WebSocket 握手格式错误：%s；客户端须发送 "
+                "Connection: Upgrade 和 Upgrade: websocket"
+            )
+            record.args = (detail,)
+            record.exc_info = None
+            record.exc_text = None
+        elif (
+            isinstance(error, InvalidMessage)
             and str(error) == "did not receive a valid HTTP request"
         ):
             cause = error.__cause__
@@ -229,6 +246,7 @@ class C2CPanelNode(PermanentOperator):
             action = message.get("action")
             if action not in {
                 "create", "start", "stop", "terminate", "member_terminate",
+                "watchdog",
             }:
                 raise ValueError(
                     "业务操作必须是 create、start、stop、terminate "
@@ -239,6 +257,9 @@ class C2CPanelNode(PermanentOperator):
             requested_parent = message.get("parent_instance_id")
             requested_operator = message.get("operator_name")
             requested_generation = message.get("generation_instance_id")
+            watchdog_enabled = message.get("enabled")
+            if action == "watchdog" and not isinstance(watchdog_enabled, bool):
+                raise ValueError("守护开关必须是布尔值")
             if not all(
                 isinstance(value, str) and value
                 for value in (requested_node_id, requested_operator)
@@ -309,6 +330,8 @@ class C2CPanelNode(PermanentOperator):
                         result = target_executor.stop_business(
                             requested_generation
                         )
+                    elif action == "watchdog":
+                        result = target_executor.set_watchdog(watchdog_enabled)
                     else:
                         result = target_executor.terminate_business(
                             requested_generation
@@ -327,6 +350,7 @@ class C2CPanelNode(PermanentOperator):
                     operator_name,
                     action,
                     requested_generation,
+                    watchdog_enabled,
                 )
             return {
                 "type": "business_ack",
@@ -524,6 +548,7 @@ class C2CPanelNode(PermanentOperator):
         operator_name: Optional[str],
         action: str,
         generation_instance_id: Optional[str] = None,
+        watchdog_enabled: Optional[bool] = None,
     ) -> dict:
         message_type = f"business_{action}"
         transport = C2CNodeTransport(self.c2c.client, lambda: False)
@@ -535,6 +560,8 @@ class C2CPanelNode(PermanentOperator):
             request["operator_name"] = operator_name
         if generation_instance_id is not None:
             request["generation_instance_id"] = generation_instance_id
+        if action == "watchdog":
+            request["enabled"] = watchdog_enabled
         responses = transport.request(
             identifier,
             request,

@@ -16,7 +16,7 @@ T = TypeVar("T", bound="MarketplaceProject")
 
 @_attrs_define
 class MarketplaceProject:
-    """s1006 (Q60). A buyer's posted brief.
+    """A buyer's posted brief.
 
     Attributes:
         id (UUID):

@@ -156,7 +156,7 @@ fn the_compile_path_announces_before_dispatching() {
         .find("compile_notice(")
         .expect("compile() must ask for the notice");
     let dispatch = src
-        .find(".compile_with_options(zreq")
+        .find(".compile_streaming_with_options(")
         .expect("compile() must dispatch to zccache");
     assert!(
         announce < dispatch,
@@ -636,7 +636,7 @@ async fn pinned_embedded_hook_marks_real_soldr_daemon_test_rustc_exclusive() {
             "src/lib.rs".into(),
         ],
         cwd: project.clone().into(),
-        env: std::env::vars()
+        env: soldr_core::core::snapshot_vars()
             .filter(|(key, _)| key != "RUSTUP_TOOLCHAIN")
             .chain(std::iter::once((
                 "RUSTUP_TOOLCHAIN".into(),

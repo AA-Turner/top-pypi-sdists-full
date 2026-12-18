@@ -10,13 +10,14 @@ from ...client import AuthenticatedClient, Client
 from ...models.chat_reply_create import ChatReplyCreate
 from ...models.chat_reply_result import ChatReplyResult
 from ...models.error import Error
-from ...types import Response
+from ...models.reply_to_chat_conversation_files_body import ReplyToChatConversationFilesBody
+from ...types import UNSET, Response
 
 
 def _get_kwargs(
     conversation_id: UUID,
     *,
-    body: ChatReplyCreate,
+    body: ChatReplyCreate | ReplyToChatConversationFilesBody | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
 
@@ -27,9 +28,14 @@ def _get_kwargs(
         ),
     }
 
-    _kwargs["json"] = body.to_dict()
+    if isinstance(body, ChatReplyCreate):
+        _kwargs["json"] = body.to_dict()
 
-    headers["Content-Type"] = "application/json"
+        headers["Content-Type"] = "application/json"
+    if isinstance(body, ReplyToChatConversationFilesBody):
+        _kwargs["files"] = body.to_multipart()
+
+        headers["Content-Type"] = "multipart/form-data; boundary=+++"
 
     _kwargs["headers"] = headers
     return _kwargs
@@ -84,16 +90,19 @@ def sync_detailed(
     conversation_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-    body: ChatReplyCreate,
+    body: ChatReplyCreate | ReplyToChatConversationFilesBody | Unset = UNSET,
 ) -> Response[ChatReplyResult | Error]:
     """An operator answers a visitor.
 
      Requires `livechat.reply`. Claims the conversation for the caller if nobody has it yet, so the
-    assistant stops answering over the top of a person.
+    assistant stops answering over the top of a person. Send multipart with a `file` (and an optional
+    `message`) to send a file: it is scanned on our platform like a visitor's file (10 MB, allow-listed
+    types); an infected file is refused (422) and its bytes deleted.
 
     Args:
         conversation_id (UUID):
         body (ChatReplyCreate):
+        body (ReplyToChatConversationFilesBody):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -119,16 +128,19 @@ def sync(
     conversation_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-    body: ChatReplyCreate,
+    body: ChatReplyCreate | ReplyToChatConversationFilesBody | Unset = UNSET,
 ) -> ChatReplyResult | Error | None:
     """An operator answers a visitor.
 
      Requires `livechat.reply`. Claims the conversation for the caller if nobody has it yet, so the
-    assistant stops answering over the top of a person.
+    assistant stops answering over the top of a person. Send multipart with a `file` (and an optional
+    `message`) to send a file: it is scanned on our platform like a visitor's file (10 MB, allow-listed
+    types); an infected file is refused (422) and its bytes deleted.
 
     Args:
         conversation_id (UUID):
         body (ChatReplyCreate):
+        body (ReplyToChatConversationFilesBody):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -149,16 +161,19 @@ async def asyncio_detailed(
     conversation_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-    body: ChatReplyCreate,
+    body: ChatReplyCreate | ReplyToChatConversationFilesBody | Unset = UNSET,
 ) -> Response[ChatReplyResult | Error]:
     """An operator answers a visitor.
 
      Requires `livechat.reply`. Claims the conversation for the caller if nobody has it yet, so the
-    assistant stops answering over the top of a person.
+    assistant stops answering over the top of a person. Send multipart with a `file` (and an optional
+    `message`) to send a file: it is scanned on our platform like a visitor's file (10 MB, allow-listed
+    types); an infected file is refused (422) and its bytes deleted.
 
     Args:
         conversation_id (UUID):
         body (ChatReplyCreate):
+        body (ReplyToChatConversationFilesBody):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -182,16 +197,19 @@ async def asyncio(
     conversation_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-    body: ChatReplyCreate,
+    body: ChatReplyCreate | ReplyToChatConversationFilesBody | Unset = UNSET,
 ) -> ChatReplyResult | Error | None:
     """An operator answers a visitor.
 
      Requires `livechat.reply`. Claims the conversation for the caller if nobody has it yet, so the
-    assistant stops answering over the top of a person.
+    assistant stops answering over the top of a person. Send multipart with a `file` (and an optional
+    `message`) to send a file: it is scanned on our platform like a visitor's file (10 MB, allow-listed
+    types); an infected file is refused (422) and its bytes deleted.
 
     Args:
         conversation_id (UUID):
         body (ChatReplyCreate):
+        body (ReplyToChatConversationFilesBody):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

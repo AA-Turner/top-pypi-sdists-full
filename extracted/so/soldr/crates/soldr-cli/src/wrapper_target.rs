@@ -95,7 +95,7 @@ pub fn record_target_dir_in_registry(rustc_args: &[String]) -> TargetTouchPath {
 /// canonical-on-best-effort comparison so different casings or
 /// absolute-vs-canonical forms of the same path still match.
 pub(crate) fn target_registry_memo_matches(resolved: &Path) -> bool {
-    let raw = match std::env::var_os(TARGET_REGISTRY_RECORDED_ENV_VAR) {
+    let raw = match crate::core::EnvKey::SoldrTargetRegistryRecorded.get_os() {
         Some(v) if !v.is_empty() => v,
         _ => return false,
     };
@@ -124,7 +124,8 @@ pub(crate) fn target_registry_memo_matches(resolved: &Path) -> bool {
 /// `RUSTC_WRAPPER=soldr`), where there may be no daemon at all and #474 exists
 /// to avoid paying a connect attempt per invocation.
 pub fn read_build_session_id_env() -> Option<u64> {
-    std::env::var(crate::cache_lib::SOLDR_BUILD_SESSION_ID_ENV_VAR)
+    crate::core::EnvKey::SoldrBuildSessionId
+        .var()
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
 }
@@ -137,38 +138,12 @@ mod memo_tests {
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    struct EnvGuard {
-        key: &'static str,
-        previous: Option<OsString>,
-    }
-
-    impl EnvGuard {
-        fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
-            let previous = std::env::var_os(key);
-            std::env::set_var(key, value);
-            Self { key, previous }
-        }
-        fn remove(key: &'static str) -> Self {
-            let previous = std::env::var_os(key);
-            std::env::remove_var(key);
-            Self { key, previous }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            if let Some(v) = &self.previous {
-                std::env::set_var(self.key, v);
-            } else {
-                std::env::remove_var(self.key);
-            }
-        }
-    }
+    type EnvGuard = soldr_core::test_util::ScopedEnv;
 
     #[test]
     fn memo_returns_false_when_env_unset() {
         let _lock = ENV_LOCK.lock();
-        let _g = EnvGuard::remove(TARGET_REGISTRY_RECORDED_ENV_VAR);
+        let _g = EnvGuard::remove(crate::core::EnvKey::SoldrTargetRegistryRecorded);
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         assert!(!target_registry_memo_matches(temp.path()));
     }
@@ -176,7 +151,7 @@ mod memo_tests {
     #[test]
     fn memo_returns_false_when_env_empty() {
         let _lock = ENV_LOCK.lock();
-        let _g = EnvGuard::set(TARGET_REGISTRY_RECORDED_ENV_VAR, "");
+        let _g = EnvGuard::set(crate::core::EnvKey::SoldrTargetRegistryRecorded, "");
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         assert!(!target_registry_memo_matches(temp.path()));
     }
@@ -185,7 +160,10 @@ mod memo_tests {
     fn memo_matches_exact_path() {
         let _lock = ENV_LOCK.lock();
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
-        let _g = EnvGuard::set(TARGET_REGISTRY_RECORDED_ENV_VAR, temp.path().as_os_str());
+        let _g = EnvGuard::set(
+            crate::core::EnvKey::SoldrTargetRegistryRecorded,
+            temp.path().as_os_str(),
+        );
         assert!(target_registry_memo_matches(temp.path()));
     }
 
@@ -194,7 +172,10 @@ mod memo_tests {
         let _lock = ENV_LOCK.lock();
         let a = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let b = kernal_api::fs::TemporaryDirectory::new().unwrap();
-        let _g = EnvGuard::set(TARGET_REGISTRY_RECORDED_ENV_VAR, a.path().as_os_str());
+        let _g = EnvGuard::set(
+            crate::core::EnvKey::SoldrTargetRegistryRecorded,
+            a.path().as_os_str(),
+        );
         assert!(!target_registry_memo_matches(b.path()));
     }
 
@@ -205,7 +186,10 @@ mod memo_tests {
         let _lock = ENV_LOCK.lock();
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let canonical = std::fs::canonicalize(temp.path()).unwrap();
-        let _g = EnvGuard::set(TARGET_REGISTRY_RECORDED_ENV_VAR, canonical.as_os_str());
+        let _g = EnvGuard::set(
+            crate::core::EnvKey::SoldrTargetRegistryRecorded,
+            canonical.as_os_str(),
+        );
         // The wrapper's `resolved` may come in as the non-canonical
         // tempfile path; both routes should compare equal.
         assert!(target_registry_memo_matches(temp.path()));

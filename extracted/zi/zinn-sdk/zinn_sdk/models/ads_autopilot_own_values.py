@@ -11,9 +11,9 @@ T = TypeVar("T", bound="AdsAutopilotOwnValues")
 
 @_attrs_define
 class AdsAutopilotOwnValues:
-    """WASTEFIX r3 (za-79) — "Automatic actions, your values": each threshold the waste autopilot decides by, the
-    customer's value beside the recommended one (the screen's "Recommended" label and "Reset to recommended"). Set
-    through `updateAdsConnection` (`waste_threshold_minor`, `cluster_min_terms`, `modes.negatives`).
+    """WASTEFIX r3 — "Automatic actions, your values": each threshold the waste autopilot decides by, the customer's value
+    beside the recommended one (the screen's "Recommended" label and "Reset to recommended"). Set through
+    `updateAdsConnection` (`waste_threshold_minor`, `cluster_min_terms`, `modes.negatives`).
 
         Attributes:
             currency (str): The account currency (ISO 4217); empty before the first sync.

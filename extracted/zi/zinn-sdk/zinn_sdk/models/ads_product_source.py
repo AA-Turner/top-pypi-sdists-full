@@ -21,7 +21,7 @@ T = TypeVar("T", bound="AdsProductSource")
 
 @_attrs_define
 class AdsProductSource:
-    """A connected product analytics project (za-190). The API key is never returned.
+    """A connected product analytics project. The API key is never returned.
 
     Attributes:
         id (UUID):

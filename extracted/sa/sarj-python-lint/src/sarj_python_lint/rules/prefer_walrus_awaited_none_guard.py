@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, final, override
 
@@ -220,7 +221,7 @@ def none_guard_candidates(
 
 
 def _guard_candidate(
-    body: list[ast.stmt],
+    body: Sequence[ast.stmt],
     index: int,
     context: PythonFileContext,
     code: str,
@@ -251,7 +252,7 @@ def _context_guard(
     statement: ast.stmt,
     guard: ast.stmt,
     source: str,
-    source_lines: list[str],
+    source_lines: Sequence[str],
     comment_lines: frozenset[int],
 ) -> _ContextGuard | None:
     if not isinstance(statement, ast.With | ast.AsyncWith) or not statement.body or not isinstance(guard, ast.If):
@@ -303,7 +304,7 @@ def _candidate(
     assignment: ast.stmt,
     guard: ast.stmt,
     source: str,
-    source_lines: list[str],
+    source_lines: Sequence[str],
     comment_lines: frozenset[int],
     *,
     awaited: bool,
@@ -331,7 +332,6 @@ def _candidate(
     is_not_none = _none_guard_kind(guard.test, name)
     if is_not_none is None or _loads_name(assignment.value, name):
         return None
-    terminal = guard.body[-1]
     usage = _NameUsage(name)
     for statement in guard.body:
         usage.visit(statement)
@@ -346,16 +346,24 @@ def _candidate(
     original_line = source_lines[assignment.lineno - 1]
     indentation = original_line[: len(original_line) - len(original_line.lstrip())].expandtabs(8)
     combined = f"{indentation}if ({name} := {expression.strip()}) is {'not ' if is_not_none else ''}None:"
-    if guard.lineno in comment_lines:
-        header = source_lines[guard.lineno - 1]
-        combined = f"{combined}{header[header.index(':', guard.test.end_col_offset or 0) + 1 :].rstrip()}"
-    elif terminal.lineno == guard.lineno:
-        if (terminal_source := ast.get_source_segment(source, terminal)) is None:
-            return None
-        combined = f"{combined} {terminal_source.strip()}"
-    if len(combined) > (_COMPACT_LINE_LENGTH if compact else _MAX_COMBINED_LINE_LENGTH):
+    suffix = _guard_inline_suffix(guard, source, source_lines, comment_lines)
+    if suffix is None or len(combined) + len(suffix) > (_COMPACT_LINE_LENGTH if compact else _MAX_COMBINED_LINE_LENGTH):
         return None
     return _WalrusCandidate(name, assignment.value, is_not_none)
+
+
+def _guard_inline_suffix(
+    guard: ast.If, source: str, source_lines: Sequence[str], comment_lines: frozenset[int]
+) -> str | None:
+    if guard.lineno in comment_lines:
+        header = source_lines[guard.lineno - 1].encode("utf-8")
+        colon = header.partition(b"#")[0].find(b":", guard.test.end_col_offset or 0)
+        return None if colon == -1 else header[colon + 1 :].decode("utf-8").rstrip()
+    terminal = guard.body[-1]
+    if terminal.lineno != guard.lineno:
+        return ""
+    terminal_source = ast.get_source_segment(source, terminal)
+    return None if terminal_source is None else f" {terminal_source.strip()}"
 
 
 def _lookup_value(value: ast.expr, *, awaited: bool) -> bool:
@@ -387,7 +395,7 @@ def _loads_name(node: ast.AST, name: str) -> bool:
     )
 
 
-def name_flow(statements: list[ast.stmt], name: str) -> _NameFlow:
+def name_flow(statements: Sequence[ast.stmt], name: str) -> _NameFlow:
     for statement in statements:
         usage = _NameUsage(name)
         usage.visit(statement)

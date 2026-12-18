@@ -19,8 +19,8 @@ class AdsControls:
         killed (bool):
         killed_at (datetime.datetime | None):
         daily_email (bool):
-        report_email (bool): za-08: the weekly return-on-ad-spend e-mail (Mondays) and the monthly growth review (the
-            1st) are sent. True until the customer switches them off.
+        report_email (bool): The weekly return-on-ad-spend e-mail (Mondays) and the monthly growth review (the 1st) are
+            sent. True until the customer switches them off.
         global_killed (bool):
     """
 

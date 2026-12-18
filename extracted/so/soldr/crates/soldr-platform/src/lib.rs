@@ -20,6 +20,8 @@
 
 use std::cfg_select;
 
+#[allow(dead_code)] // The bootstrap module expands every registered key.
+mod bootstrap_env;
 mod platform;
 pub use platform::{executable, fs, host, ipc, process, sync, wait};
 
@@ -28,17 +30,17 @@ cfg_select! {
         mod platform_win;
         pub(crate) use platform_win as platform_imp;
         const WINDOWS_FLUSH_SEMANTICS: bool = true;
-    },
+    }
     target_os = "linux" => {
         mod platform_linux;
         pub(crate) use platform_linux as platform_imp;
         const WINDOWS_FLUSH_SEMANTICS: bool = false;
-    },
+    }
     target_os = "macos" => {
         mod platform_macos;
         pub(crate) use platform_macos as platform_imp;
         const WINDOWS_FLUSH_SEMANTICS: bool = false;
-    },
+    }
 }
 
 pub mod durability;

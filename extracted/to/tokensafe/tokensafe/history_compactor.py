@@ -412,11 +412,45 @@ def _clean_goal_text(text: str) -> str:
         first_line = first_line[:117] + "..."
     return first_line
 
+
+_ACTIVE_REQUEST_MAX_CHARS = int(os.environ.get("TOKENSAFE_ACTIVE_REQUEST_MAX_CHARS", "32000"))
+
+
+def _full_goal_text(text: str) -> str:
+    """The user's active request kept verbatim; only an oversized prompt is clipped head+tail."""
+    if not text:
+        return ""
+    cleaned = str(text).strip()
+    if len(cleaned) <= _ACTIVE_REQUEST_MAX_CHARS:
+        return cleaned
+    head = int(_ACTIVE_REQUEST_MAX_CHARS * 0.7)
+    tail = _ACTIVE_REQUEST_MAX_CHARS - head
+    return (
+        f"{cleaned[:head].rstrip()}\n"
+        f"... [middle truncated; original {len(cleaned)} chars] ...\n"
+        f"{cleaned[-tail:].lstrip()}"
+    )
+
 def _step_role(step: dict) -> str:
     role = str(step.get("role") or "")
     if not role and isinstance(step.get("message"), dict):
         role = str(step["message"].get("role") or "")
     return role
+
+
+def _normalize_step(step: dict) -> dict:
+    """A model-io record whose newest message is the user prompt is the turn
+    boundary the digest looks for; give it a user role so both the incremental
+    fold and the step-based builder see the same turn boundary."""
+    if (
+        isinstance(step, dict)
+        and step.get("type") == "model_io"
+        and _model_io_parts(step)[2]
+        and _step_role(step) != "user"
+    ):
+        step = dict(step)
+        step["role"] = "user"
+    return step
 
 
 def _is_user_step(step: dict) -> bool:
@@ -439,7 +473,7 @@ def _tool_summary(tool: Optional[Tuple[str, dict]]) -> Optional[Dict[str, str]]:
     }
 
 
-_FOLD_STATE_VERSION = 2
+_FOLD_STATE_VERSION = 3
 _FOLD_CACHE_MAX = 16
 _FOLD_HEAD_BYTES = 256
 _FOLD_TAIL_BYTES = 64
@@ -461,6 +495,7 @@ def _new_fold_state() -> Dict[str, Any]:
         "executed_commands": [],
         "key_turns": [],
         "goal": "",
+        "goal_full": "",
         "fallback_goal": "",
         "last_tool": None,
     }
@@ -481,10 +516,7 @@ def _apply_transcript_line(state: Dict[str, Any], line: str) -> None:
     state["steps"] += 1
     if not isinstance(step, dict):
         return
-    # A model-io record whose newest message is the user's prompt is the turn
-    # boundary the digest looks for.
-    if step.get("type") == "model_io" and _model_io_parts(step)[2]:
-        step["role"] = "user"
+    step = _normalize_step(step)
 
     text = _extract_step_text(step)
     if text:
@@ -500,6 +532,7 @@ def _apply_transcript_line(state: Dict[str, Any], line: str) -> None:
             cleaned = _clean_goal_text(prompt)
             if cleaned:
                 state["goal"] = cleaned
+                state["goal_full"] = _full_goal_text(prompt)
     if not state["fallback_goal"] and not _is_injected_prompt(text):
         cleaned = _clean_goal_text(text)
         if cleaned and len(cleaned) > 15:
@@ -564,6 +597,7 @@ class HistoryCompactor:
         read_files,
         edited_files,
         executed_commands: List[str],
+        active_request_full: str = "",
     ) -> Tuple[str, Dict[str, str]]:
         if not active_goal:
             active_goal = "Resume multi-step task execution"
@@ -610,6 +644,8 @@ class HistoryCompactor:
             "last_state": last_state,
             "next_focus": next_focus,
         }
+        if active_request_full and active_request_full.strip() != active_goal.strip():
+            digest_dict["active_request"] = active_request_full
 
         digest_lines = [
             "[Post-Compaction Orientation Digest]:",
@@ -617,6 +653,9 @@ class HistoryCompactor:
             f"2. Last State: {last_state}",
             f"3. Next Focus: {next_focus}",
         ]
+        if active_request_full and active_request_full.strip() != active_goal.strip():
+            digest_lines.append("4. Active Request (verbatim):")
+            digest_lines.append(active_request_full)
         return "\n".join(digest_lines), digest_dict
 
     @classmethod
@@ -633,9 +672,12 @@ class HistoryCompactor:
         2. Last State: the most recent action/operation performed
         3. Next Focus: clear immediate resumption directive
         """
-        # 1. Active Goal
+        # 1. Active Goal (and the verbatim request behind it, exactly as the
+        # incremental fold records them)
         active_goal = ""
+        active_request_full = ""
         for step in reversed(steps):
+            step = _normalize_step(step)
             if _is_user_step(step):
                 raw_txt = _goal_text(step)
                 if not raw_txt or _is_injected_prompt(raw_txt):
@@ -643,6 +685,7 @@ class HistoryCompactor:
                 cleaned = _clean_goal_text(raw_txt)
                 if cleaned:
                     active_goal = cleaned
+                    active_request_full = _full_goal_text(raw_txt)
                     break
 
         if not active_goal:
@@ -664,7 +707,10 @@ class HistoryCompactor:
                 last_tool = _tool_summary(tcs[-1])
                 break
 
-        return cls._compose_digest(active_goal, last_tool, read_files, edited_files, executed_commands)
+        return cls._compose_digest(
+            active_goal, last_tool, read_files, edited_files, executed_commands,
+            active_request_full=active_request_full,
+        )
 
     # ------------------------------------------------------------------
     # Incremental transcript state
@@ -835,6 +881,7 @@ class HistoryCompactor:
             read_files,
             edited_files,
             executed_commands,
+            active_request_full=str(state.get("goal_full") or ""),
         )
 
         ledger_lines = ["[TOCP State Ledger]:"]

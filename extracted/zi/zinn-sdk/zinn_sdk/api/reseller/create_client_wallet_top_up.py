@@ -112,11 +112,11 @@ def sync_detailed(
     card: nothing is written and no gateway is asked. Show the customer a choice of card, PayPal or
     crypto for the same amount, then repeat the request on the chosen `gateway` (1108#13).
 
-    ⚖️ **Credit bought from Zinn® is never refundable, including on account closure, and never expires**
-    (owner ruling 2026-08-22). Call `GET /v1/wallet/top-ups/estimate` first and show the customer what
-    they will receive. ⚖️ We absorb the top-up fee on every rail (owner ruling 2026-11-21, "top up 50,
-    get 50"): a top-up paid in full credits the full amount; a crypto invoice paid only in part credits
-    what was sent. Requires `billing.payment.manage`.
+    ⚖️ **Credit bought from Zinn® is never refundable, including on account closure, and never
+    expires**. Call `GET /v1/wallet/top-ups/estimate` first and show the customer what they will
+    receive. ⚖️ We absorb the top-up fee on every rail ("top up 50, get 50"): a top-up paid in full
+    credits the full amount; a crypto invoice paid only in part credits what was sent. Requires
+    `billing.payment.manage`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -163,11 +163,11 @@ def sync(
     card: nothing is written and no gateway is asked. Show the customer a choice of card, PayPal or
     crypto for the same amount, then repeat the request on the chosen `gateway` (1108#13).
 
-    ⚖️ **Credit bought from Zinn® is never refundable, including on account closure, and never expires**
-    (owner ruling 2026-08-22). Call `GET /v1/wallet/top-ups/estimate` first and show the customer what
-    they will receive. ⚖️ We absorb the top-up fee on every rail (owner ruling 2026-11-21, "top up 50,
-    get 50"): a top-up paid in full credits the full amount; a crypto invoice paid only in part credits
-    what was sent. Requires `billing.payment.manage`.
+    ⚖️ **Credit bought from Zinn® is never refundable, including on account closure, and never
+    expires**. Call `GET /v1/wallet/top-ups/estimate` first and show the customer what they will
+    receive. ⚖️ We absorb the top-up fee on every rail ("top up 50, get 50"): a top-up paid in full
+    credits the full amount; a crypto invoice paid only in part credits what was sent. Requires
+    `billing.payment.manage`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -209,11 +209,11 @@ async def asyncio_detailed(
     card: nothing is written and no gateway is asked. Show the customer a choice of card, PayPal or
     crypto for the same amount, then repeat the request on the chosen `gateway` (1108#13).
 
-    ⚖️ **Credit bought from Zinn® is never refundable, including on account closure, and never expires**
-    (owner ruling 2026-08-22). Call `GET /v1/wallet/top-ups/estimate` first and show the customer what
-    they will receive. ⚖️ We absorb the top-up fee on every rail (owner ruling 2026-11-21, "top up 50,
-    get 50"): a top-up paid in full credits the full amount; a crypto invoice paid only in part credits
-    what was sent. Requires `billing.payment.manage`.
+    ⚖️ **Credit bought from Zinn® is never refundable, including on account closure, and never
+    expires**. Call `GET /v1/wallet/top-ups/estimate` first and show the customer what they will
+    receive. ⚖️ We absorb the top-up fee on every rail ("top up 50, get 50"): a top-up paid in full
+    credits the full amount; a crypto invoice paid only in part credits what was sent. Requires
+    `billing.payment.manage`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -258,11 +258,11 @@ async def asyncio(
     card: nothing is written and no gateway is asked. Show the customer a choice of card, PayPal or
     crypto for the same amount, then repeat the request on the chosen `gateway` (1108#13).
 
-    ⚖️ **Credit bought from Zinn® is never refundable, including on account closure, and never expires**
-    (owner ruling 2026-08-22). Call `GET /v1/wallet/top-ups/estimate` first and show the customer what
-    they will receive. ⚖️ We absorb the top-up fee on every rail (owner ruling 2026-11-21, "top up 50,
-    get 50"): a top-up paid in full credits the full amount; a crypto invoice paid only in part credits
-    what was sent. Requires `billing.payment.manage`.
+    ⚖️ **Credit bought from Zinn® is never refundable, including on account closure, and never
+    expires**. Call `GET /v1/wallet/top-ups/estimate` first and show the customer what they will
+    receive. ⚖️ We absorb the top-up fee on every rail ("top up 50, get 50"): a top-up paid in full
+    credits the full amount; a crypto invoice paid only in part credits what was sent. Requires
+    `billing.payment.manage`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

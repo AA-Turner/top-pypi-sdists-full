@@ -78,10 +78,10 @@ def sync_detailed(
 ) -> Response[CancellationSurveyPreview | Error]:
     """The exit survey for this plan, and whether the free-month stay offer applies.
 
-     A read that changes nothing (owner order 2026-12-05, DAY-0928): the reasons a customer picks from
-    before a cancel or close, the plan's monthly value, and whether the one free month offered instead
-    of leaving applies (`free_month.eligible`; never on a $0 or complimentary plan, nor while periods
-    are owed). Requires `billing.payment.manage`; another tenant's plan is `404`.
+     A read that changes nothing: the reasons a customer picks from before a cancel or close, the plan's
+    monthly value, and whether the one free month offered instead of leaving applies
+    (`free_month.eligible`; never on a $0 or complimentary plan, nor while periods are owed). Requires
+    `billing.payment.manage`; another tenant's plan is `404`.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -113,10 +113,10 @@ def sync(
 ) -> CancellationSurveyPreview | Error | None:
     """The exit survey for this plan, and whether the free-month stay offer applies.
 
-     A read that changes nothing (owner order 2026-12-05, DAY-0928): the reasons a customer picks from
-    before a cancel or close, the plan's monthly value, and whether the one free month offered instead
-    of leaving applies (`free_month.eligible`; never on a $0 or complimentary plan, nor while periods
-    are owed). Requires `billing.payment.manage`; another tenant's plan is `404`.
+     A read that changes nothing: the reasons a customer picks from before a cancel or close, the plan's
+    monthly value, and whether the one free month offered instead of leaving applies
+    (`free_month.eligible`; never on a $0 or complimentary plan, nor while periods are owed). Requires
+    `billing.payment.manage`; another tenant's plan is `404`.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -143,10 +143,10 @@ async def asyncio_detailed(
 ) -> Response[CancellationSurveyPreview | Error]:
     """The exit survey for this plan, and whether the free-month stay offer applies.
 
-     A read that changes nothing (owner order 2026-12-05, DAY-0928): the reasons a customer picks from
-    before a cancel or close, the plan's monthly value, and whether the one free month offered instead
-    of leaving applies (`free_month.eligible`; never on a $0 or complimentary plan, nor while periods
-    are owed). Requires `billing.payment.manage`; another tenant's plan is `404`.
+     A read that changes nothing: the reasons a customer picks from before a cancel or close, the plan's
+    monthly value, and whether the one free month offered instead of leaving applies
+    (`free_month.eligible`; never on a $0 or complimentary plan, nor while periods are owed). Requires
+    `billing.payment.manage`; another tenant's plan is `404`.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -176,10 +176,10 @@ async def asyncio(
 ) -> CancellationSurveyPreview | Error | None:
     """The exit survey for this plan, and whether the free-month stay offer applies.
 
-     A read that changes nothing (owner order 2026-12-05, DAY-0928): the reasons a customer picks from
-    before a cancel or close, the plan's monthly value, and whether the one free month offered instead
-    of leaving applies (`free_month.eligible`; never on a $0 or complimentary plan, nor while periods
-    are owed). Requires `billing.payment.manage`; another tenant's plan is `404`.
+     A read that changes nothing: the reasons a customer picks from before a cancel or close, the plan's
+    monthly value, and whether the one free month offered instead of leaving applies
+    (`free_month.eligible`; never on a $0 or complimentary plan, nor while periods are owed). Requires
+    `billing.payment.manage`; another tenant's plan is `404`.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

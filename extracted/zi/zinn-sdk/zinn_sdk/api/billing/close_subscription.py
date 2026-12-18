@@ -115,16 +115,16 @@ def sync_detailed(
 ) -> Response[Error | SubscriptionCancelled | SubscriptionClosed]:
     """Close a plan now; its sites go offline at once.
 
-     **Close now** (owner answer A032, ANS-032). The plan ends at once (`canceled`), the final period's
-    usage is invoiced, and every site on it is suspended, so backups follow the suspended-site keep
-    rule. No refund, unless `claim_money_back` is true AND the 30-day money-back guarantee applies
-    (A260): then a Zinn® credit refund request is opened in the same transaction, and a refused refund
-    rolls the close back. An ineligible claim is refused (`422`, `MONEY_BACK_NOT_ELIGIBLE`) before
-    anything changes. Any PayPal agreement and NOWPayments plan is cancelled at the provider FIRST; a
-    refused PayPal cancel refuses the close with the plan untouched. `confirm` must be `true`. Requires
-    `billing.payment.manage`; another tenant's plan is `404`. Audited as `billing.subscription.closed`.
-    **The exit survey is required** (DAY-0928), exactly as on `cancelSubscription`; `accept_free_month:
-    true` keeps the plan with one free month and closes nothing (`confirm` is then not needed).
+     **Close now**. The plan ends at once (`canceled`), the final period's usage is invoiced, and every
+    site on it is suspended, so backups follow the suspended-site keep rule. No refund, unless
+    `claim_money_back` is true AND the 30-day money-back guarantee applies (A260): then a Zinn® credit
+    refund request is opened in the same transaction, and a refused refund rolls the close back. An
+    ineligible claim is refused (`422`, `MONEY_BACK_NOT_ELIGIBLE`) before anything changes. Any PayPal
+    agreement and NOWPayments plan is cancelled at the provider FIRST; a refused PayPal cancel refuses
+    the close with the plan untouched. `confirm` must be `true`. Requires `billing.payment.manage`;
+    another tenant's plan is `404`. Audited as `billing.subscription.closed`. **The exit survey is
+    required**, exactly as on `cancelSubscription`; `accept_free_month: true` keeps the plan with one
+    free month and closes nothing (`confirm` is then not needed).
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -160,16 +160,16 @@ def sync(
 ) -> Error | SubscriptionCancelled | SubscriptionClosed | None:
     """Close a plan now; its sites go offline at once.
 
-     **Close now** (owner answer A032, ANS-032). The plan ends at once (`canceled`), the final period's
-    usage is invoiced, and every site on it is suspended, so backups follow the suspended-site keep
-    rule. No refund, unless `claim_money_back` is true AND the 30-day money-back guarantee applies
-    (A260): then a Zinn® credit refund request is opened in the same transaction, and a refused refund
-    rolls the close back. An ineligible claim is refused (`422`, `MONEY_BACK_NOT_ELIGIBLE`) before
-    anything changes. Any PayPal agreement and NOWPayments plan is cancelled at the provider FIRST; a
-    refused PayPal cancel refuses the close with the plan untouched. `confirm` must be `true`. Requires
-    `billing.payment.manage`; another tenant's plan is `404`. Audited as `billing.subscription.closed`.
-    **The exit survey is required** (DAY-0928), exactly as on `cancelSubscription`; `accept_free_month:
-    true` keeps the plan with one free month and closes nothing (`confirm` is then not needed).
+     **Close now**. The plan ends at once (`canceled`), the final period's usage is invoiced, and every
+    site on it is suspended, so backups follow the suspended-site keep rule. No refund, unless
+    `claim_money_back` is true AND the 30-day money-back guarantee applies (A260): then a Zinn® credit
+    refund request is opened in the same transaction, and a refused refund rolls the close back. An
+    ineligible claim is refused (`422`, `MONEY_BACK_NOT_ELIGIBLE`) before anything changes. Any PayPal
+    agreement and NOWPayments plan is cancelled at the provider FIRST; a refused PayPal cancel refuses
+    the close with the plan untouched. `confirm` must be `true`. Requires `billing.payment.manage`;
+    another tenant's plan is `404`. Audited as `billing.subscription.closed`. **The exit survey is
+    required**, exactly as on `cancelSubscription`; `accept_free_month: true` keeps the plan with one
+    free month and closes nothing (`confirm` is then not needed).
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -200,16 +200,16 @@ async def asyncio_detailed(
 ) -> Response[Error | SubscriptionCancelled | SubscriptionClosed]:
     """Close a plan now; its sites go offline at once.
 
-     **Close now** (owner answer A032, ANS-032). The plan ends at once (`canceled`), the final period's
-    usage is invoiced, and every site on it is suspended, so backups follow the suspended-site keep
-    rule. No refund, unless `claim_money_back` is true AND the 30-day money-back guarantee applies
-    (A260): then a Zinn® credit refund request is opened in the same transaction, and a refused refund
-    rolls the close back. An ineligible claim is refused (`422`, `MONEY_BACK_NOT_ELIGIBLE`) before
-    anything changes. Any PayPal agreement and NOWPayments plan is cancelled at the provider FIRST; a
-    refused PayPal cancel refuses the close with the plan untouched. `confirm` must be `true`. Requires
-    `billing.payment.manage`; another tenant's plan is `404`. Audited as `billing.subscription.closed`.
-    **The exit survey is required** (DAY-0928), exactly as on `cancelSubscription`; `accept_free_month:
-    true` keeps the plan with one free month and closes nothing (`confirm` is then not needed).
+     **Close now**. The plan ends at once (`canceled`), the final period's usage is invoiced, and every
+    site on it is suspended, so backups follow the suspended-site keep rule. No refund, unless
+    `claim_money_back` is true AND the 30-day money-back guarantee applies (A260): then a Zinn® credit
+    refund request is opened in the same transaction, and a refused refund rolls the close back. An
+    ineligible claim is refused (`422`, `MONEY_BACK_NOT_ELIGIBLE`) before anything changes. Any PayPal
+    agreement and NOWPayments plan is cancelled at the provider FIRST; a refused PayPal cancel refuses
+    the close with the plan untouched. `confirm` must be `true`. Requires `billing.payment.manage`;
+    another tenant's plan is `404`. Audited as `billing.subscription.closed`. **The exit survey is
+    required**, exactly as on `cancelSubscription`; `accept_free_month: true` keeps the plan with one
+    free month and closes nothing (`confirm` is then not needed).
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -243,16 +243,16 @@ async def asyncio(
 ) -> Error | SubscriptionCancelled | SubscriptionClosed | None:
     """Close a plan now; its sites go offline at once.
 
-     **Close now** (owner answer A032, ANS-032). The plan ends at once (`canceled`), the final period's
-    usage is invoiced, and every site on it is suspended, so backups follow the suspended-site keep
-    rule. No refund, unless `claim_money_back` is true AND the 30-day money-back guarantee applies
-    (A260): then a Zinn® credit refund request is opened in the same transaction, and a refused refund
-    rolls the close back. An ineligible claim is refused (`422`, `MONEY_BACK_NOT_ELIGIBLE`) before
-    anything changes. Any PayPal agreement and NOWPayments plan is cancelled at the provider FIRST; a
-    refused PayPal cancel refuses the close with the plan untouched. `confirm` must be `true`. Requires
-    `billing.payment.manage`; another tenant's plan is `404`. Audited as `billing.subscription.closed`.
-    **The exit survey is required** (DAY-0928), exactly as on `cancelSubscription`; `accept_free_month:
-    true` keeps the plan with one free month and closes nothing (`confirm` is then not needed).
+     **Close now**. The plan ends at once (`canceled`), the final period's usage is invoiced, and every
+    site on it is suspended, so backups follow the suspended-site keep rule. No refund, unless
+    `claim_money_back` is true AND the 30-day money-back guarantee applies (A260): then a Zinn® credit
+    refund request is opened in the same transaction, and a refused refund rolls the close back. An
+    ineligible claim is refused (`422`, `MONEY_BACK_NOT_ELIGIBLE`) before anything changes. Any PayPal
+    agreement and NOWPayments plan is cancelled at the provider FIRST; a refused PayPal cancel refuses
+    the close with the plan untouched. `confirm` must be `true`. Requires `billing.payment.manage`;
+    another tenant's plan is `404`. Audited as `billing.subscription.closed`. **The exit survey is
+    required**, exactly as on `cancelSubscription`; `accept_free_month: true` keeps the plan with one
+    free month and closes nothing (`confirm` is then not needed).
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

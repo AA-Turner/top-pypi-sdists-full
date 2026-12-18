@@ -86,9 +86,9 @@ def sync_detailed(
 ) -> Response[Error | SiteAppChecks]:
     """Run the app health and security checks again on the site's server.
 
-     P3-119. Runs the app's probe as the site's own account in its document root (nothing is changed) in
-    the background: `202` when a run started (poll `getSiteAppChecks` until `running` is false), `200`
-    when one is already running. Refused with `422` and `refusal.appChecks.notAvailable` (the app has no
+     Runs the app's probe as the site's own account in its document root (nothing is changed) in the
+    background: `202` when a run started (poll `getSiteAppChecks` until `running` is false), `200` when
+    one is already running. Refused with `422` and `refusal.appChecks.notAvailable` (the app has no
     checks of its own) or `refusal.appChecks.notInGoodStanding`. Requires `sites.view`.
 
     Args:
@@ -121,9 +121,9 @@ def sync(
 ) -> Error | SiteAppChecks | None:
     """Run the app health and security checks again on the site's server.
 
-     P3-119. Runs the app's probe as the site's own account in its document root (nothing is changed) in
-    the background: `202` when a run started (poll `getSiteAppChecks` until `running` is false), `200`
-    when one is already running. Refused with `422` and `refusal.appChecks.notAvailable` (the app has no
+     Runs the app's probe as the site's own account in its document root (nothing is changed) in the
+    background: `202` when a run started (poll `getSiteAppChecks` until `running` is false), `200` when
+    one is already running. Refused with `422` and `refusal.appChecks.notAvailable` (the app has no
     checks of its own) or `refusal.appChecks.notInGoodStanding`. Requires `sites.view`.
 
     Args:
@@ -151,9 +151,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteAppChecks]:
     """Run the app health and security checks again on the site's server.
 
-     P3-119. Runs the app's probe as the site's own account in its document root (nothing is changed) in
-    the background: `202` when a run started (poll `getSiteAppChecks` until `running` is false), `200`
-    when one is already running. Refused with `422` and `refusal.appChecks.notAvailable` (the app has no
+     Runs the app's probe as the site's own account in its document root (nothing is changed) in the
+    background: `202` when a run started (poll `getSiteAppChecks` until `running` is false), `200` when
+    one is already running. Refused with `422` and `refusal.appChecks.notAvailable` (the app has no
     checks of its own) or `refusal.appChecks.notInGoodStanding`. Requires `sites.view`.
 
     Args:
@@ -184,9 +184,9 @@ async def asyncio(
 ) -> Error | SiteAppChecks | None:
     """Run the app health and security checks again on the site's server.
 
-     P3-119. Runs the app's probe as the site's own account in its document root (nothing is changed) in
-    the background: `202` when a run started (poll `getSiteAppChecks` until `running` is false), `200`
-    when one is already running. Refused with `422` and `refusal.appChecks.notAvailable` (the app has no
+     Runs the app's probe as the site's own account in its document root (nothing is changed) in the
+    background: `202` when a run started (poll `getSiteAppChecks` until `running` is false), `200` when
+    one is already running. Refused with `422` and `refusal.appChecks.notAvailable` (the app has no
     checks of its own) or `refusal.appChecks.notInGoodStanding`. Requires `sites.view`.
 
     Args:

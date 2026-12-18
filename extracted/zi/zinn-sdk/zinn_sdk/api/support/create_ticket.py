@@ -95,22 +95,22 @@ def sync_detailed(
     consumer). `channel` is server-decided — it is not accepted from the client. A supplied `site_id` or
     `invoice_id` must belong to the same org or the request is a `404`. Requires `tickets.reply`.
 
-    ⭐ Spam guard (s1014 TICKETSPAM, V1's ticket limits): a request identical to one already on an open
-    ticket, or a new one while the org (per client org) already has the open-ticket limit of customer
-    tickets open, is **not** opened as another ticket — it is answered `200` with the existing ticket
-    and a `merged` block (`duplicate`: nothing is written; `open_limit`: the request is appended to the
-    newest open ticket as the customer's message). Never refused, never lost.
+    ⭐ Spam guard (V1's ticket limits): a request identical to one already on an open ticket, or a new
+    one while the org (per client org) already has the open-ticket limit of customer tickets open, is
+    **not** opened as another ticket — it is answered `200` with the existing ticket and a `merged`
+    block (`duplicate`: nothing is written; `open_limit`: the request is appended to the newest open
+    ticket as the customer's message). Never refused, never lost.
 
-    ⭐ The support AI goes first (s1014 TICKETAI, owner 2026-10-27): a new ticket opens only after an AI
-    attempt — `POST /v1/tickets/deflect` with `ask_ai: true` — in the same org within the last 24 hours
-    that has not already become a ticket; send its `deflection_id` (without one, the org's most recent
-    unused attempt from the last 30 minutes stands in). Otherwise the request is a `422` whose `details`
-    carry `{"code": "ai_attempt_required"}`. An attempt that FAILED (provider outage, refused, an answer
+    ⭐ The support AI goes first: a new ticket opens only after an AI attempt — `POST
+    /v1/tickets/deflect` with `ask_ai: true` — in the same org within the last 24 hours that has not
+    already become a ticket; send its `deflection_id` (without one, the org's most recent unused attempt
+    from the last 30 minutes stands in). Otherwise the request is a `422` whose `details` carry
+    `{"code": "ai_attempt_required"}`. An attempt that FAILED (provider outage, refused, an answer
     request that never completed) still counts — the rule is that the AI goes first, never that it
     succeeds. One attempt opens one ticket. What the AI said and what its live checks found are put on
     the ticket as a staff-only note. Exceptions: `category` `abuse` or `legal` goes straight to the team
-    (owner ruling *"Abuse and legal only"* — billing goes through the AI, which can check invoices),
-    chosen by the customer, not detected from the text. A spam-guard merge (above) needs no attempt.
+    (— billing goes through the AI, which can check invoices), chosen by the customer, not detected from
+    the text. A spam-guard merge (above) needs no attempt.
 
     Args:
         body (TicketCreate): Open a ticket. `channel` is deliberately absent — it is server-
@@ -147,22 +147,22 @@ def sync(
     consumer). `channel` is server-decided — it is not accepted from the client. A supplied `site_id` or
     `invoice_id` must belong to the same org or the request is a `404`. Requires `tickets.reply`.
 
-    ⭐ Spam guard (s1014 TICKETSPAM, V1's ticket limits): a request identical to one already on an open
-    ticket, or a new one while the org (per client org) already has the open-ticket limit of customer
-    tickets open, is **not** opened as another ticket — it is answered `200` with the existing ticket
-    and a `merged` block (`duplicate`: nothing is written; `open_limit`: the request is appended to the
-    newest open ticket as the customer's message). Never refused, never lost.
+    ⭐ Spam guard (V1's ticket limits): a request identical to one already on an open ticket, or a new
+    one while the org (per client org) already has the open-ticket limit of customer tickets open, is
+    **not** opened as another ticket — it is answered `200` with the existing ticket and a `merged`
+    block (`duplicate`: nothing is written; `open_limit`: the request is appended to the newest open
+    ticket as the customer's message). Never refused, never lost.
 
-    ⭐ The support AI goes first (s1014 TICKETAI, owner 2026-10-27): a new ticket opens only after an AI
-    attempt — `POST /v1/tickets/deflect` with `ask_ai: true` — in the same org within the last 24 hours
-    that has not already become a ticket; send its `deflection_id` (without one, the org's most recent
-    unused attempt from the last 30 minutes stands in). Otherwise the request is a `422` whose `details`
-    carry `{"code": "ai_attempt_required"}`. An attempt that FAILED (provider outage, refused, an answer
+    ⭐ The support AI goes first: a new ticket opens only after an AI attempt — `POST
+    /v1/tickets/deflect` with `ask_ai: true` — in the same org within the last 24 hours that has not
+    already become a ticket; send its `deflection_id` (without one, the org's most recent unused attempt
+    from the last 30 minutes stands in). Otherwise the request is a `422` whose `details` carry
+    `{"code": "ai_attempt_required"}`. An attempt that FAILED (provider outage, refused, an answer
     request that never completed) still counts — the rule is that the AI goes first, never that it
     succeeds. One attempt opens one ticket. What the AI said and what its live checks found are put on
     the ticket as a staff-only note. Exceptions: `category` `abuse` or `legal` goes straight to the team
-    (owner ruling *"Abuse and legal only"* — billing goes through the AI, which can check invoices),
-    chosen by the customer, not detected from the text. A spam-guard merge (above) needs no attempt.
+    (— billing goes through the AI, which can check invoices), chosen by the customer, not detected from
+    the text. A spam-guard merge (above) needs no attempt.
 
     Args:
         body (TicketCreate): Open a ticket. `channel` is deliberately absent — it is server-
@@ -194,22 +194,22 @@ async def asyncio_detailed(
     consumer). `channel` is server-decided — it is not accepted from the client. A supplied `site_id` or
     `invoice_id` must belong to the same org or the request is a `404`. Requires `tickets.reply`.
 
-    ⭐ Spam guard (s1014 TICKETSPAM, V1's ticket limits): a request identical to one already on an open
-    ticket, or a new one while the org (per client org) already has the open-ticket limit of customer
-    tickets open, is **not** opened as another ticket — it is answered `200` with the existing ticket
-    and a `merged` block (`duplicate`: nothing is written; `open_limit`: the request is appended to the
-    newest open ticket as the customer's message). Never refused, never lost.
+    ⭐ Spam guard (V1's ticket limits): a request identical to one already on an open ticket, or a new
+    one while the org (per client org) already has the open-ticket limit of customer tickets open, is
+    **not** opened as another ticket — it is answered `200` with the existing ticket and a `merged`
+    block (`duplicate`: nothing is written; `open_limit`: the request is appended to the newest open
+    ticket as the customer's message). Never refused, never lost.
 
-    ⭐ The support AI goes first (s1014 TICKETAI, owner 2026-10-27): a new ticket opens only after an AI
-    attempt — `POST /v1/tickets/deflect` with `ask_ai: true` — in the same org within the last 24 hours
-    that has not already become a ticket; send its `deflection_id` (without one, the org's most recent
-    unused attempt from the last 30 minutes stands in). Otherwise the request is a `422` whose `details`
-    carry `{"code": "ai_attempt_required"}`. An attempt that FAILED (provider outage, refused, an answer
+    ⭐ The support AI goes first: a new ticket opens only after an AI attempt — `POST
+    /v1/tickets/deflect` with `ask_ai: true` — in the same org within the last 24 hours that has not
+    already become a ticket; send its `deflection_id` (without one, the org's most recent unused attempt
+    from the last 30 minutes stands in). Otherwise the request is a `422` whose `details` carry
+    `{"code": "ai_attempt_required"}`. An attempt that FAILED (provider outage, refused, an answer
     request that never completed) still counts — the rule is that the AI goes first, never that it
     succeeds. One attempt opens one ticket. What the AI said and what its live checks found are put on
     the ticket as a staff-only note. Exceptions: `category` `abuse` or `legal` goes straight to the team
-    (owner ruling *"Abuse and legal only"* — billing goes through the AI, which can check invoices),
-    chosen by the customer, not detected from the text. A spam-guard merge (above) needs no attempt.
+    (— billing goes through the AI, which can check invoices), chosen by the customer, not detected from
+    the text. A spam-guard merge (above) needs no attempt.
 
     Args:
         body (TicketCreate): Open a ticket. `channel` is deliberately absent — it is server-
@@ -244,22 +244,22 @@ async def asyncio(
     consumer). `channel` is server-decided — it is not accepted from the client. A supplied `site_id` or
     `invoice_id` must belong to the same org or the request is a `404`. Requires `tickets.reply`.
 
-    ⭐ Spam guard (s1014 TICKETSPAM, V1's ticket limits): a request identical to one already on an open
-    ticket, or a new one while the org (per client org) already has the open-ticket limit of customer
-    tickets open, is **not** opened as another ticket — it is answered `200` with the existing ticket
-    and a `merged` block (`duplicate`: nothing is written; `open_limit`: the request is appended to the
-    newest open ticket as the customer's message). Never refused, never lost.
+    ⭐ Spam guard (V1's ticket limits): a request identical to one already on an open ticket, or a new
+    one while the org (per client org) already has the open-ticket limit of customer tickets open, is
+    **not** opened as another ticket — it is answered `200` with the existing ticket and a `merged`
+    block (`duplicate`: nothing is written; `open_limit`: the request is appended to the newest open
+    ticket as the customer's message). Never refused, never lost.
 
-    ⭐ The support AI goes first (s1014 TICKETAI, owner 2026-10-27): a new ticket opens only after an AI
-    attempt — `POST /v1/tickets/deflect` with `ask_ai: true` — in the same org within the last 24 hours
-    that has not already become a ticket; send its `deflection_id` (without one, the org's most recent
-    unused attempt from the last 30 minutes stands in). Otherwise the request is a `422` whose `details`
-    carry `{"code": "ai_attempt_required"}`. An attempt that FAILED (provider outage, refused, an answer
+    ⭐ The support AI goes first: a new ticket opens only after an AI attempt — `POST
+    /v1/tickets/deflect` with `ask_ai: true` — in the same org within the last 24 hours that has not
+    already become a ticket; send its `deflection_id` (without one, the org's most recent unused attempt
+    from the last 30 minutes stands in). Otherwise the request is a `422` whose `details` carry
+    `{"code": "ai_attempt_required"}`. An attempt that FAILED (provider outage, refused, an answer
     request that never completed) still counts — the rule is that the AI goes first, never that it
     succeeds. One attempt opens one ticket. What the AI said and what its live checks found are put on
     the ticket as a staff-only note. Exceptions: `category` `abuse` or `legal` goes straight to the team
-    (owner ruling *"Abuse and legal only"* — billing goes through the AI, which can check invoices),
-    chosen by the customer, not detected from the text. A spam-guard merge (above) needs no attempt.
+    (— billing goes through the AI, which can check invoices), chosen by the customer, not detected from
+    the text. A spam-guard merge (above) needs no attempt.
 
     Args:
         body (TicketCreate): Open a ticket. `channel` is deliberately absent — it is server-

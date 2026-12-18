@@ -486,7 +486,7 @@ class DrainSettleMixin:
         if op.get(CREATE_DISCARDED_KEY):
             self._set_aside_own_waiters(op)
         verdict = classify(exc)
-        if _edge_already_there(op, exc) or (
+        if _edge_already_there(op, exc) or _is_paper_recorded(op, exc) or (
             verdict == "idempotent"
             and _attempts(op) > 0
             and not op.get("correlation")
@@ -603,8 +603,8 @@ class DrainSettleMixin:
         """A 409-with-existing_id on a RETRY plausibly names our own earlier
         half-delivered attempt. On a FIRST attempt it is a genuine natural-key conflict:
         treating it as success would silently discard the queued write (codex), so it
-        falls to the permanent path. Exception: an edge that already exists IS the
-        write done."""
+        falls to the permanent path. Exceptions: an edge that already exists, and a paper add sent
+        with ``if_source_absent`` whose source is recorded (`_is_paper_recorded`), ARE the write done."""
         extra = sorted(k for k in ("reason", "meta", "provenance") if (op.get("body") or {}).get(k))
         if extra and _edge_already_there(op, exc):
             log.info("outbox: edge op %s already existed; its %s was not applied",
@@ -914,7 +914,7 @@ from probe.sdk.delivery.ops.ops import _attempts  # noqa: E402 -- pieces need ea
 from probe.sdk.delivery.ops.ingest_queue import get_data_pending_points  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.coalesce import _count_producers  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _delivery_scope  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.classify import CONFLICT_KEY, _edge_already_there, _is_conflict_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.classify import CONFLICT_KEY, _edge_already_there, _is_conflict_letter, _is_paper_recorded  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _PERMANENT_STATUSES, _TRANSIENT_STATUSES  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _failing_for_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _is_multipart, is_repeated_close  # noqa: E402 -- pieces need each other; the front door loads this one first

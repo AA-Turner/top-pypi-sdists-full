@@ -15,6 +15,12 @@ from .utils import flatten_list
 _log = logging.getLogger("formulae")
 
 
+def _as_array(matrix, dtype, copy):
+    if copy is None:
+        return np.asarray(matrix, dtype=dtype)
+    return np.array(matrix, dtype=dtype, copy=copy)
+
+
 class DesignMatrices:
     """A wrapper of the response, the common, and group specific effects.
 
@@ -106,7 +112,7 @@ class ResponseMatrix:
     Attributes
     ----------
     design_matrix : np.array
-        A 2-dimensional numpy array containing the values of the response.
+        The fitted response values as a vector or matrix.
     name : str
         The name of the response term.
     kind : str
@@ -121,6 +127,17 @@ class ResponseMatrix:
         self.env = None
         self.kind = None
         self.levels = None  # Not None for categorical variables
+
+    @property
+    def component(self):
+        """Return the single variable or call that defines the response.
+
+        A simple name such as `y` yields a `Variable`. A function such as
+        `prop(y, n)` yields a `Call`, even when its result has multiple columns.
+        Formulae rejects response terms with multiple components.
+        """
+        (component,) = self.term.term.components
+        return component
 
     def evaluate(self, data, env):
         """Evaluates `self.term` inside the data mask provided by `data` and
@@ -142,7 +159,61 @@ class ResponseMatrix:
         self.design_matrix = self.term.term.data
         self.levels = self.term.term.levels
 
+    def evaluate_response(self, data):
+        """Evaluate the complete response using the fitted transformations and encoding.
+
+        Parameters
+        ----------
+        data : pd.DataFrame
+            New observations containing the inputs to the response.
+
+        Returns
+        -------
+        np.ndarray
+            Response values in the same representation as `design_matrix`.
+            Proportions have two columns, successes followed by trials.
+            Use `evaluate_new_data()` when only trial counts are needed.
+
+        Examples
+        --------
+        >>> data = pd.DataFrame({"y": [1, 2], "n": [3, 5]})
+        >>> response = design_matrices("prop(y, n + 2) ~ 1", data).response
+        >>> new = pd.DataFrame({"y": [2, 3], "n": [7, 9]})
+        >>> response.evaluate_response(new).tolist()
+        [[2, 9], [3, 11]]
+        >>> response.evaluate_new_data(new[["n"]]).tolist()
+        [9, 11]
+        """
+        component = self.component
+        if self.kind == "proportion":
+            proportion = component.call.eval(data, component.env)
+            return proportion.eval()
+        return component.eval_new_data(data)
+
     def evaluate_new_data(self, data):
+        """Evaluate the trial counts of a proportion response on new data.
+
+        Only the `trials` expression is evaluated. The new data can omit the
+        successes and predictors unless they also appear in `trials`. To evaluate
+        both successes and trials, use `evaluate_response()`.
+
+        Parameters
+        ----------
+        data : pd.DataFrame
+            New observations.
+
+        Returns
+        -------
+        np.ndarray
+            One trial count per observation.
+
+        Examples
+        --------
+        >>> data = pd.DataFrame({"y": [1, 2], "n": [3, 4], "x": [0, 1]})
+        >>> response = design_matrices("prop(y, trials=n + 2) ~ x", data).response
+        >>> response.evaluate_new_data(pd.DataFrame({"n": [5, 7, 9]}))
+        array([ 7,  9, 11])
+        """
         if self.kind == "proportion":
             return self.term.term.eval_new_data(data)
         raise ValueError("Can't evaluate response term with kind different to 'proportion'")
@@ -152,8 +223,8 @@ class ResponseMatrix:
         data = pd.DataFrame(self.design_matrix, columns=self.term.term.labels)
         return data
 
-    def __array__(self):
-        return self.design_matrix
+    def __array__(self, dtype=None, copy=None):
+        return _as_array(self.design_matrix, dtype, copy)
 
     def __repr__(self):
         return self.__str__()
@@ -288,8 +359,8 @@ class CommonEffectsMatrix:
             raise ValueError(f"'{term}' is not a valid term name")
         return self.design_matrix[:, self.slices[term]]
 
-    def __array__(self):
-        return self.design_matrix
+    def __array__(self, dtype=None, copy=None):
+        return _as_array(self.design_matrix, dtype, copy)
 
     def __repr__(self):
         return self.__str__()
@@ -444,8 +515,10 @@ class GroupEffectsMatrix:
             raise ValueError(f"'{term}' is not a valid term name")
         return self.design_matrix[:, self.slices[term]]
 
-    def __array__(self):
-        return self.design_matrix.todense()
+    def __array__(self, dtype=None, copy=None):
+        if copy is False:
+            raise ValueError("Converting a sparse group matrix to a dense array requires a copy.")
+        return np.asarray(self.design_matrix.toarray(), dtype=dtype)
 
     def __repr__(self):
         return self.__str__()

@@ -79,8 +79,8 @@ def sync_detailed(
     """Spend pacing, tracking still firing, missed clicks and the signal ladder.
 
      Gated on `ads.view`. The latest readings the connection's daily audit stored (BUILDA, the signal
-    ladder BUILDL2, §34 — za-152 / za-161) — never a network call in the request. Each reading is `null`
-    until the first audit after the account was connected (a Google account only).
+    ladder BUILDL2,) — never a network call in the request. Each reading is `null` until the first audit
+    after the account was connected (a Google account only).
 
     Args:
         connection_id (UUID):
@@ -112,8 +112,8 @@ def sync(
     """Spend pacing, tracking still firing, missed clicks and the signal ladder.
 
      Gated on `ads.view`. The latest readings the connection's daily audit stored (BUILDA, the signal
-    ladder BUILDL2, §34 — za-152 / za-161) — never a network call in the request. Each reading is `null`
-    until the first audit after the account was connected (a Google account only).
+    ladder BUILDL2,) — never a network call in the request. Each reading is `null` until the first audit
+    after the account was connected (a Google account only).
 
     Args:
         connection_id (UUID):
@@ -140,8 +140,8 @@ async def asyncio_detailed(
     """Spend pacing, tracking still firing, missed clicks and the signal ladder.
 
      Gated on `ads.view`. The latest readings the connection's daily audit stored (BUILDA, the signal
-    ladder BUILDL2, §34 — za-152 / za-161) — never a network call in the request. Each reading is `null`
-    until the first audit after the account was connected (a Google account only).
+    ladder BUILDL2,) — never a network call in the request. Each reading is `null` until the first audit
+    after the account was connected (a Google account only).
 
     Args:
         connection_id (UUID):
@@ -171,8 +171,8 @@ async def asyncio(
     """Spend pacing, tracking still firing, missed clicks and the signal ladder.
 
      Gated on `ads.view`. The latest readings the connection's daily audit stored (BUILDA, the signal
-    ladder BUILDL2, §34 — za-152 / za-161) — never a network call in the request. Each reading is `null`
-    until the first audit after the account was connected (a Google account only).
+    ladder BUILDL2,) — never a network call in the request. Each reading is `null` until the first audit
+    after the account was connected (a Google account only).
 
     Args:
         connection_id (UUID):

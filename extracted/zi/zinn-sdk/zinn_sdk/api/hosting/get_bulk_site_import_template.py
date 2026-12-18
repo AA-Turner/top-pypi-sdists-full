@@ -61,9 +61,9 @@ def sync_detailed(
 ) -> Response[BulkSiteImportTemplate | Error]:
     """The columns, allowed values and example file for Add many sites.
 
-     s1014 BULKUPLOAD. The single source of the upload format: the deploy form's "Many sites" mode
-    renders its "Download example CSV" button and its instructions table from this, so the example file
-    is by construction one the importer accepts. Requires `sites.create`.
+     The single source of the upload format: the deploy form's "Many sites" mode renders its "Download
+    example CSV" button and its instructions table from this, so the example file is by construction one
+    the importer accepts. Requires `sites.create`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -88,9 +88,9 @@ def sync(
 ) -> BulkSiteImportTemplate | Error | None:
     """The columns, allowed values and example file for Add many sites.
 
-     s1014 BULKUPLOAD. The single source of the upload format: the deploy form's "Many sites" mode
-    renders its "Download example CSV" button and its instructions table from this, so the example file
-    is by construction one the importer accepts. Requires `sites.create`.
+     The single source of the upload format: the deploy form's "Many sites" mode renders its "Download
+    example CSV" button and its instructions table from this, so the example file is by construction one
+    the importer accepts. Requires `sites.create`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -111,9 +111,9 @@ async def asyncio_detailed(
 ) -> Response[BulkSiteImportTemplate | Error]:
     """The columns, allowed values and example file for Add many sites.
 
-     s1014 BULKUPLOAD. The single source of the upload format: the deploy form's "Many sites" mode
-    renders its "Download example CSV" button and its instructions table from this, so the example file
-    is by construction one the importer accepts. Requires `sites.create`.
+     The single source of the upload format: the deploy form's "Many sites" mode renders its "Download
+    example CSV" button and its instructions table from this, so the example file is by construction one
+    the importer accepts. Requires `sites.create`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -136,9 +136,9 @@ async def asyncio(
 ) -> BulkSiteImportTemplate | Error | None:
     """The columns, allowed values and example file for Add many sites.
 
-     s1014 BULKUPLOAD. The single source of the upload format: the deploy form's "Many sites" mode
-    renders its "Download example CSV" button and its instructions table from this, so the example file
-    is by construction one the importer accepts. Requires `sites.create`.
+     The single source of the upload format: the deploy form's "Many sites" mode renders its "Download
+    example CSV" button and its instructions table from this, so the example file is by construction one
+    the importer accepts. Requires `sites.create`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

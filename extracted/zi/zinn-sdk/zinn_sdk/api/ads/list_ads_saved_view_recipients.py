@@ -89,7 +89,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsSavedViewRecipientsResponse200]:
-    """The members of an organisation who can receive a saved view by e-mail (za-286).
+    """The members of an organisation who can receive a saved view by e-mail.
 
      Gated on `ads.manage` (only a manager schedules a view). Name and e-mail of every member of `org_id`
     whose role grants `ads.view` there (a member who may not open the report is not a recipient).
@@ -121,7 +121,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsSavedViewRecipientsResponse200 | None:
-    """The members of an organisation who can receive a saved view by e-mail (za-286).
+    """The members of an organisation who can receive a saved view by e-mail.
 
      Gated on `ads.manage` (only a manager schedules a view). Name and e-mail of every member of `org_id`
     whose role grants `ads.view` there (a member who may not open the report is not a recipient).
@@ -148,7 +148,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsSavedViewRecipientsResponse200]:
-    """The members of an organisation who can receive a saved view by e-mail (za-286).
+    """The members of an organisation who can receive a saved view by e-mail.
 
      Gated on `ads.manage` (only a manager schedules a view). Name and e-mail of every member of `org_id`
     whose role grants `ads.view` there (a member who may not open the report is not a recipient).
@@ -178,7 +178,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsSavedViewRecipientsResponse200 | None:
-    """The members of an organisation who can receive a saved view by e-mail (za-286).
+    """The members of an organisation who can receive a saved view by e-mail.
 
      Gated on `ads.manage` (only a manager schedules a view). Name and e-mail of every member of `org_id`
     whose role grants `ads.view` there (a member who may not open the report is not a recipient).

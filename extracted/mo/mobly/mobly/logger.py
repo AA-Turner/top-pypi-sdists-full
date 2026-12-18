@@ -117,9 +117,7 @@ def epoch_to_log_line_timestamp(epoch_time, time_zone=None):
 
   Args:
     epoch_time: integer, an epoch timestamp in ms.
-    time_zone: instance of tzinfo, time zone information.
-      Using pytz rather than python 3.2 time_zone implementation for
-      python 2 compatibility reasons.
+    time_zone: instance of datetime.tzinfo, time zone information.
 
   Returns:
     A string that is the corresponding timestamp in log line timestamp
@@ -127,7 +125,7 @@ def epoch_to_log_line_timestamp(epoch_time, time_zone=None):
   """
   s, ms = divmod(epoch_time, 1000)
   d = datetime.datetime.fromtimestamp(s, tz=time_zone)
-  return d.strftime('%m-%d %H:%M:%S.') + str(ms)
+  return d.strftime('%m-%d %H:%M:%S.') + f'{ms:03d}'
 
 
 def get_log_line_timestamp(delta=None):
@@ -346,26 +344,6 @@ def sanitize_filename(filename):
   # Replace spaces with underscores for convenience reasons.
   basename = basename.replace(' ', '_')
   return os.path.join(dirname, basename)
-
-
-def normalize_log_line_timestamp(log_line_timestamp):
-  """Replace special characters in log line timestamp with normal characters.
-
-  .. deprecated:: 1.10
-
-    This method is obsolete with the more general `sanitize_filename` method
-    and is only kept for backwards compatibility. In a future update, this
-    method may be removed.
-
-  Args:
-    log_line_timestamp: A string in the log line timestamp format. Obtained
-      with get_log_line_timestamp.
-
-  Returns:
-    A string representing the same time as input timestamp, but without
-    special characters.
-  """
-  return sanitize_filename(log_line_timestamp)
 
 
 class PrefixLoggerAdapter(logging.LoggerAdapter):

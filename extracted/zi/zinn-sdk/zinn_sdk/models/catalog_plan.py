@@ -42,9 +42,9 @@ class CatalogPlan:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         plan_version (int): That version's ordinal, matching `SubscriptionPlanRef.version` — so a client can compare the
             plan a customer is on with the plan on offer without a second lookup. Example: 2.
-        recommended (bool): The plan staff marked for the public plan cards' "Recommended" badge (owner ruling
-            2026-10-26). Editorial, not a popularity figure. When no plan in a range shown together is marked, the public
-            site badges the 2nd plan of a range of three or more.
+        recommended (bool): The plan staff marked for the public plan cards' "Recommended" badge. Editorial, not a
+            popularity figure. When no plan in a range shown together is marked, the public site badges the 2nd plan of a
+            range of three or more.
         price_map (CatalogPlanPriceMap | Unset): Present only with `?price_format=map`: the same prices as `prices`
             would carry, keyed `interval -> ISO currency -> amount_minor` (integer minor units). Lossless: one (interval,
             currency) pair is one entry. Example: {'monthly': {'USD': 3000, 'EUR': 2799}, 'annual': {'USD': 30000, 'EUR':

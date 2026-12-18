@@ -94,14 +94,13 @@ def sync_detailed(
 ) -> Response[Error | WalletUpcomingCharges]:
     """Charges already committed against your Zinn® credit and Credit balance.
 
-     ⚖️ Owner, 2026-11-13: *"show the TOTAL currently committed or recurring against the wallet (upcoming
-    charges, with due dates)"*. Lists every recurring charge due within `horizon_days`: US SMS
-    registration months and Zinn® Ads tracking-number months (paid from **Zinn® credit**, no card
-    fallback: when short at the due date they are held and then stop), and engine-billed subscription
-    renewals (paid from the **Credit balance** first, the saved card for the rest; their amount is the
-    list price before tax and coupons, so `estimate` is true). The two balances are totalled separately
-    and never added together; `shortfall_minor` is what each balance lacks to cover what is due. Read-
-    only, no vendor call. Requires `billing.view`.
+     Lists every recurring charge due within `horizon_days`: US SMS registration months and Zinn® Ads
+    tracking-number months (paid from **Zinn® credit**, no card fallback: when short at the due date
+    they are held and then stop), and engine-billed subscription renewals (paid from the **Credit
+    balance** first, the saved card for the rest; their amount is the list price before tax and coupons,
+    so `estimate` is true). The two balances are totalled separately and never added together;
+    `shortfall_minor` is what each balance lacks to cover what is due. Read-only, no vendor call.
+    Requires `billing.view`.
 
     Args:
         currency (str | Unset):
@@ -139,14 +138,13 @@ def sync(
 ) -> Error | WalletUpcomingCharges | None:
     """Charges already committed against your Zinn® credit and Credit balance.
 
-     ⚖️ Owner, 2026-11-13: *"show the TOTAL currently committed or recurring against the wallet (upcoming
-    charges, with due dates)"*. Lists every recurring charge due within `horizon_days`: US SMS
-    registration months and Zinn® Ads tracking-number months (paid from **Zinn® credit**, no card
-    fallback: when short at the due date they are held and then stop), and engine-billed subscription
-    renewals (paid from the **Credit balance** first, the saved card for the rest; their amount is the
-    list price before tax and coupons, so `estimate` is true). The two balances are totalled separately
-    and never added together; `shortfall_minor` is what each balance lacks to cover what is due. Read-
-    only, no vendor call. Requires `billing.view`.
+     Lists every recurring charge due within `horizon_days`: US SMS registration months and Zinn® Ads
+    tracking-number months (paid from **Zinn® credit**, no card fallback: when short at the due date
+    they are held and then stop), and engine-billed subscription renewals (paid from the **Credit
+    balance** first, the saved card for the rest; their amount is the list price before tax and coupons,
+    so `estimate` is true). The two balances are totalled separately and never added together;
+    `shortfall_minor` is what each balance lacks to cover what is due. Read-only, no vendor call.
+    Requires `billing.view`.
 
     Args:
         currency (str | Unset):
@@ -179,14 +177,13 @@ async def asyncio_detailed(
 ) -> Response[Error | WalletUpcomingCharges]:
     """Charges already committed against your Zinn® credit and Credit balance.
 
-     ⚖️ Owner, 2026-11-13: *"show the TOTAL currently committed or recurring against the wallet (upcoming
-    charges, with due dates)"*. Lists every recurring charge due within `horizon_days`: US SMS
-    registration months and Zinn® Ads tracking-number months (paid from **Zinn® credit**, no card
-    fallback: when short at the due date they are held and then stop), and engine-billed subscription
-    renewals (paid from the **Credit balance** first, the saved card for the rest; their amount is the
-    list price before tax and coupons, so `estimate` is true). The two balances are totalled separately
-    and never added together; `shortfall_minor` is what each balance lacks to cover what is due. Read-
-    only, no vendor call. Requires `billing.view`.
+     Lists every recurring charge due within `horizon_days`: US SMS registration months and Zinn® Ads
+    tracking-number months (paid from **Zinn® credit**, no card fallback: when short at the due date
+    they are held and then stop), and engine-billed subscription renewals (paid from the **Credit
+    balance** first, the saved card for the rest; their amount is the list price before tax and coupons,
+    so `estimate` is true). The two balances are totalled separately and never added together;
+    `shortfall_minor` is what each balance lacks to cover what is due. Read-only, no vendor call.
+    Requires `billing.view`.
 
     Args:
         currency (str | Unset):
@@ -222,14 +219,13 @@ async def asyncio(
 ) -> Error | WalletUpcomingCharges | None:
     """Charges already committed against your Zinn® credit and Credit balance.
 
-     ⚖️ Owner, 2026-11-13: *"show the TOTAL currently committed or recurring against the wallet (upcoming
-    charges, with due dates)"*. Lists every recurring charge due within `horizon_days`: US SMS
-    registration months and Zinn® Ads tracking-number months (paid from **Zinn® credit**, no card
-    fallback: when short at the due date they are held and then stop), and engine-billed subscription
-    renewals (paid from the **Credit balance** first, the saved card for the rest; their amount is the
-    list price before tax and coupons, so `estimate` is true). The two balances are totalled separately
-    and never added together; `shortfall_minor` is what each balance lacks to cover what is due. Read-
-    only, no vendor call. Requires `billing.view`.
+     Lists every recurring charge due within `horizon_days`: US SMS registration months and Zinn® Ads
+    tracking-number months (paid from **Zinn® credit**, no card fallback: when short at the due date
+    they are held and then stop), and engine-billed subscription renewals (paid from the **Credit
+    balance** first, the saved card for the rest; their amount is the list price before tax and coupons,
+    so `estimate` is true). The two balances are totalled separately and never added together;
+    `shortfall_minor` is what each balance lacks to cover what is due. Read-only, no vendor call.
+    Requires `billing.view`.
 
     Args:
         currency (str | Unset):

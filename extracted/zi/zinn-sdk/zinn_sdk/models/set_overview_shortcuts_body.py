@@ -17,9 +17,9 @@ class SetOverviewShortcutsBody:
             the count, the length and the charset and stores the rest verbatim, because the section list is the client's nav
             tree and a copy of it here would start refusing pages shipped after the copy was made.
 
-            The cap is a BOUND, not a product opinion. The owner asked for "6-10 preset shortcuts" — that is where a new
-            account starts, and it lives in the client beside the tree the presets name. 24 is three rows of eight: past any
-            grid a person would keep, and nowhere near a payload worth worrying about on a user row.
+            The cap is a BOUND, not a product opinion. The for "6-10 preset shortcuts" — that is where a new account starts,
+            and it lives in the client beside the tree the presets name. 24 is three rows of eight: past any grid a person
+            would keep, and nowhere near a payload worth worrying about on a user row.
     """
 
     shortcuts: list[str]

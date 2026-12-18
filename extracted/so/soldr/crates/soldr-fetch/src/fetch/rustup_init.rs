@@ -32,6 +32,7 @@ use super::stream_download::{
 };
 use super::trust::{verify_download, PinnedChecksumStore, TrustMode, VerifyOutcome};
 use crate::core::{run_installer_command, InstallerWatchdogConfig, SoldrError, SoldrPaths};
+use soldr_core::core::CommandEnvExt as _;
 use std::path::{Path, PathBuf};
 
 /// Opt-out env var. When set to a truthy value (`1`, `true`, `yes`, `on`,
@@ -211,8 +212,8 @@ pub async fn bootstrap_rustup(paths: &SoldrPaths) -> Result<BootstrapReport, Sol
         "--profile",
         "minimal",
     ]);
-    command.env("CARGO_HOME", &cargo_home);
-    command.env("RUSTUP_HOME", &rustup_home);
+    command.env_key(soldr_core::core::EnvKey::CargoHome, &cargo_home);
+    command.env_key(soldr_core::core::EnvKey::RustupHome, &rustup_home);
     let status = run_rustup_init(&mut command, &installer)?;
     if !status.success() {
         return Err(SoldrError::Other(format!(
@@ -255,12 +256,6 @@ pub fn bootstrap_rustup_blocking(paths: &SoldrPaths) -> Result<BootstrapReport, 
     let paths_clone = SoldrPaths::with_root(paths.root.clone());
     run_blocking(async move { bootstrap_rustup(&paths_clone).await })
 }
-
-/// How long a losing bootstrapper waits for the winner before installing
-/// anyway. Generous because the thing being waited on is a real download plus
-/// a toolchain install; abandoning early would just recreate the collision
-/// this lock exists to prevent.
-const BOOTSTRAP_LOCK_BUDGET: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Serialize concurrent bootstraps of the same soldr home (soldr#2728).
 ///
@@ -305,69 +300,23 @@ where
     D: Fn(&SoldrPaths) -> Option<PathBuf>,
     F: FnOnce() -> Result<BootstrapReport, SoldrError>,
 {
-    let _ = std::fs::create_dir_all(&paths.bin);
-    let lock_path = paths.bin.join(".rustup-bootstrap.lock");
-    let lock = match std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)
-    {
-        Ok(file) => file,
-        // A home we cannot create a lock file in is a home we cannot
-        // serialize on. Installing unlocked is what happened before this
-        // existed, so degrade to it rather than failing the build outright.
-        Err(_) => return install(),
-    };
-
-    let started = std::time::Instant::now();
-    let deadline = started + BOOTSTRAP_LOCK_BUDGET;
-    let mut waited = false;
-    let guard = loop {
-        match kernal_api::platform::fs::try_lock_exclusive(&lock) {
-            Ok(guard) => break guard,
-            Err(_) => {
-                if !waited {
-                    waited = true;
-                    // Never wait silently: an unexplained multi-minute pause
-                    // is indistinguishable from a hang.
-                    eprintln!(
-                        "soldr: another process is bootstrapping rustup into {}; waiting",
-                        paths.bin.display()
-                    );
-                }
-                if std::time::Instant::now() >= deadline {
-                    eprintln!(
-                        "soldr: rustup bootstrap lock still held after {}s; installing directly",
-                        started.elapsed().as_secs()
-                    );
-                    return install();
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
+    // soldr#4837: the bootstrap writes the managed rustup home, so it takes
+    // that home's lock like every other mutation. There is no unlocked
+    // fallback: a lock that cannot be taken, or a holder that shows no
+    // progress past the stall limit, is a loud error (soldr#3815).
+    let home = managed_rustup_home(paths);
+    crate::core::rustup_home_lock::with_rustup_home_lock(&home, "bootstrap rustup", |_guard| {
+        // The winner may already have finished while we queued. Re-check
+        // before spending a second download on a rustup that is now present.
+        if let Some(path) = discover(paths) {
+            return Ok(BootstrapReport {
+                rustup_path: path,
+                already_installed: true,
+                source_url: None,
+            });
         }
-    };
-
-    // The winner may already have finished while we queued. Re-check before
-    // spending a second download on a rustup that is now present.
-    if let Some(path) = discover(paths) {
-        if waited {
-            eprintln!(
-                "soldr: rustup bootstrapped by another process after {}ms",
-                started.elapsed().as_millis()
-            );
-        }
-        drop(guard);
-        return Ok(BootstrapReport {
-            rustup_path: path,
-            already_installed: true,
-            source_url: None,
-        });
-    }
-
-    let result = install();
-    drop(guard);
-    result
+        install()
+    })
 }
 
 /// Path the bootstrap routine copies `rustup` to (under the soldr-managed `bin/`).
@@ -379,11 +328,11 @@ pub fn managed_rustup_path(paths: &SoldrPaths) -> PathBuf {
 /// these to child rustup invocations via `CARGO_HOME` / `RUSTUP_HOME` so the
 /// soldr-managed state doesn't bleed into the user's `~/.cargo` / `~/.rustup`.
 pub fn managed_cargo_home(paths: &SoldrPaths) -> PathBuf {
-    paths.root.join("cargo")
+    paths.managed_cargo_home()
 }
 
 pub fn managed_rustup_home(paths: &SoldrPaths) -> PathBuf {
-    paths.root.join("rustup")
+    paths.managed_rustup_home()
 }
 
 fn rustup_filename() -> &'static str {
@@ -406,7 +355,7 @@ fn rustup_init_filename() -> &'static str {
 /// `SOLDR_RUSTUP_INIT_URL_OVERRIDE` and `SOLDR_RUSTUP_INIT_TRIPLE_OVERRIDE`
 /// env vars used by tests.
 pub fn rustup_init_download_url() -> Result<String, SoldrError> {
-    if let Ok(override_url) = std::env::var(RUSTUP_INIT_URL_ENV_VAR) {
+    if let Ok(override_url) = soldr_core::core::EnvKey::SoldrRustupInitUrlOverride.var() {
         let trimmed = override_url.trim();
         if !trimmed.is_empty() {
             return Ok(trimmed.to_string());
@@ -429,7 +378,7 @@ pub fn rustup_init_download_url() -> Result<String, SoldrError> {
 /// `*-pc-windows-msvc`, not the abstract MSVC default soldr's `TargetTriple`
 /// resolves at build time.
 pub fn rustup_init_host_triple() -> Result<String, SoldrError> {
-    if let Ok(override_triple) = std::env::var(RUSTUP_INIT_TRIPLE_ENV_VAR) {
+    if let Ok(override_triple) = soldr_core::core::EnvKey::SoldrRustupInitTripleOverride.var() {
         let trimmed = override_triple.trim();
         if !trimmed.is_empty() {
             return Ok(trimmed.to_string());
@@ -519,11 +468,13 @@ async fn download_rustup_init(cache_dir: &Path, url: &str) -> Result<PathBuf, So
 }
 
 fn which_on_path(tool: &str) -> Option<PathBuf> {
-    let paths = std::env::var_os("PATH")?;
+    let paths = soldr_core::core::EnvKey::Path.get_os()?;
     let exe_names: Vec<String> =
         if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows {
             // PATHEXT controls which extensions PATH lookups try.
-            let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+            let pathext = soldr_core::core::EnvKey::Pathext
+                .var()
+                .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
             std::iter::once(tool.to_string())
                 .chain(
                     pathext
@@ -548,7 +499,7 @@ fn which_on_path(tool: &str) -> Option<PathBuf> {
 }
 
 fn no_bootstrap_opt_out() -> bool {
-    match std::env::var(NO_BOOTSTRAP_ENV_VAR) {
+    match soldr_core::core::EnvKey::SoldrNoBootstrap.var() {
         Ok(value) => crate::core::flag_value(&value),
         Err(_) => false,
     }
@@ -569,7 +520,7 @@ fn run_rustup_init(
 /// Run `fut` to completion on a fresh tokio current-thread runtime spawned on
 /// a dedicated OS thread. Works whether the caller is already inside a tokio
 /// runtime (it is, when reached from `#[kernal_api::rt::tokio::main(crate = "kernal_api::rt::tokio")]`) or not.
-fn run_blocking<F, T>(fut: F) -> Result<T, SoldrError>
+pub(super) fn run_blocking<F, T>(fut: F) -> Result<T, SoldrError>
 where
     F: std::future::Future<Output = Result<T, SoldrError>> + Send + 'static,
     T: Send + 'static,
@@ -581,11 +532,15 @@ where
                 .enable_all()
                 .build()
                 .map_err(|e| SoldrError::Other(format!("bootstrap: tokio init failed: {e}")))?;
-            crate::platform::wait::block_on_for(&runtime, fut, crate::platform::wait::LONG_CHILD)
-                .unwrap_or_else(|error| Err(SoldrError::Other(format!("bootstrap: {error}"))))
+            crate::platform::wait::block_on_for(
+                &runtime,
+                fut,
+                crate::platform::wait::OPERATION_JOIN,
+            )
+            .unwrap_or_else(|error| Err(SoldrError::Other(format!("bootstrap: {error}"))))
         })
         .map_err(|e| SoldrError::Other(format!("bootstrap: spawn thread failed: {e}")))?;
-    crate::platform::wait::join_for(handle, crate::platform::wait::LONG_CHILD)
+    crate::platform::wait::join_for(handle, crate::platform::wait::OPERATION_JOIN)
         .map_err(|_| SoldrError::Other("bootstrap: worker thread panicked or overran".into()))?
 }
 
@@ -597,7 +552,7 @@ mod tests {
     #[test]
     fn host_triple_uses_unknown_linux_gnu_on_linux_x86_64() {
         let _env_lock = test_env_lock();
-        let _guard = EnvVarGuard::remove(RUSTUP_INIT_TRIPLE_ENV_VAR);
+        let _guard = EnvVarGuard::remove(soldr_core::core::EnvKey::SoldrRustupInitTripleOverride);
         if std::env::consts::OS == "linux" && std::env::consts::ARCH == "x86_64" {
             let expected = if crate::platform::host::facts::libc()
                 == crate::platform::host::facts::HostLibc::Musl
@@ -613,7 +568,7 @@ mod tests {
     #[test]
     fn host_triple_uses_pc_windows_msvc_on_windows_x86_64() {
         let _env_lock = test_env_lock();
-        let _guard = EnvVarGuard::remove(RUSTUP_INIT_TRIPLE_ENV_VAR);
+        let _guard = EnvVarGuard::remove(soldr_core::core::EnvKey::SoldrRustupInitTripleOverride);
         if std::env::consts::OS == "windows" && std::env::consts::ARCH == "x86_64" {
             assert_eq!(rustup_init_host_triple().unwrap(), "x86_64-pc-windows-msvc");
         }
@@ -622,21 +577,30 @@ mod tests {
     #[test]
     fn host_triple_honors_override_env_var() {
         let _env_lock = test_env_lock();
-        let _guard = EnvVarGuard::set(RUSTUP_INIT_TRIPLE_ENV_VAR, "aarch64-apple-darwin");
+        let _guard = EnvVarGuard::set(
+            soldr_core::core::EnvKey::SoldrRustupInitTripleOverride,
+            "aarch64-apple-darwin",
+        );
         assert_eq!(rustup_init_host_triple().unwrap(), "aarch64-apple-darwin");
     }
 
     #[test]
     fn download_url_appends_exe_for_windows_triple_only() {
         let _env_lock = test_env_lock();
-        let _url = EnvVarGuard::remove(RUSTUP_INIT_URL_ENV_VAR);
-        let _triple = EnvVarGuard::set(RUSTUP_INIT_TRIPLE_ENV_VAR, "x86_64-pc-windows-msvc");
+        let _url = EnvVarGuard::remove(soldr_core::core::EnvKey::SoldrRustupInitUrlOverride);
+        let _triple = EnvVarGuard::set(
+            soldr_core::core::EnvKey::SoldrRustupInitTripleOverride,
+            "x86_64-pc-windows-msvc",
+        );
         assert_eq!(
             rustup_init_download_url().unwrap(),
             "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe"
         );
 
-        let _triple2 = EnvVarGuard::set(RUSTUP_INIT_TRIPLE_ENV_VAR, "x86_64-unknown-linux-gnu");
+        let _triple2 = EnvVarGuard::set(
+            soldr_core::core::EnvKey::SoldrRustupInitTripleOverride,
+            "x86_64-unknown-linux-gnu",
+        );
         assert_eq!(
             rustup_init_download_url().unwrap(),
             "https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init"
@@ -647,7 +611,7 @@ mod tests {
     fn download_url_override_short_circuits_triple_resolution() {
         let _env_lock = test_env_lock();
         let _guard = EnvVarGuard::set(
-            RUSTUP_INIT_URL_ENV_VAR,
+            soldr_core::core::EnvKey::SoldrRustupInitUrlOverride,
             "http://127.0.0.1:9/rustup-init-test",
         );
         assert_eq!(
@@ -675,7 +639,8 @@ mod tests {
         let _env_lock = test_env_lock();
 
         {
-            let _guard = EnvVarGuard::set(RUSTUP_INIT_TIMEOUT_ENV_VAR, "17");
+            let _guard =
+                EnvVarGuard::set(soldr_core::core::EnvKey::SoldrRustupInitTimeoutSecs, "17");
             assert_eq!(
                 InstallerWatchdogConfig::from_env(RUSTUP_INIT_TIMEOUT_ENV_VAR).safety_timeout,
                 Duration::from_secs(17)
@@ -683,14 +648,15 @@ mod tests {
         }
 
         for value in ["0", "-1", "not-a-number"] {
-            let _guard = EnvVarGuard::set(RUSTUP_INIT_TIMEOUT_ENV_VAR, value);
+            let _guard =
+                EnvVarGuard::set(soldr_core::core::EnvKey::SoldrRustupInitTimeoutSecs, value);
             assert_eq!(
                 InstallerWatchdogConfig::from_env(RUSTUP_INIT_TIMEOUT_ENV_VAR).safety_timeout,
                 Duration::from_secs(crate::core::DEFAULT_INSTALLER_SAFETY_TIMEOUT_SECS)
             );
         }
 
-        let _guard = EnvVarGuard::remove(RUSTUP_INIT_TIMEOUT_ENV_VAR);
+        let _guard = EnvVarGuard::remove(soldr_core::core::EnvKey::SoldrRustupInitTimeoutSecs);
         assert_eq!(
             InstallerWatchdogConfig::from_env(RUSTUP_INIT_TIMEOUT_ENV_VAR).safety_timeout,
             Duration::from_secs(crate::core::DEFAULT_INSTALLER_SAFETY_TIMEOUT_SECS)
@@ -719,7 +685,7 @@ mod tests {
         }
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let paths = SoldrPaths::with_root(temp.path().to_path_buf());
-        let _guard = EnvVarGuard::set(NO_BOOTSTRAP_ENV_VAR, "1");
+        let _guard = EnvVarGuard::set(soldr_core::core::EnvKey::SoldrNoBootstrap, "1");
         match auto_bootstrap_if_missing_blocking(&paths).unwrap() {
             AutoBootstrapOutcome::OptedOut => {}
             other => panic!("expected OptedOut, got {other:?}"),
@@ -741,40 +707,7 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// RAII helper so tests can mutate process env without leaking the
-    /// mutation across cases. Does NOT take the env lock — the
-    /// enclosing test must already hold one via `test_env_lock()` for
-    /// the full duration of all guards it constructs.
-    struct EnvVarGuard {
-        key: String,
-        prior: Option<String>,
-    }
-    impl EnvVarGuard {
-        fn set(key: &str, value: &str) -> Self {
-            let prior = std::env::var(key).ok();
-            std::env::set_var(key, value);
-            Self {
-                key: key.to_string(),
-                prior,
-            }
-        }
-        fn remove(key: &str) -> Self {
-            let prior = std::env::var(key).ok();
-            std::env::remove_var(key);
-            Self {
-                key: key.to_string(),
-                prior,
-            }
-        }
-    }
-    impl Drop for EnvVarGuard {
-        fn drop(&mut self) {
-            match &self.prior {
-                Some(v) => std::env::set_var(&self.key, v),
-                None => std::env::remove_var(&self.key),
-            }
-        }
-    }
+    type EnvVarGuard = soldr_core::test_util::ScopedEnv;
 }
 
 #[cfg(test)]
@@ -850,25 +783,65 @@ mod bootstrap_lock_tests {
         assert_eq!(report.rustup_path, installed);
     }
 
-    /// A home the lock file cannot be created in must still bootstrap --
-    /// unlocked is what happened before this existed, and is strictly better
-    /// than refusing to build.
+    /// soldr#4837: a home that cannot be locked is an error, never an
+    /// unlocked install (it used to degrade to installing unlocked).
     #[test]
-    fn an_unlockable_home_degrades_to_an_unlocked_install() {
+    fn an_unlockable_home_is_an_error_and_does_not_install() {
         let (_dir, paths) = temp_paths("unlockable");
-        // Occupy `bin` with a file so `create_dir_all` and the lock open both
-        // fail, without permissions games that differ per platform.
-        std::fs::write(&paths.bin, b"not a directory").expect("block bin");
+        // Occupy the managed rustup home with a file so it can be neither
+        // created nor locked, without per-platform permission games.
+        std::fs::write(managed_rustup_home(&paths), b"not a directory").expect("block home");
 
-        let report = with_bootstrap_lock_using(&paths, absent, || {
+        let ran = std::sync::atomic::AtomicUsize::new(0);
+        let error = with_bootstrap_lock_using(&paths, absent, || {
+            ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(BootstrapReport {
                 rustup_path: paths.bin.join("rustup"),
                 already_installed: false,
                 source_url: None,
             })
         })
-        .expect("degraded bootstrap still runs");
+        .expect_err("an unlockable home must not bootstrap");
 
-        assert!(!report.already_installed);
+        assert_eq!(ran.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(
+            error.to_string().contains("cannot lock the rustup home"),
+            "{error}"
+        );
+    }
+
+    /// Two concurrent bootstraps of one home run the installer once: the
+    /// loser waits on the home lock and then finds rustup present.
+    #[test]
+    fn concurrent_bootstraps_install_once() {
+        let (_dir, paths) = temp_paths("concurrent");
+        let marker = paths.root.join("installed-rustup");
+        let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let (paths, marker, runs) = (paths.clone(), marker.clone(), runs.clone());
+                std::thread::spawn(move || {
+                    let probe = marker.clone();
+                    with_bootstrap_lock_using(
+                        &paths,
+                        move |_paths| probe.is_file().then(|| probe.clone()),
+                        || {
+                            runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            std::fs::write(&marker, b"rustup").expect("install");
+                            Ok(BootstrapReport {
+                                rustup_path: marker.clone(),
+                                already_installed: false,
+                                source_url: None,
+                            })
+                        },
+                    )
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().expect("join").expect("bootstrap");
+        }
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

@@ -71,7 +71,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsClientApprovalLink | Error]:
-    """Stop a client approval link working, now (za-104).
+    """Stop a client approval link working, now.
 
      Gated on `ads.manage` on the link's client org (else `404`). Twice is once. Audit action
     `ads.client_approval_link_revoked`.
@@ -103,7 +103,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsClientApprovalLink | Error | None:
-    """Stop a client approval link working, now (za-104).
+    """Stop a client approval link working, now.
 
      Gated on `ads.manage` on the link's client org (else `404`). Twice is once. Audit action
     `ads.client_approval_link_revoked`.
@@ -130,7 +130,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsClientApprovalLink | Error]:
-    """Stop a client approval link working, now (za-104).
+    """Stop a client approval link working, now.
 
      Gated on `ads.manage` on the link's client org (else `404`). Twice is once. Audit action
     `ads.client_approval_link_revoked`.
@@ -160,7 +160,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsClientApprovalLink | Error | None:
-    """Stop a client approval link working, now (za-104).
+    """Stop a client approval link working, now.
 
      Gated on `ads.manage` on the link's client org (else `404`). Twice is once. Audit action
     `ads.client_approval_link_revoked`.

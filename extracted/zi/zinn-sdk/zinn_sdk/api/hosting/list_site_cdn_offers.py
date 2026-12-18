@@ -84,9 +84,9 @@ def sync_detailed(
     asked to buy the CDN their product already is.
 
     Every offer **names its network** (`vendor` + `label`), Footprint-Free included: the customer picks
-    the network (owner rulings 2026-09-09 and 2026-11-26). What stays hidden on a managed line is the
-    pool ACCOUNT a site sits on, never the network. The one unnamed row is the free CDN's `included`
-    offer off the managed lines, whose `vendor` and `label` are omitted entirely rather than blanked.
+    the network. What stays hidden on a managed line is the pool ACCOUNT a site sits on, never the
+    network. The one unnamed row is the free CDN's `included` offer off the managed lines, whose
+    `vendor` and `label` are omitted entirely rather than blanked.
 
     `region_weights` is how a flat allowance stays honest across geography. A gigabyte served to Africa
     costs us six times one served to Frankfurt, so allowance is denominated in base-region-equivalent
@@ -131,9 +131,9 @@ def sync(
     asked to buy the CDN their product already is.
 
     Every offer **names its network** (`vendor` + `label`), Footprint-Free included: the customer picks
-    the network (owner rulings 2026-09-09 and 2026-11-26). What stays hidden on a managed line is the
-    pool ACCOUNT a site sits on, never the network. The one unnamed row is the free CDN's `included`
-    offer off the managed lines, whose `vendor` and `label` are omitted entirely rather than blanked.
+    the network. What stays hidden on a managed line is the pool ACCOUNT a site sits on, never the
+    network. The one unnamed row is the free CDN's `included` offer off the managed lines, whose
+    `vendor` and `label` are omitted entirely rather than blanked.
 
     `region_weights` is how a flat allowance stays honest across geography. A gigabyte served to Africa
     costs us six times one served to Frankfurt, so allowance is denominated in base-region-equivalent
@@ -173,9 +173,9 @@ async def asyncio_detailed(
     asked to buy the CDN their product already is.
 
     Every offer **names its network** (`vendor` + `label`), Footprint-Free included: the customer picks
-    the network (owner rulings 2026-09-09 and 2026-11-26). What stays hidden on a managed line is the
-    pool ACCOUNT a site sits on, never the network. The one unnamed row is the free CDN's `included`
-    offer off the managed lines, whose `vendor` and `label` are omitted entirely rather than blanked.
+    the network. What stays hidden on a managed line is the pool ACCOUNT a site sits on, never the
+    network. The one unnamed row is the free CDN's `included` offer off the managed lines, whose
+    `vendor` and `label` are omitted entirely rather than blanked.
 
     `region_weights` is how a flat allowance stays honest across geography. A gigabyte served to Africa
     costs us six times one served to Frankfurt, so allowance is denominated in base-region-equivalent
@@ -218,9 +218,9 @@ async def asyncio(
     asked to buy the CDN their product already is.
 
     Every offer **names its network** (`vendor` + `label`), Footprint-Free included: the customer picks
-    the network (owner rulings 2026-09-09 and 2026-11-26). What stays hidden on a managed line is the
-    pool ACCOUNT a site sits on, never the network. The one unnamed row is the free CDN's `included`
-    offer off the managed lines, whose `vendor` and `label` are omitted entirely rather than blanked.
+    the network. What stays hidden on a managed line is the pool ACCOUNT a site sits on, never the
+    network. The one unnamed row is the free CDN's `included` offer off the managed lines, whose
+    `vendor` and `label` are omitted entirely rather than blanked.
 
     `region_weights` is how a flat allowance stays honest across geography. A gigabyte served to Africa
     costs us six times one served to Frankfurt, so allowance is denominated in base-region-equivalent

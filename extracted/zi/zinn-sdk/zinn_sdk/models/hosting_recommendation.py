@@ -32,7 +32,7 @@ class HostingRecommendation:
             this (never by `amount_minor`, which is a whole year on an annual term) and a page shows it beside the plan.
         reasons (list[HostingReason]):
         caveats (list[HostingReason]): What the answers ruled out about this plan. Served **even on the top result**: a
-            finder that only ever says yes is an advert, and the owner asked for the reasoning to be shown.
+            finder that only ever says yes is an advert, and for the reasoning to be shown.
     """
 
     plan_code: str

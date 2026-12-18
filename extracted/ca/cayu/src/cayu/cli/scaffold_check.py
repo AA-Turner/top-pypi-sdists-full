@@ -17,17 +17,23 @@ from cayu.cli._import_helper_calls import (
     HelperCallProver,
     HelperObstacle,
 )
+from cayu.cli._release_check import (
+    installed_release,
+    project_requires_newer_cayu,
+    project_update_hint,
+)
 from cayu.cli._scaffold_test_tools import extra_only_dev_requirements
 from cayu.cli._task_retry_checks import task_retry_policy_diagnostics
 from cayu.cli.scaffold_convention import local_database_path
 from cayu.cli.scaffold_plan import (
     REMEMBERED_APPROVALS,
+    UNKNOWN_NAME_CODES,
     ApplicationPlan,
     ScaffoldPlanError,
-    declared_capabilities,
-    normalize_application_plan,
+    declared_plan,
+    newer_cayu_may_own,
+    newer_cayu_may_read,
     normalize_extension_declarations,
-    preset_spec,
     removed_capability_files,
 )
 from cayu.runtime.checks import DiagnosticSeverity, ProjectDiagnostic
@@ -165,6 +171,7 @@ def filter_findings(
 IMPORT_BLOCKING_CODES = frozenset(
     {
         "SCAFFOLD_CONTRACT_INVALID",
+        "SCAFFOLD_CONTRACT_NEWER_CAYU",
         "SCAFFOLD_CONVENTION_UNSUPPORTED",
         "SCAFFOLD_IMPORT_SIDE_EFFECT",
         "SCAFFOLD_MODULE_SOURCE_INVALID",
@@ -297,7 +304,7 @@ def check_scaffold_capabilities(
         plan = _normalized_declared_plan(contract)
         runtime_only = _runtime_only_capabilities(contract, plan)
     except ScaffoldPlanError as exc:
-        return (_invalid_scaffold_contract(exc),)
+        return (_invalid_scaffold_contract(exc, root, document),)
     selected = frozenset(plan.capabilities)
     diagnostics: list[ProjectDiagnostic] = []
 
@@ -483,16 +490,26 @@ def _source_diagnostics(
     diagnostics: list[ProjectDiagnostic] = []
     convention = contract.get("convention")
     if convention != 1:
+        newer = (
+            project_requires_newer_cayu(root, document) if newer_cayu_may_own(convention) else None
+        )
+        message = f"Declared scaffold convention {convention!r} is not supported."
+        hint = (
+            "Use the installed Cayu version that owns this convention, or perform "
+            "an explicit reviewed custom-layout migration."
+        )
+        parameters: dict[str, object] = {"observed_convention": convention}
+        if newer is not None:
+            message += f" {newer.describe()}"
+            hint = newer.hint
+            parameters.update(newer.parameters())
         diagnostics.append(
             _diagnostic(
                 code="SCAFFOLD_CONVENTION_UNSUPPORTED",
                 path="pyproject.toml:[tool.cayu.scaffold].convention",
-                message=f"Declared scaffold convention {convention!r} is not supported.",
-                hint=(
-                    "Use the installed Cayu version that owns this convention, or perform "
-                    "an explicit reviewed custom-layout migration."
-                ),
-                parameters={"observed_convention": convention},
+                message=message,
+                hint=hint,
+                parameters=parameters,
                 severity=DiagnosticSeverity.ERROR,
             )
         )
@@ -501,7 +518,7 @@ def _source_diagnostics(
     try:
         plan = _normalized_declared_plan(contract)
     except ScaffoldPlanError as exc:
-        diagnostics.append(_invalid_scaffold_contract(exc))
+        diagnostics.append(_invalid_scaffold_contract(exc, root, document))
         return tuple(diagnostics), None
 
     # `--without` leaves out the files only a turned-off default capability uses.
@@ -540,57 +557,54 @@ def _source_diagnostics(
     return tuple(diagnostics), True
 
 
-def _invalid_scaffold_contract(exc: ScaffoldPlanError) -> ProjectDiagnostic:
+def _invalid_scaffold_contract(
+    exc: ScaffoldPlanError, root: Path, document: Mapping[str, object]
+) -> ProjectDiagnostic:
+    newer = project_requires_newer_cayu(root, document) if newer_cayu_may_read(exc.code) else None
+    if newer is not None:
+        return _diagnostic(
+            code="SCAFFOLD_CONTRACT_NEWER_CAYU",
+            path="pyproject.toml:[tool.cayu.scaffold]",
+            message=(
+                f"{newer.describe()} This version can't read the project's scaffold plan "
+                f"({exc.code}), and the newer one may: update cayu, then check again "
+                "before changing the project."
+            ),
+            hint=newer.hint,
+            parameters={"reason": exc.code, **newer.parameters()},
+            severity=DiagnosticSeverity.ERROR,
+        )
+    message = f"The declared scaffold plan is invalid ({exc.code})."
+    hint = (
+        "Restore generated capabilities from `cayu new --dry-run --json`; "
+        "declare supported owning-module extensions separately in "
+        "[tool.cayu.scaffold].extensions. "
+        "See `cayu guide applications#explicit-service-extensions`."
+    )
+    if exc.code in UNKNOWN_NAME_CODES:
+        message = (
+            f"The declared scaffold plan names something cayu {installed_release()} doesn't "
+            f"know ({exc.code}): a newer Cayu may have written it, or it is misspelled."
+        )
+        update = project_update_hint(root, document)
+        if update is not None:
+            hint = f"If a newer Cayu wrote it: {update} Otherwise: {hint}"
     return _diagnostic(
         code="SCAFFOLD_CONTRACT_INVALID",
         path="pyproject.toml:[tool.cayu.scaffold]",
-        message=f"The declared scaffold plan is invalid ({exc.code}).",
-        hint=(
-            "Restore generated capabilities from `cayu new --dry-run --json`; "
-            "declare supported owning-module extensions separately in "
-            "[tool.cayu.scaffold].extensions. "
-            "See `cayu guide applications#explicit-service-extensions`."
-        ),
+        message=message,
+        hint=hint,
         parameters={"reason": exc.code},
         severity=DiagnosticSeverity.ERROR,
     )
 
 
 def _normalized_declared_plan(contract: Mapping[str, object]) -> ApplicationPlan:
-    required_strings = ("preset", "provider", "execution")
-    for field in required_strings:
-        if type(contract.get(field)) is not str:
-            raise ScaffoldPlanError("invalid_" + field, f"{field} must be a string")
     # Projects generated before CAYU_DATABASE_URL selection record a retired
     # database choice. Accept either old value; storage drift is reported separately.
     if "database" in contract and contract["database"] not in _LEGACY_DATABASE_CHOICES:
         raise ScaffoldPlanError("invalid_database", 'database must be "sqlite" or "postgres"')
-    capabilities = contract.get("capabilities")
-    if not isinstance(capabilities, list) or any(type(item) is not str for item in capabilities):
-        raise ScaffoldPlanError(
-            "invalid_capabilities",
-            "capabilities must be a list of strings",
-        )
-
-    preset = cast("str", contract["preset"])
-    selected_preset = preset_spec(preset)
-    recorded = declared_capabilities(preset, cast("list[str]", capabilities))
-    defaults = set(selected_preset.default_capabilities)
-    selected = set(recorded)
-    plan = normalize_application_plan(
-        name="declared-scaffold",
-        agent_name="declared-agent",
-        preset=preset,
-        provider=cast("str", contract["provider"]),
-        execution=cast("str", contract["execution"]),
-        with_capabilities=tuple(sorted(selected - defaults)),
-        without_capabilities=tuple(sorted(defaults - selected)),
-    )
-    if tuple(recorded) != plan.capabilities:
-        raise ScaffoldPlanError(
-            "capabilities_not_normalized",
-            "capabilities must match the normalized selected plan",
-        )
+    plan = declared_plan(contract, name="declared-scaffold", agent_name="declared-agent")
     extensions = contract.get("extensions", [])
     if not isinstance(extensions, list) or any(type(item) is not str for item in extensions):
         raise ScaffoldPlanError("invalid_extensions", "extensions must be a list of strings")

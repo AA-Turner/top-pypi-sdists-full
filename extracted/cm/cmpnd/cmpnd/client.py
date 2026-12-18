@@ -677,7 +677,7 @@ class Client:
         optimizer: str = "gepa",
         *,
         trainset: list[Any],
-        valset: list[Any],
+        valset: list[Any] | None = None,
         metric: Any,
         input_fields: list[str] | None = None,
         proposer: Any = None,
@@ -706,15 +706,19 @@ class Client:
             deployment_or_id: The ``cmpnd.DeployedProgram`` to optimize, its
                 deployment id, or a ``cmpnd.ProgramAddress``, which names the version
                 its tag points at when the call starts.
-            optimizer: ``"gepa"``, the default and the only optimizer this platform runs.
+            optimizer: ``"gepa"`` (the default), ``"reanchor"`` or ``"side_questions"``.
+                The decision optimizers require a DSPy 3.5 deployment. ReAnchor uses
+                no budget or proposer. SideQuestions takes a proposer or reflection
+                model and defaults to three proposals.
                 ``"bootstrap_fewshot"`` and ``"random_search"`` are retired and raise
                 :class:`ValueError` before any network call.
             trainset: Training examples (``dspy.Example`` or dicts). Each row states
                 which of its fields the program is called with, as DSPy's own
                 optimizers require: ``dspy.Example(...).with_inputs("question")``.
                 Every other field is a label the metric scores against.
-            valset: Validation examples, split the same way.
-            metric: The evaluation metric, a GEPA feedback metric
+            valset: Validation examples, split the same way. Optional for decision optimizers.
+            metric: Decision optimizers accept a scalar metric ``(gold, pred)``.
+                GEPA needs a feedback metric
                 (gold, pred, trace, pred_name, pred_trace) returning
                 ``dspy.Prediction(score=, feedback=)``. Its proposer reads that feedback
                 to write the next instruction. The SDK checks the metric exactly as
@@ -741,7 +745,11 @@ class Client:
                 keeps it, and must agree with ``input_fields`` when both are given. A
                 row that states none, with no ``input_fields``, raises
                 :class:`ValueError` before any network call.
-            proposer: The run's own instruction proposer. Optional: a run that names
+            proposer: For SideQuestions, a function that returns a list of question
+                dicts with ``name`` and ``instructions``. It takes ``original``,
+                ``current``, ``weights``, ``examples`` and ``max_questions``
+                positionally and ``task_context`` by keyword.
+                For GEPA, the run's own instruction proposer. A GEPA run that names
                 none runs DSPy's ``InstructionProposer()`` with ``reflection_lm``, as
                 ``dspy.GEPA`` does locally, which is what most runs want.
 
@@ -815,12 +823,14 @@ class Client:
                 model name is the same LM with no sampling of its own. Its name lands
                 in ``config["reflection_model"]``, which is what the server
                 establishes this run's reflection provider from, and its sampling in
-                ``config["reflection_sampling"]``, which only the reflecting tier
-                reads. A reflection turn that names no output cap or temperature
-                gets the platform's (a large ``max_tokens`` and ``temperature=1.0``).
-                To send none and let the model's own defaults apply, pass the model
-                name as a string and set those keys to ``None`` in
-                ``config["reflection_sampling"]``, e.g.
+                ``config["reflection_sampling"]``, which only the optimizer
+                reads. A ``model_type`` other than DSPy's default, ``"chat"`` or
+                ``"responses"``, lands in ``config["reflection_model_type"]``, and the
+                hosted reflection model runs on the API DSPy selects for it. A reflection
+                turn that names no output cap or temperature gets the platform's (a
+                large ``max_tokens`` and ``temperature=1.0``). To send none and let
+                the model's own defaults apply, pass the model name as a string and
+                set those keys to ``None`` in ``config["reflection_sampling"]``, e.g.
                 ``{"max_tokens": None, "temperature": None}``. The run spends a sealed
                 key, so a key on a bare LM is refused rather than dropped
                 without a word. Wrap the LM as ``cmpnd.HostedLM(lm)`` to keep a key
@@ -866,7 +876,7 @@ class Client:
                 binding's protocol, such as a chat-only provider behind a
                 ``cmpnd.SystemOne`` binding.
             credential: Deprecated name of ``provider``. It still works and warns.
-            max_metric_calls: **A budget is required**: the ceiling on metric
+            max_metric_calls: GEPA requires a budget. This sets the ceiling on metric
                 calls, which is one call per rollout. Pass this, ``max_proposals``,
                 both, or ``auto`` (or ``config["max_full_evals"]``) alone. The
                 optimizer refuses to choose for you, so that a run's spend is
@@ -1013,7 +1023,9 @@ class Client:
             reflection_model: The model that proposes the new run's instructions, for
                 example ``"openai/gpt-5"``. The default is the completed run's. The new
                 run keeps the completed run's reflection sampling, such as its
-                ``max_tokens``.
+                ``max_tokens``. It keeps the completed run's reflection ``model_type``
+                only while the model stays the same: another model runs on DSPy's
+                default.
             reflection_provider: The provider the reflection model spends, from
                 ``client.get_provider(NAME)``. The default is the provider the
                 completed run's reflection model spent, even when ``provider`` moves

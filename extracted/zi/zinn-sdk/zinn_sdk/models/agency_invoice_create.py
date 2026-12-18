@@ -19,8 +19,8 @@ T = TypeVar("T", bound="AgencyInvoiceCreate")
 
 @_attrs_define
 class AgencyInvoiceCreate:
-    """⚖️ Both doors the owner asked for: name a saved `client_id`, or send a `client` object to create one inline — a
-    client typed during invoicing is SAVED, so next time it can simply be selected.
+    """⚖️ Both doors for: name a saved `client_id`, or send a `client` object to create one inline — a client typed during
+    invoicing is SAVED, so next time it can simply be selected.
 
         Attributes:
             client_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

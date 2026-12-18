@@ -40,16 +40,15 @@ from ..limits import parse_filesize_to_bytes
 from ..models import Snapshot
 from ..models import ArchiveResult, Hook, Plugin, PluginEnv, SnapshotInputURLPattern, write_jsonl
 from ..output_files import remove_empty_output_dirs
-from .base import BaseService, ProcessExitedBeforeReadyError, wait_for_process_ready, wait_for_crawl_resume
+from .base import (
+    BaseService,
+    ProcessExitedBeforeReadyError,
+    wait_for_crawl_resume,
+    wait_for_process_completed,
+    wait_for_process_ready,
+    wait_for_process_start,
+)
 from .binary_service import build_plugin_process_env
-
-
-async def _wait_for_process_completed(event: ProcessCompletedEvent | None, timeout: float | None) -> ProcessCompletedEvent | None:
-    if event is None:
-        return None
-    await event.wait(timeout=timeout)
-    await event.event_results_list()
-    return event
 
 
 async def _run_event_now(event: BaseEvent, timeout: float | None = None) -> BaseEvent:
@@ -304,7 +303,7 @@ class SnapshotService(BaseService):
         """Create the snapshot's plugin dirs ahead of the hooks that use them.
 
         On remote mounts each mkdir can be a synchronous object-store write
-        (rclone + B2 directory markers: median ~250ms, tail of seconds). Paid
+        (B2 directory markers: median ~250ms, tail of seconds). Paid
         inside each hook's ProcessEvent, ~60 hooks put many seconds of serial
         round trips on every snapshot's critical path. Running them here, while
         the first hooks execute, takes them off that path; a hook whose dir
@@ -316,7 +315,7 @@ class SnapshotService(BaseService):
         a parallel batch would queue ahead of the running hook's own mkdir.
         Hook-order means the next hook's dir is always the next one created.
 
-        The first listing of a new directory is a remote round trip too: rclone
+        The first listing of a new directory is a remote round trip too: the mount
         lists the object store before it serves a dir it has not listed yet
         (B2: ~85ms), and every hook lists its dir right before it spawns to
         version the files it will change. List each dir here as soon as it
@@ -388,7 +387,7 @@ class SnapshotService(BaseService):
                     # ProcessService emits this only after exit, file scan, and
                     # output drain. Don't make an extractor failure fatal to a
                     # consumer that can read other outputs or fetch independently.
-                    await _wait_for_process_completed(completed, None)
+                    await wait_for_process_completed(completed, None)
                     if producer.interruption_done is not None:
                         await producer.interruption_done.wait()
                     settled.add(producer.event_id)
@@ -546,14 +545,7 @@ class SnapshotService(BaseService):
             process_event._snapshot_force_stop_signal = event._force_stop_signal
             if hook.is_background:
                 background_process = event.emit(process_event)
-                started = asyncio.create_task(
-                    self.bus.find(
-                        ProcessStartedEvent,
-                        child_of=background_process,
-                        past=True,
-                        future=started_wait_timeout,
-                    ),
-                )
+                started = asyncio.create_task(wait_for_process_start(self.bus, background_process, started_wait_timeout))
                 force_stopped = asyncio.create_task(event._force_stop_signal.wait())
                 try:
                     # A stopped command can finish without starting an OS process.
@@ -595,7 +587,7 @@ class SnapshotService(BaseService):
                 )
                 if completed_process is None:
                     raise RuntimeError(f"Foreground hook {hook.name} did not complete")
-                await _wait_for_process_completed(completed_process, handler_timeout)
+                await wait_for_process_completed(completed_process, handler_timeout)
                 if await self.should_abort():
                     return
                 await self._prepare_input_url_outputs(completed_process, patterns, stop)
@@ -908,7 +900,10 @@ class SnapshotService(BaseService):
             future=False,
             where=lambda candidate: not candidate.is_background,
         )
-        if foreground_process is None and background_process_events:
+        # If scheduling failed before reaching the foreground hooks, waiting
+        # for recorders to exit on their own just delays the cleanup signal
+        # they need. Keep the full dependency order and flush grace below.
+        if not event.error and foreground_process is None and background_process_events:
             # With no foreground barrier, keep the capture alive until its actual
             # background attempts finish. Re-read attempts after pause/retry: a
             # fixed gather of the original events treats the stopped attempt as
@@ -932,7 +927,7 @@ class SnapshotService(BaseService):
                         ProcessCompletedEvent,
                         past=True,
                         future=False,
-                        pid=started.pid,
+                        event_parent_id=started.event_id,
                     )
                     elapsed = (datetime.now(UTC) - datetime.fromisoformat(started.start_ts)).total_seconds()
                     if completed is None and elapsed < grace_by_hook.get((started.plugin_name, started.hook_name), 60):
@@ -953,25 +948,23 @@ class SnapshotService(BaseService):
         started_processes: list[tuple[ProcessEvent, ProcessStartedEvent]] = []
         cleanup_errors: list[Exception] = []
         for process_event in background_process_events:
-            started_process = await self.bus.find(
-                ProcessStartedEvent,
-                event_parent_id=process_event.event_id,
-                past=True,
-                future=False if process_event.force_stop_requested else min(5.0, event.event_timeout or 5.0),
+            started_process = await wait_for_process_start(
+                self.bus,
+                process_event,
+                0.0 if process_event.force_stop_requested else min(5.0, event.event_timeout or 5.0),
             )
             if started_process is None:
                 continue
             assert isinstance(started_process, ProcessStartedEvent)
             completed_process = await self.bus.find(
                 ProcessCompletedEvent,
-                child_of=process_event,
-                pid=started_process.pid,
+                event_parent_id=started_process.event_id,
                 past=True,
                 future=False,
             )
             if completed_process is not None:
                 try:
-                    await _wait_for_process_completed(completed_process, event.event_timeout)
+                    await wait_for_process_completed(completed_process, event.event_timeout)
                 except Exception as error:
                     # The process is already gone; a failed result consumer
                     # must not leave unrelated recorders or their browser alive.
@@ -1010,13 +1003,13 @@ class SnapshotService(BaseService):
                 try:
                     completed = await self.bus.find(
                         ProcessCompletedEvent,
-                        child_of=process_event,
+                        event_parent_id=started_process.event_id,
                         past=True,
                         future=grace + 10.0,
                     )
                     if completed is None:
                         raise RuntimeError(f"Background hook {process_event.hook_name} did not complete")
-                    await _wait_for_process_completed(completed, grace + 10.0)
+                    await wait_for_process_completed(completed, grace + 10.0)
                 except Exception as error:
                     cleanup_errors.append(error)
 

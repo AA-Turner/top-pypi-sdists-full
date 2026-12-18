@@ -83,10 +83,10 @@ def sync_detailed(
 ) -> Response[Error | SerpHistoryPage]:
     """A tracked keyword's search-result history — the newest read held, and the price of a new one.
 
-     ANS-121. Google's stored first page for one tracked keyword, month by month, with where this domain
-    sat on each, from the newest read already bought (`read` is null when none is held). Never calls the
-    data provider and never charges. `held_this_month` true means opening it again this month is free.
-    `404` when `key` is not one of the target's tracked keywords.
+     Google's stored first page for one tracked keyword, month by month, with where this domain sat on
+    each, from the newest read already bought (`read` is null when none is held). Never calls the data
+    provider and never charges. `held_this_month` true means opening it again this month is free. `404`
+    when `key` is not one of the target's tracked keywords.
 
     Args:
         target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -121,10 +121,10 @@ def sync(
 ) -> Error | SerpHistoryPage | None:
     """A tracked keyword's search-result history — the newest read held, and the price of a new one.
 
-     ANS-121. Google's stored first page for one tracked keyword, month by month, with where this domain
-    sat on each, from the newest read already bought (`read` is null when none is held). Never calls the
-    data provider and never charges. `held_this_month` true means opening it again this month is free.
-    `404` when `key` is not one of the target's tracked keywords.
+     Google's stored first page for one tracked keyword, month by month, with where this domain sat on
+    each, from the newest read already bought (`read` is null when none is held). Never calls the data
+    provider and never charges. `held_this_month` true means opening it again this month is free. `404`
+    when `key` is not one of the target's tracked keywords.
 
     Args:
         target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -154,10 +154,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SerpHistoryPage]:
     """A tracked keyword's search-result history — the newest read held, and the price of a new one.
 
-     ANS-121. Google's stored first page for one tracked keyword, month by month, with where this domain
-    sat on each, from the newest read already bought (`read` is null when none is held). Never calls the
-    data provider and never charges. `held_this_month` true means opening it again this month is free.
-    `404` when `key` is not one of the target's tracked keywords.
+     Google's stored first page for one tracked keyword, month by month, with where this domain sat on
+    each, from the newest read already bought (`read` is null when none is held). Never calls the data
+    provider and never charges. `held_this_month` true means opening it again this month is free. `404`
+    when `key` is not one of the target's tracked keywords.
 
     Args:
         target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -190,10 +190,10 @@ async def asyncio(
 ) -> Error | SerpHistoryPage | None:
     """A tracked keyword's search-result history — the newest read held, and the price of a new one.
 
-     ANS-121. Google's stored first page for one tracked keyword, month by month, with where this domain
-    sat on each, from the newest read already bought (`read` is null when none is held). Never calls the
-    data provider and never charges. `held_this_month` true means opening it again this month is free.
-    `404` when `key` is not one of the target's tracked keywords.
+     Google's stored first page for one tracked keyword, month by month, with where this domain sat on
+    each, from the newest read already bought (`read` is null when none is held). Never calls the data
+    provider and never charges. `held_this_month` true means opening it again this month is free. `404`
+    when `key` is not one of the target's tracked keywords.
 
     Args:
         target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

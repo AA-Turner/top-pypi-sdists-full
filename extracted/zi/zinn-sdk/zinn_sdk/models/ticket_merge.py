@@ -13,14 +13,13 @@ T = TypeVar("T", bound="TicketMerge")
 
 @_attrs_define
 class TicketMerge:
-    """Present only on a `createTicket` (or assistant hand-off) answered with an EXISTING ticket by the spam guard (s1014
-    TICKETSPAM).
+    """Present only on a `createTicket` (or assistant hand-off) answered with an EXISTING ticket by the spam guard.
 
-        Attributes:
-            reason (TicketMergeReason): `duplicate` — the same request is already on this ticket (nothing written);
-                `open_limit` — the org already had the open-ticket limit open, so the request was appended to its newest open
-                ticket.
-            open_tickets (int):
+    Attributes:
+        reason (TicketMergeReason): `duplicate` — the same request is already on this ticket (nothing written);
+            `open_limit` — the org already had the open-ticket limit open, so the request was appended to its newest open
+            ticket.
+        open_tickets (int):
     """
 
     reason: TicketMergeReason

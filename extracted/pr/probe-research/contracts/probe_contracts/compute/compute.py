@@ -48,9 +48,13 @@ ENV_ALLOWLIST = frozenset(
         "PROBE_KIMI_SESSION_ID",
         "CURSOR_CONVERSATION_ID",
         "ANTIGRAVITY_CONVERSATION_ID",
+        "PROBE_AGENT_SESSION",
     }
 )
-#: Which allowlisted keys name a coding-agent session (an untracked occupant's owner).
+#: The session `probe exec` forwards to a job it launches elsewhere (a Ray job's runtime env), `<agent>:<id>`.
+FORWARDED_SESSION_ENV_KEY = "PROBE_AGENT_SESSION"
+#: Which allowlisted keys name a coding-agent session (an untracked occupant's owner), first found wins: an agent's
+#: own variable, then the forwarded one (its `<agent>:` prefix dropped).
 AGENT_SESSION_ENV_KEYS = (
     "CLAUDE_CODE_SESSION_ID",
     "CODEX_THREAD_ID",
@@ -58,6 +62,7 @@ AGENT_SESSION_ENV_KEYS = (
     "PROBE_KIMI_SESSION_ID",
     "CURSOR_CONVERSATION_ID",
     "ANTIGRAVITY_CONVERSATION_ID",
+    FORWARDED_SESSION_ENV_KEY,
 )
 #: The metric aggregations the server accepts (closed: one unknown value refuses the batch).
 SERVER_AGGS = frozenset({"mean", "sum", "min", "max", "count"})
@@ -140,6 +145,8 @@ class MatchRule(StrEnum):
     POD = "pod"
     CONTAINER = "container"
     SLURM = "slurm"
+    #: The process's RAY_JOB_ID is the hex job id of a Ray job a queue reader listed, and that job names the run.
+    RAY = "ray"
     NONE = "none"
 
 

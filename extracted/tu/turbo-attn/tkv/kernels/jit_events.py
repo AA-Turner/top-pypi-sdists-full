@@ -71,8 +71,9 @@ def note_jit_build(cache_name: str, kernel_label: str, params_repr: str, *, kind
         logger.warning(
             "tkv JIT-COMPILING %s %s (cache_name=%s, %s): no module cache, kernel store or "
             "fleet share held it, so this process waits for nvcc. Bake it for this "
-            "config (python -m tkv.kernels.precompile --model <model>), or set "
-            "TKV_NO_JIT=1 to refuse instead.",
+            "config (python -m tkv.kernels.precompile --model <model>) to skip the wait. "
+            "A boot compiles what it lacks; TKV_NO_JIT=1 refuses a compile only once "
+            "the engine serves.",
             build.kind,
             build.kernel_label,
             build.cache_name,

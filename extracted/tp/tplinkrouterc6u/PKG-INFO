@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tplinkrouterc6u
-Version: 5.46.0
+Version: 5.47.0
 Summary: TP-Link Router API (supports also Mercusys Router)
 Home-page: https://github.com/AlexandrErohin/TP-Link-Archer-C6U
 Author: Alex Erohin
@@ -141,15 +141,15 @@ try:
     # Get EasyMesh nodes (empty list when the router runs no mesh)
     try:
         for node in router.get_mesh_nodes():
-            print(f"{node.name:24} {node.model:16} {node.macaddr} {node.ipaddr:16s} "
-                  f"{node.role:16} clients={node.client_num}")
+            print(f"{(node.name or ''):24} {(node.model or ''):16} {node.macaddr} "
+                  f"{(node.ipaddr or ''):16s} {(node.role or ''):16} clients={node.client_num}")
     except NotImplementedError:
         pass
 
-    # EasyMesh clients per AP (C6U/SG). Merge onto status.devices by MAC for ap_name / signal
+    # EasyMesh clients per AP (C6U/SG/C80). Merge onto status.devices by MAC for ap_name / signal
     try:
         for ap in router.get_mesh_clients():
-            print(f"{ap.name:24} {ap.macaddr} clients={len(ap.clients)}")
+            print(f"{(ap.name or ''):24} {ap.macaddr} clients={len(ap.clients)}")
             for client in ap.clients:
                 print(f"  {client.macaddr} {client.hostname} signal={client.signal}")
     except NotImplementedError:
@@ -244,24 +244,24 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()` | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
 | get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`) | [IPv6Status](#IPv6Status) |
-| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
-| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
+| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients; EasyMesh agents on C80-style; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
+| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
 | add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
 | update_ipv4_reservation | old_macaddr: str, macaddr: str = None, ipaddr: str = None, comment: str = None, enable: bool = None, verify: bool = True | Edits a reservation in place with the router's own `update` operation (Archer / LuCI clients); unset fields keep their value. With `verify` it checks the change was stored | [IPv4Reservation](#IPv4Reservation) |
-| delete_ipv4_reservation | macaddr: str, verify: bool = True | Deletes an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it checks the row is gone |   |
+| delete_ipv4_reservation | macaddr: str, verify: bool = True | Deletes an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it checks the row is gone and that the other readable MACs did not change; duplicate MACs refuse the remove |   |
 | get_ipv4_port_forwards |   | Gets IPv4 port forwarding (virtual server) rules (Archer / LuCI clients) | [[IPv4PortForward]](#IPv4PortForward) |
 | add_ipv4_port_forward | name: str, external_port: str \| int, internal_port: str \| int, ipaddr: str, protocol: str = 'TCP', enable: bool = True | Adds an IPv4 port forwarding rule; `external_port` accepts a single port or a `start-end` range, `protocol` is TCP/UDP/ALL (Archer / LuCI clients) |   |
 | update_ipv4_port_forward | name: str, new_name: str = None, external_port: str \| int = None, internal_port: str \| int = None, ipaddr: str = None, protocol: str = None, enable: bool = None | Updates an IPv4 port forwarding rule identified by its name (Archer / LuCI clients) |   |
 | delete_ipv4_port_forward | name: str | Deletes an IPv4 port forwarding rule by name (Archer / LuCI clients) |   |
-| get_access_control |   | Access Control enable flag and mode (`blacklist` / `whitelist`) (Archer C80 / C24, C6U / SG family) | [[AccessControlStatus]](#access_control_status) |
+| get_access_control |   | Access Control enable flag and mode (`blacklist` / `whitelist`) (Archer C80 / C24, C6U / SG family). On C6U / SG incomplete or unknown enable/mode raises `ClientError` | [[AccessControlStatus]](#access_control_status) |
 | set_access_control | enable: bool = None, mode: str = None | Turn Access Control on/off and/or set `blacklist` / `whitelist` mode; omit a field to leave it unchanged (Archer C80 / C24, C6U / SG family) |   |
 | get_blocked_devices |   | Devices on the Access Control blacklist (Archer C80 / C24, C6U / SG family); the list is kept even while Access Control is off or in whitelist mode | [[BlockedDevice]](#blocked_device) |
 | block_device | mac: str, name: str = '' | Add a device to the Access Control blacklist only; does not enable Access Control or change mode — use `set_access_control` for that (Archer C80 / C24, C6U / SG family). Already listed MACs are left as they are. On C6U / SG the list is reloaded afterwards and `ClientException` is raised if the router did not store the entry or the list is full |   |
-| unblock_device | mac: str | Remove a device from the Access Control blacklist; enable/mode stay as they are (Archer C80 / C24, C6U / SG family). On C6U / SG a MAC that is not listed is left alone, and `ClientException` is raised if the router kept the entry |   |
-| get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
-| set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards and raises `ClientException` if the value was not stored |   |
+| unblock_device | mac: str | Remove a device from the Access Control blacklist; enable/mode stay as they are (Archer C80 / C24, C6U / SG family). On C6U / SG a MAC that is not listed is left alone; `ClientException` if the router kept the entry, the MAC is ambiguous, or the other readable MACs changed after the indexed remove |   |
+| get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Unreadable enable stays `None`. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
+| set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match |   |
 | get_ipv4_dhcp_leases |   | Gets IPv4 addresses assigned via DHCP | [[IPv4DHCPLease]](#IPv4DHCPLease) |
 | set_ipv4_dhcps | enable: bool | Turn the LAN IPv4 DHCP server on or off |   |
 | set_wifi | wifi: [Connection](#connection), enable: bool | Turn on/off host, guest, or IoT wifi bands |   |
@@ -306,9 +306,9 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | set_ewan_connect | enable: bool | Ethernet WAN up/renew (`True`) or down/release (`False`): MR/VR and C6U/LuCI (DHCP WAN only) use DHCP RENEW/RELEASE; C80 uses `wan -linkUp` / `wan -linkDown` |   |
 | authorize |   | authorize for actions |
 | logout |   | logout after all is done |
-| get_vpn_status |   | Gets VPN info for OpenVPN and PPTPVPN and connected clients amount | [VPNStatus](#vpn_status) |
+| get_vpn_status |   | Gets VPN info for OpenVPN and PPTPVPN and connected clients amount. On C6U / SG family, server `enabled` uses the shared status-flag parser; missing/unknown flags raise `ClientError`. Client lists accept bare arrays and `{"list": [...]}` | [VPNStatus](#vpn_status) |
 | set_vpn | vpn: [VPN](#vpn), enable: bool | Turn on/off VPN |   |
-| get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices | [VpnClientStatus](#vpn_client_status) |
+| get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices. Accepts bare lists and `{"list": [...]}`; incomplete required fields or row shape raise `ClientError` | [VpnClientStatus](#vpn_client_status) |
 | set_vpn_client | enable: bool | Turn VPN client on or off |   |
 | set_vpn_client_server | server_id: str, enable: bool | Toggle a VPN server on or off; the router handles deactivating all others when one is enabled |   |
 | set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address |   |
@@ -318,9 +318,9 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | set_sms_read | sms: [SMS](#sms) | Set sms message read from the first page for LTE routers |   |
 | delete_sms | sms: [SMS](#sms) | Delete sms message from the first page for LTE routers |   |
 | get_lte_status | | Get lte info for LTE routers | [LTEStatus](#lte_status)  |
-| get_lte_serving_cells | | Get serving cells info for EX series routers | [[ServingCell]](#serving_cell) |
+| get_lte_serving_cells | | Get serving cells info for EX series routers; for MR series routers the serving LTE cell (band, EARFCN, RSRP, RSRQ, RSSI; PCI and cell ID on firmwares with a cell lock, while it is off) | [[ServingCell]](#serving_cell) |
 | get_dsl_status | | Get DSL line status: sync rates, SNR margin, attenuation (MR/VR; also inherited by EX/VR1200v, EX DSL path untested on hardware; empty `DSLStatus` when there is no active DSL line) | [DSLStatus](#dsl_status) |
-| get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
+| get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; upstream RSSI per band, mesh state, backhaul medium and uplink identity on RE300 / RE315 via `TplinkRE330Router`; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
 | get_wifi | wifi: Connection | Get wifi info | [WifiStatus](#WifiStatus) |
 | backup_config | | Download router settings backup as bytes (VR1200v only; call `authorize()` first) | bytes |
 | get_port_status | | Per-port link, speed, flow control, LAG and packet counters (TL-SG108E; call `authorize()` first) → [PortStatus](#port_status). Archer C5400X / C1200 and C6U / SG / V1_11 family (e.g. Archer BE230): link, speed and duplex of the Internet port (port 0) and LAN ports → [RouterPortStatus](#router_port_status) | [PortStatus](#port_status) / [RouterPortStatus](#router_port_status) |
@@ -387,15 +387,15 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | ipaddr | client ip address | str |
 | ipaddress | client ip address | ipaddress |
 | hostname | client hostname | str |
-| packets_sent | total packets sent | int, None |
-| packets_received | total packets received | int, None |
+| packets_sent | total packets sent. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsSent`. Wired counters on HX510 are shared across clients and stay unset | int, None |
+| packets_received | total packets received. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsReceived`. Wired counters stay unset | int, None |
 | down_speed | download / receive speed (Archer C5400X: bytes/s from Traffic Monitor; RE813XE family: currently the same PHY Mbps as `rx_rate`, for compatibility) | int, None |
 | up_speed | upload / transmit speed (Archer C5400X: bytes/s from Traffic Monitor; RE813XE family: currently the same PHY Mbps as `tx_rate`, for compatibility) | int, None |
-| tx_rate | transmit rate (Mbps) | int, None |
-| rx_rate | receive rate (Mbps) | int, None |
-| online_time | client online time (seconds) | float, None |
+| tx_rate | transmit rate in Mbps, except EX (`TPLinkEXClient`): kbit/s from `DEV2_WIFI_APDEV_ASSOCDEV.lastDataDownlinkRate` (router transmit toward the client). Wi-Fi clients only. Several active rows for one MAC keep the higher rate | int, None |
+| rx_rate | receive rate in Mbps, except EX: kbit/s from `lastDataUplinkRate` (client toward the router). Wi-Fi clients only. Several active rows keep the higher rate | int, None |
+| online_time | client online time (seconds). EX: wired clients only, seconds since `DEV2_WIFI_APDEV_ETHASSOCDEV.associationTime`. Wi-Fi association time is not used | float, None |
 | traffic_usage | total traffic usage (bytes) | int, None |
-| signal | Signal strength | int, None |
+| signal | Signal strength. EX: dBm from `DEV2_ADT_WIFI_CLIENT.signalStrength` (same number as Wireless > Statistics). Wi-Fi clients only | int, None |
 | active | Is active device | bool |
 | ap_name | Access-point / mesh node name. On C6U/SG/AX72/V1_11 EasyMesh this is **not** set by `get_status()` — merge from `get_mesh_clients()` by MAC. Some other families (e.g. R series) fill it from their own status API | str, None |
 | ssid | ssid | str |
@@ -410,6 +410,16 @@ node is a satellite whose `parent_macaddr` points at the node it uplinks through
 be another satellite in a multi-hop mesh. The main router reports no uplink; the bar level /
 `support_reboot` are only sent by newer firmware (seen on BE series, absent on AX series).
 `signal_level` is a firmware-dependent bar level (not dBm): observed as 1–3 on BE and up to 5 on AX.
+
+**EasyMesh (C80).** The firmware answers only its agent list, so the router itself is prepended as
+the `main_router` entry (its LAN MAC / IP read from the usual data blocks). Agents use role
+`satellite_router` and fill `connect_type` (`wired` / `wireless`), `signal_level` (bar level) and
+`client_num`; names are percent-decoded like the web UI shows them. There is **no** `parent_macaddr`
+in this payload (multi-hop uplink is not exposed on the controller list). `get_mesh_clients()`
+prepends the same controller AP (clients for that entry stay empty — they are not in this payload)
+and carries every agent's clients inline in one answer; `webAccess` lands in `MeshNode.web_access`
+(whether the agent's own web UI is reachable; observed `False` on wired satellite routers). A bare
+firmware error (no mesh) returns `[]` and latches off further probes; network errors propagate.
 
 **Deco.** Roles are `master` / `slave` (`is_main_router` accepts both vocabularies). Backhaul quality
 is per-band dBm in `signal_2g` / `signal_5g` (plus rx/tx rates); connection state is in
@@ -432,11 +442,12 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 | device_type | node type, like - WirelessRouter, RangeExtender | str, None |
 | vendor | node vendor | str, None |
 | location | node location as set in the router UI | str, None |
-| connect_type | uplink type - `wire` or `wireless` | str, None |
+| connect_type | uplink type - `wired` or `wireless` (EasyMesh maps firmware `wire` → `wired`) | str, None |
 | mesh_type | mesh flavour, like - easymesh | str, None |
 | client_num | amount of clients connected to this node | int, None |
 | signal_level | EasyMesh uplink quality as a firmware-dependent bar level (not dBm) | int, None |
 | support_reboot | EasyMesh: firmware flag the web UI uses for a per-node reboot button; gate `reboot_mesh_node` on this when present (absent/`None` on older AX firmware) | bool, None |
+| web_access | is the agent's own web UI reachable (C80 EasyMesh `webAccess`) | bool, None |
 | hardware_version | Deco hardware version | str, None |
 | firmware_version | Deco firmware version string | str, None |
 | internet_status | Deco internet reachability, like - online | str, None |
@@ -448,8 +459,8 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 
 ### <a id="MeshApClients">MeshApClients</a>
 One mesh access point with the clients it reports (EasyMesh `mesh_sclient_detail`
-or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, or MR/VR cgi `ONEMESH_TOPO`,
-via `get_mesh_clients()`).
+or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, MR/VR cgi `ONEMESH_TOPO`, or
+C80-style inline `mesh_nclient_list` via `get_mesh_clients()`).
 Use this to attribute `get_status()` devices to an AP (`ap_name` / satellite signal)
 by matching MAC.
 
@@ -460,7 +471,7 @@ by matching MAC.
 | macaddress | AP mac address | macaddress.EUI48, None |
 | macaddr_24g / macaddr_5g / macaddr_6g | AP radio mac addresses when the firmware reports them | str, None |
 | macaddress_24g / macaddress_5g / macaddress_6g | AP radio mac addresses | macaddress.EUI48, None |
-| link_speed_24g / link_speed_5g / link_speed_6g | Backhaul / radio link speed when reported | int, None |
+| link_speed_24g / link_speed_5g / link_speed_6g | Backhaul / radio link speed as the firmware integer (C6U / MR / C80); C80 also reports wired `link_speed_wire`, which is not mapped here | int, None |
 | signal_level_24g / signal_level_5g / signal_level_6g | Per-band signal bar level when reported | int, None |
 | signal_strength_24g / signal_strength_5g / signal_strength_6g | Per-band signal strength when reported | int, None |
 | clients | clients associated with this AP | [[MeshClient]](#MeshClient) |
@@ -570,7 +581,7 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 | lan_macaddress | router LAN mac address | macaddress.EUI48, None |
 | lan_ipv4_ipaddr | router LAN IP address | str, None |
 | lan_ipv4_ipaddress | router LAN IP address | ipaddress.IPv4Address, None |
-| lan_ipv4_dhcp_enable | router LAN DHCP enabled | bool |
+| lan_ipv4_dhcp_enable | router LAN DHCP enabled | bool, None |
 | lan_ipv4_netmask | router LAN IP netmask | str, None |
 | lan_ipv4_netmask_address | router LAN IP netmask | ipaddress.IPv4Address, None |
 | remote | router remote | bool, None |
@@ -694,7 +705,10 @@ Not all fields are filled by every client:
 | ri | Rank indicator | int |
 | resource_blocks | Number of resource blocks allocated in the NR cell | int |
 | rsrp | dBm | int |
-| rsrq | dBm | int |
+| rsrq | dB | int |
+| rssi | dBm (None when the router does not report it) | int, None |
+| pci | physical cell ID | int, None |
+| cell_id | cell identity (ECI: eNodeB ID * 256 + cell number) | int, None |
 
 ### <a id="repeater_status">RepeaterStatus</a>
 | Field | Description | Type |
@@ -706,11 +720,18 @@ Not all fields are filled by every client:
 | ssid_2g / ssid_5g | SSID of the upstream access point | str, None |
 | bssid_2g / bssid_5g | MAC address of the upstream access point radio | str, None |
 | bssid_2g_macaddress / bssid_5g_macaddress | MAC address of the upstream access point radio | macaddress.EUI48, None |
-| rssi_2g / rssi_5g | signal of the upstream access point in dBm; `None` unless `connected_*` is `True` | int, None |
+| rssi_2g / rssi_5g | signal of the upstream access point in dBm; on RE813XE `None` unless `connected_*` is `True`; on RE300 / RE315 reported whenever the firmware answers a non-zero reading (`connection_*` stays `None` on that family) | int, None |
 | rx_rate_2g / rx_rate_5g | backhaul receive PHY rate in Mbps (not throughput); `None` unless `connected_*` is `True` | int, None |
 | tx_rate_2g / tx_rate_5g | backhaul transmit PHY rate in Mbps (not throughput); `None` unless `connected_*` is `True` | int, None |
 | mesh_enable | is mesh enabled on the extender | bool, None |
 | mesh_sync_status | mesh sync state, raw firmware value. Kept separate from `mesh_enable`: mesh can be enabled but not synced | str, None |
+| backhaul_type | mesh backhaul medium, `wireless` / `wired` (RE300 / RE315 via `TplinkRE330Router`); `None` when unknown | str, None |
+| upstream_node_id | mesh node id of the uplink target as the extender reports it (RE300 / RE315); not a field on controller `MeshNode` — for wired backhaul join on `front_node_mac`; wireless `bssid_*` may differ from the parent's LAN MAC | int, None |
+| radio_mac_2g / radio_mac_5g | the extender's own radio MAC per band (RE300 / RE315) - for matching on-wire fingerprints (1905 AL MACs, scan BSSIDs) against the unit | str, None |
+| radio_mac_2g_macaddress / radio_mac_5g_macaddress | same as `radio_mac_*` as `macaddress.EUI48` | macaddress.EUI48, None |
+| channel_2g / channel_5g | current channel of the extender's own radio per band (RE300 / RE315) | int, None |
+| front_node_ip / front_node_mac | upstream node IP / MAC when the mesh backhaul is wired (EasyMesh `frontNodeInfo`); `None` on wireless backhaul or when unreported | str, None |
+| front_node_ipaddress / front_node_macaddress | same as `front_node_*` as `IPv4Address` / `macaddress.EUI48` | IPv4Address, EUI48, None |
 
 ### <a id="WifiStatus">WifiStatus</a>
 | Field | Description | Type |
@@ -1090,7 +1111,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - EX511 v2.0
 - EX920 v1.0
 - HB810 v2.6
-- HX510 v1.0
+- HX510 (v1.0, v2.0; v2.0 firmware 0.14.0 fills Wi-Fi signal, packet counters and kbit/s link rates, plus wired online time, via `TPLinkEXClient.get_status()`)
 - M8550 v1
 - NE200-Outdoor v1.0
 - NE211-Outdoor v1.0
@@ -1100,7 +1121,8 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - RE200 v3.0 (local password; reported working)
 - RE235BE v1.0 (firmware 1.0.16, access point mode, via `TplinkRE235BERouter`)
 - RE305 4.0
-- RE315 1.0
+- RE300 2.0 (firmware 1.0.50 Build 250916, via `TplinkRE330Router`; verified working)
+- RE315 1.0 (firmware 1.0.50 Build 250821 via `TplinkRE330Router`; verified working. Firmware 1.0.10 Build 220531 lacks the `wlan emesh` instructions, `get_repeater_status()` degrades to RSSI/internet-only)
 - RE330 v1
 - RE365 v1.0 (firmware 1.0.4 Build 20200923 Rel. 36382; Wi-Fi clients / firmware / LAN MAC via `TplinkRE365Router`, plaintext local password)
 - RE505X v1.0
@@ -1114,6 +1136,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - TL-MR100 (v2.0, v3.0)
 - TL-MR100-Outdoor v1.0
 - TL-MR105
+- TL-MR110 v3.0
 - TL-MR110-Outdoor v1.0
 - TL-MR150 v2
 - TL-MR6400 (v5, v5.3, v7)

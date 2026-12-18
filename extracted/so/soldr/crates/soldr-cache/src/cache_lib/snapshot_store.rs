@@ -151,19 +151,31 @@ impl SnapshotLedger {
 
     /// Open or create a snapshot ledger at an explicit SQLite path.
     pub fn open(db_path: &Path) -> io::Result<Self> {
+        const SNAPSHOT_SCHEMA_VERSION: i32 = 1;
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = crate::cache_lib::sqlite_open::open_with_setup(
+        let conn = crate::cache_lib::sqlite_open::open_with_setup_or_recover(
             db_path,
-            std::time::Duration::from_secs(5),
+            crate::cache_lib::sqlite_open::DEFAULT_BUSY_TIMEOUT,
             |conn| {
-                conn.execute_batch(
-                    "PRAGMA auto_vacuum = INCREMENTAL;
-                     PRAGMA journal_mode = WAL;
-                     PRAGMA synchronous = OFF;",
-                )?;
-                ensure_schema(conn)
+                conn.execute_batch("PRAGMA synchronous = OFF;")?;
+                let uv: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+                let mode: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+                if uv == SNAPSHOT_SCHEMA_VERSION && mode.eq_ignore_ascii_case("wal") {
+                    return Ok(());
+                }
+                let page_count: i64 = conn.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+                if page_count == 0 {
+                    conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
+                }
+                if !mode.eq_ignore_ascii_case("wal") {
+                    let _switched: String =
+                        conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+                }
+                ensure_schema(conn)?;
+                conn.execute_batch(&format!("PRAGMA user_version = {SNAPSHOT_SCHEMA_VERSION};"))?;
+                Ok(())
             },
         )
         .map_err(io::Error::other)?;
@@ -179,54 +191,66 @@ impl SnapshotLedger {
     pub fn upsert(&self, record: &SnapshotRecord) -> io::Result<()> {
         let m = &record.manifest;
         let parent_shas_json = serde_json::to_string(&m.parent_shas).map_err(io::Error::other)?;
-        self.conn
-            .execute(
-                "INSERT INTO snapshots (
-                    key_id, repo, branch, commit_sha, parent_shas_json, tree_hash,
-                    compat_key, toolchain_hash, target_triple, lockfile_hash,
-                    zccache_compat, zccache_version, zccache_entries, zccache_outputs,
-                    base_bytes, created_unix_ms, last_used_unix_ms
-                 ) VALUES (
-                    ?1, ?2, ?3, ?4, ?5, ?6,
-                    ?7, ?8, ?9, ?10,
-                    ?11, ?12, ?13, ?14,
-                    ?15, ?16, ?17
-                 )
-                 ON CONFLICT(key_id) DO UPDATE SET
-                    last_used_unix_ms = MAX(snapshots.last_used_unix_ms, excluded.last_used_unix_ms),
-                    base_bytes = excluded.base_bytes",
-                params![
-                    m.key_id,
-                    m.repo,
-                    m.branch,
-                    m.commit_sha,
-                    parent_shas_json,
-                    m.tree_hash,
-                    m.compat_key,
-                    m.toolchain_hash,
-                    m.target_triple,
-                    m.lockfile_hash,
-                    m.zccache_compat,
-                    m.zccache_version,
-                    m.zccache_entries as i64,
-                    m.zccache_outputs as i64,
-                    record.base_bytes as i64,
-                    m.created_unix_ms as i64,
-                    record.last_used_unix_ms as i64,
-                ],
-            )
-            .map_err(io::Error::other)?;
+        crate::cache_lib::sqlite_open::retry_write_txn(
+            &self.conn,
+            crate::cache_lib::sqlite_open::DEFAULT_BUSY_TIMEOUT,
+            |tx| {
+                tx.execute(
+                    "INSERT INTO snapshots (
+                        key_id, repo, branch, commit_sha, parent_shas_json, tree_hash,
+                        compat_key, toolchain_hash, target_triple, lockfile_hash,
+                        zccache_compat, zccache_version, zccache_entries, zccache_outputs,
+                        base_bytes, created_unix_ms, last_used_unix_ms
+                     ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6,
+                        ?7, ?8, ?9, ?10,
+                        ?11, ?12, ?13, ?14,
+                        ?15, ?16, ?17
+                     )
+                     ON CONFLICT(key_id) DO UPDATE SET
+                        last_used_unix_ms = MAX(snapshots.last_used_unix_ms, excluded.last_used_unix_ms),
+                        base_bytes = excluded.base_bytes",
+                    params![
+                        m.key_id,
+                        m.repo,
+                        m.branch,
+                        m.commit_sha,
+                        parent_shas_json,
+                        m.tree_hash,
+                        m.compat_key,
+                        m.toolchain_hash,
+                        m.target_triple,
+                        m.lockfile_hash,
+                        m.zccache_compat,
+                        m.zccache_version,
+                        m.zccache_entries as i64,
+                        m.zccache_outputs as i64,
+                        record.base_bytes as i64,
+                        m.created_unix_ms as i64,
+                        record.last_used_unix_ms as i64,
+                    ],
+                )?;
+                Ok(())
+            },
+        )
+        .map_err(io::Error::other)?;
         Ok(())
     }
 
     /// Bump `last_used_unix_ms` when a snapshot is restored.
     pub fn touch(&self, key_id: &str, now_unix_ms: u64) -> io::Result<()> {
-        self.conn
-            .execute(
-                "UPDATE snapshots SET last_used_unix_ms = MAX(last_used_unix_ms, ?2) WHERE key_id = ?1",
-                params![key_id, now_unix_ms as i64],
-            )
-            .map_err(io::Error::other)?;
+        crate::cache_lib::sqlite_open::retry_write_txn(
+            &self.conn,
+            crate::cache_lib::sqlite_open::DEFAULT_BUSY_TIMEOUT,
+            |tx| {
+                tx.execute(
+                    "UPDATE snapshots SET last_used_unix_ms = MAX(last_used_unix_ms, ?2) WHERE key_id = ?1",
+                    params![key_id, now_unix_ms as i64],
+                )?;
+                Ok(())
+            },
+        )
+        .map_err(io::Error::other)?;
         Ok(())
     }
 
@@ -413,12 +437,6 @@ impl SnapshotLedger {
                     if base.exists() {
                         let _ = std::fs::remove_dir_all(&base);
                     }
-                    self.conn
-                        .execute(
-                            "DELETE FROM snapshots WHERE key_id = ?1",
-                            params![rec.manifest.key_id],
-                        )
-                        .map_err(io::Error::other)?;
                 }
                 removed_keys.push(rec.manifest.key_id.clone());
                 removed_bytes = removed_bytes.saturating_add(rec.base_bytes);
@@ -427,9 +445,26 @@ impl SnapshotLedger {
                 kept_bytes = kept_bytes.saturating_add(rec.base_bytes);
             }
         }
+        if !opts.dry_run && !removed_keys.is_empty() {
+            crate::cache_lib::sqlite_open::retry_write_txn(
+                &self.conn,
+                crate::cache_lib::sqlite_open::DEFAULT_BUSY_TIMEOUT,
+                |tx| {
+                    for key_id in &removed_keys {
+                        tx.execute("DELETE FROM snapshots WHERE key_id = ?1", params![key_id])?;
+                    }
+                    Ok(())
+                },
+            )
+            .map_err(io::Error::other)?;
+        }
 
         if !opts.dry_run && !removed_keys.is_empty() {
             let _ = reclaim_state_db_pages_in(&self.conn, &|| false);
+            let _ =
+                crate::cache_lib::sqlite_open::idle_wal_checkpoint_passive_in(&self.conn, &|| {
+                    false
+                });
         }
 
         Ok(SnapshotGcReport {
@@ -816,5 +851,77 @@ mod tests {
         assert!(!bases.join("k-old-main").exists());
         assert!(!bases.join("k-new-main").exists());
         assert!(bases.join("k-feat").exists());
+    }
+
+    #[test]
+    fn snapshot_ledger_gc_passively_checkpoints_wal_without_blocking_readers() {
+        let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+        let db_path = dir.path().join("snapshots.sqlite3");
+        let bases = dir.path().join("bases");
+        let ledger = SnapshotLedger::open(&db_path).expect("open ledger");
+        ledger
+            .connection()
+            .execute_batch("PRAGMA wal_autocheckpoint = 0;")
+            .expect("disable autocheckpoint");
+
+        let r1 = sample_record("k1", "main", "c1", "t1", 500, 10);
+        let r2 = sample_record("k2", "main", "c2", "t2", 500, 20);
+        let r3 = sample_record("k3", "feat", "c3", "t3", 500, 30);
+        for rec in [&r1, &r2, &r3] {
+            seed_base(&bases, &rec.manifest.key_id);
+            ledger.upsert(rec).expect("upsert");
+        }
+
+        let report = ledger
+            .gc(
+                &bases,
+                SnapshotGcOptions {
+                    max_bytes: None,
+                    max_count: Some(2),
+                    dry_run: false,
+                },
+            )
+            .expect("gc 1");
+        assert_eq!(report.removed_count, 1);
+
+        let (busy, log, checkpointed): (i32, i32, i32) = ledger
+            .connection()
+            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .expect("check wal checkpoint");
+        assert_eq!(
+            (busy, log),
+            (0, checkpointed),
+            "snapshot_store GC must passively checkpoint WAL frames (soldr#5098)"
+        );
+
+        let reader = crate::cache_lib::sqlite_open::open_read_only(
+            &db_path,
+            std::time::Duration::from_secs(5),
+        )
+        .expect("open ro reader");
+        reader.execute_batch("BEGIN DEFERRED;").unwrap();
+        let _: i64 = reader
+            .query_row("SELECT COUNT(*) FROM snapshots", [], |r| r.get(0))
+            .unwrap();
+
+        let started = std::time::Instant::now();
+        let report2 = ledger
+            .gc(
+                &bases,
+                SnapshotGcOptions {
+                    max_bytes: None,
+                    max_count: Some(1),
+                    dry_run: false,
+                },
+            )
+            .expect("gc 2 under active reader");
+        assert_eq!(report2.removed_count, 1);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "snapshot_store GC must not stall behind an active WAL reader"
+        );
+        reader.execute_batch("COMMIT;").unwrap();
     }
 }

@@ -17,8 +17,8 @@ T = TypeVar("T", bound="StartAdsExperimentResponse201")
 class StartAdsExperimentResponse201:
     """
     Attributes:
-        data (AdsExperiment): One budget test (za-193): its pending or applied change and, once applied, its dated
-            review. Budgets are the account's integer micros in `currency`.
+        data (AdsExperiment): One budget test: its pending or applied change and, once applied, its dated review.
+            Budgets are the account's integer micros in `currency`.
     """
 
     data: AdsExperiment

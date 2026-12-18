@@ -92,6 +92,9 @@ class SampleList(BaseModel):
     samples: list[SampleSummary] = Field(default_factory=list)
     #: Opaque; pass back as `cursor`. Null on the last page.
     next_cursor: str | None = None
+    #: The split the rows come from: the one asked, else the default's (train, or eval on a run whose default train
+    #: list is empty, EL N12). Null when the read spans splits (an outcome, `include=all`).
+    split: SampleSplit | None = None
 
 
 class TaskTotals(BaseModel):

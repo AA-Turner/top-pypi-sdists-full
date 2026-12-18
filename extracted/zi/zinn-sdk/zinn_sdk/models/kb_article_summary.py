@@ -28,7 +28,7 @@ class KbArticleSummary:
             category (str): The category slug, or empty when the article is uncategorised.
             title (str):
             summary (str): The meta description and the search snippet — the sentence a list renders, and the one an AI
-                answer engine is most likely to quote (§2.18).
+                answer engine is most likely to quote.
             locale (str): The locale the reader is **actually** getting, as `KbArticle.locale`.
             published_at (datetime.datetime | None):
             updated_at (datetime.datetime):

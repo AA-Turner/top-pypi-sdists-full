@@ -23,7 +23,7 @@ class ListAdsChatChannelsResponse200:
         data (list[AdsChatChannel]):
         alerts (list[ListAdsChatChannelsResponse200AlertsItem]):
         kinds (list[ListAdsChatChannelsResponse200KindsItem]):
-        max_items (int): Most items in one chat message (§2.50).
+        max_items (int): Most items in one chat message.
     """
 
     data: list[AdsChatChannel]

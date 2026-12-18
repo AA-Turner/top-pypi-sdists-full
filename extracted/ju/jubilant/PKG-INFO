@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: jubilant
-Version: 1.15.0
+Version: 1.16.0
 Summary: Juju CLI wrapper, primarily for charm integration testing
 Author: The Charm Tech team at Canonical Ltd.
 Project-URL: Homepage, https://github.com/canonical/jubilant
@@ -19,6 +19,8 @@ Description-Content-Type: text/markdown
 Requires-Dist: PyYAML==6.*
 
 # Jubilant, the joyful library for driving Juju
+
+**NOTE: We've restricted opening PRs to collaborators during Canonical's end-of-year break. We'll be resting and spending time with family, and back open for business early to mid January.**
 
 Jubilant is a Python library that wraps the [Juju](https://canonical.com/juju) CLI, primarily for use in charm integration tests. It provides methods that map 1:1 to Juju CLI commands, but with a type-annotated, Pythonic interface.
 

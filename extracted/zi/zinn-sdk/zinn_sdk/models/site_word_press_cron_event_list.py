@@ -24,13 +24,12 @@ class SiteWordPressCronEventList:
 
     Attributes:
         data (list[SiteWordPressCronEvent]):
-        runner (None | SiteWordPressCronRunner | Unset): Who runs these tasks, read from the site's crontab on each GET
-            (P3-098). `null` when it could not be read, and absent on the run (POST) answer: a client keeps the value from
-            its last GET.
+        runner (None | SiteWordPressCronRunner | Unset): Who runs these tasks, read from the site's crontab on each GET.
+            `null` when it could not be read, and absent on the run (POST) answer: a client keeps the value from its last
+            GET.
         edit_unavailable_reason (SiteWordPressCronEventListEditUnavailableReason | Unset): Why deleting a task or
-            changing its schedule is locked on this site (P3-098): `""` it is not, `not_paying` a trial or unpaid account,
-            `plan` the plan excludes scheduled tasks. The tasks WordPress already has keep running either way. Present on
-            the GET only.
+            changing its schedule is locked on this site: `""` it is not, `not_paying` a trial or unpaid account, `plan` the
+            plan excludes scheduled tasks. The tasks WordPress already has keep running either way. Present on the GET only.
     """
 
     data: list[SiteWordPressCronEvent]

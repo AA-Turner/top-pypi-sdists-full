@@ -1,5 +1,5 @@
 import gc
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any, cast
 
 import torch
@@ -41,8 +41,18 @@ def uncapped_output_scale(items: int, declared: int, measured: int) -> float:
     return last / measured if measured else 1.0
 
 
-def _batch_dim(output: Any) -> int | None:
-    """The batch size ``output`` shows, or None when it shows none."""
+def _smoke_batch_sizes(items: int, declared: Any) -> set[int]:
+    """The batch sizes the smoke loop's batches can have: the full one and the last,
+    smaller one over ``items`` dummy items."""
+    full = smoke_batch_size(declared)
+    return {min(full, items), items % full or full}
+
+
+def _batch_dim(output: Any, expected: Collection[int] = ()) -> int | None:
+    """The batch size ``output`` shows, or None when it shows none. Of several heads
+    showing different leading dimensions, one matching a batch the smoke loop could
+    have run (``expected``) wins over the first in order: a dict's insertion order says
+    nothing about which head carries the batch (tracebloc-py-package#1766)."""
     if isinstance(output, dict):
         heads = list(cast("dict[Any, Any]", output).values())
     elif isinstance(output, tuple):
@@ -59,20 +69,17 @@ def _batch_dim(output: Any) -> int | None:
         if shape is not None and len(shape) > 0:
             return int(shape[0])
         return len(cast("Sequence[Any]", output)) if isinstance(output, list) else None
-    for head in heads:
-        measured = _batch_dim(head)
-        if measured is not None:
-            return measured
-    return None
+    shown = [m for m in (_batch_dim(head, expected) for head in heads) if m is not None]
+    return next((m for m in shown if m in expected), shown[0] if shown else None)
 
 
-def measured_output_items(output: Any) -> int:
+def measured_output_items(output: Any, expected: Collection[int] = ()) -> int:
     """How many items of the smoke batch ``output`` covers. A batch-first tensor
     holds them in its first dimension; a model with several heads returns a tuple
     or dict whose ``len`` is the number of heads, so the first head showing a
     batch dimension counts. Per-image targets (a list, or a tuple of dicts or
     lists) count one per image."""
-    measured = _batch_dim(output)
+    measured = _batch_dim(output, expected)
     if measured is not None:
         return measured
     return len(cast("Sequence[Any]", output)) if isinstance(output, (tuple, dict)) else 0
@@ -148,7 +155,11 @@ class TorchKeypointDetector(TorchSmokeLoop, Model, TorchChecks):
             self.batch_size,
             self.loss,
             output_scale=uncapped_output_scale(
-                self._smoke_items, self.batch_size, measured_output_items(output)
+                self._smoke_items,
+                self.batch_size,
+                measured_output_items(
+                    output, _smoke_batch_sizes(self._smoke_items, self.batch_size)
+                ),
             ),
         )
         if util_analysis_result is None:

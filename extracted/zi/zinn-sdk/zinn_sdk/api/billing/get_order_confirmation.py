@@ -88,11 +88,11 @@ def sync_detailed(
 ) -> Response[Error]:
     """Download a paid free order's confirmation as a PDF.
 
-     P7-268: an order that bills nothing (a zero-priced plan, a 100% coupon) is never invoiced, so no
-    invoice number is used for it. This is the document a customer keeps for their records instead:
-    titled as an order confirmation, marked paid, numbered by the order reference and never by an
-    invoice number, with no seller VAT number. Rendered on request and never stored, in the requested or
-    the account's language (bounded by the provider's languages, as the invoice PDF is).
+     An order that bills nothing (a zero-priced plan, a 100% coupon) is never invoiced, so no invoice
+    number is used for it. This is the document a customer keeps for their records instead: titled as an
+    order confirmation, marked paid, numbered by the order reference and never by an invoice number,
+    with no seller VAT number. Rendered on request and never stored, in the requested or the account's
+    language (bounded by the provider's languages, as the invoice PDF is).
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -127,11 +127,11 @@ def sync(
 ) -> Error | None:
     """Download a paid free order's confirmation as a PDF.
 
-     P7-268: an order that bills nothing (a zero-priced plan, a 100% coupon) is never invoiced, so no
-    invoice number is used for it. This is the document a customer keeps for their records instead:
-    titled as an order confirmation, marked paid, numbered by the order reference and never by an
-    invoice number, with no seller VAT number. Rendered on request and never stored, in the requested or
-    the account's language (bounded by the provider's languages, as the invoice PDF is).
+     An order that bills nothing (a zero-priced plan, a 100% coupon) is never invoiced, so no invoice
+    number is used for it. This is the document a customer keeps for their records instead: titled as an
+    order confirmation, marked paid, numbered by the order reference and never by an invoice number,
+    with no seller VAT number. Rendered on request and never stored, in the requested or the account's
+    language (bounded by the provider's languages, as the invoice PDF is).
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -161,11 +161,11 @@ async def asyncio_detailed(
 ) -> Response[Error]:
     """Download a paid free order's confirmation as a PDF.
 
-     P7-268: an order that bills nothing (a zero-priced plan, a 100% coupon) is never invoiced, so no
-    invoice number is used for it. This is the document a customer keeps for their records instead:
-    titled as an order confirmation, marked paid, numbered by the order reference and never by an
-    invoice number, with no seller VAT number. Rendered on request and never stored, in the requested or
-    the account's language (bounded by the provider's languages, as the invoice PDF is).
+     An order that bills nothing (a zero-priced plan, a 100% coupon) is never invoiced, so no invoice
+    number is used for it. This is the document a customer keeps for their records instead: titled as an
+    order confirmation, marked paid, numbered by the order reference and never by an invoice number,
+    with no seller VAT number. Rendered on request and never stored, in the requested or the account's
+    language (bounded by the provider's languages, as the invoice PDF is).
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -198,11 +198,11 @@ async def asyncio(
 ) -> Error | None:
     """Download a paid free order's confirmation as a PDF.
 
-     P7-268: an order that bills nothing (a zero-priced plan, a 100% coupon) is never invoiced, so no
-    invoice number is used for it. This is the document a customer keeps for their records instead:
-    titled as an order confirmation, marked paid, numbered by the order reference and never by an
-    invoice number, with no seller VAT number. Rendered on request and never stored, in the requested or
-    the account's language (bounded by the provider's languages, as the invoice PDF is).
+     An order that bills nothing (a zero-priced plan, a 100% coupon) is never invoiced, so no invoice
+    number is used for it. This is the document a customer keeps for their records instead: titled as an
+    order confirmation, marked paid, numbered by the order reference and never by an invoice number,
+    with no seller VAT number. Rendered on request and never stored, in the requested or the account's
+    language (bounded by the provider's languages, as the invoice PDF is).
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

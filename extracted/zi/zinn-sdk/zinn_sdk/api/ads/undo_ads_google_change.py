@@ -80,7 +80,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsChange | Error]:
-    """Put back a change Google made by itself (za-194).
+    """Put back a change Google made by itself.
 
      Gated on `ads.manage`. Builds the inverse of the Google change (the old values of the changed
     fields; a removal of what Google created) as an approve-first change approved by the caller and sent
@@ -118,7 +118,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsChange | Error | None:
-    """Put back a change Google made by itself (za-194).
+    """Put back a change Google made by itself.
 
      Gated on `ads.manage`. Builds the inverse of the Google change (the old values of the changed
     fields; a removal of what Google created) as an approve-first change approved by the caller and sent
@@ -151,7 +151,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsChange | Error]:
-    """Put back a change Google made by itself (za-194).
+    """Put back a change Google made by itself.
 
      Gated on `ads.manage`. Builds the inverse of the Google change (the old values of the changed
     fields; a removal of what Google created) as an approve-first change approved by the caller and sent
@@ -187,7 +187,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsChange | Error | None:
-    """Put back a change Google made by itself (za-194).
+    """Put back a change Google made by itself.
 
      Gated on `ads.manage`. Builds the inverse of the Google change (the old values of the changed
     fields; a removal of what Google created) as an approve-first change approved by the caller and sent

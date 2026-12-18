@@ -28,6 +28,10 @@ class RealtimeSessionBeginConfig(UniversalBaseModel):
     silence_duration_ms: typing.Optional[int] = None
     min_speech_duration_ms: typing.Optional[int] = None
     return_timestamps: typing.Optional[bool] = None
+    timestamp_granularity: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Echoed as `word` when word timestamps are on; absent otherwise.
+    """
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

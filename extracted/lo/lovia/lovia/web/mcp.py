@@ -17,7 +17,10 @@ Each server is opened the same way (docs/design/coding-features.md §6):
 - with ``defer``, its tools wait behind ``search_mcp_tools`` /
   ``call_mcp_tool`` (core :func:`~lovia.plugins.mcp.deferred_tools`), only
   their names in the prompt — asked and granted as themselves;
-- a tool whose full name an earlier server's already has is left out.
+- a tool whose full name an earlier server's already has is left out;
+- a Settings server's ``${VAR}`` references are filled in as it connects
+  (a project's were when its file was read): one naming a variable that is
+  not set does not connect, and says which.
 
 Unlike the core :class:`~lovia.plugins.mcp.MCP` plugin, a server that cannot
 be reached within :data:`CONNECT_TIMEOUT` does not fail the run: the run goes
@@ -56,6 +59,7 @@ from ..exceptions import UserError
 from ..http_config import proxy_note, resolve_trust_env
 from ..plugins.base import PluginInstance
 from ..plugins.mcp import (
+    ElicitationHandler,
     MCPConnection,
     MCPServer,
     MCPServerStdio,
@@ -65,6 +69,7 @@ from ..plugins.mcp import (
 )
 from ..run_context import RunContext
 from ..tools import Tool
+from .config.mcp import fill_server
 from .config.schema import MCPServerConfig
 from .project_mcp import ProjectMCP
 from .run_deps import chat_project, is_task_run
@@ -122,6 +127,9 @@ class MCPBook:
 
     unavailable: Unavailable | None = None
     idle: float | None = None
+    # Who answers when a server asks the user in the middle of a call
+    # (:mod:`lovia.web.elicitations`); None: servers are told nobody can.
+    elicitation: ElicitationHandler | None = None
     _status: dict[str, tuple[MCPServerConfig, MCPStatus]] = field(default_factory=dict)
     # chat -> server name -> (the server as it was connected, its connection)
     _kept: dict[str, _Kept] = field(default_factory=dict)
@@ -177,7 +185,9 @@ def _as_connected(cfg: MCPServerConfig) -> MCPServerConfig:
     return cfg.model_copy(update={"enabled": True, "defer": False})
 
 
-def server_for(cfg: MCPServerConfig) -> MCPServer:
+def server_for(
+    cfg: MCPServerConfig, elicitation: ElicitationHandler | None = None
+) -> MCPServer:
     """The core server for one entry, opened the way every one is."""
     if cfg.command is not None:
         return MCPServerStdio(
@@ -188,6 +198,7 @@ def server_for(cfg: MCPServerConfig) -> MCPServer:
             cwd=cfg.cwd,
             retries=0,
             permission="ask",
+            elicitation=elicitation,
         )
     assert cfg.url is not None  # one of the two, by validation
     return MCPServerStreamableHTTP(
@@ -197,6 +208,7 @@ def server_for(cfg: MCPServerConfig) -> MCPServer:
         trust_env=cfg.trust_env,
         retries=0,
         permission="ask",
+        elicitation=elicitation,
     )
 
 
@@ -230,11 +242,21 @@ async def deadline(seconds: float) -> AsyncIterator[None]:
 
 
 async def connect(
-    cfg: MCPServerConfig, timeout: float = CONNECT_TIMEOUT
+    cfg: MCPServerConfig,
+    timeout: float = CONNECT_TIMEOUT,
+    elicitation: ElicitationHandler | None = None,
+    *,
+    fill: bool = False,
 ) -> MCPConnection:
-    """Open ``cfg`` and list its tools, within ``timeout`` seconds."""
+    """Open ``cfg`` and list its tools, within ``timeout`` seconds; ``fill``:
+    its variables filled in first (a Settings server's)."""
+    if fill:
+        try:
+            cfg = fill_server(cfg)
+        except ValueError as exc:
+            raise UserError(f"{exc} in the environment lovia web started in") from None
     async with deadline(timeout):
-        return await server_for(cfg).open()
+        return await server_for(cfg, elicitation).open()
 
 
 def describe(
@@ -353,10 +375,13 @@ def _raw_names(conn: MCPConnection, tools: Sequence[Tool]) -> tuple[str, ...]:
     return tuple(t.name.removeprefix(prefix) for t in tools)
 
 
-async def probe(cfg: MCPServerConfig, timeout: float = CONNECT_TIMEOUT) -> MCPStatus:
-    """Connect, list the tools, close: Settings' test button."""
+async def probe(
+    cfg: MCPServerConfig, timeout: float = CONNECT_TIMEOUT, *, fill: bool = False
+) -> MCPStatus:
+    """Connect, list the tools, close: Settings' test button. ``fill`` as
+    :func:`connect`'s."""
     try:
-        conn = await connect(cfg, timeout)
+        conn = await connect(cfg, timeout, fill=fill)
     except Exception as exc:  # noqa: BLE001 — every failure is the answer
         return MCPStatus(ok=False, at=time.time(), error=describe(exc, timeout, cfg))
     try:
@@ -392,25 +417,37 @@ class SettingsMCP:
         switch, or as the chat's project has them — behind the project's
         own, which also stand in for a global one of their name. Read when
         the run starts, so a server turned on a moment ago is there."""
+        mine, on = self._split(ctx)
+        return [*mine, *on]
+
+    def _split(
+        self, ctx: RunContext[Any]
+    ) -> tuple[list[MCPServerConfig], list[MCPServerConfig]]:
+        """:meth:`servers_for` in two: the project's own, variables filled
+        in, and the global ones, as written."""
         key = chat_project(ctx) if self.project is not None else None
         if key is None:
-            return [s for s in self.servers if s.enabled]
+            return [], [s for s in self.servers if s.enabled]
         assert self.project is not None
         here = self.project.overrides(key)
         on = [s for s in self.servers if here.get(s.name, s.enabled)]
         # A project on another machine: where its commands would run is
         # undecided, so its file is not read.
         if WorkspaceRef.parse(key).remote:
-            return on
+            return [], on
         mine = self.project.approved(key)
         named = {s.name for s in mine}
-        return [*mine, *(s for s in on if s.name not in named)]
+        return mine, [s for s in on if s.name not in named]
 
     async def _connection(
-        self, cfg: MCPServerConfig, kept: _Kept | None
+        self,
+        cfg: MCPServerConfig,
+        kept: _Kept | None,
+        elicitation: ElicitationHandler | None,
+        fill: bool,
     ) -> MCPConnection:
         """``cfg``'s connection: the one in ``kept`` if it still answers,
-        else a new one, which goes there."""
+        else a new one, which goes there. ``fill`` as :func:`connect`'s."""
         if kept is not None and (seen := kept.get(cfg.name)) is not None:
             conn = seen[1]
             try:
@@ -422,7 +459,7 @@ class SettingsMCP:
                 del kept[cfg.name]
                 await _close([conn])
         # The System proxy as it is now; a kept connection stays on its own.
-        conn = await connect(cfg, self.timeout)
+        conn = await connect(cfg, self.timeout, elicitation, fill=fill)
         if kept is not None:
             kept[cfg.name] = (_as_connected(cfg), conn)
         return conn
@@ -433,12 +470,16 @@ class SettingsMCP:
         taken: dict[str, str] = {}  # full tool name -> its server
         failed: list[str] = []  # the servers' names
         book = self.book
-        servers = list(self.servers_for(ctx))
+        own, on = self._split(ctx)
+        servers = [*own, *on]
         # The chat whose connections these are; None for a run that closes
         # its own as it ends.
         chat = ctx.session_id if book.idle is not None and not is_task_run() else None
         kept = book._resume(chat) if chat is not None else None
         mine: list[MCPConnection] = []  # this run's own, when none are kept
+        # A background task has nobody watching it to answer: its servers are
+        # told so as they connect, and fall back by themselves.
+        asks = None if is_task_run() else book.elicitation
 
         async def aclose() -> None:
             if chat is not None:
@@ -446,9 +487,9 @@ class SettingsMCP:
             else:
                 await _close(reversed(mine))
 
-        async def reach(cfg: MCPServerConfig) -> MCPConnection | None:
+        async def reach(cfg: MCPServerConfig, fill: bool) -> MCPConnection | None:
             try:
-                conn = await self._connection(cfg, kept)
+                conn = await self._connection(cfg, kept, asks, fill)
             except Exception as exc:  # noqa: BLE001 — skipped, and said so
                 why = describe(exc, self.timeout, cfg)
                 log.warning("MCP server %s unavailable: %s", cfg.name, why)
@@ -470,7 +511,9 @@ class SettingsMCP:
                 await _close([kept.pop(n)[1] for n in gone])
             # At once — and put together in the servers' own order, so which
             # of two tools of one name stays is not who connected first.
-            conns = await asyncio.gather(*map(reach, servers))
+            conns = await asyncio.gather(
+                *(reach(s, False) for s in own), *(reach(s, True) for s in on)
+            )
             told = server_instructions(c for c in conns if c is not None)
             for cfg, conn in zip(servers, conns):
                 if conn is None:

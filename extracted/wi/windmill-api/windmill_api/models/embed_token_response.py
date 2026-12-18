@@ -9,6 +9,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.embed_token_response_icon import EmbedTokenResponseIcon
+    from ..models.embed_token_response_run_approval import EmbedTokenResponseRunApproval
     from ..models.embed_token_response_trust_prompt import EmbedTokenResponseTrustPrompt
 
 
@@ -53,6 +54,9 @@ class EmbedTokenResponse:
             and removing the icon (`null`) deletes it.
         moved_to (Union[Unset, None, str]): On Windmill Cloud, asked for an anonymous app off the public app domain: the
             domain the app is served from, and nothing else is set.
+        run_approval (Union[Unset, None, EmbedTokenResponseRunApproval]): Set when the app's runnables run as this
+            viewer (Viewer mode, or a raw app's frontend SDK token) and the viewer has yet to approve its live version. Read
+            the details and approve through `apps/run_approval`; runs are refused until then.
     """
 
     raw_app: bool
@@ -67,6 +71,7 @@ class EmbedTokenResponse:
     trust_version: Union[Unset, None, int] = UNSET
     icon: Union[Unset, "EmbedTokenResponseIcon"] = UNSET
     moved_to: Union[Unset, None, str] = UNSET
+    run_approval: Union[Unset, None, "EmbedTokenResponseRunApproval"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -97,6 +102,9 @@ class EmbedTokenResponse:
             icon = self.icon.to_dict()
 
         moved_to = self.moved_to
+        run_approval: Union[Unset, None, Dict[str, Any]] = UNSET
+        if not isinstance(self.run_approval, Unset):
+            run_approval = self.run_approval.to_dict() if self.run_approval else None
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -126,12 +134,15 @@ class EmbedTokenResponse:
             field_dict["icon"] = icon
         if moved_to is not UNSET:
             field_dict["moved_to"] = moved_to
+        if run_approval is not UNSET:
+            field_dict["run_approval"] = run_approval
 
         return field_dict
 
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.embed_token_response_icon import EmbedTokenResponseIcon
+        from ..models.embed_token_response_run_approval import EmbedTokenResponseRunApproval
         from ..models.embed_token_response_trust_prompt import EmbedTokenResponseTrustPrompt
 
         d = src_dict.copy()
@@ -178,6 +189,15 @@ class EmbedTokenResponse:
 
         moved_to = d.pop("moved_to", UNSET)
 
+        _run_approval = d.pop("run_approval", UNSET)
+        run_approval: Union[Unset, None, EmbedTokenResponseRunApproval]
+        if _run_approval is None:
+            run_approval = None
+        elif isinstance(_run_approval, Unset):
+            run_approval = UNSET
+        else:
+            run_approval = EmbedTokenResponseRunApproval.from_dict(_run_approval)
+
         embed_token_response = cls(
             raw_app=raw_app,
             sandbox=sandbox,
@@ -191,6 +211,7 @@ class EmbedTokenResponse:
             trust_version=trust_version,
             icon=icon,
             moved_to=moved_to,
+            run_approval=run_approval,
         )
 
         embed_token_response.additional_properties = d

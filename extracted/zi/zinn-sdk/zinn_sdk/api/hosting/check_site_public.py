@@ -116,14 +116,13 @@ def sync_detailed(
 ) -> Response[Error | SitePublicCheck]:
     """Check whether a redirect, a PHP switch or a cache purge reached the public side.
 
-     P4-026. Makes one anonymous request to the site's own public address (the host is read from the
-    site, never from the query; redirects are not followed) and answers `live` (a visitor sees the
-    change), `spreading` (not yet: an old copy is still served), `broken` (the site answers with a
-    server error) or `unknown` (the request could not be made; never read it as live or broken).
-    `kind=redirect` needs `expect_to` and compares the `Location`; `kind=cache` reads the edge cache
-    state and `Age` against `since_seconds` (seconds since the purge); `kind=php` checks the site still
-    answers and, when the response names a PHP version, that it is the configured one. Requires
-    `sites.view`, RLS-scoped.
+     Makes one anonymous request to the site's own public address (the host is read from the site, never
+    from the query; redirects are not followed) and answers `live` (a visitor sees the change),
+    `spreading` (not yet: an old copy is still served), `broken` (the site answers with a server error)
+    or `unknown` (the request could not be made; never read it as live or broken). `kind=redirect` needs
+    `expect_to` and compares the `Location`; `kind=cache` reads the edge cache state and `Age` against
+    `since_seconds` (seconds since the purge); `kind=php` checks the site still answers and, when the
+    response names a PHP version, that it is the configured one. Requires `sites.view`, RLS-scoped.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -170,14 +169,13 @@ def sync(
 ) -> Error | SitePublicCheck | None:
     """Check whether a redirect, a PHP switch or a cache purge reached the public side.
 
-     P4-026. Makes one anonymous request to the site's own public address (the host is read from the
-    site, never from the query; redirects are not followed) and answers `live` (a visitor sees the
-    change), `spreading` (not yet: an old copy is still served), `broken` (the site answers with a
-    server error) or `unknown` (the request could not be made; never read it as live or broken).
-    `kind=redirect` needs `expect_to` and compares the `Location`; `kind=cache` reads the edge cache
-    state and `Age` against `since_seconds` (seconds since the purge); `kind=php` checks the site still
-    answers and, when the response names a PHP version, that it is the configured one. Requires
-    `sites.view`, RLS-scoped.
+     Makes one anonymous request to the site's own public address (the host is read from the site, never
+    from the query; redirects are not followed) and answers `live` (a visitor sees the change),
+    `spreading` (not yet: an old copy is still served), `broken` (the site answers with a server error)
+    or `unknown` (the request could not be made; never read it as live or broken). `kind=redirect` needs
+    `expect_to` and compares the `Location`; `kind=cache` reads the edge cache state and `Age` against
+    `since_seconds` (seconds since the purge); `kind=php` checks the site still answers and, when the
+    response names a PHP version, that it is the configured one. Requires `sites.view`, RLS-scoped.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -219,14 +217,13 @@ async def asyncio_detailed(
 ) -> Response[Error | SitePublicCheck]:
     """Check whether a redirect, a PHP switch or a cache purge reached the public side.
 
-     P4-026. Makes one anonymous request to the site's own public address (the host is read from the
-    site, never from the query; redirects are not followed) and answers `live` (a visitor sees the
-    change), `spreading` (not yet: an old copy is still served), `broken` (the site answers with a
-    server error) or `unknown` (the request could not be made; never read it as live or broken).
-    `kind=redirect` needs `expect_to` and compares the `Location`; `kind=cache` reads the edge cache
-    state and `Age` against `since_seconds` (seconds since the purge); `kind=php` checks the site still
-    answers and, when the response names a PHP version, that it is the configured one. Requires
-    `sites.view`, RLS-scoped.
+     Makes one anonymous request to the site's own public address (the host is read from the site, never
+    from the query; redirects are not followed) and answers `live` (a visitor sees the change),
+    `spreading` (not yet: an old copy is still served), `broken` (the site answers with a server error)
+    or `unknown` (the request could not be made; never read it as live or broken). `kind=redirect` needs
+    `expect_to` and compares the `Location`; `kind=cache` reads the edge cache state and `Age` against
+    `since_seconds` (seconds since the purge); `kind=php` checks the site still answers and, when the
+    response names a PHP version, that it is the configured one. Requires `sites.view`, RLS-scoped.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -271,14 +268,13 @@ async def asyncio(
 ) -> Error | SitePublicCheck | None:
     """Check whether a redirect, a PHP switch or a cache purge reached the public side.
 
-     P4-026. Makes one anonymous request to the site's own public address (the host is read from the
-    site, never from the query; redirects are not followed) and answers `live` (a visitor sees the
-    change), `spreading` (not yet: an old copy is still served), `broken` (the site answers with a
-    server error) or `unknown` (the request could not be made; never read it as live or broken).
-    `kind=redirect` needs `expect_to` and compares the `Location`; `kind=cache` reads the edge cache
-    state and `Age` against `since_seconds` (seconds since the purge); `kind=php` checks the site still
-    answers and, when the response names a PHP version, that it is the configured one. Requires
-    `sites.view`, RLS-scoped.
+     Makes one anonymous request to the site's own public address (the host is read from the site, never
+    from the query; redirects are not followed) and answers `live` (a visitor sees the change),
+    `spreading` (not yet: an old copy is still served), `broken` (the site answers with a server error)
+    or `unknown` (the request could not be made; never read it as live or broken). `kind=redirect` needs
+    `expect_to` and compares the `Location`; `kind=cache` reads the edge cache state and `Age` against
+    `since_seconds` (seconds since the purge); `kind=php` checks the site still answers and, when the
+    response names a PHP version, that it is the configured one. Requires `sites.view`, RLS-scoped.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

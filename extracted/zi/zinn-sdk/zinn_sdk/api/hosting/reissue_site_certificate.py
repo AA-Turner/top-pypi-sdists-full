@@ -88,8 +88,8 @@ def sync_detailed(
 ) -> Response[Error | ReissueSiteCertificateResponse202]:
     """Try again — find or issue a certificate for this site and install it.
 
-     P4-014. Starts the same re-issue workflow staff use: finds a certificate covering the site or orders
-    one, and installs it on the site's server. Nothing is revoked. Refused with 422
+     Starts the same re-issue workflow staff use: finds a certificate covering the site or orders one,
+    and installs it on the site's server. Nothing is revoked. Refused with 422
     (`refusal.sites.certificateNotPointed`) when the site's domain does not point at us, because the
     certificate authority could not validate it; 429 (`refusal.sites.certificateRetryTooSoon`, with
     `Retry-After`) within 10 minutes of the last run closing. A press while a run is going answers
@@ -125,8 +125,8 @@ def sync(
 ) -> Error | ReissueSiteCertificateResponse202 | None:
     """Try again — find or issue a certificate for this site and install it.
 
-     P4-014. Starts the same re-issue workflow staff use: finds a certificate covering the site or orders
-    one, and installs it on the site's server. Nothing is revoked. Refused with 422
+     Starts the same re-issue workflow staff use: finds a certificate covering the site or orders one,
+    and installs it on the site's server. Nothing is revoked. Refused with 422
     (`refusal.sites.certificateNotPointed`) when the site's domain does not point at us, because the
     certificate authority could not validate it; 429 (`refusal.sites.certificateRetryTooSoon`, with
     `Retry-After`) within 10 minutes of the last run closing. A press while a run is going answers
@@ -157,8 +157,8 @@ async def asyncio_detailed(
 ) -> Response[Error | ReissueSiteCertificateResponse202]:
     """Try again — find or issue a certificate for this site and install it.
 
-     P4-014. Starts the same re-issue workflow staff use: finds a certificate covering the site or orders
-    one, and installs it on the site's server. Nothing is revoked. Refused with 422
+     Starts the same re-issue workflow staff use: finds a certificate covering the site or orders one,
+    and installs it on the site's server. Nothing is revoked. Refused with 422
     (`refusal.sites.certificateNotPointed`) when the site's domain does not point at us, because the
     certificate authority could not validate it; 429 (`refusal.sites.certificateRetryTooSoon`, with
     `Retry-After`) within 10 minutes of the last run closing. A press while a run is going answers
@@ -192,8 +192,8 @@ async def asyncio(
 ) -> Error | ReissueSiteCertificateResponse202 | None:
     """Try again — find or issue a certificate for this site and install it.
 
-     P4-014. Starts the same re-issue workflow staff use: finds a certificate covering the site or orders
-    one, and installs it on the site's server. Nothing is revoked. Refused with 422
+     Starts the same re-issue workflow staff use: finds a certificate covering the site or orders one,
+    and installs it on the site's server. Nothing is revoked. Refused with 422
     (`refusal.sites.certificateNotPointed`) when the site's domain does not point at us, because the
     certificate authority could not validate it; 429 (`refusal.sites.certificateRetryTooSoon`, with
     `Retry-After`) within 10 minutes of the last run closing. A press while a run is going answers

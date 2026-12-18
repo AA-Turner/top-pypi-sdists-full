@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[DeclineAdsGeoHoldoutResponse200 | Error]:
-    """Decline a proposed geo hold-out (za-202).
+    """Decline a proposed geo hold-out.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_decline`. The hold-out change is rejected and
     the test never runs. `422 geoHoldoutState` when the test is not proposed.
@@ -119,7 +119,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> DeclineAdsGeoHoldoutResponse200 | Error | None:
-    """Decline a proposed geo hold-out (za-202).
+    """Decline a proposed geo hold-out.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_decline`. The hold-out change is rejected and
     the test never runs. `422 geoHoldoutState` when the test is not proposed.
@@ -149,7 +149,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[DeclineAdsGeoHoldoutResponse200 | Error]:
-    """Decline a proposed geo hold-out (za-202).
+    """Decline a proposed geo hold-out.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_decline`. The hold-out change is rejected and
     the test never runs. `422 geoHoldoutState` when the test is not proposed.
@@ -182,7 +182,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> DeclineAdsGeoHoldoutResponse200 | Error | None:
-    """Decline a proposed geo hold-out (za-202).
+    """Decline a proposed geo hold-out.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_decline`. The hold-out change is rejected and
     the test never runs. `422 geoHoldoutState` when the test is not proposed.

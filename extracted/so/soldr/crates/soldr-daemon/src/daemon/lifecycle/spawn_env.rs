@@ -6,20 +6,21 @@
 //! environment, so a variable reaches the daemon only if the allowlist admits
 //! it. See the constants below for why each non-`SOLDR_` exception exists.
 
-/// Env-var name prefix forwarded from the spawning process into the
-/// detached daemon on top of running-process's user-baseline environment.
-///
-/// running-process 4.6.1 rebuilds a scrubbed login environment on Unix
-/// (Windows has always done so via `CreateEnvironmentBlock`), which
-/// silently dropped `SOLDR_CACHE_DIR`: the daemon bound its socket under
-/// the default `~/.soldr` root while wrappers polled
-/// `$SOLDR_CACHE_DIR/cache/soldr-daemon/sock`, hit `NotRunning` for the
-/// full spawn-retry budget, and every compile fell back to direct
-/// uncached rustc (the soldr#1657 degradation path firing on all of CI).
-/// All soldr-owned configuration must survive the spawn boundary, so the
-/// whole `SOLDR_*` namespace is overlaid onto the baseline. The exceptions
-/// below carry settings read by the embedded cache.
-pub(crate) const FORWARDED_ENV_PREFIX: &str = "SOLDR_";
+//! Env-var name prefix forwarded from the spawning process into the
+//! detached daemon on top of running-process's user-baseline environment.
+//!
+//! running-process 4.6.1 rebuilds a scrubbed login environment on Unix
+//! (Windows has always done so via `CreateEnvironmentBlock`), which
+//! silently dropped `SOLDR_CACHE_DIR`: the daemon bound its socket under
+//! the default `~/.soldr` root while wrappers polled
+//! `$SOLDR_CACHE_DIR/cache/soldr-daemon/sock`, hit `NotRunning` for the
+//! full spawn-retry budget, and every compile fell back to direct
+//! uncached rustc (the soldr#1657 degradation path firing on all of CI).
+//! All soldr-owned configuration must survive the spawn boundary, so the
+//! whole `SOLDR_*` namespace is overlaid onto the baseline. The exceptions
+//! below carry settings read by the embedded cache.
+//! The shared policy lives in soldr-core so the broker validates the same names.
+
 /// A validated Forge mount carried in the namespace understood by older brokers.
 pub(crate) const SOLDR_FORGE_NODE_CACHE_DIR_ENV: &str = "SOLDR_FORGE_NODE_CACHE_DIR";
 /// The `ZCCACHE_*` names that must survive the scrub, and why each one does.
@@ -52,6 +53,9 @@ pub(crate) const SOLDR_FORGE_NODE_CACHE_DIR_ENV: &str = "SOLDR_FORGE_NODE_CACHE_
 /// - `ZCCACHE_LOCK_WATCHDOG` -- the watchdog reads its setting inside the daemon.
 /// - `ZCCACHE_SHARED_DIR` -- soldr#4707. Enables zccache-daemon-core's
 ///   `SharedTier::from_env()` inside auto-spawned daemons without scrubbing it.
+/// - `ZCCACHE_STAGED_REFLINK_DIR` -- soldr#4984. Shares staged payload extents
+///   between embedded daemons on a reflink-enabled volume.
+#[cfg(test)]
 pub(crate) const FORWARDED_ZCCACHE_ENV: &[&str] = &[
     "ZCCACHE_INNER_TRACE",
     crate::core::jobs::ZCCACHE_MAX_PARALLEL_COMPILES_ENV_VAR,
@@ -60,6 +64,7 @@ pub(crate) const FORWARDED_ZCCACHE_ENV: &[&str] = &[
     crate::zccache_embedded::CACHE_SIZE_PERCENT_ENV,
     zccache::core::config::LOCK_WATCHDOG_ENV,
     zccache::artifact::SHARED_DIR_ENV,
+    soldr_core::core::EnvKey::ZccacheStagedReflinkDir.name(),
 ];
 
 /// The environment overlay applied on top of `running-process`'s user
@@ -70,7 +75,7 @@ pub(crate) fn daemon_spawn_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)
 
 pub(crate) fn forwarded_soldr_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     route_env(
-        std::env::vars_os(),
+        soldr_core::core::snapshot_vars_os(),
         crate::cache_lib::forge_node_zccache_dir(),
     )
 }
@@ -103,8 +108,7 @@ pub(crate) fn filter_forwarded_env(
 pub(crate) fn forwarded_env_name(name: &std::ffi::OsStr) -> bool {
     // Env names compare case-insensitively on Windows; accept any casing on
     // every platform so persisted broker registrations validate identically.
-    let name = name.to_string_lossy().to_ascii_uppercase();
-    name.starts_with(FORWARDED_ENV_PREFIX) || FORWARDED_ZCCACHE_ENV.contains(&name.as_str())
+    crate::core::env::DaemonEnvKey::route(name).is_some()
 }
 
 #[cfg(test)]

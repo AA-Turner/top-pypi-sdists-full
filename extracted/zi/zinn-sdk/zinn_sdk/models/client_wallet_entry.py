@@ -20,13 +20,12 @@ class ClientWalletEntry:
 
         Attributes:
             id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-            kind (ClientWalletEntryKind): ⛔ `correction` is a STAFF correction of a credit grant, not a spend (⚖️ owner
-                ruling 2026-09-08). It is its own kind because a customer reading `spend` is being told they bought something,
-                and a correction is us taking back credit we granted by mistake. Adding a value here without its
-                `wallet.kind.<value>` label renders the raw key to a customer on the money screen — `i18n/computedKeys.test.ts`
-                derives that family from this enum and is what fails when one is missing. `refund` (s1014 AUTOREFUND,
-                2026-10-30) is a refund paid back as Zinn® credit — every refund is (owner ruling 2026-10-26), including the
-                automatic one for an order line that failed and provably bought nothing.
+            kind (ClientWalletEntryKind): ⛔ `correction` is a STAFF correction of a credit grant, not a spend. It is its own
+                kind because a customer reading `spend` is being told they bought something, and a correction is us taking back
+                credit we granted by mistake. Adding a value here without its `wallet.kind.<value>` label renders the raw key to
+                a customer on the money screen — `i18n/computedKeys.test.ts` derives that family from this enum and is what
+                fails when one is missing. `refund` (2026-10-30) is a refund paid back as Zinn® credit — every refund is,
+                including the automatic one for an order line that failed and provably bought nothing.
             amount_minor (int): Signed minor units — positive added to the float, negative took from it.
             currency (str):
             balance_after_minor (int): The running balance after this line, written by the server under the wallet's row
@@ -34,11 +33,11 @@ class ClientWalletEntry:
                 boundary or a filter hides a row.
             reference (str): What the customer may read about the movement. On the Zinn® wallet it is derived, never a
                 stored note: an order or invoice number the platform minted (a spend, a refund, a returned purchase), or empty
-                for a staff adjustment or correction. Staff notes stay staff-only (P2c-059). On a reseller client wallet the
-                CLIENT (`GET /v1/wallet`) reads only what the platform minted (a top-up, a spend, a reversal, `Refund of top-up
-                <id>`) and an empty string on an `adjustment`; the reason the reseller typed on an adjustment or a card refund
-                is the reseller's note and appears only on the reseller's own answers (the `/v1/reseller/client-wallets/...`
-                adjustment and opening responses) and in the audit log (P1-170).
+                for a staff adjustment or correction. Staff notes stay staff-only. On a reseller client wallet the CLIENT (`GET
+                /v1/wallet`) reads only what the platform minted (a top-up, a spend, a reversal, `Refund of top-up <id>`) and an
+                empty string on an `adjustment`; the reason the reseller typed on an adjustment or a card refund is the
+                reseller's note and appears only on the reseller's own answers (the `/v1/reseller/client-wallets/...` adjustment
+                and opening responses) and in the audit log.
             created_at (datetime.datetime):
     """
 

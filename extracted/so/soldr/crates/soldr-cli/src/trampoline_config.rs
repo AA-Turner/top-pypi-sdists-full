@@ -43,12 +43,15 @@ use std::path::{Path, PathBuf};
 /// Missing files contribute nothing; appearing or disappearing changes
 /// the digest exactly as if file content had been edited.
 pub(crate) fn cargo_config_digest(manifest_dir: &Path) -> String {
-    let files = discover_cargo_config_files(manifest_dir);
+    config_digest(&discover_cargo_config_files(manifest_dir))
+}
+
+fn config_digest(files: &[PathBuf]) -> String {
     let mut hasher = zccache::hash::StreamHasher::new();
     // Domain-separate this digest so a future caller can never accidentally
     // collide with another blake3 input mixed into the same fingerprint.
     hasher.update(b"soldr-trampoline-cargo-config-v1\0");
-    for path in &files {
+    for path in files {
         let path_str = path.to_string_lossy();
         // Length-prefix the path so the boundary between path and bytes
         // is unambiguous (otherwise "ab" + "cd" hashes the same as "abc"
@@ -79,6 +82,10 @@ pub(crate) fn cargo_config_digest(manifest_dir: &Path) -> String {
 /// order is ascending by canonical path string so the resulting digest
 /// is stable regardless of discovery order.
 pub(crate) fn discover_cargo_config_files(manifest_dir: &Path) -> Vec<PathBuf> {
+    discover_with_home(manifest_dir, cargo_home_dir().as_deref())
+}
+
+fn discover_with_home(manifest_dir: &Path, cargo_home: Option<&Path>) -> Vec<PathBuf> {
     // BTreeMap keeps the final list sorted by canonical path string and
     // dedupes naturally — important on Windows where `\\?\` prefixes and
     // case folding can produce duplicates.
@@ -94,8 +101,8 @@ pub(crate) fn discover_cargo_config_files(manifest_dir: &Path) -> Vec<PathBuf> {
     }
 
     // 2. $CARGO_HOME/config.toml and the legacy $CARGO_HOME/config.
-    if let Some(home) = cargo_home_dir() {
-        for candidate in cargo_config_candidates_in(&home) {
+    if let Some(home) = cargo_home {
+        for candidate in cargo_config_candidates_in(home) {
             insert_if_present(&mut seen, &candidate);
         }
     }
@@ -117,7 +124,7 @@ fn cargo_config_candidates_in(dir: &Path) -> [PathBuf; 2] {
 /// resolvable, which means we just skip the per-user config (the walk
 /// of the manifest dir still contributes).
 fn cargo_home_dir() -> Option<PathBuf> {
-    if let Some(v) = std::env::var_os("CARGO_HOME") {
+    if let Some(v) = crate::core::toolchain_homes::ToolchainEnv::from_process().cargo_home {
         if !v.is_empty() {
             return Some(PathBuf::from(v));
         }
@@ -128,13 +135,13 @@ fn cargo_home_dir() -> Option<PathBuf> {
 /// Cross-platform `~`. We don't pull in `dirs` for this — only one
 /// caller, and `$HOME` / `$USERPROFILE` cover the practical cases.
 fn home_dir() -> Option<PathBuf> {
-    if let Some(v) = std::env::var_os("HOME") {
+    if let Some(v) = crate::core::EnvKey::Home.get_os() {
         if !v.is_empty() {
             return Some(PathBuf::from(v));
         }
     }
     if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows {
-        if let Some(v) = std::env::var_os("USERPROFILE") {
+        if let Some(v) = crate::core::EnvKey::Userprofile.get_os() {
             if !v.is_empty() {
                 return Some(PathBuf::from(v));
             }

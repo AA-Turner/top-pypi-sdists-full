@@ -12,6 +12,7 @@ __all__ = ["QEventLoop", "QThreadExecutor", "asyncSlot", "asyncClose", "asyncWra
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import importlib
 import inspect
@@ -22,86 +23,68 @@ import sys
 import time
 from concurrent.futures import Future
 from queue import Queue
+from threading import Lock
+from typing import TYPE_CHECKING, Literal, Tuple, cast, get_args
 
 logger = logging.getLogger(__name__)
 
-QtModule = None
+# runtime preference order is the same as this literal
+QtFlavor = Literal["PyQt6", "PyQt5", "PySide6", "PySide2"]
+QT_ALL = cast(Tuple[QtFlavor, ...], get_args(QtFlavor))
 
-# If QT_API env variable is given, use that or fail trying
-qtapi_env = os.getenv("QT_API", "").strip().lower()
-if qtapi_env:
-    env_to_mod_map = {
-        "pyqt5": "PyQt5",
-        "pyqt6": "PyQt6",
-        "pyqt": "PyQt6",
-        "pyside6": "PySide6",
-        "pyside2": "PySide2",
-        "pyside": "PySide6",
-    }
-    if qtapi_env in env_to_mod_map:
-        QtModuleName = env_to_mod_map[qtapi_env]
-    else:
-        raise ImportError(
-            "QT_API environment variable set ({}) but not one of [{}].".format(
-                qtapi_env, ", ".join(env_to_mod_map.keys())
-            )
-        )
 
-    logger.info("Forcing use of {} as Qt Implementation".format(QtModuleName))
-    QtModule = importlib.import_module(QtModuleName)
-
-# If a Qt lib is already imported, use that
-if not QtModule:
-    for QtModuleName in ("PyQt5", "PyQt6", "PySide2", "PySide6"):
-        if QtModuleName in sys.modules:
-            QtModule = sys.modules[QtModuleName]
-            break
-
-# Try importing qt libs
-if not QtModule:
-    for QtModuleName in ("PyQt5", "PyQt6", "PySide2", "PySide6"):
+def _get_qt_flavor() -> QtFlavor:
+    env = os.getenv("QT_API", "").strip().lower()
+    # prioritize env var
+    if env:
+        lookup = {name.lower(): name for name in QT_ALL}
         try:
-            QtModule = importlib.import_module(QtModuleName)
+            name = lookup[env]
+        except KeyError as err:
+            raise ImportError(
+                f"QT_API={env!r} is not one of {', '.join(QT_ALL)}"
+            ) from err
+        logger.info("Forcing use of %s as Qt implementation", name)
+        return cast(QtFlavor, name)
+    # if already imported, use it
+    for name in QT_ALL:
+        if name in sys.modules:
+            return cast(QtFlavor, name)
+    # use the first available on system
+    for name in QT_ALL:
+        try:
+            importlib.import_module(name)
+            return cast(QtFlavor, name)
         except ImportError:
             continue
-        else:
-            break
-
-if not QtModule:
     raise ImportError("No Qt implementations found")
 
-QtCore = importlib.import_module(QtModuleName + ".QtCore", package=QtModuleName)
-QtGui = importlib.import_module(QtModuleName + ".QtGui", package=QtModuleName)
 
-if QtModuleName == "PyQt5":
-    from PyQt5 import QtWidgets
-    from PyQt5.QtCore import pyqtSlot as Slot
-
-    QApplication = QtWidgets.QApplication
-    AllEvents = QtCore.QEventLoop.ProcessEventsFlags(0x00)
-
-elif QtModuleName == "PyQt6":
-    from PyQt6 import QtWidgets
-    from PyQt6.QtCore import pyqtSlot as Slot
-
-    QApplication = QtWidgets.QApplication
-    AllEvents = QtCore.QEventLoop.ProcessEventsFlag(0x00)
-
-elif QtModuleName == "PySide2":
-    from PySide2 import QtWidgets
-    from PySide2.QtCore import Slot
-
-    QApplication = QtWidgets.QApplication
-    AllEvents = QtCore.QEventLoop.ProcessEventsFlags(0x00)
-
-elif QtModuleName == "PySide6":
-    from PySide6 import QtWidgets
+if TYPE_CHECKING:
+    from PySide6 import QtCore, QtWidgets
     from PySide6.QtCore import Slot
 
     QApplication = QtWidgets.QApplication
-    AllEvents = QtCore.QEventLoop.ProcessEventsFlags(0x00)
+    AllEvents = QtCore.QEventLoop.ProcessEventsFlag(0x00)
+else:
+    qt_flavor = _get_qt_flavor()
+    QtCore = importlib.import_module(f"{qt_flavor}.QtCore")
+    QtWidgets = importlib.import_module(f"{qt_flavor}.QtWidgets")
+    QApplication = QtWidgets.QApplication
+
+    # PyQt uses pyqtSlot, PySide uses Slot
+    Slot = getattr(QtCore, "pyqtSlot", None) or getattr(QtCore, "Slot", None)
+
+    # PyQt6 uses ProcessEventsFlags, others use ProcessEventsFlag
+    Flags = getattr(QtCore.QEventLoop, "ProcessEventsFlags", None) or getattr(
+        QtCore.QEventLoop, "ProcessEventsFlag"
+    )
+    AllEvents = Flags(0x00)
 
 from ._common import with_logger  # noqa
+
+# strong references to running background tasks
+background_tasks = set()
 
 
 @with_logger
@@ -191,49 +174,81 @@ class QThreadExecutor:
         self.__workers = [
             _QThreadWorker(self.__queue, i + 1, stack_size) for i in range(max_workers)
         ]
+        self.__shutdown_lock = Lock()
         self.__been_shutdown = False
 
         for w in self.__workers:
             w.start()
 
     def submit(self, callback, *args, **kwargs):
-        if self.__been_shutdown:
-            raise RuntimeError("QThreadExecutor has been shutdown")
+        with self.__shutdown_lock:
+            if self.__been_shutdown:
+                raise RuntimeError("QThreadExecutor has been shutdown")
 
-        future = Future()
-        self._logger.debug(
-            "Submitting callback %s with args %s and kwargs %s to thread worker queue",
-            callback,
-            args,
-            kwargs,
-        )
-        self.__queue.put((future, callback, args, kwargs))
-        return future
+            future = Future()
+            self._logger.debug(
+                "Submitting callback %s with args %s and kwargs %s to thread worker queue",
+                callback,
+                args,
+                kwargs,
+            )
+            self.__queue.put((future, callback, args, kwargs))
+            return future
 
     def map(self, func, *iterables, timeout=None):
-        raise NotImplementedError("use as_completed on the event loop")
+        deadline = time.monotonic() + timeout if timeout is not None else None
+        futures = [self.submit(func, *args) for args in zip(*iterables)]
 
-    def shutdown(self, wait=True):
-        if self.__been_shutdown:
-            raise RuntimeError("QThreadExecutor has been shutdown")
+        # must have generator as a closure so that the submit occurs before first iteration
+        def generator():
+            try:
+                futures.reverse()
+                while futures:
+                    if deadline is not None:
+                        yield _result_or_cancel(
+                            futures.pop(), timeout=deadline - time.monotonic()
+                        )
+                    else:
+                        yield _result_or_cancel(futures.pop())
+            finally:
+                for future in futures:
+                    future.cancel()
 
-        self.__been_shutdown = True
+        return generator()
 
-        self._logger.debug("Shutting down")
-        for i in range(len(self.__workers)):
-            # Signal workers to stop
-            self.__queue.put(None)
-        if wait:
-            for w in self.__workers:
-                w.wait()
+    def shutdown(self, wait=True, *, cancel_futures=False):
+        with self.__shutdown_lock:
+            self.__been_shutdown = True
+            self._logger.debug("Shutting down")
+            if cancel_futures:
+                # pop all the futures and cancel them
+                while not self.__queue.empty():
+                    item = self.__queue.get_nowait()
+                    if item is not None:
+                        future, _, _, _ = item
+                        future.cancel()
+            for i in range(len(self.__workers)):
+                # Signal workers to stop
+                self.__queue.put(None)
+            if wait:
+                for w in self.__workers:
+                    w.wait()
 
     def __enter__(self, *args):
-        if self.__been_shutdown:
-            raise RuntimeError("QThreadExecutor has been shutdown")
         return self
 
     def __exit__(self, *args):
         self.shutdown()
+
+
+def _result_or_cancel(fut, timeout=None):
+    try:
+        try:
+            return fut.result(timeout)
+        finally:
+            fut.cancel()
+    finally:
+        del fut  # break reference cycle in exceptions
 
 
 def _format_handle(handle: asyncio.Handle):
@@ -354,7 +369,9 @@ class _QEventLoop:
     The set_running_loop parameter is there for backwards compatibility and does nothing.
     """
 
-    def __init__(self, app=None, set_running_loop=False, already_running=False):
+    def __init__(
+        self, app=None, set_running_loop=False, already_running=False, qtparent=None
+    ):
         self.__app = app or QApplication.instance()
         assert self.__app is not None, "No QApplication has been instantiated"
         self.__is_running = False
@@ -364,8 +381,10 @@ class _QEventLoop:
         self._read_notifiers = {}
         self._write_notifiers = {}
         self._timer = _SimpleTimer()
+        self.qtparent = qtparent or self.__app
 
         self.__call_soon_signaller = signaller = _make_signaller(QtCore, object, tuple)
+
         self.__call_soon_signal = signaller.signal
         self.__call_soon_signal.connect(
             lambda callback, args: self.call_soon(callback, *args)
@@ -373,6 +392,18 @@ class _QEventLoop:
 
         assert self.__app is not None
         super().__init__()
+
+        # Parent helper objects, such as timers, to this Qt parent for safe
+        # lifetime management.
+        if (
+            self.qtparent is not None
+            and self.qtparent.thread() is not QtCore.QThread.currentThread()
+        ):
+            raise RuntimeError(
+                "qt_parent must belong to the same QThread as the event loop"
+            )
+        self._timer.setParent(self.qtparent)
+        signaller.setParent(self.qtparent)
 
         # We have to set __is_running to True after calling
         # super().__init__() because of a bug in BaseEventLoop.
@@ -386,6 +417,9 @@ class _QEventLoop:
 
             # for asyncio to recognize the already running loop
             asyncio.events._set_running_loop(self)
+
+    def get_qtparent(self):
+        return self.qtparent
 
     def run_forever(self):
         """Run eventloop forever."""
@@ -418,6 +452,8 @@ class _QEventLoop:
             raise RuntimeError("Event loop already running")
 
         self.__log_debug("Running %s until complete", future)
+
+        # future may actually be a coroutine.  This ensures it is wrapped in a Task.
         future = asyncio.ensure_future(future, loop=self)
 
         def stop(*args):
@@ -428,9 +464,11 @@ class _QEventLoop:
             self.run_forever()
         finally:
             future.remove_done_callback(stop)
-        self.__app.eventDispatcher().processEvents(
-            AllEvents
-        )  # run loop one last time to process all the events
+        asyncio.events._set_running_loop(self)
+        try:
+            self.__app.eventDispatcher().processEvents(AllEvents)
+        finally:
+            asyncio.events._set_running_loop(None)
         if not future.done():
             raise RuntimeError("Event loop stopped before Future completed.")
 
@@ -463,30 +501,57 @@ class _QEventLoop:
         if self.is_closed():
             return
 
+        # the following code places try/catch around possibly failing
+        # operations for safety and to guard against implementation
+        # difference in the QT bindings.
+
         self.__log_debug("Closing event loop...")
+        # Catch exceptions for safety between bindings.
+        try:
+            poller = self.get_proactor_event_poller()
+        except AttributeError:
+            pass
+        else:
+            poller.stop()
+
         if self.__default_executor is not None:
             self.__default_executor.shutdown()
 
-        if self.__call_soon_signal:
+        # Disconnect thread-safe signaller and schedule deletion of helper QObjects
+        try:
             self.__call_soon_signal.disconnect()
+        except Exception:  # pragma: no cover
+            pass
+        try:
+            # may raise if already deleted
+            self.__call_soon_signaller.deleteLater()
+        except Exception:  # pragma: no cover
+            pass
 
-        super().close()
-
+        # Stop timers first to avoid late invocations during teardown
         self._timer.stop()
-        self.__app = None
+        try:
+            self._timer.deleteLater()
+        except Exception:  # pragma: no cover
+            pass
 
+        # Disable and disconnect any remaining notifiers before closing
         for notifier in itertools.chain(
             self._read_notifiers.values(), self._write_notifiers.values()
         ):
-            notifier.setEnabled(False)
-            notifier.activated["int"].disconnect()
+            self._delete_notifier(notifier)
 
-        self._read_notifiers = None
-        self._write_notifiers = None
+        self._read_notifiers.clear()
+        self._write_notifiers.clear()
+
+        super().close()
+
+        # Finally, clear app reference
+        self.__app = None
 
     def call_later(self, delay, callback, *args, context=None):
         """Register callback to be invoked after a certain delay."""
-        if asyncio.iscoroutinefunction(callback):
+        if inspect.iscoroutinefunction(callback):
             raise TypeError("coroutines cannot be used with call_later")
         if not callable(callback):
             raise TypeError(
@@ -521,7 +586,7 @@ class _QEventLoop:
         """Get time according to event loop's clock."""
         return time.monotonic()
 
-    def _add_reader(self, fd, callback, *args):
+    def _add_reader(self, fd, callback, *args, context=None):
         """Register a callback for when a file descriptor is ready for reading."""
         self._check_closed()
 
@@ -531,16 +596,20 @@ class _QEventLoop:
             pass
         else:
             # this is necessary to avoid race condition-like issues
-            existing.setEnabled(False)
-            existing.activated["int"].disconnect()
+            self._delete_notifier(existing)
             # will get overwritten by the assignment below anyways
 
-        notifier = QtCore.QSocketNotifier(_fileno(fd), QtCore.QSocketNotifier.Type.Read)
+        if context is None:
+            context = contextvars.copy_context()
+
+        notifier = QtCore.QSocketNotifier(
+            _fileno(fd), QtCore.QSocketNotifier.Type.Read, self.__app
+        )
         notifier.setEnabled(True)
         self.__log_debug("Adding reader callback for file descriptor %s", fd)
         notifier.activated["int"].connect(
-            lambda: self.__on_notifier_ready(
-                self._read_notifiers, notifier, fd, callback, args
+            lambda *_: self.__on_notifier_ready(
+                self._read_notifiers, notifier, fd, callback, args, context
             )  # noqa: C812
         )
         self._read_notifiers[fd] = notifier
@@ -556,11 +625,10 @@ class _QEventLoop:
         except KeyError:
             return False
         else:
-            notifier.setEnabled(False)
-            notifier.activated["int"].disconnect()
+            self._delete_notifier(notifier)
             return True
 
-    def _add_writer(self, fd, callback, *args):
+    def _add_writer(self, fd, callback, *args, context=None):
         """Register a callback for when a file descriptor is ready for writing."""
         self._check_closed()
         try:
@@ -569,19 +637,22 @@ class _QEventLoop:
             pass
         else:
             # this is necessary to avoid race condition-like issues
-            existing.setEnabled(False)
-            existing.activated["int"].disconnect()
+            self._delete_notifier(existing)
             # will get overwritten by the assignment below anyways
+
+        if context is None:
+            context = contextvars.copy_context()
 
         notifier = QtCore.QSocketNotifier(
             _fileno(fd),
             QtCore.QSocketNotifier.Type.Write,
+            self.__app,
         )
         notifier.setEnabled(True)
         self.__log_debug("Adding writer callback for file descriptor %s", fd)
         notifier.activated["int"].connect(
-            lambda: self.__on_notifier_ready(
-                self._write_notifiers, notifier, fd, callback, args
+            lambda *_: self.__on_notifier_ready(
+                self._write_notifiers, notifier, fd, callback, args, context
             )  # noqa: C812
         )
         self._write_notifiers[fd] = notifier
@@ -597,8 +668,7 @@ class _QEventLoop:
         except KeyError:
             return False
         else:
-            notifier.setEnabled(False)
-            notifier.activated["int"].disconnect()
+            self._delete_notifier(notifier)
             return True
 
     def __notifier_cb_wrapper(self, notifiers, notifier, fd, callback, args):
@@ -615,16 +685,15 @@ class _QEventLoop:
             if notifiers.get(fd, None) is notifier:
                 notifier.setEnabled(True)
 
-    def __on_notifier_ready(self, notifiers, notifier, fd, callback, args):
-        if fd not in notifiers:
+    def __on_notifier_ready(self, notifiers, notifier, fd, callback, args, context):
+        if fd not in notifiers:  # pragma: no cover
             self._logger.warning(
                 "Socket notifier for fd %s is ready, even though it should "
                 "be disabled, not calling %s and disabling",
                 fd,
                 callback,
             )
-            notifier.setEnabled(False)
-            notifier.activated["int"].disconnect()
+            self._delete_notifier(notifier)
             return
 
         # It can be necessary to disable QSocketNotifier when e.g. checking
@@ -633,8 +702,26 @@ class _QEventLoop:
         self.__log_debug("Socket notifier for fd %s is ready", fd)
         notifier.setEnabled(False)
         self.call_soon(
-            self.__notifier_cb_wrapper, notifiers, notifier, fd, callback, args
+            self.__notifier_cb_wrapper,
+            notifiers,
+            notifier,
+            fd,
+            callback,
+            args,
+            context=context,
         )
+
+    @staticmethod
+    def _delete_notifier(notifier):
+        notifier.setEnabled(False)
+        try:
+            notifier.activated["int"].disconnect()
+        except Exception:  # pragma: no cover
+            pass
+        try:
+            notifier.deleteLater()
+        except Exception:  # pragma: no cover
+            pass
 
     # Methods for interacting with threads.
 
@@ -772,16 +859,17 @@ class _QEventLoop:
             sys.stderr.write("{!r}, {!r}\n".format(args, kwds))
 
 
-from ._unix import _SelectorEventLoop  # noqa
+if sys.platform == "win32":
+    from ._windows import _ProactorEventLoop  # noqa: F401
 
-QSelectorEventLoop = type("QSelectorEventLoop", (_QEventLoop, _SelectorEventLoop), {})
+    class QIOCPEventLoop(_QEventLoop, _ProactorEventLoop): ...
 
-if os.name == "nt":
-    from ._windows import _ProactorEventLoop
-
-    QIOCPEventLoop = type("QIOCPEventLoop", (_QEventLoop, _ProactorEventLoop), {})
     QEventLoop = QIOCPEventLoop
 else:
+    from ._unix import _SelectorEventLoop  # noqa: F401
+
+    class QSelectorEventLoop(_QEventLoop, _SelectorEventLoop): ...
+
     QEventLoop = QSelectorEventLoop
 
 
@@ -799,9 +887,15 @@ def asyncClose(fn):
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        f = asyncio.ensure_future(fn(*args, **kwargs))
-        while not f.done():
-            QApplication.instance().processEvents()
+        loop = asyncio.get_running_loop()
+        assert isinstance(loop, QEventLoop)
+        task = loop.create_task(fn(*args, **kwargs))
+        while not task.done():
+            QApplication.processEvents(AllEvents)
+        try:
+            return task.result()
+        except asyncio.CancelledError:
+            pass
 
     return wrapper
 
@@ -809,13 +903,11 @@ def asyncClose(fn):
 def asyncSlot(*args, **kwargs):
     """Make a Qt async slot run on asyncio loop."""
 
-    def _error_handler(task):
+    async def _error_handler(fn, args, kwargs):
         try:
-            task.result()
+            await fn(*args, **kwargs)
         except Exception:
             sys.excepthook(*sys.exc_info())
-        except asyncio.CancelledError:
-            pass
 
     def outer_decorator(fn):
         @Slot(*args, **kwargs)
@@ -824,8 +916,7 @@ def asyncSlot(*args, **kwargs):
             # Qt ignores trailing args from a signal but python does
             # not so inspect the slot signature and if it's not
             # callable try removing args until it is.
-            task = None
-            while len(args):
+            while True:
                 try:
                     inspect.signature(fn).bind(*args, **kwargs)
                 except TypeError:
@@ -834,15 +925,15 @@ def asyncSlot(*args, **kwargs):
                         args = list(args)
                         args.pop()
                         continue
+                    else:
+                        raise TypeError(
+                            "asyncSlot was not callable from Signal. Potential signature mismatch."
+                        )
                 else:
-                    task = asyncio.ensure_future(fn(*args, **kwargs))
-                    task.add_done_callback(_error_handler)
-                    break
-            if task is None:
-                raise TypeError(
-                    "asyncSlot was not callable from Signal. Potential signature mismatch."
-                )
-            return task
+                    task = asyncio.create_task(_error_handler(fn, args, kwargs))
+                    background_tasks.add(task)
+                    task.add_done_callback(background_tasks.discard)
+                    return
 
         return wrapper
 

@@ -87,9 +87,9 @@ def sync_detailed(
 ) -> Response[Error | GuestPostLinkReport]:
     """The agency link report - every guest-post link this organisation bought.
 
-     ANS-132 slice 4. Per paid guest-post order: the site (real domain, DR), price, order state, the page
-    carrying the link, the page it points at and the last link check. `summary` totals EVERY matching
-    order, `data` is one page. Requires `billing.payment.manage`. `Cache-Control: private, no-store`.
+     Per paid guest-post order: the site (real domain, DR), price, order state, the page carrying the
+    link, the page it points at and the last link check. `summary` totals EVERY matching order, `data`
+    is one page. Requires `billing.payment.manage`. `Cache-Control: private, no-store`.
 
     Args:
         since (datetime.date | Unset):
@@ -126,9 +126,9 @@ def sync(
 ) -> Error | GuestPostLinkReport | None:
     """The agency link report - every guest-post link this organisation bought.
 
-     ANS-132 slice 4. Per paid guest-post order: the site (real domain, DR), price, order state, the page
-    carrying the link, the page it points at and the last link check. `summary` totals EVERY matching
-    order, `data` is one page. Requires `billing.payment.manage`. `Cache-Control: private, no-store`.
+     Per paid guest-post order: the site (real domain, DR), price, order state, the page carrying the
+    link, the page it points at and the last link check. `summary` totals EVERY matching order, `data`
+    is one page. Requires `billing.payment.manage`. `Cache-Control: private, no-store`.
 
     Args:
         since (datetime.date | Unset):
@@ -160,9 +160,9 @@ async def asyncio_detailed(
 ) -> Response[Error | GuestPostLinkReport]:
     """The agency link report - every guest-post link this organisation bought.
 
-     ANS-132 slice 4. Per paid guest-post order: the site (real domain, DR), price, order state, the page
-    carrying the link, the page it points at and the last link check. `summary` totals EVERY matching
-    order, `data` is one page. Requires `billing.payment.manage`. `Cache-Control: private, no-store`.
+     Per paid guest-post order: the site (real domain, DR), price, order state, the page carrying the
+    link, the page it points at and the last link check. `summary` totals EVERY matching order, `data`
+    is one page. Requires `billing.payment.manage`. `Cache-Control: private, no-store`.
 
     Args:
         since (datetime.date | Unset):
@@ -197,9 +197,9 @@ async def asyncio(
 ) -> Error | GuestPostLinkReport | None:
     """The agency link report - every guest-post link this organisation bought.
 
-     ANS-132 slice 4. Per paid guest-post order: the site (real domain, DR), price, order state, the page
-    carrying the link, the page it points at and the last link check. `summary` totals EVERY matching
-    order, `data` is one page. Requires `billing.payment.manage`. `Cache-Control: private, no-store`.
+     Per paid guest-post order: the site (real domain, DR), price, order state, the page carrying the
+    link, the page it points at and the last link check. `summary` totals EVERY matching order, `data`
+    is one page. Requires `billing.payment.manage`. `Cache-Control: private, no-store`.
 
     Args:
         since (datetime.date | Unset):

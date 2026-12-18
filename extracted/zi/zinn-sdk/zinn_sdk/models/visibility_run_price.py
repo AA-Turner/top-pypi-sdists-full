@@ -16,7 +16,7 @@ T = TypeVar("T", bound="VisibilityRunPrice")
 
 @_attrs_define
 class VisibilityRunPrice:
-    """What one on-demand run costs, in USD micros of Zinn® credit (P5-052).
+    """What one on-demand run costs, in USD micros of Zinn® credit.
 
     Attributes:
         kind (VisibilityAuditKind): Which product an audit belongs to. `ai_visibility` — do the answer engines cite this
@@ -27,34 +27,34 @@ class VisibilityRunPrice:
             market they sell in, checked daily. `backlinks` — the live link profile and what has been gained and lost since
             the last reading. `keyword_research` — which search phrases are worth targeting, how many people search them
             each month, how hard the first page is to break into, and what advertisers pay for a click; each idea in
-            `summary.ideas` also carries `difficulty_type` (easy 0-39, medium 40-69, hard 70+; null without a score;
-            DAY-0506), `competition` (0-100), `intent` (the vendor's main search intent, or null) and `monthly_searches` (12
-            months, oldest first; empty on a run stored before 2026-11-28); an idea the related-searches add-on found
-            (P5-058, `related` on `runVisibilityAudit`) also carries `source: related`. `competitors` — which sites compete
-            with this domain in the organic results, how much they overlap, and the phrases they win that this domain does
-            not. `domain_score` — what a domain is measurably worth in search: its organic traffic, how many phrases it
-            ranks for, and what that traffic would cost to buy as advertising. `link_watch` — the individual links the
-            customer watches, each page opened by our own fetcher and checked for the link still being there, still followed
-            and still carrying its anchor. Part of Backlink Monitoring, never sold on its own, and never charged: no vendor
-            is called. `brand_mentions` — which public web pages mention the phrases the customer listens for (a brand, a
-            product, a person), in what tone, and how that count moves; each phrase is checked on its own schedule.
-            `local_rank` — where a business sits on Google Maps, in the local 3-pack on the results page and in the organic
-            results, for chosen keywords searched from chosen towns; each keyword in each town is one check of the plan's
-            monthly allowance, never a credit charge. `brand_serp` — brand page 1: what Google's first page shows for the
-            customer's brand and up to four variants, each new result read for tone, with an alert on a NEW negative one;
-            sold only per check from Zinn® credits (`funding: credits`).
+            `summary.ideas` also carries `difficulty_type` (easy 0-39, medium 40-69, hard 70+, null without a score),
+            `competition` (0-100), `intent` (the vendor's main search intent, or null) and `monthly_searches` (12 months,
+            oldest first; empty on a run stored before 2026-11-28); an idea the related-searches add-on found (`related` on
+            `runVisibilityAudit`) also carries `source: related`. `competitors` — which sites compete with this domain in
+            the organic results, how much they overlap, and the phrases they win that this domain does not. `domain_score` —
+            what a domain is measurably worth in search: its organic traffic, how many phrases it ranks for, and what that
+            traffic would cost to buy as advertising. `link_watch` — the individual links the customer watches, each page
+            opened by our own fetcher and checked for the link still being there, still followed and still carrying its
+            anchor. Part of Backlink Monitoring, never sold on its own, and never charged: no vendor is called.
+            `brand_mentions` — which public web pages mention the phrases the customer listens for (a brand, a product, a
+            person), in what tone, and how that count moves; each phrase is checked on its own schedule. `local_rank` —
+            where a business sits on Google Maps, in the local 3-pack on the results page and in the organic results, for
+            chosen keywords searched from chosen towns; each keyword in each town is one check of the plan's monthly
+            allowance, never a credit charge. `brand_serp` — brand page 1: what Google's first page shows for the customer's
+            brand and up to four variants, each new result read for tone, with an alert on a NEW negative one; sold only per
+            check from Zinn® credits (`funding: credits`).
         funding (VisibilityRunPriceFunding): `included`: the plan's monthly checks pay. `per_unit`: units x unit price,
             the exact debit. `credits`: measured-cost estimate x 4 (the charge follows the real bill).
         price_micros (int): USD micros; 0 when included.
         currency (VisibilityRunPriceCurrency):
         minimum_micros (int): The least a charged run costs (USD 0.02).
-        share_of_voice_micros (int | Unset): P5-055: the part of `price_micros` that is the AI share-of-voice read asked
-            for with `rivals` (its worst-case measured cost x 4, charged from Zinn® credit whatever pays for the questions;
-            the charge follows the real bill). 0 when no rivals.
-        related_keywords_micros (int | Unset): P5-058: the part of `price_micros` that is the related-searches add-on
-            asked for with `related` — its own per-run unit at a fixed price (the measured worst-case cost of one read x 4,
-            never under USD 0.02), charged from Zinn® credit whatever pays for the run and only when the provider answered.
-            0 when not asked.
+        share_of_voice_micros (int | Unset): The part of `price_micros` that is the AI share-of-voice read asked for
+            with `rivals` (its worst-case measured cost x 4, charged from Zinn® credit whatever pays for the questions; the
+            charge follows the real bill). 0 when no rivals.
+        related_keywords_micros (int | Unset): The part of `price_micros` that is the related-searches add-on asked for
+            with `related` — its own per-run unit at a fixed price (the measured worst-case cost of one read x 4, never
+            under USD 0.02), charged from Zinn® credit whatever pays for the run and only when the provider answered. 0 when
+            not asked.
     """
 
     kind: VisibilityAuditKind

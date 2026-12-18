@@ -26,7 +26,8 @@ class PostIdentityShareLookupResponse200:
         verified_at (datetime.datetime | Unset):
         expires_on (datetime.date | Unset):
         screened_at (datetime.datetime | None | Unset):
-        stripe_session (str | Unset): The Stripe Identity VerificationSession id
+        stripe_session (str | Unset): The Stripe Identity VerificationSession id, so Zinn Hub® can confirm it with
+            Stripe itself.
     """
 
     found: bool

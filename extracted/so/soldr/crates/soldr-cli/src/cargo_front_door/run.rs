@@ -1,3 +1,4 @@
+use crate::core::CommandEnvExt as _;
 pub(crate) async fn run_cargo_front_door(
     args: &[String],
     cache_enabled: bool,
@@ -103,7 +104,7 @@ async fn run_cargo_front_door_ungated(
     if canonical_unify {
         prepared
             .command
-            .env("CARGO_RESOLVER_FEATURE_UNIFICATION", "workspace");
+            .env_key(crate::core::EnvKey::CargoResolverFeatureUnification, "workspace");
     }
     // soldr#4211: prebuild `soldr-nextest-wrapper` outside test timeout budgets
     // before launching `cargo nextest run`.
@@ -117,12 +118,18 @@ async fn run_cargo_front_door_ungated(
     let child_profile = crate::startup_profile::WrapperProfile::new();
     let cargo_run_result = run_child_cargo(&mut prepared, &setup);
     child_profile.finish_labeled("cargo child", "cargo_exit");
-    // soldr#2302: cargo exited — drain + stop the per-unit tail before the tail
-    // summary prints, on both the success and error paths.
-    cache_states::stop_tail(session.cache_state_tail.take());
+    // soldr#2302: cargo exited — stop the per-unit tail polling. soldr#4633:
+    // the final drain and join wait until the session is finalized (in
+    // `complete_cargo_run` / `handle_aborted_cargo_run`), so the daemon's
+    // asynchronous journal writes overlap the teardown instead of following it.
+    cache_states::request_tail_stop(session.cache_state_tail.as_ref());
     // soldr#1843: BuildSessionStart must land before any BuildSessionEnd below.
     if let Some(publish) = session.publish.take() {
-        let _ = crate::platform::wait::join_for(publish, crate::platform::wait::HELPER_JOIN);
+        if let Err((_, err)) =
+            crate::platform::wait::join_for(publish, crate::platform::wait::HELPER_JOIN)
+        {
+            eprintln!("soldr: build session publish thread join failed: {err}");
+        }
     }
     match cargo_run_result {
         Ok(outcome) => complete_cargo_run(outcome, &prepared, session, &setup, normalized),
@@ -282,7 +289,7 @@ fn maybe_hint_foreign_target_passthrough(args: &[String]) {
         return;
     };
     if !foreign_target_passthrough_needs_hint(triple, crate::pyo3_detect::host_triple(), |key| {
-        std::env::var_os(key).is_some()
+        key.get_os().is_some()
     }) {
         return;
     }
@@ -301,7 +308,7 @@ fn maybe_hint_foreign_target_passthrough(args: &[String]) {
 fn foreign_target_passthrough_needs_hint(
     triple: &str,
     host_triple: &str,
-    env_present: impl Fn(&str) -> bool,
+    env_present: impl Fn(&crate::core::TargetEnvKey) -> bool,
 ) -> bool {
     if triple == host_triple {
         return false;
@@ -318,7 +325,7 @@ fn foreign_target_passthrough_needs_hint(
     let suffix = triple.replace('-', "_");
     // Blessed prep exports CC_<triple>; callers doing it by hand set the
     // same var. Either way a routed toolchain is in scope: stay quiet.
-    !env_present(&format!("CC_{suffix}"))
+    crate::core::EnvFamily::Cc.try_with_segment(&suffix).is_some_and(|key| !env_present(&key))
 }
 
 #[cfg(test)]
@@ -328,7 +335,7 @@ mod foreign_target_hint_tests {
     #[test]
     fn hint_matrix() {
         let host = "x86_64-unknown-linux-gnu";
-        let none = |_: &str| false;
+        let none = |_: &crate::core::TargetEnvKey| false;
         // Foreign managed family, nothing routed: hint.
         assert!(needs_hint("x86_64-pc-windows-gnu", host, none));
         assert!(needs_hint("aarch64-unknown-linux-gnu", host, none));
@@ -338,7 +345,7 @@ mod foreign_target_hint_tests {
         assert!(!needs_hint("wasm32-unknown-unknown", host, none));
         assert!(!needs_hint("x86_64-pc-windows-msvc", host, none));
         // Routed toolchain in scope (blessed prep or caller): quiet.
-        let routed = |key: &str| key == "CC_x86_64_pc_windows_gnu";
+        let routed = |key: &crate::core::TargetEnvKey| key.name() == "CC_x86_64_pc_windows_gnu";
         assert!(!needs_hint("x86_64-pc-windows-gnu", host, routed));
     }
 }

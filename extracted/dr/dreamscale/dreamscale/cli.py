@@ -403,12 +403,14 @@ hugging_face_app = _group("Read your private Hugging Face repos.")
 inspect_robots_app = _group("Evaluate Dreamscale models with Inspect Robots.")
 auth_app = _group("Manage this machine's sign-in.")
 data_sharing_app = _group("Share your robot data with a model's maker, for a lower price.")
+terms_app = _group("Accept the licence terms a model needs before it runs.")
 for group_app in (
     run_app, robots_app, so101_app, yam_app, franka_app, ur_app, xarm7_app, openarm_app,
     models_app,
     sessions_app,
     deployments_app, endpoints_app, checkpoints_app, integrations_app, hud_app,
     hugging_face_app, inspect_robots_app, train_app, auth_app, datasets_app, data_sharing_app,
+    terms_app,
 ):
     group_app.callback()(_show_group_help)
 robots_app.add_typer(so101_app, name="so101")
@@ -433,6 +435,7 @@ app.add_typer(datasets_app, name="dataset", hidden=True)
 # `dreamscale login` stays a top-level command; auth holds the rest of signing in.
 app.add_typer(auth_app, name="auth")
 app.add_typer(data_sharing_app, name="data-sharing")
+app.add_typer(terms_app, name="terms")
 integrations_app.add_typer(hud_app, name="hud")
 integrations_app.add_typer(hugging_face_app, name="hugging-face")
 integrations_app.add_typer(inspect_robots_app, name="inspect-robots")
@@ -440,6 +443,10 @@ app.add_typer(integrations_app, name="integrations", hidden=_LAUNCH_HIDDEN)
 # A request's own Hugging Face token; without one the control plane uses the connected one.
 _HF_TOKEN_HELP = (
     "Hugging Face token for this request (default: $HF_TOKEN, else your connected one)."
+)
+_HIGH_DROP_RATE_HELP = (
+    "Bypass only the high-removal check for the dataset and individual tasks "
+    "(each checked from at least five episodes). Structural checks still apply."
 )
 
 
@@ -1790,8 +1797,9 @@ def train_create(
         "for NaN, corrupt videos, and broken timestamps still run)."
     ),
     allow_high_drop_rate: bool = typer.Option(
-        False, "--allow-high-drop-rate", help="Proceed with training even if auto-clean removes "
-        "more than 30% of episodes or 40% of frames."
+        False, "--allow-high-drop-rate",
+        help=_HIGH_DROP_RATE_HELP + " By default, high removal ends the run before training "
+        "charges. A run with no usable episodes still fails.",
     ),
     image_cache: Annotated[ImageCache, typer.Option(
         "--image-cache",
@@ -1973,7 +1981,7 @@ def datasets_check(
         False, "--no-trim-idle", help="Keep idle starts and ends of episodes."
     ),
     allow_high_drop_rate: bool = typer.Option(
-        False, "--allow-high-drop-rate", help="Suppress the >30% episode / >40% frame tripwire."
+        False, "--allow-high-drop-rate", help=_HIGH_DROP_RATE_HELP,
     ),
     json_output: bool = typer.Option(False, "--json", help="Print the check report as JSON."),
 ) -> None:
@@ -2593,6 +2601,16 @@ def data_sharing_off(
     from dreamscale import data_sharing_cmd
 
     _run(data_sharing_cmd.run_off, family=family)
+
+
+@terms_app.command("accept")
+def terms_accept(
+    terms: str = typer.Argument(..., help="The terms' id, as a refused session names it."),
+) -> None:
+    """Accept a model's licence terms for your organization: shows them, then records it."""
+    from dreamscale import terms_cmd
+
+    _run(terms_cmd.run_accept, terms_id=terms)
 
 
 @inspect_robots_app.command("setup")

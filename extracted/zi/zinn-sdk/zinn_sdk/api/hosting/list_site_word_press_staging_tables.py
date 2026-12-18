@@ -81,7 +81,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SiteWordPressStagingTables]:
-    """List the database tables of a site's staging copy (P3-075).
+    """List the database tables of a site's staging copy.
 
      The tables a publish can be limited to (`tables` on `publishSiteWordPressStaging`), read from the
     staging copy on the box, sorted. `supported` is `false` on a platform that cannot publish chosen
@@ -116,7 +116,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SiteWordPressStagingTables | None:
-    """List the database tables of a site's staging copy (P3-075).
+    """List the database tables of a site's staging copy.
 
      The tables a publish can be limited to (`tables` on `publishSiteWordPressStaging`), read from the
     staging copy on the box, sorted. `supported` is `false` on a platform that cannot publish chosen
@@ -146,7 +146,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SiteWordPressStagingTables]:
-    """List the database tables of a site's staging copy (P3-075).
+    """List the database tables of a site's staging copy.
 
      The tables a publish can be limited to (`tables` on `publishSiteWordPressStaging`), read from the
     staging copy on the box, sorted. `supported` is `false` on a platform that cannot publish chosen
@@ -179,7 +179,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SiteWordPressStagingTables | None:
-    """List the database tables of a site's staging copy (P3-075).
+    """List the database tables of a site's staging copy.
 
      The tables a publish can be limited to (`tables` on `publishSiteWordPressStaging`), read from the
     staging copy on the box, sorted. `supported` is `false` on a platform that cannot publish chosen

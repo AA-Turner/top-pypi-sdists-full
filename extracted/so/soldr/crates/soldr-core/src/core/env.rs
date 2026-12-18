@@ -79,6 +79,31 @@ impl EnvValueKind {
     }
 }
 
+/// Verdict-key classification for environment variables (soldr#4952).
+///
+/// Every [`EnvKey`] carries an explicit classification so a new `SOLDR_*` or
+/// `ZCCACHE_*` setting cannot silently perturb verdict keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VerdictKeyClass {
+    /// Affects check semantics directly; hashed verbatim.
+    Semantic,
+    /// Carries a machine/checkout path; normalized against known roots before hashing.
+    Path,
+    /// Scheduling, logging, diagnostics, or runtime plumbing; never enters a verdict key.
+    Ignore,
+}
+
+impl VerdictKeyClass {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Semantic => "semantic",
+            Self::Path => "path",
+            Self::Ignore => "ignore",
+        }
+    }
+}
+
 /// Static metadata for one declared [`EnvKey`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EnvKeyMeta {
@@ -227,6 +252,17 @@ impl CommandEnvExt for Command {
     }
 }
 
+/// Async children get the same typed surface as blocking ones.
+impl CommandEnvExt for kernal_api::rt::tokio::process::Command {
+    fn env_key<V: AsRef<OsStr>>(&mut self, key: EnvKey, value: V) -> &mut Self {
+        self.env(key.name(), value)
+    }
+
+    fn env_remove_key(&mut self, key: EnvKey) -> &mut Self {
+        self.env_remove(key.name())
+    }
+}
+
 macro_rules! env_owner_tok {
     (owned) => {
         $crate::core::env::EnvOwner::Owned
@@ -322,6 +358,44 @@ macro_rules! env_keys {
 include!("env_keys.rs");
 
 impl EnvKey {
+    /// Verdict-key classification for this variable (soldr#4952).
+    #[must_use]
+    pub fn verdict_class(self) -> VerdictKeyClass {
+        let meta = self.meta();
+        let name = meta.name;
+        if matches!(
+            name,
+            "RUSTFLAGS"
+                | "CARGO_ENCODED_RUSTFLAGS"
+                | "RUSTDOCFLAGS"
+                | "CARGO_ENCODED_RUSTDOCFLAGS"
+                | "RUSTUP_TOOLCHAIN"
+                | "RUSTC_BOOTSTRAP"
+                | "CARGO_BUILD_TARGET"
+                | "CARGO_BUILD_RUSTFLAGS"
+                | "CARGO_BUILD_RUSTDOCFLAGS"
+                | "CARGO_RESOLVER_FEATURE_UNIFICATION"
+                | "SOLDR_LINKER"
+                | "SOLDR_CODEGEN_UNITS"
+                | "SOLDR_ALLOW_FEATURES"
+                | "NEXTEST_PROFILE"
+        ) || name.starts_with("CARGO_PROFILE_")
+            || name.starts_with("CARGO_UNSTABLE_")
+            || name.starts_with("SOLDR_GNU_LINUX_")
+            || name.starts_with("SOLDR_MUSL_LINUX_")
+        {
+            return VerdictKeyClass::Semantic;
+        }
+        if matches!(meta.kind, EnvValueKind::Path)
+            && !matches!(name, "CARGO_TARGET_DIR" | "CARGO_BUILD_TARGET_DIR")
+            && !name.starts_with("SOLDR_")
+            && !name.starts_with("ZCCACHE_")
+        {
+            return VerdictKeyClass::Path;
+        }
+        VerdictKeyClass::Ignore
+    }
+
     /// True when `os` equals this key's exact name (for scans over env maps).
     #[must_use]
     pub fn matches(self, os: &OsStr) -> bool {
@@ -332,6 +406,25 @@ impl EnvKey {
     #[must_use]
     pub fn get_os(self) -> Option<OsString> {
         std::env::var_os(self.name())
+    }
+
+    /// Read the raw value as UTF-8, with exactly `std::env::var`'s contract.
+    ///
+    /// Prefer [`EnvKey::get`] for parsed values; this is the typed drop-in for
+    /// call sites that need the `VarError` distinction (missing vs non-UTF-8).
+    pub fn var(self) -> Result<String, std::env::VarError> {
+        std::env::var(self.name())
+    }
+
+    /// Set this key in the current process environment (`std::env::set_var`).
+    pub fn set_var<V: AsRef<OsStr>>(self, value: V) {
+        std::env::set_var(self.name(), value);
+    }
+
+    /// Remove this key from the current process environment
+    /// (`std::env::remove_var`).
+    pub fn remove_var(self) {
+        std::env::remove_var(self.name());
     }
 
     /// Parse a caller-supplied raw string into `T` without touching process env.
@@ -381,6 +474,176 @@ impl EnvKey {
     }
 }
 
+/// The whole process environment, read in one pass (ENV-002 snapshot access).
+///
+/// Whole-environment enumeration has no key to type: forwarding, filtering
+/// or hashing the inherited environment goes through this snapshot instead
+/// of a scattered `std::env::vars_os()`.
+#[must_use]
+pub fn snapshot_vars_os() -> std::env::VarsOs {
+    std::env::vars_os()
+}
+
+/// Legacy external-zccache binary variable retained for compatibility tests.
+/// The normal cache route uses Soldr IPC and the embedded service.
+pub const ZCCACHE_BINARY_ENV_VAR: &str = "SOLDR_ZCCACHE_BIN";
+
+/// Obsolete wrapper settings can only be scrubbed from child commands.
+/// Neither is a supported setting in the configuration registry.
+pub enum RetiredCacheKey {
+    Binary,
+    LocalDir,
+}
+
+impl RetiredCacheKey {
+    pub fn remove_from(self, command: &mut Command) {
+        command.env_remove(match self {
+            Self::Binary => ZCCACHE_BINARY_ENV_VAR,
+            Self::LocalDir => "SOLDR_ZCCACHE_LOCAL_DIR",
+        });
+    }
+}
+
+/// Seed the stale wrapper path for compatibility tests of cache cleanup.
+#[doc(hidden)]
+pub fn seed_stale_wrapper_for_test(command: &mut Command) {
+    command.env(ZCCACHE_BINARY_ENV_VAR, "/old/zccache");
+}
+
+/// A broker overlay name admitted by one of the two daemon policies.
+/// Retain the original casing for persisted labels and OS environment entries.
+pub struct DaemonEnvKey<'a>(&'a OsStr);
+
+impl<'a> DaemonEnvKey<'a> {
+    const HOME: &[EnvKey] = &[
+        EnvKey::Home,
+        EnvKey::Userprofile,
+        EnvKey::Appdata,
+        EnvKey::Localappdata,
+        EnvKey::XdgConfigHome,
+        EnvKey::XdgRuntimeDir,
+        EnvKey::Tmpdir,
+    ];
+    const CACHE: &[EnvKey] = &[
+        EnvKey::ZccacheInnerTrace,
+        EnvKey::ZccacheMaxParallelCompiles,
+        EnvKey::ZccacheStagingDir,
+        EnvKey::ZccacheCacheSizeBytes,
+        EnvKey::ZccacheCacheSizePercent,
+        EnvKey::ZccacheLockWatchdog,
+        EnvKey::ZccacheSharedDir,
+        EnvKey::ZccacheStagedReflinkDir,
+    ];
+
+    /// Only the caller's home identity may override the broker's user baseline.
+    pub fn home(name: &'a OsStr) -> Option<Self> {
+        Self::HOME
+            .iter()
+            .any(|key| name.eq_ignore_ascii_case(OsStr::new(key.name())))
+            .then_some(Self(name))
+    }
+
+    /// The broker carries home identity and the caller's Soldr namespace.
+    pub fn broker(name: &'a OsStr) -> Option<Self> {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("SOLDR_")
+        {
+            Some(Self(name))
+        } else {
+            Self::home(name)
+        }
+    }
+
+    /// Accept version-independent Soldr labels and the daemon's cache settings.
+    pub fn route(name: &'a OsStr) -> Option<Self> {
+        let upper = name.to_string_lossy().to_ascii_uppercase();
+        (upper.starts_with("SOLDR_") || Self::CACHE.iter().any(|key| key.name() == upper))
+            .then_some(Self(name))
+    }
+
+    pub fn set_on(self, command: &mut Command, value: impl AsRef<OsStr>) {
+        command.env(self.0, value);
+    }
+}
+
+/// Start a tool with only the inherited search path. Explicit child
+/// settings can then be layered on without leaking other caller options.
+pub fn command_with_path_only(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    command
+        .env_clear()
+        .env_key(EnvKey::Path, EnvKey::Path.get_os().unwrap_or_default());
+    command
+}
+
+/// Replay a prepared command's explicit changes, including removals.
+/// This does not modify arguments or the working directory.
+pub fn copy_command_env(source: &Command, destination: &mut Command) {
+    for (key, value) in source.get_envs() {
+        match value {
+            Some(value) => destination.env(key, value),
+            None => destination.env_remove(key),
+        };
+    }
+}
+
+/// Temporarily hide selected inherited entries during single-threaded setup.
+/// Preserve OS strings verbatim and restore them when the guard drops.
+#[derive(Default)]
+#[must_use]
+pub struct HiddenEnvironment(Vec<(OsString, OsString)>);
+
+impl HiddenEnvironment {
+    pub fn hide(keys: &[EnvKey], prefix: &str) -> Self {
+        let mut entries: Vec<_> = keys.iter().map(|key| OsString::from(key.name())).collect();
+        entries.extend(
+            snapshot_vars_os()
+                .map(|(key, _)| key)
+                .filter(|key| key.to_string_lossy().starts_with(prefix)),
+        );
+        entries.sort();
+        entries.dedup();
+        let mut guard = Self::default();
+        for key in entries {
+            if let Some(value) = std::env::var_os(&key) {
+                std::env::remove_var(&key);
+                guard.0.push((key, value));
+            }
+        }
+        guard
+    }
+}
+
+impl Drop for HiddenEnvironment {
+    fn drop(&mut self) {
+        for (key, value) in self.0.iter().rev() {
+            std::env::set_var(key, value);
+        }
+    }
+}
+
+/// Remove matching entries inherited from this process, including non-Unicode
+/// names. Only observed keys can be forwarded to the command for removal.
+pub fn remove_inherited_where(
+    command: &mut Command,
+    mut predicate: impl FnMut(&OsStr, &OsStr) -> bool,
+) {
+    for (name, value) in snapshot_vars_os() {
+        if predicate(&name, &value) {
+            command.env_remove(name);
+        }
+    }
+}
+
+/// [`snapshot_vars_os`] as UTF-8 pairs: like `std::env::vars()`, it panics
+/// on a non-Unicode name or value.
+#[must_use]
+pub fn snapshot_vars() -> std::env::Vars {
+    std::env::vars()
+}
+
 /// Deterministic JSON schema matching `docs/env.json` and `ci-lint` GEN-035.
 #[must_use]
 pub fn render_registry_schema_json() -> String {
@@ -396,6 +659,7 @@ pub fn render_registry_schema_json() -> String {
                 "default": meta.default,
                 "owner": meta.owner.as_str(),
                 "visibility": meta.visibility.as_str(),
+                "verdict_class": key.verdict_class().as_str(),
                 "help": meta.help,
             })
         })
@@ -414,6 +678,22 @@ pub fn render_registry_schema_json() -> String {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn snapshots_enumerate_the_same_environment_as_std() {
+        let ours: BTreeSet<_> = snapshot_vars_os().collect();
+        let std_view: BTreeSet<_> = std::env::vars_os().collect();
+        assert_eq!(ours, std_view);
+        let utf8 = |pairs: &BTreeSet<(std::ffi::OsString, std::ffi::OsString)>| {
+            pairs
+                .iter()
+                .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v.to_str()?.to_owned())))
+                .collect::<BTreeSet<_>>()
+        };
+        if ours.len() == utf8(&ours).len() {
+            assert_eq!(snapshot_vars().collect::<BTreeSet<_>>(), utf8(&ours));
+        }
+    }
 
     #[test]
     fn registry_names_are_unique_sorted_and_round_trip() {

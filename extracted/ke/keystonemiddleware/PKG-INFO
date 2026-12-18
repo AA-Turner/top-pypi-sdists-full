@@ -1,23 +1,26 @@
 Metadata-Version: 2.4
 Name: keystonemiddleware
-Version: 13.0.2
+Version: 14.0.0
 Summary: Middleware for OpenStack Identity
-Home-page: https://docs.openstack.org/keystonemiddleware/latest/
-Author: OpenStack
-Author-email: openstack-discuss@lists.openstack.org
+Author-email: OpenStack <openstack-discuss@lists.openstack.org>
+License-Expression: Apache-2.0
+Project-URL: Homepage, https://docs.openstack.org/keystonemiddleware
+Project-URL: Repository, https://opendev.org/openstack/keystonemiddleware
+Project-URL: Bugs, https://bugs.launchpad.net/keystonemiddleware
+Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: OpenStack
+Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Information Technology
 Classifier: Intended Audience :: System Administrators
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: POSIX :: Linux
 Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
-Requires-Python: >=3.10
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Requires-Python: >=3.11
+Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: keystoneauth1>=3.12.0
 Requires-Dist: oslo.cache>=3.11.0
@@ -37,33 +40,12 @@ Provides-Extra: audit-notifications
 Requires-Dist: oslo.messaging>=5.29.0; extra == "audit-notifications"
 Provides-Extra: memcache-encryption
 Requires-Dist: cryptography>=2.7; extra == "memcache-encryption"
-Provides-Extra: test
-Requires-Dist: hacking~=6.1.0; extra == "test"
-Requires-Dist: coverage>=4.0; extra == "test"
-Requires-Dist: cryptography>=3.0; extra == "test"
-Requires-Dist: fixtures>=3.0.0; extra == "test"
-Requires-Dist: oslotest>=3.2.0; extra == "test"
-Requires-Dist: stevedore>=1.20.0; extra == "test"
-Requires-Dist: requests-mock>=1.2.0; extra == "test"
-Requires-Dist: stestr>=2.0.0; extra == "test"
-Requires-Dist: testresources>=2.0.0; extra == "test"
-Requires-Dist: testtools>=2.2.0; extra == "test"
-Requires-Dist: python-binary-memcached>=0.29.0; extra == "test"
-Requires-Dist: python-memcached>=1.59; extra == "test"
-Requires-Dist: WebTest>=2.0.27; extra == "test"
-Requires-Dist: oslo.messaging>=5.29.0; extra == "test"
-Requires-Dist: PyJWT>=2.4.0; extra == "test"
-Requires-Dist: bandit>=1.1.0; extra == "test"
-Dynamic: author
-Dynamic: author-email
-Dynamic: classifier
-Dynamic: description
-Dynamic: home-page
+Provides-Extra: bmemcached
+Requires-Dist: python-binary-memcached>=0.29.0; extra == "bmemcached"
+Provides-Extra: memcached
+Requires-Dist: python-memcached>=1.59; extra == "memcached"
 Dynamic: license-file
-Dynamic: provides-extra
 Dynamic: requires-dist
-Dynamic: requires-python
-Dynamic: summary
 
 ====================================================
 Middleware for the OpenStack Identity API (Keystone)
@@ -96,4 +78,3 @@ For information on contributing, see ``CONTRIBUTING.rst``.
 For any other information, refer to the parent project, Keystone:
 
     https://opendev.org/openstack/keystone
-

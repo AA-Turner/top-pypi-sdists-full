@@ -25,7 +25,7 @@ class SocialPostCreate:
         variants (list[SocialVariantCreate]):
         org_id (UUID | Unset):
         body (str | Unset):
-        link (str | Unset): Optional. Required only on Pinterest
+        link (str | Unset): Optional. Required only on Pinterest, Reddit and Dev.to.
         timezone (str | Unset): IANA zone the customer scheduled in.
         media_ids (list[UUID] | Unset):
     """

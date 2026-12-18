@@ -21,8 +21,8 @@ class SiteWordPressThemeList:
 
     Attributes:
         data (list[SiteWordPressTheme]): The installed themes.
-        restore_point (None | Unset | UUID): P3-066: on the response to a manual update only, the id of the backup taken
-            just before it (one point covers a burst of updates made within 15 minutes, so "update all" restores to the site
+        restore_point (None | Unset | UUID): On the response to a manual update only, the id of the backup taken just
+            before it (one point covers a burst of updates made within 15 minutes, so "update all" restores to the site
             before the first). `POST /v1/sites/{siteId}/backups/restore` with this id is "Undo this update". `null` where
             the platform cannot take one. Never set on a plain read.
     """

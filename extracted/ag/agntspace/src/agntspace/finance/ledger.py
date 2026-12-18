@@ -215,6 +215,18 @@ def _new_txn_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+#: A project filter: one slug, or a tuple of slugs (a parent project and its
+#: sub-projects, from ``finance.project_tree.ProjectTree.scope``).
+ProjectFilter = str | tuple[str, ...]
+
+
+def project_filter_slugs(project: ProjectFilter) -> tuple[str, ...]:
+    """The slugs a project filter matches; empty when there is no filter."""
+    if isinstance(project, str):
+        return (project,) if project else ()
+    return tuple(slug for slug in project if slug)
+
+
 class FinanceLedger:
     """SQLite-backed ledger for transactions, line items, budgets, merchants.
 
@@ -1063,7 +1075,7 @@ class FinanceLedger:
         since: str = "",
         until: str = "",
         merchant_slug: str = "",
-        project_slug: str = "",
+        project_slug: ProjectFilter = "",
         category_slug: str = "",
         status: str = "",
         currency: str = "",
@@ -1190,7 +1202,7 @@ class FinanceLedger:
         since: str,
         until: str,
         merchant_slug: str,
-        project_slug: str,
+        project_slug: ProjectFilter,
         category_slug: str,
         status: str,
         currency: str,
@@ -1239,12 +1251,15 @@ class FinanceLedger:
         # EXISTS: SQLite answered the EXISTS form by walking the item index
         # once per transaction (1.17 s to count one project on a 6,075-row
         # ledger) and the IN form with one index probe (0.013 s).
-        if project_slug:
-            clauses.append("(t.project_slug = ? OR t.txn_id IN ("
+        # A parent project's filter is a tuple of slugs (it and its sub-projects).
+        project_slugs = project_filter_slugs(project_slug)
+        if project_slugs:
+            marks = ",".join("?" * len(project_slugs))
+            clauses.append(f"(t.project_slug IN ({marks}) OR t.txn_id IN ("
                            "SELECT i.txn_id FROM finance_line_items i "
-                           "WHERE i.project_slug = ?))")
-            params.append(project_slug)
-            params.append(project_slug)
+                           f"WHERE i.project_slug IN ({marks})))")
+            params.extend(project_slugs)
+            params.extend(project_slugs)
         if category_slug == UNCATEGORIZED_FILTER:
             # The sentinel the category drill-down uses for lines with no
             # category; it is never a stored slug.
@@ -1303,7 +1318,7 @@ class FinanceLedger:
         since: str,
         until: str,
         merchant_slug: str,
-        project_slug: str,
+        project_slug: ProjectFilter,
         category_slug: str,
         status: str,
         currency: str,
@@ -1336,12 +1351,13 @@ class FinanceLedger:
             params.append(merchant_slug)
         if project_slug == FinanceLedger.UNATTRIBUTED:
             clauses.append("(li.project_slug = '' AND t.project_slug = '')")
-        elif project_slug:
+        elif project_slugs := project_filter_slugs(project_slug):
+            marks = ",".join("?" * len(project_slugs))
             clauses.append(
-                "(li.project_slug = ? OR (li.project_slug = '' AND t.project_slug = ?))"
+                f"(li.project_slug IN ({marks}) OR (li.project_slug = '' AND t.project_slug IN ({marks})))"
             )
-            params.append(project_slug)
-            params.append(project_slug)
+            params.extend(project_slugs)
+            params.extend(project_slugs)
         if category_slug:
             clauses.append("li.category_slug = ?")
             params.append(category_slug)
@@ -1530,7 +1546,7 @@ class FinanceLedger:
         since: str = "",
         until: str = "",
         merchant_slug: str = "",
-        project_slug: str = "",
+        project_slug: ProjectFilter = "",
         category_slug: str = "",
         status: str = "",
         currency: str = "",
@@ -1603,7 +1619,7 @@ class FinanceLedger:
 
     async def line_item_amounts(
         self, *, since: str = "", until: str = "", merchant_slug: str = "",
-        project_slug: str = "", category_slug: str = "", status: str = "",
+        project_slug: ProjectFilter = "", category_slug: str = "", status: str = "",
         currency: str = "", search: str = "",
     ) -> dict[str, str]:
         """Exact amounts per currency over ALL matching items, before pagination.
@@ -1747,7 +1763,7 @@ class FinanceLedger:
         since: str = "",
         until: str = "",
         merchant_slug: str = "",
-        project_slug: str = "",
+        project_slug: ProjectFilter = "",
         category_slug: str = "",
         status: str = "",
         currency: str = "",
@@ -1792,7 +1808,7 @@ class FinanceLedger:
         since: str,
         until: str,
         merchant_slug: str,
-        project_slug: str,
+        project_slug: ProjectFilter,
         category_slug: str,
         status: str,
         currency: str,
@@ -1830,7 +1846,7 @@ class FinanceLedger:
                 if project_slug == self.UNATTRIBUTED:
                     if effective:
                         continue
-                elif project_slug and effective != project_slug:
+                elif project_slug and effective not in project_filter_slugs(project_slug):
                     continue
                 if category_slug and li.get("category_slug", "") != category_slug:
                     continue
@@ -1851,7 +1867,7 @@ class FinanceLedger:
         since: str = "",
         until: str = "",
         merchant_slug: str = "",
-        project_slug: str = "",
+        project_slug: ProjectFilter = "",
         category_slug: str = "",
         status: str = "",
         currency: str = "",
@@ -1959,7 +1975,7 @@ class FinanceLedger:
         since: str,
         until: str,
         merchant_slug: str,
-        project_slug: str,
+        project_slug: ProjectFilter,
         category_slug: str,
         status: str,
         currency: str,
@@ -1997,9 +2013,10 @@ class FinanceLedger:
             if currency and r["currency"] != currency.upper():
                 return False
             if project_slug:
+                wanted = project_filter_slugs(project_slug)
                 items = self._mem_items.get(r["txn_id"], [])
-                if r["project_slug"] != project_slug and not any(
-                    item.get("project_slug") == project_slug for item in items
+                if r["project_slug"] not in wanted and not any(
+                    item.get("project_slug") in wanted for item in items
                 ):
                     return False
             if category_slug:
@@ -5058,21 +5075,28 @@ def _period_includes_date(period: str, txn_date: str) -> bool:
       - ``"monthly"``          → the txn's own calendar month (always matches)
       - ``"quarterly"``        → the txn's own calendar quarter (always matches)
       - ``"yearly"``           → the txn's own calendar year (always matches)
-      - ``"all"`` / ``""``     → all-time sentinel (always matches; period
-                                  filter is effectively disabled). Used by
-                                  the dashboard's default view so a user's
-                                  full history is visible without a date
-                                  filter narrowing it to "this month".
+      - ``"all"``              → all-time sentinel: every transaction,
+                                  INCLUDING undated ones. Used by the
+                                  dashboard's default view so a user's full
+                                  history is visible without a date filter.
+                                  Checked before the date: an undated row
+                                  (bulk imports often leave ``txn_date``
+                                  blank) belongs to all of time, and
+                                  dropping it made "All time" totals smaller
+                                  than the ledger they summarise.
 
-    Unknown / malformed period strings return False — never silently match
-    every txn (the user can't reason about a budget that fires on everything
-    by accident).
+    Every other form needs a date to place the transaction, so an undated one
+    matches none of them. An empty, unknown or malformed period returns False
+    — never silently match every txn (the user can't reason about a budget
+    that fires on everything by accident). Budgets never use ``"all"``.
     """
-    if not txn_date or not period:
+    if not period:
         return False
     period = period.strip()
     if period == "all":
-        return True   # all-time sentinel
+        return True   # all-time sentinel, dated or not
+    if not txn_date:
+        return False
     if period in ("monthly", "quarterly", "yearly"):
         return True   # rolling — always applicable to the current txn
     # Calendar-quarter form: "YYYY-Qn"

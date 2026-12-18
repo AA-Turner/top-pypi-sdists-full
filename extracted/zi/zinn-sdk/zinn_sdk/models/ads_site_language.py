@@ -14,7 +14,7 @@ T = TypeVar("T", bound="AdsSiteLanguage")
 
 @_attrs_define
 class AdsSiteLanguage:
-    """One language of the customer's website (za-106) and its own address.
+    """One language of the customer's website and its own address.
 
     Attributes:
         code (str): Google's language code (fr, pt, iw, zh_CN).

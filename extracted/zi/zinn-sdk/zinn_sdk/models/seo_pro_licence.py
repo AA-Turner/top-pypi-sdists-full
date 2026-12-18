@@ -15,7 +15,7 @@ class SeoProLicence:
     """
     Attributes:
         verified (bool): The allowance is in force now.
-        reason (str): Empty
+        reason (str): Empty, or why the posted licence was refused.
         plan (str): personal, business, agency, or empty.
         trial (bool):
         verified_at (datetime.datetime | None):

@@ -22,9 +22,9 @@ T = TypeVar("T", bound="CheckoutRequest")
 class CheckoutRequest:
     """
     Attributes:
-        prompt_source (str | Unset): P1-126. The in-app offer that led here, as `offer:<offer key>@<placement>` (written
-            by the dashboard when a customer clicks an offer). Optional; blank means none. Kept on the order it produces,
-            once: a retried request that returns the same order never re-attributes it. Any other shape is a `422`. Example:
+        prompt_source (str | Unset): The in-app offer that led here, as `offer:<offer key>@<placement>` (written by the
+            dashboard when a customer clicks an offer). Optional; blank means none. Kept on the order it produces, once: a
+            retried request that returns the same order never re-attributes it. Any other shape is a `422`. Example:
             offer:agency@offer_panel.
         registrant (None | Registrant | Unset): The owner of any domain this basket registers or transfers. Optional
             when the organization already has a complete default registrant (`getDefaultRegistrant`); when sent, it
@@ -51,32 +51,31 @@ class CheckoutRequest:
             back `pending_payment` with no payment attempt against it, and the browser then drives that rail's own on-
             session flow (`payOrder` / `openOrderCustomerAction`, or PayPal's in-page approval). A refused charge is never
             recorded for a charge that was never asked for. Example: paypal.
-        payment_method_id (None | Unset | UUID): Which of the organisation's **own saved cards** pays (row 1107#10,
-            owner 2026-11-07: *"they can save more than one card right so if so can they select it"*). An `id` from
-            `listPaymentMethods` that is active, confirmed, unexpired and on the chosen `gateway`. The charge is pinned to
-            that card for this order only; the account's primary and backup roles are not changed. Omit it (or send `null`)
-            and the primary is tried first, then the backup, as before. Any other id (another organisation's, a revoked or
-            expired card, a card on another rail) is refused `422` with `details[0].field = payment_method_id` before any
-            order is placed. Example: 0190f1a2-7c3e-7b1a-9a55-2f7c4e1d0b3a.
-        retry_of_order_id (None | Unset | UUID): J2-STALE (s1014 STALEORDER r5): the declined order this checkout re-
-            tries, sent by the dashboard's **Buy again** on a declined order. Recorded on the new order only when it names
-            an unpaid order of the cart's organisation with no money taken (another organisation's order reads as not found
-            and is dropped). Once the new order is paid, exactly that order is cancelled as superseded (audit
-            `order.superseded`) and paying it is refused `409`. Omit it for a new purchase: a paid plan is never matched on
-            its plan alone. Example: 0190f1a2-7c3e-7b1a-9a55-2f7c4e1d0b3b.
-        new_card (bool | Unset): The customer pays with a card they enter **after** the order is placed (DAY-0718).
-            `true`: the order is placed `pending_payment` and **nothing is charged**, not even a saved card (it wins over
+        payment_method_id (None | Unset | UUID): Which of the organisation's **own saved cards** pays (row 1107#10,). An
+            `id` from `listPaymentMethods` that is active, confirmed, unexpired and on the chosen `gateway`. The charge is
+            pinned to that card for this order only; the account's primary and backup roles are not changed. Omit it (or
+            send `null`) and the primary is tried first, then the backup, as before. Any other id (another organisation's, a
+            revoked or expired card, a card on another rail) is refused `422` with `details[0].field = payment_method_id`
+            before any order is placed. Example: 0190f1a2-7c3e-7b1a-9a55-2f7c4e1d0b3a.
+        retry_of_order_id (None | Unset | UUID): J2-STALE (r5): the declined order this checkout re-tries, sent by the
+            dashboard's **Buy again** on a declined order. Recorded on the new order only when it names an unpaid order of
+            the cart's organisation with no money taken (another organisation's order reads as not found and is dropped).
+            Once the new order is paid, exactly that order is cancelled as superseded (audit `order.superseded`) and paying
+            it is refused `409`. Omit it for a new purchase: a paid plan is never matched on its plan alone. Example:
+            0190f1a2-7c3e-7b1a-9a55-2f7c4e1d0b3b.
+        new_card (bool | Unset): The customer pays with a card they enter **after** the order is placed. `true`: the
+            order is placed `pending_payment` and **nothing is charged**, not even a saved card (it wins over
             `payment_method_id`); a replay with the same `Idempotency-Key` charges nothing either. The browser then pays it
             with `createOrderCardPayment`, which handles 3-D Secure in the page and keeps the card for renewals only when
             the customer leaves "Renew automatically" ticked. A free order settles as before. Omitted or `false`: the
             behaviour described for `gateway`. ⛔ No schema `default` (a defaulted property becomes REQUIRED in the generated
             TypeScript).
         accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
-            on their account, not to the original payment method (owner ruling 2026-10-26; Consumer Contracts Regulations
-            2013 reg 34(6)). Needed once per organisation and wording version: without it, and with no agreement on file,
-            checkout is refused `422 REFUND_TERMS_REQUIRED` before anything is placed or charged — ask the customer, then
-            retry the same request (same `Idempotency-Key`) with `true`. ⛔ No schema `default` (a defaulted property becomes
-            REQUIRED in the generated TypeScript).
+            on their account, not to the original payment method (Consumer Contracts Regulations 2013 reg 34(6)). Needed
+            once per organisation and wording version: without it, and with no agreement on file, checkout is refused `422
+            REFUND_TERMS_REQUIRED` before anything is placed or charged — ask the customer, then retry the same request
+            (same `Idempotency-Key`) with `true`. ⛔ No schema `default` (a defaulted property becomes REQUIRED in the
+            generated TypeScript).
         renew_automatically (bool | Unset): Crypto's "renew automatically" choice (D4b, as V1). On the `nowpayments`
             rail, `true` or omitted (the checkbox starts ticked) is stored on the crypto payment and turns crypto auto-renew
             on for each subscription the order creates once it is paid; `false` leaves it off. Ignored on every other rail.

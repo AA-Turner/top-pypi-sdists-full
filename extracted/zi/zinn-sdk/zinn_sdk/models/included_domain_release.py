@@ -19,7 +19,7 @@ T = TypeVar("T", bound="IncludedDomainRelease")
 
 @_attrs_define
 class IncludedDomainRelease:
-    """The 12-month stay term on a domain claimed free with a yearly plan (P1-102) or transferred in free (P6d-035).
+    """The 12-month stay term on a domain claimed free with a yearly plan or transferred in free.
 
     Attributes:
         fqdn (str):
@@ -29,9 +29,9 @@ class IncludedDomainRelease:
         release (IncludedDomainReleaseRelease | Unset):
         released (bool | Unset): True once the release price was paid.
         source (IncludedDomainReleaseSource | Unset): Only when `included` is true: `included` = claimed free with a
-            yearly plan, the release price is its normal first-year price; `transfer` = transferred in free (P6d-035), the
-            release price is the transfer fee the free-transfer offer covered, and the term is the one stated when the
-            transfer was ordered (12 months).
+            yearly plan, the release price is its normal first-year price; `transfer` = transferred in free, the release
+            price is the transfer fee the free-transfer offer covered, and the term is the one stated when the transfer was
+            ordered (12 months).
     """
 
     fqdn: str

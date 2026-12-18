@@ -16,8 +16,8 @@ class EmailMarketingThresholdValues:
         bounce_pause_bps (int): Basis points (500 = 5%).
         complaint_pause_enabled (bool):
         complaint_pause_bps (int): Basis points (30 = 0.3%).
-        bounce_warn_bps (int): Soft guard line (staff alert
-        complaint_warn_bps (int): Soft guard line (staff alert
+        bounce_warn_bps (int): Soft guard line (staff alert, never a pause).
+        complaint_warn_bps (int): Soft guard line (staff alert, never a pause).
     """
 
     bounce_pause_enabled: bool

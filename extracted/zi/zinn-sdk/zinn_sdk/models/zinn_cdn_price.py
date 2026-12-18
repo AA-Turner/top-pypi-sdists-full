@@ -21,7 +21,7 @@ class ZinnCdnPrice:
     Attributes:
         vendor (str):
         currency (ZinnCdnPriceCurrency):
-        monthly_minimum_micros (int): The monthly minimum per site
+        monthly_minimum_micros (int): The monthly minimum per site, USD micros (pro-rated).
         per_gb_micros (ZinnCdnPricePerGbMicros): USD micros per decimal GB, per billing band (eu_na, asia_oceania,
             south_america, middle_east_africa).
     """

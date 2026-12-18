@@ -79,18 +79,17 @@ def sync_detailed(
 ) -> Response[Error | Order]:
     """Cancel your own unpaid order.
 
-     DAY-0296. Cancels an order that is still `pending_payment` or `payment_failed` and has no payment
-    captured, refunded or still being confirmed (our record first, then the payment provider is asked).
-    Nothing is charged. Cancelling an order that is already `canceled` returns it unchanged. A payment
-    taken or still confirming is a `409` (`refusal.commerce.orderPaymentConfirmingCancel`); an order in
-    any other state is a `409` (`refusal.commerce.orderNotUnpaidCancel`); another organization's order
-    is a `404`. A card attempt the provider holds at `requires_payment_method`, `canceled`,
-    `requires_action` (abandoned at its 3-D Secure step) or `requires_confirmation` (nothing authorised)
-    is cancelled at the provider first and does not block the cancel; a provider that cannot be asked
-    keeps the `409`. The cancel is audit-logged (`order.cancelled_unpaid`). Requires
-    `billing.payment.manage`. When the platform's unpaid-order expiry is switched on, an unpaid order is
-    also cancelled automatically 7 days after placing, at least 48 hours after the reminder that named
-    that date.
+     Cancels an order that is still `pending_payment` or `payment_failed` and has no payment captured,
+    refunded or still being confirmed (our record first, then the payment provider is asked). Nothing is
+    charged. Cancelling an order that is already `canceled` returns it unchanged. A payment taken or
+    still confirming is a `409` (`refusal.commerce.orderPaymentConfirmingCancel`); an order in any other
+    state is a `409` (`refusal.commerce.orderNotUnpaidCancel`); another organization's order is a `404`.
+    A card attempt the provider holds at `requires_payment_method`, `canceled`, `requires_action`
+    (abandoned at its 3-D Secure step) or `requires_confirmation` (nothing authorised) is cancelled at
+    the provider first and does not block the cancel; a provider that cannot be asked keeps the `409`.
+    The cancel is audit-logged (`order.cancelled_unpaid`). Requires `billing.payment.manage`. When the
+    platform's unpaid-order expiry is switched on, an unpaid order is also cancelled automatically 7
+    days after placing, at least 48 hours after the reminder that named that date.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -122,18 +121,17 @@ def sync(
 ) -> Error | Order | None:
     """Cancel your own unpaid order.
 
-     DAY-0296. Cancels an order that is still `pending_payment` or `payment_failed` and has no payment
-    captured, refunded or still being confirmed (our record first, then the payment provider is asked).
-    Nothing is charged. Cancelling an order that is already `canceled` returns it unchanged. A payment
-    taken or still confirming is a `409` (`refusal.commerce.orderPaymentConfirmingCancel`); an order in
-    any other state is a `409` (`refusal.commerce.orderNotUnpaidCancel`); another organization's order
-    is a `404`. A card attempt the provider holds at `requires_payment_method`, `canceled`,
-    `requires_action` (abandoned at its 3-D Secure step) or `requires_confirmation` (nothing authorised)
-    is cancelled at the provider first and does not block the cancel; a provider that cannot be asked
-    keeps the `409`. The cancel is audit-logged (`order.cancelled_unpaid`). Requires
-    `billing.payment.manage`. When the platform's unpaid-order expiry is switched on, an unpaid order is
-    also cancelled automatically 7 days after placing, at least 48 hours after the reminder that named
-    that date.
+     Cancels an order that is still `pending_payment` or `payment_failed` and has no payment captured,
+    refunded or still being confirmed (our record first, then the payment provider is asked). Nothing is
+    charged. Cancelling an order that is already `canceled` returns it unchanged. A payment taken or
+    still confirming is a `409` (`refusal.commerce.orderPaymentConfirmingCancel`); an order in any other
+    state is a `409` (`refusal.commerce.orderNotUnpaidCancel`); another organization's order is a `404`.
+    A card attempt the provider holds at `requires_payment_method`, `canceled`, `requires_action`
+    (abandoned at its 3-D Secure step) or `requires_confirmation` (nothing authorised) is cancelled at
+    the provider first and does not block the cancel; a provider that cannot be asked keeps the `409`.
+    The cancel is audit-logged (`order.cancelled_unpaid`). Requires `billing.payment.manage`. When the
+    platform's unpaid-order expiry is switched on, an unpaid order is also cancelled automatically 7
+    days after placing, at least 48 hours after the reminder that named that date.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -160,18 +158,17 @@ async def asyncio_detailed(
 ) -> Response[Error | Order]:
     """Cancel your own unpaid order.
 
-     DAY-0296. Cancels an order that is still `pending_payment` or `payment_failed` and has no payment
-    captured, refunded or still being confirmed (our record first, then the payment provider is asked).
-    Nothing is charged. Cancelling an order that is already `canceled` returns it unchanged. A payment
-    taken or still confirming is a `409` (`refusal.commerce.orderPaymentConfirmingCancel`); an order in
-    any other state is a `409` (`refusal.commerce.orderNotUnpaidCancel`); another organization's order
-    is a `404`. A card attempt the provider holds at `requires_payment_method`, `canceled`,
-    `requires_action` (abandoned at its 3-D Secure step) or `requires_confirmation` (nothing authorised)
-    is cancelled at the provider first and does not block the cancel; a provider that cannot be asked
-    keeps the `409`. The cancel is audit-logged (`order.cancelled_unpaid`). Requires
-    `billing.payment.manage`. When the platform's unpaid-order expiry is switched on, an unpaid order is
-    also cancelled automatically 7 days after placing, at least 48 hours after the reminder that named
-    that date.
+     Cancels an order that is still `pending_payment` or `payment_failed` and has no payment captured,
+    refunded or still being confirmed (our record first, then the payment provider is asked). Nothing is
+    charged. Cancelling an order that is already `canceled` returns it unchanged. A payment taken or
+    still confirming is a `409` (`refusal.commerce.orderPaymentConfirmingCancel`); an order in any other
+    state is a `409` (`refusal.commerce.orderNotUnpaidCancel`); another organization's order is a `404`.
+    A card attempt the provider holds at `requires_payment_method`, `canceled`, `requires_action`
+    (abandoned at its 3-D Secure step) or `requires_confirmation` (nothing authorised) is cancelled at
+    the provider first and does not block the cancel; a provider that cannot be asked keeps the `409`.
+    The cancel is audit-logged (`order.cancelled_unpaid`). Requires `billing.payment.manage`. When the
+    platform's unpaid-order expiry is switched on, an unpaid order is also cancelled automatically 7
+    days after placing, at least 48 hours after the reminder that named that date.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -201,18 +198,17 @@ async def asyncio(
 ) -> Error | Order | None:
     """Cancel your own unpaid order.
 
-     DAY-0296. Cancels an order that is still `pending_payment` or `payment_failed` and has no payment
-    captured, refunded or still being confirmed (our record first, then the payment provider is asked).
-    Nothing is charged. Cancelling an order that is already `canceled` returns it unchanged. A payment
-    taken or still confirming is a `409` (`refusal.commerce.orderPaymentConfirmingCancel`); an order in
-    any other state is a `409` (`refusal.commerce.orderNotUnpaidCancel`); another organization's order
-    is a `404`. A card attempt the provider holds at `requires_payment_method`, `canceled`,
-    `requires_action` (abandoned at its 3-D Secure step) or `requires_confirmation` (nothing authorised)
-    is cancelled at the provider first and does not block the cancel; a provider that cannot be asked
-    keeps the `409`. The cancel is audit-logged (`order.cancelled_unpaid`). Requires
-    `billing.payment.manage`. When the platform's unpaid-order expiry is switched on, an unpaid order is
-    also cancelled automatically 7 days after placing, at least 48 hours after the reminder that named
-    that date.
+     Cancels an order that is still `pending_payment` or `payment_failed` and has no payment captured,
+    refunded or still being confirmed (our record first, then the payment provider is asked). Nothing is
+    charged. Cancelling an order that is already `canceled` returns it unchanged. A payment taken or
+    still confirming is a `409` (`refusal.commerce.orderPaymentConfirmingCancel`); an order in any other
+    state is a `409` (`refusal.commerce.orderNotUnpaidCancel`); another organization's order is a `404`.
+    A card attempt the provider holds at `requires_payment_method`, `canceled`, `requires_action`
+    (abandoned at its 3-D Secure step) or `requires_confirmation` (nothing authorised) is cancelled at
+    the provider first and does not block the cancel; a provider that cannot be asked keeps the `409`.
+    The cancel is audit-logged (`order.cancelled_unpaid`). Requires `billing.payment.manage`. When the
+    platform's unpaid-order expiry is switched on, an unpaid order is also cancelled automatically 7
+    days after placing, at least 48 hours after the reminder that named that date.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

@@ -59,6 +59,7 @@ _LAZY = {
     "PaneView",
     "ParallelView",
     "RunPinView",
+    "ExperimentPinView",
     "Pin",
     "Reader",
     "Reference",
@@ -107,6 +108,11 @@ def __getattr__(name: str) -> object:
         value = importlib.import_module(".sdk.run.commands", __name__)
         globals()[name] = value
         return value
+    # `probe.ray.job_runtime_env()`: the run, written into a Ray job's runtime_env (never imports Ray).
+    if name == "ray":
+        value = importlib.import_module(".ray", __name__)
+        globals()[name] = value
+        return value
     if name in _LAZY:
         value = getattr(importlib.import_module(".sdk", __name__), name)
         globals()[name] = value  # cache: the lazy import runs once per name
@@ -115,11 +121,12 @@ def __getattr__(name: str) -> object:
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | _LAZY | {"expr", "events", "commands"})
+    return sorted(set(globals()) | _LAZY | {"expr", "events", "commands", "ray"})
 
 
 if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at runtime
     from . import expr
+    from . import ray
     from .sdk import events
     from .sdk import (
         Audio,
@@ -138,6 +145,7 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
         PaneView,
         ParallelView,
         RunPinView,
+        ExperimentPinView,
         Pin,
         Reader,
         Reference,
@@ -181,6 +189,7 @@ __all__ = [
     "PaneView",
     "ParallelView",
     "RunPinView",
+    "ExperimentPinView",
     "Pin",
     "Reader",
     "Reference",
@@ -210,6 +219,7 @@ __all__ = [
     "errors",
     "events",
     "commands",
+    "ray",
     "__version__",
 ]
 

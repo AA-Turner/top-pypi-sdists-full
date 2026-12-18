@@ -18,10 +18,10 @@ class CodeCarePlan:
         tier (CodeCarePlanTier):
         code (str):
         name (str):
-        price_minor (int): Monthly price in minor units
+        price_minor (int): Monthly price in minor units, excl. VAT.
         currency (str):
         included_minutes (int):
-        discount_bps (int): Discount on extra time
+        discount_bps (int): Discount on extra time, basis points.
     """
 
     tier: CodeCarePlanTier

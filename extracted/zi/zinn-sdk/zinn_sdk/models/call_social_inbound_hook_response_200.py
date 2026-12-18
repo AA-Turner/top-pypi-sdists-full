@@ -18,7 +18,7 @@ class CallSocialInboundHookResponse200:
     Attributes:
         post_id (UUID):
         mode (CallSocialInboundHookResponse200Mode):
-        channels (int): Always 0
+        channels (int): Always 0, no new post was made.
         duplicate (bool):
     """
 

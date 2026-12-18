@@ -44,7 +44,7 @@ def sync_detailed(
 ) -> Response[str]:
     """The example CSV for bulk per-site guest posts (public).
 
-     s1006 (owner D41) — a header row and two filled examples. No sign-in.
+     A header row and two filled examples. No sign-in.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -69,7 +69,7 @@ def sync(
 ) -> str | None:
     """The example CSV for bulk per-site guest posts (public).
 
-     s1006 (owner D41) — a header row and two filled examples. No sign-in.
+     A header row and two filled examples. No sign-in.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -90,7 +90,7 @@ async def asyncio_detailed(
 ) -> Response[str]:
     """The example CSV for bulk per-site guest posts (public).
 
-     s1006 (owner D41) — a header row and two filled examples. No sign-in.
+     A header row and two filled examples. No sign-in.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -113,7 +113,7 @@ async def asyncio(
 ) -> str | None:
     """The example CSV for bulk per-site guest posts (public).
 
-     s1006 (owner D41) — a header row and two filled examples. No sign-in.
+     A header row and two filled examples. No sign-in.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

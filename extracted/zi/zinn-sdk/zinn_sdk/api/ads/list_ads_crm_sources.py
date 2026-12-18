@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsCrmSourcesResponse200]:
-    """The account's CRM, sheet and call-log sources and their stage mapping (za-160).
+    """The account's CRM, sheet and call-log sources and their stage mapping.
 
      Gated on `ads.view`. Every source feeding this ad account's offline conversions: HubSpot, Pipedrive,
     Salesforce, a link-shared Google Sheet, or CSV uploads of leads or calls. A credential is never
@@ -109,7 +109,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsCrmSourcesResponse200 | None:
-    """The account's CRM, sheet and call-log sources and their stage mapping (za-160).
+    """The account's CRM, sheet and call-log sources and their stage mapping.
 
      Gated on `ads.view`. Every source feeding this ad account's offline conversions: HubSpot, Pipedrive,
     Salesforce, a link-shared Google Sheet, or CSV uploads of leads or calls. A credential is never
@@ -137,7 +137,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsCrmSourcesResponse200]:
-    """The account's CRM, sheet and call-log sources and their stage mapping (za-160).
+    """The account's CRM, sheet and call-log sources and their stage mapping.
 
      Gated on `ads.view`. Every source feeding this ad account's offline conversions: HubSpot, Pipedrive,
     Salesforce, a link-shared Google Sheet, or CSV uploads of leads or calls. A credential is never
@@ -168,7 +168,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsCrmSourcesResponse200 | None:
-    """The account's CRM, sheet and call-log sources and their stage mapping (za-160).
+    """The account's CRM, sheet and call-log sources and their stage mapping.
 
      Gated on `ads.view`. Every source feeding this ad account's offline conversions: HubSpot, Pipedrive,
     Salesforce, a link-shared Google Sheet, or CSV uploads of leads or calls. A credential is never

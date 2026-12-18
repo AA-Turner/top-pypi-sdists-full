@@ -101,18 +101,18 @@ class ComputeServer:
             blueprint (ComputeServerBlueprint): The software stack installed at first boot. Blank for none.
             cluster_id (str): The cluster this machine is a node of, or blank.
             cluster_role (ComputeServerClusterRole):
-            management (ComputeServerManagement): CLOUD-U2 (P3-007): as ordered — `panel` (With the Zinn® panel) or `bare`
-                (I manage it). ⛔ Not `management_mode`, which is the paid Managed Care add-on.
-            panel_state (ComputeServerPanelState): CLOUD-U2 (P3-003): what is REALLY on the machine — blank (nothing of
-                ours), `enrolling`, `managed` or `failed`. The server page shows the panel from this, never from `management`.
+            management (ComputeServerManagement): As ordered — `panel` (With the Zinn® panel) or `bare` (I manage it). ⛔ Not
+                `management_mode`, which is the paid Managed Care add-on.
+            panel_state (ComputeServerPanelState): What is REALLY on the machine — blank (nothing of ours), `enrolling`,
+                `managed` or `failed`. The server page shows the panel from this, never from `management`.
             panel_message (str): Customer-facing reason a panel enrolment failed, in English; blank otherwise. ⛔ Only ever a
                 registered `refusal.enrol.*` sentence — a failure no refusal names (an SSH or vendor error) is withheld as
                 blank, never shown raw. Render `panel_message_refusal` in the reader's language when present.
             management_mode (ComputeServerManagementMode | Unset): SERVERCARE-r1: who looks after this machine
-                (`engine.compute.care`). `zinn_managed_paused` = care add-on held while the account is not in good standing
-                (§2.46). SERVERWATCH: `zinn_watch` / `zinn_watch_paused` = Server Watch held, paid / not in good standing.
+                (`engine.compute.care`). `zinn_managed_paused` = care add-on held while the account is not in good standing.
+                SERVERWATCH: `zinn_watch` / `zinn_watch_paused` = Server Watch held, paid / not in good standing.
             traffic_badge (ComputeServerTrafficBadgeType1 | ComputeServerTrafficBadgeType2Type1 |
-                ComputeServerTrafficBadgeType3Type1 | None | Unset): the servers-list traffic badge. `stopped` = the traffic cap
+                ComputeServerTrafficBadgeType3Type1 | None | Unset): The servers-list traffic badge. `stopped` = the traffic cap
                 has the machine powered off (add a pack, or it starts at the reset); `run_out` = this month's use has reached
                 the allowance plus active packs. `null` = on track, no reading yet, unmetered, or a family account (never
                 metered). An allowance of 0 or unknown is never a cap.
@@ -124,19 +124,19 @@ class ComputeServer:
                 renders, as a stable code it translates (the platform ships in 58 languages; `message` is English).
                 `build_failed_ticket` (we opened support ticket `message_params.ticket_id`), `build_failed_no_ticket` (the
                 ticket could not be opened), `build_retry_held` (a retried rebuild failed again and we are on it),
-                `build_never_built_not_charged` (DAY-0364: the supplier never built the machine and the customer is not charged
-                for it), `first_boot_error` (P3-045: on an `active` machine, its first-start set-up (cloud-init) reported an
-                error; the machine runs and dev was alerted), `boot_unreachable` / `boot_unreachable_ticket` (GPUINVEST: a
-                `failed` machine that was created but never came online; we are aware and working on it, nothing is charged,
-                ticket `message_params.ticket_id` when one opened). Null when `message` is blank or not one of these; the client
-                then shows `message`.
+                `build_never_built_not_charged` (: the supplier never built the machine and the customer is not charged for it),
+                `first_boot_error` (: on an `active` machine, its first-start set-up (cloud-init) reported an error; the machine
+                runs and dev was alerted), `boot_unreachable` / `boot_unreachable_ticket` (GPUINVEST: a `failed` machine that
+                was created but never came online; we are aware and working on it, nothing is charged, ticket
+                `message_params.ticket_id` when one opened). Null when `message` is blank or not one of these; the client then
+                shows `message`.
             message_params (ComputeServerMessageParams | Unset): The values `message_code` interpolates; `ticket_id` for
                 `build_failed_ticket`, otherwise empty.
-            terminated_at (datetime.datetime | None | Unset): When the machine was terminated; null while it exists. Owner
-                decision D11 (2026-10-06): a terminated server leaves the servers list and the last five from the past 7 days
-                appear in a collapsed "recently deleted" panel.
-            architecture (ComputeServerArchitecture | Unset): s1014 VPS-RANGES r15. The CPU family the machine was built on.
-                An `arm` machine takes only the add-ons proven on Arm (`AddOnOffer.arm_supported_images`).
+            terminated_at (datetime.datetime | None | Unset): When the machine was terminated; null while it exists. A
+                terminated server leaves the servers list and the last five from the past 7 days appear in a collapsed "recently
+                deleted" panel.
+            architecture (ComputeServerArchitecture | Unset): r15. The CPU family the machine was built on. An `arm` machine
+                takes only the add-ons proven on Arm (`AddOnOffer.arm_supported_images`).
             panel_message_refusal (ComputePanelMessageRefusal | None | Unset):
             panel_setup_started_at (datetime.datetime | None | Unset): When the Zinn® panel set-up began, while
                 `panel_state` is `enrolling`; null otherwise. The server page shows how long it has run.
@@ -151,16 +151,16 @@ class ComputeServer:
             panel_lsws_price (ComputePanelLswsPrice | None | Unset): CP-LSWS r3: what LiteSpeed Enterprise costs on THIS
                 machine, by its vCPU tier, in the machine's billed currency. Null when `panel_lsws_offered` is false or when no
                 tier row can price it (buying it is then refused).
-            panel_sites_unseparated (bool | Unset): ANS-044: the Zinn® panel runs on this machine or is being put there
-                (ours, or the customer's own connected server), so the sites on it are NOT separated from each other: no per-
-                site share of processor, memory or disk and no per-site cage. The panel does not run on CloudLinux, so the
-                CloudLinux add-on is refused here (`refusal.compute.panelCloudLinuxNotYet`). False on a machine without the
-                panel and on a cancelled one. The server page shows a plain note when true.
-            panel_cloudlinux_offered (bool | Unset): PANEL-F (ANS-044): CloudLinux for the Zinn® panel is offered on this
-                machine: its panel is built and the `panel_cloudlinux` launch switch reaches the org (pilot orgs only while it
-                is off). Two add-on codes: `cloudlinux_panel_5` (up to 5 hosting accounts, USD 24.99 a month) and
-                `cloudlinux_panel_unlimited` (USD 36.99 a month). Each binds one CloudLinux IP licence, converts the machine to
-                CloudLinux and puts every account in its own cage (CageFS). Elsewhere `buyComputeServerAddOn` refuses them with
+            panel_sites_unseparated (bool | Unset): The Zinn® panel runs on this machine or is being put there (ours, or the
+                customer's own connected server), so the sites on it are NOT separated from each other: no per-site share of
+                processor, memory or disk and no per-site cage. The panel does not run on CloudLinux, so the CloudLinux add-on
+                is refused here (`refusal.compute.panelCloudLinuxNotYet`). False on a machine without the panel and on a
+                cancelled one. The server page shows a plain note when true.
+            panel_cloudlinux_offered (bool | Unset): CloudLinux for the Zinn® panel is offered on this machine: its panel is
+                built and the `panel_cloudlinux` launch switch reaches the org (pilot orgs only while it is off). Two add-on
+                codes: `cloudlinux_panel_5` (up to 5 hosting accounts, USD 24.99 a month) and `cloudlinux_panel_unlimited` (USD
+                36.99 a month). Each binds one CloudLinux IP licence, converts the machine to CloudLinux and puts every account
+                in its own cage (CageFS). Elsewhere `buyComputeServerAddOn` refuses them with
                 `refusal.compute.panelCloudLinuxNotOffered`; a machine with more than 5 sites is refused the 5-account code with
                 `refusal.compute.panelCloudLinuxTooManyAccounts`.
     """

@@ -41,9 +41,9 @@ class DeployablePlan:
                 without a plan. A client must say "contact support" for this, never "choose a plan", or it sells somebody a plan
                 they may already have. Example: False.
             awaiting_provider_plan (bool): The organization is a client of a reseller and its provider has not set up a plan
-                (package) for it yet, so nothing can be created (P5-157). It inherits nothing from the reseller's own plan. A
-                client must say "your provider has not set up a plan for you yet" and never offer our plans; existing sites keep
-                running. Example: False.
+                (package) for it yet, so nothing can be created. It inherits nothing from the reseller's own plan. A client must
+                say "your provider has not set up a plan for you yet" and never offer our plans; existing sites keep running.
+                Example: False.
             disclosed (bool): Whether the figures below are populated. False when the caller lacks `billing.view`, or when
                 the governing plan belongs to an organization outside their scope. Example: True.
             managed_elsewhere (bool): There IS a plan, and it is not this caller's to see — a client organization hosted
@@ -89,8 +89,8 @@ class DeployablePlan:
                 and what a refusal names, so the customer knows which plan to upgrade rather than being told "your plan" when
                 they hold several. Example: PBN 25.
             subscription_id (None | Unset | UUID): The subscription being spent, so a deploy can be attributed to it. Null
-                for a staff grant or a trial, neither of which has one. ⚖️ DAY-0030: an org holding several plans on one line
-                gets ONE ENTRY PER PLAN, each with its own `limit`/`used`/`remaining`, and the create must name the one it uses.
+                for a staff grant or a trial, neither of which has one. ⚖️: an org holding several plans on one line gets ONE
+                ENTRY PER PLAN, each with its own `limit`/`used`/`remaining`, and the create must name the one it uses.
             trial_id (None | Unset | UUID): The trial behind this entry when `source` is `trial` (send it as
                 `SiteCreate.trial_id`). Each live trial is its own entry. Null otherwise.
             region (None | str | Unset): The region the package was bought for (`Subscription.region`), a preference rather

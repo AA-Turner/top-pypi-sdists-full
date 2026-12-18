@@ -46,6 +46,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
         return response_401
 
+    if response.status_code == 402:
+        response_402 = Error.from_dict(response.json())
+
+        return response_402
+
     if response.status_code == 403:
         response_403 = Error.from_dict(response.json())
 
@@ -102,7 +107,7 @@ def sync_detailed(
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (OrgSsoInput): An org's SAML identity provider - public metadata only (DAY-1005).
+        body (OrgSsoInput): An org's SAML identity provider - public metadata only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -140,7 +145,7 @@ def sync(
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (OrgSsoInput): An org's SAML identity provider - public metadata only (DAY-1005).
+        body (OrgSsoInput): An org's SAML identity provider - public metadata only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -173,7 +178,7 @@ async def asyncio_detailed(
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (OrgSsoInput): An org's SAML identity provider - public metadata only (DAY-1005).
+        body (OrgSsoInput): An org's SAML identity provider - public metadata only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -209,7 +214,7 @@ async def asyncio(
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (OrgSsoInput): An org's SAML identity provider - public metadata only (DAY-1005).
+        body (OrgSsoInput): An org's SAML identity provider - public metadata only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

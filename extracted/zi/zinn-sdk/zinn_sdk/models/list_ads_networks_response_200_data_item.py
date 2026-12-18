@@ -30,8 +30,8 @@ class ListAdsNetworksResponse200DataItem:
         writes (bool): ADSINTRO r2: Zinn® Ads sends changes to this network (approve-first, 30-day undo). `false` =
             reports only: its driver refuses every write and the audit proposes nothing there.
         available (bool):
-        status_url (str): The network's own status board (the §2.57 vendor registry), `""` when it publishes none. The
-            Connect screen links it when a sign-in failed with `why=provider_outage` (CBRETRY).
+        status_url (str): The network's own status board (the vendor registry), `""` when it publishes none. The Connect
+            screen links it when a sign-in failed with `why=provider_outage` (CBRETRY).
     """
 
     platform: str

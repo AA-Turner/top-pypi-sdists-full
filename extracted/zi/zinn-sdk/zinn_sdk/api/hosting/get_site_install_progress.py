@@ -78,10 +78,9 @@ def sync_detailed(
 ) -> Response[Error | SiteInstallProgress]:
     """The installing screen's live stage, measured timing and Retry validity.
 
-     Row 45 (s1014, owner 2026-10-29). `install` is the same answer `retrySiteProvisioning` enforces;
-    `step` is the running workflow's own progress answer, asked only while the site is installing and
-    `null` when it cannot be asked (a Temporal fault degrades the field, never the response). Requires
-    `sites.view`.
+     Row 45. `install` is the same answer `retrySiteProvisioning` enforces; `step` is the running
+    workflow's own progress answer, asked only while the site is installing and `null` when it cannot be
+    asked (a Temporal fault degrades the field, never the response). Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -113,10 +112,9 @@ def sync(
 ) -> Error | SiteInstallProgress | None:
     """The installing screen's live stage, measured timing and Retry validity.
 
-     Row 45 (s1014, owner 2026-10-29). `install` is the same answer `retrySiteProvisioning` enforces;
-    `step` is the running workflow's own progress answer, asked only while the site is installing and
-    `null` when it cannot be asked (a Temporal fault degrades the field, never the response). Requires
-    `sites.view`.
+     Row 45. `install` is the same answer `retrySiteProvisioning` enforces; `step` is the running
+    workflow's own progress answer, asked only while the site is installing and `null` when it cannot be
+    asked (a Temporal fault degrades the field, never the response). Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -143,10 +141,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteInstallProgress]:
     """The installing screen's live stage, measured timing and Retry validity.
 
-     Row 45 (s1014, owner 2026-10-29). `install` is the same answer `retrySiteProvisioning` enforces;
-    `step` is the running workflow's own progress answer, asked only while the site is installing and
-    `null` when it cannot be asked (a Temporal fault degrades the field, never the response). Requires
-    `sites.view`.
+     Row 45. `install` is the same answer `retrySiteProvisioning` enforces; `step` is the running
+    workflow's own progress answer, asked only while the site is installing and `null` when it cannot be
+    asked (a Temporal fault degrades the field, never the response). Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -176,10 +173,9 @@ async def asyncio(
 ) -> Error | SiteInstallProgress | None:
     """The installing screen's live stage, measured timing and Retry validity.
 
-     Row 45 (s1014, owner 2026-10-29). `install` is the same answer `retrySiteProvisioning` enforces;
-    `step` is the running workflow's own progress answer, asked only while the site is installing and
-    `null` when it cannot be asked (a Temporal fault degrades the field, never the response). Requires
-    `sites.view`.
+     Row 45. `install` is the same answer `retrySiteProvisioning` enforces; `step` is the running
+    workflow's own progress answer, asked only while the site is installing and `null` when it cannot be
+    asked (a Temporal fault degrades the field, never the response). Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

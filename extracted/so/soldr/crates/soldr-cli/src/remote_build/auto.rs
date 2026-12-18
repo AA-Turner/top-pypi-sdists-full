@@ -1,5 +1,6 @@
 //! Dispatch supported ordinary builds to the signed-in Forge CI worker.
 
+use crate::core::CommandEnvExt as _;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ pub(crate) const WORKER_BUILD_ENV: &str = "SOLDR_FORGE_WORKER_BUILD";
 pub(crate) const DELEGATE_ENV: &str = "SOLDR_REMOTE_BUILD";
 
 pub(crate) fn delegation_enabled() -> bool {
-    delegation_enabled_from(std::env::var(DELEGATE_ENV).ok().as_deref())
+    delegation_enabled_from(crate::core::EnvKey::SoldrRemoteBuild.var().ok().as_deref())
 }
 
 fn delegation_enabled_from(value: Option<&str>) -> bool {
@@ -154,7 +155,7 @@ async fn try_run_remote(
     };
     if parsed.toolchain.is_some()
         || crate::core::flag("CARGO_NET_OFFLINE")
-        || std::env::vars_os().any(|(name, _)| {
+        || crate::core::snapshot_vars_os().any(|(name, _)| {
             let name = name.to_string_lossy();
             name.starts_with("CARGO_TARGET_") && name.ends_with("_RUNNER")
         })
@@ -570,10 +571,15 @@ where
     Fut: Future<Output = io::Result<Option<T>>>,
 {
     if cache.is_some_and(|path| unavailable::is_fresh(path, now, ttl)) {
+        eprintln!("soldr: Forge CI worker recently unavailable; building locally.");
         return None;
     }
     let found = match probe().await {
-        Ok(found) => found,
+        Ok(Some(found)) => Some(found),
+        Ok(None) => {
+            eprintln!("soldr: no compatible paired Forge CI worker responded; building locally.");
+            None
+        }
         Err(error) => {
             eprintln!("soldr: warning: Forge CI worker unavailable ({error}); building locally.");
             None
@@ -662,7 +668,14 @@ where
         let grant = match probe_request(discover()).await {
             Ok(Some(grant)) => grant,
             Ok(None) => return Ok(None),
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                return Err(error);
+            }
             Err(error) => {
                 result = Err(error);
                 continue;
@@ -701,21 +714,23 @@ fn supports_build(capabilities: &Capabilities, host: &str, mode: BuildMode) -> b
 }
 
 fn can_delegate(args: &[String], mode: BuildMode) -> bool {
-    std::env::var_os(WORKER_BUILD_ENV).is_none()
+    crate::core::EnvKey::SoldrForgeWorkerBuild
+        .get_os()
+        .is_none()
         && [
-            "CARGO_TARGET_DIR",
-            "CARGO_BUILD_TARGET_DIR",
-            "CARGO_BUILD_TARGET",
-            "CARGO_ENCODED_RUSTFLAGS",
-            "CARGO_BUILD_RUSTFLAGS",
-            "RUSTFLAGS",
-            "RUSTC",
-            "RUSTC_WRAPPER",
-            "RUSTC_WORKSPACE_WRAPPER",
-            "RUSTUP_TOOLCHAIN",
+            crate::core::EnvKey::CargoTargetDir,
+            crate::core::EnvKey::CargoBuildTargetDir,
+            crate::core::EnvKey::CargoBuildTarget,
+            crate::core::EnvKey::CargoEncodedRustflags,
+            crate::core::EnvKey::CargoBuildRustflags,
+            crate::core::EnvKey::Rustflags,
+            crate::core::EnvKey::Rustc,
+            crate::core::EnvKey::RustcWrapper,
+            crate::core::EnvKey::RustcWorkspaceWrapper,
+            crate::core::EnvKey::RustupToolchain,
         ]
         .iter()
-        .all(|key| std::env::var_os(key).is_none())
+        .all(|key| key.get_os().is_none())
         && supported_args(args, mode)
 }
 
@@ -829,8 +844,8 @@ async fn workspace_subdirectory(root: &Path, cwd: &Path) -> Option<String> {
     crate::binaries::apply_resolved_toolchain_homes(&mut probe, &tool);
     probe
         .args(["locate-project", "--workspace", "--message-format", "plain"])
-        .env_remove("MAKEFLAGS")
-        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove_key(crate::core::EnvKey::Makeflags)
+        .env_remove_key(crate::core::EnvKey::CargoMakeflags)
         .current_dir(cwd);
     let result = kernal_api::rt::tokio::process::Command::from(probe)
         .output()

@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsBudgetDecisionList | Error]:
-    """The customer's own budget decisions on this Google Ads account (za-84).
+    """The customer's own budget decisions on this Google Ads account.
 
      Gated on `ads.view`. Every decision in force (`active`, or `awaiting` — a dated test past its end
     date waiting for the customer's answer), dated ahead (`pending`), or ended in the last 30 days. Each
@@ -114,7 +114,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsBudgetDecisionList | Error | None:
-    """The customer's own budget decisions on this Google Ads account (za-84).
+    """The customer's own budget decisions on this Google Ads account.
 
      Gated on `ads.view`. Every decision in force (`active`, or `awaiting` — a dated test past its end
     date waiting for the customer's answer), dated ahead (`pending`), or ended in the last 30 days. Each
@@ -147,7 +147,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsBudgetDecisionList | Error]:
-    """The customer's own budget decisions on this Google Ads account (za-84).
+    """The customer's own budget decisions on this Google Ads account.
 
      Gated on `ads.view`. Every decision in force (`active`, or `awaiting` — a dated test past its end
     date waiting for the customer's answer), dated ahead (`pending`), or ended in the last 30 days. Each
@@ -183,7 +183,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsBudgetDecisionList | Error | None:
-    """The customer's own budget decisions on this Google Ads account (za-84).
+    """The customer's own budget decisions on this Google Ads account.
 
      Gated on `ads.view`. Every decision in force (`active`, or `awaiting` — a dated test past its end
     date waiting for the customer's answer), dated ahead (`pending`), or ended in the last 30 days. Each

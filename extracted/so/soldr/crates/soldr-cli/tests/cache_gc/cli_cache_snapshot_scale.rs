@@ -7,6 +7,7 @@
 //! 3. Remote archive publish/fetch roundtrip against BOTH a local HTTP mirror
 //!    (`kernal_api::http_server::Server`) AND a `file://` mirror.
 
+use soldr_cli::core::CommandEnvExt as _;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,11 +30,15 @@ const CHECKSUM: &str =
     r#"{"files":{},"package":"0000000000000000000000000000000000000000000000000000000000000000"}"#;
 
 fn caller_rustup_home() -> PathBuf {
-    if let Some(value) = std::env::var_os("RUSTUP_HOME").filter(|v| !v.is_empty()) {
+    if let Some(value) = soldr_cli::core::EnvKey::RustupHome
+        .get_os()
+        .filter(|v| !v.is_empty())
+    {
         return PathBuf::from(value);
     }
-    let real_home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+    let real_home = soldr_cli::core::EnvKey::Home
+        .get_os()
+        .or_else(|| soldr_cli::core::EnvKey::Userprofile.get_os())
         .expect("home dir");
     PathBuf::from(real_home).join(".rustup")
 }
@@ -41,14 +46,48 @@ fn caller_rustup_home() -> PathBuf {
 fn count_cowhash_sidecars(root: &Path) -> usize {
     let mut count = 0usize;
     for entry in kernal_api::fs::DirectoryWalk::new(root.to_path_buf())
+        .parallelism(kernal_api::fs::DirectoryWalkParallelism::Sequential)
         .walk()
-        .flatten()
     {
+        let entry = entry.expect("walk snapshot tree");
         if entry.is_file() && entry.file_name().to_string_lossy().starts_with(".cowhash-") {
             count += 1;
         }
     }
     count
+}
+
+// soldr#4991 (same defect class as soldr#2760): the default walk parallelism is
+// SharedPool (1s busy timeout returning ResourceBusy). Combining the default
+// pool with `.flatten()` silently returns 0 sidecars under CI load.
+#[test]
+fn directory_walks_in_snapshot_scale_tests_avoid_shared_pool_and_flatten() {
+    let code: String = include_str!("cli_cache_snapshot_scale.rs")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let walkers = code.matches(concat!("DirectoryWalk", "::new")).count();
+    let explicit_parallelism = code
+        .matches(concat!(
+            ".parallelism(",
+            "kernal_api::fs::DirectoryWalkParallelism::"
+        ))
+        .count();
+    assert!(
+        walkers > 0,
+        "expected at least one DirectoryWalk in cli_cache_snapshot_scale.rs"
+    );
+    assert_eq!(
+        walkers, explicit_parallelism,
+        "every DirectoryWalk in cli_cache_snapshot_scale.rs must select explicit parallelism \
+         (found {walkers} walkers, {explicit_parallelism} explicit parallelism calls)"
+    );
+    let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        !compact.contains(concat!(".walk()", ".flatten()")),
+        "cli_cache_snapshot_scale.rs must not silence DirectoryWalk errors with flatten"
+    );
 }
 
 #[test]
@@ -359,13 +398,13 @@ fn cli_snapshot_capture_and_restore_via_file_remote_mirror_e2e() {
         let out = common::isolated_soldr_command()
             .args(args)
             .current_dir(wt)
-            .env("SOLDR_CACHE_DIR", root)
-            .env("HOME", home)
-            .env("USERPROFILE", home)
-            .env("RUSTUP_HOME", caller_rustup_home())
-            .env("CARGO_HOME", home.join("cargo"))
-            .env("SOLDR_ALLOW_UNPINNED", "1")
-            .env_remove("CARGO_TARGET_DIR")
+            .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root)
+            .env_key(soldr_cli::core::EnvKey::Home, home)
+            .env_key(soldr_cli::core::EnvKey::Userprofile, home)
+            .env_key(soldr_cli::core::EnvKey::RustupHome, caller_rustup_home())
+            .env_key(soldr_cli::core::EnvKey::CargoHome, home.join("cargo"))
+            .env_key(soldr_cli::core::EnvKey::SoldrAllowUnpinned, "1")
+            .env_remove_key(soldr_cli::core::EnvKey::CargoTargetDir)
             .output()
             .expect("soldr");
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();

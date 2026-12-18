@@ -13,14 +13,18 @@ use kernal_api::rt::tokio::task::JoinSet;
 // Segmented download (setup-soldr feat/segmented-download-experiment, soldr#2320)
 // =============================================================================
 
-pub(crate) const SEGMENTED_DOWNLOAD_ENV_VAR: &str = "SOLDR_SEGMENTED_DOWNLOAD";
-pub(crate) const SEGMENTED_DOWNLOAD_N_ENV_VAR: &str = "SOLDR_SEGMENTED_DOWNLOAD_N";
+pub(crate) const SEGMENTED_DOWNLOAD_ENV_VAR: crate::core::EnvKey =
+    crate::core::EnvKey::SoldrSegmentedDownload;
+pub(crate) const SEGMENTED_DOWNLOAD_N_ENV_VAR: crate::core::EnvKey =
+    crate::core::EnvKey::SoldrSegmentedDownloadN;
 pub(crate) const CONNECT_TIMEOUT_ENV_VAR: &str = "SOLDR_DOWNLOAD_CONNECT_TIMEOUT_SECS";
 pub(crate) const STALL_TIMEOUT_ENV_VAR: &str = "SOLDR_DOWNLOAD_STALL_TIMEOUT_SECS";
 pub(crate) const SEGMENT_RETRIES_ENV_VAR: &str = "SOLDR_DOWNLOAD_SEGMENT_RETRIES";
 pub(crate) const GLOBAL_TIMEOUT_ENV_VAR: &str = "SOLDR_DOWNLOAD_TIMEOUT_SECS";
-pub(crate) const MAX_SOCKETS_ENV_VAR: &str = "SOLDR_DOWNLOAD_MAX_SOCKETS";
-pub(crate) const QUICK_POOL_ENV_VAR: &str = "SOLDR_DOWNLOAD_QUICK_POOL";
+pub(crate) const MAX_SOCKETS_ENV_VAR: crate::core::EnvKey =
+    crate::core::EnvKey::SoldrDownloadMaxSockets;
+pub(crate) const QUICK_POOL_ENV_VAR: crate::core::EnvKey =
+    crate::core::EnvKey::SoldrDownloadQuickPool;
 pub(crate) const QUICK_THRESHOLD_ENV_VAR: &str = "SOLDR_DOWNLOAD_QUICK_THRESHOLD_BYTES";
 /// Bearer token attached to every probe-free segment request. Forward-prep
 /// for a future private MSVC bundle origin; none of today's public
@@ -81,21 +85,23 @@ impl SegmentedDownloadConfig {
 /// `off`/`0`/`false`/`no` (case-insensitive, trimmed) opt out; anything
 /// else -- including unset -- leaves the feature on. Mirrors
 /// `msvc_host::opted_out`'s value parsing (`SOLDR_MSVC_DISCOVERY=off`).
-fn opted_out(var: &str) -> bool {
-    match std::env::var(var) {
+fn opted_out(var: crate::core::EnvKey) -> bool {
+    match var.var() {
         Ok(v) => crate::core::is_off_value(&v),
         Err(_) => false,
     }
 }
 
 fn auth_token() -> Option<String> {
-    std::env::var(AUTH_TOKEN_ENV_VAR)
+    soldr_core::core::EnvKey::SoldrToolchainAuthToken
+        .var()
         .ok()
         .filter(|v| !v.trim().is_empty())
 }
 
 fn parse_segment_count() -> u32 {
-    std::env::var(SEGMENTED_DOWNLOAD_N_ENV_VAR)
+    soldr_core::core::EnvKey::SoldrSegmentedDownloadN
+        .var()
         .ok()
         .and_then(|v| v.trim().parse::<u32>().ok())
         .filter(|&n| n >= 2)
@@ -104,7 +110,8 @@ fn parse_segment_count() -> u32 {
 }
 
 fn parse_connect_timeout() -> Duration {
-    std::env::var(CONNECT_TIMEOUT_ENV_VAR)
+    soldr_core::core::EnvKey::SoldrDownloadConnectTimeoutSecs
+        .var()
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&n| n > 0)
@@ -113,7 +120,8 @@ fn parse_connect_timeout() -> Duration {
 }
 
 fn parse_stall_timeout() -> Duration {
-    std::env::var(STALL_TIMEOUT_ENV_VAR)
+    soldr_core::core::EnvKey::SoldrDownloadStallTimeoutSecs
+        .var()
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&n| n > 0)
@@ -122,7 +130,8 @@ fn parse_stall_timeout() -> Duration {
 }
 
 fn parse_segment_retries() -> u32 {
-    std::env::var(SEGMENT_RETRIES_ENV_VAR)
+    soldr_core::core::EnvKey::SoldrDownloadSegmentRetries
+        .var()
         .ok()
         .and_then(|v| v.trim().parse::<u32>().ok())
         .map(|n| n.min(MAX_SEGMENT_RETRIES))
@@ -132,7 +141,8 @@ fn parse_segment_retries() -> u32 {
 /// `None` (disabled) unless a valid positive integer is set -- junk values
 /// fail safe to disabled, never to some arbitrary enabled duration.
 fn parse_global_timeout() -> Option<Duration> {
-    std::env::var(GLOBAL_TIMEOUT_ENV_VAR)
+    soldr_core::core::EnvKey::SoldrDownloadTimeoutSecs
+        .var()
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&n| n > 0)
@@ -144,8 +154,8 @@ fn parse_global_timeout() -> Option<Duration> {
 /// value (`Some`); unset or unparseable fails safe to `default` --
 /// capped, never unconditional, so junk input can never silently remove
 /// the cap.
-fn parse_pool_size_env(var: &str, default: usize) -> Option<usize> {
-    match std::env::var(var) {
+fn parse_pool_size_env(var: crate::core::EnvKey, default: usize) -> Option<usize> {
+    match var.var() {
         Ok(raw) => match raw.trim().parse::<usize>() {
             Ok(0) => None,
             Ok(n) => Some(n),
@@ -164,7 +174,8 @@ fn parse_quick_pool_size() -> Option<usize> {
 }
 
 pub(crate) fn parse_quick_threshold() -> u64 {
-    std::env::var(QUICK_THRESHOLD_ENV_VAR)
+    soldr_core::core::EnvKey::SoldrDownloadQuickThresholdBytes
+        .var()
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&n| n > 0)
@@ -677,6 +688,8 @@ enum SegmentAttemptOutcome {
     Preempted,
     /// Failed after writing `.0` bytes this attempt, for reason `.1`.
     Failed(u64, String),
+    /// Origin ignored `Range` and returned HTTP 200; abort segmented mode without retry.
+    RangeUnsupported(String),
 }
 
 /// Fetch one `[start, end_inclusive]` byte range, retrying up to
@@ -734,6 +747,11 @@ async fn fetch_segment_with_retries(
                     "soldr: segment [{start},{end_inclusive}] preempted before its first byte; re-queueing (retry budget untouched)"
                 );
                 continue;
+            }
+            SegmentAttemptOutcome::RangeUnsupported(reason) => {
+                return Err(format!(
+                    "segment [{start},{end_inclusive}] aborted: {reason}"
+                ));
             }
             SegmentAttemptOutcome::Failed(n, reason) => {
                 written += n;
@@ -798,14 +816,12 @@ async fn fetch_segment_once(
         Ok(Err(reason)) => return SegmentAttemptOutcome::Failed(0, reason),
         Ok(Ok(r)) => r,
     };
-    // A range request MUST come back as 206 Partial Content. A 200 means
-    // the server (or an edge in this client's own fresh redirect chain)
-    // ignored the `Range` header and is streaming the WHOLE file; writing
-    // that at this segment's offset would clobber every other segment's
-    // region of the shared preallocated file. Reject anything but 206 --
-    // the segment retries, and if the origin genuinely can't serve ranges
-    // the whole segmented attempt exhausts and falls back to a correct
-    // single stream (which handles 200 fine).
+    // Range requests MUST return 206 Partial Content. HTTP 200 means the
+    // server ignored `Range` and is streaming the whole file; abort segmented
+    // mode immediately so the caller falls back to single-stream.
+    if resp.status() == 200 {
+        return SegmentAttemptOutcome::RangeUnsupported("expected 206, got HTTP 200".into());
+    }
     if resp.status() != 206 {
         return SegmentAttemptOutcome::Failed(
             0,

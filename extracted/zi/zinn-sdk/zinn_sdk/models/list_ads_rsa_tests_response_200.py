@@ -20,10 +20,8 @@ class ListAdsRsaTestsResponse200:
     Attributes:
         supported (bool):
         platform (str):
-        settings (AdsRsaTestSettings): RSATEST (za-197) — a connection's RSA A/B test settings (stored, or the
-            Recommended).
-        recommended (AdsRsaTestSettings): RSATEST (za-197) — a connection's RSA A/B test settings (stored, or the
-            Recommended).
+        settings (AdsRsaTestSettings): A connection's RSA A/B test settings (stored, or the Recommended).
+        recommended (AdsRsaTestSettings): A connection's RSA A/B test settings (stored, or the Recommended).
         tests (list[AdsRsaTest]):
     """
 

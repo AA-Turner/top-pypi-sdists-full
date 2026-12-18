@@ -16,6 +16,8 @@ def _get_kwargs(
     org_id: UUID | Unset = UNSET,
     client_org_id: UUID | Unset = UNSET,
     include_archived: bool | Unset = False,
+    deleted: bool | Unset = False,
+    q: str | Unset = UNSET,
     limit: int | Unset = 50,
     cursor: str | Unset = UNSET,
 ) -> dict[str, Any]:
@@ -33,6 +35,10 @@ def _get_kwargs(
     params["client_org_id"] = json_client_org_id
 
     params["include_archived"] = include_archived
+
+    params["deleted"] = deleted
+
+    params["q"] = q
 
     params["limit"] = limit
 
@@ -95,6 +101,8 @@ def sync_detailed(
     org_id: UUID | Unset = UNSET,
     client_org_id: UUID | Unset = UNSET,
     include_archived: bool | Unset = False,
+    deleted: bool | Unset = False,
+    q: str | Unset = UNSET,
     limit: int | Unset = 50,
     cursor: str | Unset = UNSET,
 ) -> Response[AgencyBoardPage | Error]:
@@ -108,6 +116,8 @@ def sync_detailed(
         org_id (UUID | Unset):
         client_org_id (UUID | Unset):
         include_archived (bool | Unset):  Default: False.
+        deleted (bool | Unset):  Default: False.
+        q (str | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -123,6 +133,8 @@ def sync_detailed(
         org_id=org_id,
         client_org_id=client_org_id,
         include_archived=include_archived,
+        deleted=deleted,
+        q=q,
         limit=limit,
         cursor=cursor,
     )
@@ -140,6 +152,8 @@ def sync(
     org_id: UUID | Unset = UNSET,
     client_org_id: UUID | Unset = UNSET,
     include_archived: bool | Unset = False,
+    deleted: bool | Unset = False,
+    q: str | Unset = UNSET,
     limit: int | Unset = 50,
     cursor: str | Unset = UNSET,
 ) -> AgencyBoardPage | Error | None:
@@ -153,6 +167,8 @@ def sync(
         org_id (UUID | Unset):
         client_org_id (UUID | Unset):
         include_archived (bool | Unset):  Default: False.
+        deleted (bool | Unset):  Default: False.
+        q (str | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -169,6 +185,8 @@ def sync(
         org_id=org_id,
         client_org_id=client_org_id,
         include_archived=include_archived,
+        deleted=deleted,
+        q=q,
         limit=limit,
         cursor=cursor,
     ).parsed
@@ -180,6 +198,8 @@ async def asyncio_detailed(
     org_id: UUID | Unset = UNSET,
     client_org_id: UUID | Unset = UNSET,
     include_archived: bool | Unset = False,
+    deleted: bool | Unset = False,
+    q: str | Unset = UNSET,
     limit: int | Unset = 50,
     cursor: str | Unset = UNSET,
 ) -> Response[AgencyBoardPage | Error]:
@@ -193,6 +213,8 @@ async def asyncio_detailed(
         org_id (UUID | Unset):
         client_org_id (UUID | Unset):
         include_archived (bool | Unset):  Default: False.
+        deleted (bool | Unset):  Default: False.
+        q (str | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -208,6 +230,8 @@ async def asyncio_detailed(
         org_id=org_id,
         client_org_id=client_org_id,
         include_archived=include_archived,
+        deleted=deleted,
+        q=q,
         limit=limit,
         cursor=cursor,
     )
@@ -223,6 +247,8 @@ async def asyncio(
     org_id: UUID | Unset = UNSET,
     client_org_id: UUID | Unset = UNSET,
     include_archived: bool | Unset = False,
+    deleted: bool | Unset = False,
+    q: str | Unset = UNSET,
     limit: int | Unset = 50,
     cursor: str | Unset = UNSET,
 ) -> AgencyBoardPage | Error | None:
@@ -236,6 +262,8 @@ async def asyncio(
         org_id (UUID | Unset):
         client_org_id (UUID | Unset):
         include_archived (bool | Unset):  Default: False.
+        deleted (bool | Unset):  Default: False.
+        q (str | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -253,6 +281,8 @@ async def asyncio(
             org_id=org_id,
             client_org_id=client_org_id,
             include_archived=include_archived,
+            deleted=deleted,
+            q=q,
             limit=limit,
             cursor=cursor,
         )

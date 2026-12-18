@@ -70,6 +70,8 @@ _SCAN_OVERLAP = 40_000
 #: brute-forced back to a password offline, and the manifest is readable by the
 #: whole team; path, mode and size still identify it.
 WITHHELD_HASH_MIN_BYTES = 1024 * 1024
+#: A withheld entry names at most this many lines a credential was found on (never the values, D4).
+WITHHELD_LINES_MAX = 20
 
 
 #: Notebooks up to this size are also read as their CODE (`_notebook_rules`).
@@ -139,6 +141,7 @@ def _read_for_capture(
     limit: int,
     file_budget: float = float("inf"),
     total_left: float = float("inf"),
+    lines: set[int] | None = None,
 ) -> tuple[str, int, tuple[str, ...], float, bool]:
     """``(sha256, size, credential rules, seconds scanning, budget ran out)`` from
     ONE read, so what is scanned is exactly what was hashed. Nothing past
@@ -153,7 +156,8 @@ def _read_for_capture(
     ``file_budget`` too, as ``credential_rules``' deadline. A compressed archive
     is then opened and its members scanned too (``_archive_rules``), and a
     notebook too big to scan whole has its code cells read up to
-    NOTEBOOK_DECODE_MAX_BYTES (``_notebook_rules``)."""
+    NOTEBOOK_DECODE_MAX_BYTES (``_notebook_rules``). ``lines`` gets the lines
+    of a whole-scanned file's hits; a chunked, archived or notebook-cell hit adds none."""
     h = hashlib.sha256()
     rules: set[str] = set()
     n = 0
@@ -206,7 +210,7 @@ def _read_for_capture(
         started = time.monotonic()
         try:
             rules |= set(credential_rules(
-                small, name, deadline=started + file_budget
+                small, name, deadline=started + file_budget, lines=lines
             ))
         except _ScanOutOfTime:
             out_of_budget = True
@@ -266,7 +270,7 @@ class _ContentGate:
     stays in the manifest as ``source: "withheld"`` with its size and reason (and
     its sha256 only from WITHHELD_HASH_MIN_BYTES up), so the tree's identity does
     not depend on whether a scan ran, and it is REPORTED in ``skipped`` (reason
-    ``secret``, ``found_in: content``, the rule names). Live, before this
+    ``secret``, ``found_in: content``, the rule names and line numbers). Live, before this
     existed: an untracked `.env` and a scratch file with a `probe_pat_` token
     were stored byte-identical from a git repo.
 
@@ -441,7 +445,9 @@ class _ContentGate:
         self._absorbed -= held
         return 0, 0
 
-    def _read_scanned(self, full: str, name: str, limit: int) -> tuple[str, int, tuple[str, ...], float, bool]:
+    def _read_scanned(
+        self, full: str, name: str, limit: int, lines: set[int] | None = None
+    ) -> tuple[str, int, tuple[str, ...], float, bool]:
         """`_read_for_capture`, skipped for content a past snapshot found clean under the same rules (T9d). A
         hash-only read looks it up. On a miss the one-read scan runs, and its verdict is kept only when the lookup
         read, the scan read and a read after the scan (an archive's members are read by path again) all hashed the
@@ -463,6 +469,7 @@ class _ContentGate:
             limit=limit,
             file_budget=self.file_budget,
             total_left=self.total_budget - self.seconds,
+            lines=lines,
         )
         scanned_sha, scanned_size, rules, _, cut_short = result
         if verdicts is not None and scanned_size <= limit and not rules and not cut_short and scanned_sha == sha:
@@ -495,7 +502,8 @@ class _ContentGate:
                 # a chosen threshold: there the cap refuses the snapshot, and only on the bytes read (one that crosses
                 # the threshold by then is a reference, #7092 review).
                 limit, held = self._fit_growth(rel, limit, held, os.path.getsize(full))
-            sha, size, rules, seconds, out_of_time = self._read_scanned(full, os.path.basename(rel), limit)
+            lines: set[int] = set()
+            sha, size, rules, seconds, out_of_time = self._read_scanned(full, os.path.basename(rel), limit, lines)
         except FileNotFoundError:
             if self._planned is not None:
                 self._absorbed -= held  # gone since the walk: it uploads nothing (`read_queued` drops its entry)
@@ -521,6 +529,7 @@ class _ContentGate:
                 "reason": reason,
                 "found_in": "content" if rules else "scan_time",
                 **({"rules": list(rules)} if rules else {"seconds": round(seconds, 2)}),
+                **({"lines": sorted(lines)[:WITHHELD_LINES_MAX]} if rules and lines else {}),
                 **({"tracked": True} if is_tracked else {}),
             }
         )

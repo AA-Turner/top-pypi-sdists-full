@@ -6,8 +6,9 @@ from functools import partial
 from typing import Any
 
 from trilogy.core import graph as nx
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.nodes import StrategyNode
 
@@ -33,7 +34,7 @@ from .final_parts import _carry_asked_keys, _condition_join_plan, _filter_arg_pa
 from .join_plan_held import carries
 from .join_plan_model import JoinPlan
 from .models import GroupAttrs
-from .planned_keys import (
+from .planned_key_sides import (
     _gates_alone,
     _group_region_reads,
     _planned_join,

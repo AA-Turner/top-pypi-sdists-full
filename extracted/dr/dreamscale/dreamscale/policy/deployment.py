@@ -118,6 +118,14 @@ def waits_for_each_chunk(model: str | None) -> bool:
                for base in deploy_bases.bases())
 
 
+def records_rollouts(family: str | None) -> bool:
+    """Whether the SDK records a rollout grant naming ``family`` (``deploy_bases``)."""
+    from dreamscale import deploy_bases
+
+    return any(base.session.records_rollouts and family == base.family
+               for base in deploy_bases.bases())
+
+
 def deployment_only_base(model: str | None) -> tuple[str, str] | None:
     """(label, --base name) when ``model`` names a base that runs deployments only: a units
     family's host, by its model or its public name."""

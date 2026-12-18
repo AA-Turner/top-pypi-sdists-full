@@ -27,12 +27,12 @@ class AdsBriefPlan:
         network (AdsBriefPlanNetwork):
         connection_id (UUID):
         share_pct (int):
-        status (AdsBriefPlanStatus): `paused`: was queued; Unlaunch paused or cancelled everything it launched (za-317).
+        status (AdsBriefPlanStatus): `paused`: was queued; Unlaunch paused or cancelled everything it launched.
         preview (AdsBriefPlanPreview): `campaigns` (name, countries, language, daily_budget_micros, keywords,
             keyword_count, ad_groups, and `headlines`/`descriptions` or, on X, `tweets`), `daily_budget_micros`,
             `campaign_count`, `requests`, and `skipped` (ADBRAND: each campaign the plan cannot launch: `name`, `skipped` =
-            noBudget | adIncomplete | adBelowGood | offerMissing (za-328), `guards` [{code, part}] and `reasons` [{code,
-            have, want}], so an empty plan says why).
+            noBudget | adIncomplete | adBelowGood | offerMissing, `guards` [{code, part}] and `reasons` [{code, have,
+            want}], so an empty plan says why).
         change_ids (list[UUID]):
         launched_at (datetime.datetime | None | Unset):
     """

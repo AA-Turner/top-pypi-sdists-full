@@ -12,7 +12,7 @@ T = TypeVar("T", bound="SiteCloneRequest")
 
 @_attrs_define
 class SiteCloneRequest:
-    """Send exactly one of `primary_domain` or `temporary_domain: true` (P2c-089). Both or neither is a 422.
+    """Send exactly one of `primary_domain` or `temporary_domain: true`. Both or neither is a 422.
 
     Attributes:
         primary_domain (str | Unset): The new site's domain. It must not be in use by any site.

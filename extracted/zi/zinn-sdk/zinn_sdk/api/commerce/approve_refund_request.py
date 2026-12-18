@@ -97,12 +97,11 @@ def sync_detailed(
 ) -> Response[Error | RefundRequest]:
     """Approve a pending refund request (staff).
 
-     Approves a pending (pro-rata / goodwill) refund request and issues the refund as Zinn® credit (owner
-    ruling 2026-10-26: refunds are never sent back to the original payment source). Staff-only —
-    requires the `billing.refund` permission held by a staff role, not by any customer role.
-    `to_original_source: true` is the owner's override only: anyone else gets 403, a blank
-    `override_reason` gets 403, and a granted override is audit-logged as
-    `refund.original_source_override`.
+     Approves a pending (pro-rata / goodwill) refund request and issues the refund as Zinn® credit
+    (refunds are never sent back to the original payment source). Staff-only — requires the
+    `billing.refund` permission held by a staff role, not by any customer role. `to_original_source:
+    true` is the owner's override only: anyone else gets 403, a blank `override_reason` gets 403, and a
+    granted override is audit-logged as `refund.original_source_override`.
 
     Args:
         refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -138,12 +137,11 @@ def sync(
 ) -> Error | RefundRequest | None:
     """Approve a pending refund request (staff).
 
-     Approves a pending (pro-rata / goodwill) refund request and issues the refund as Zinn® credit (owner
-    ruling 2026-10-26: refunds are never sent back to the original payment source). Staff-only —
-    requires the `billing.refund` permission held by a staff role, not by any customer role.
-    `to_original_source: true` is the owner's override only: anyone else gets 403, a blank
-    `override_reason` gets 403, and a granted override is audit-logged as
-    `refund.original_source_override`.
+     Approves a pending (pro-rata / goodwill) refund request and issues the refund as Zinn® credit
+    (refunds are never sent back to the original payment source). Staff-only — requires the
+    `billing.refund` permission held by a staff role, not by any customer role. `to_original_source:
+    true` is the owner's override only: anyone else gets 403, a blank `override_reason` gets 403, and a
+    granted override is audit-logged as `refund.original_source_override`.
 
     Args:
         refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -174,12 +172,11 @@ async def asyncio_detailed(
 ) -> Response[Error | RefundRequest]:
     """Approve a pending refund request (staff).
 
-     Approves a pending (pro-rata / goodwill) refund request and issues the refund as Zinn® credit (owner
-    ruling 2026-10-26: refunds are never sent back to the original payment source). Staff-only —
-    requires the `billing.refund` permission held by a staff role, not by any customer role.
-    `to_original_source: true` is the owner's override only: anyone else gets 403, a blank
-    `override_reason` gets 403, and a granted override is audit-logged as
-    `refund.original_source_override`.
+     Approves a pending (pro-rata / goodwill) refund request and issues the refund as Zinn® credit
+    (refunds are never sent back to the original payment source). Staff-only — requires the
+    `billing.refund` permission held by a staff role, not by any customer role. `to_original_source:
+    true` is the owner's override only: anyone else gets 403, a blank `override_reason` gets 403, and a
+    granted override is audit-logged as `refund.original_source_override`.
 
     Args:
         refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -213,12 +210,11 @@ async def asyncio(
 ) -> Error | RefundRequest | None:
     """Approve a pending refund request (staff).
 
-     Approves a pending (pro-rata / goodwill) refund request and issues the refund as Zinn® credit (owner
-    ruling 2026-10-26: refunds are never sent back to the original payment source). Staff-only —
-    requires the `billing.refund` permission held by a staff role, not by any customer role.
-    `to_original_source: true` is the owner's override only: anyone else gets 403, a blank
-    `override_reason` gets 403, and a granted override is audit-logged as
-    `refund.original_source_override`.
+     Approves a pending (pro-rata / goodwill) refund request and issues the refund as Zinn® credit
+    (refunds are never sent back to the original payment source). Staff-only — requires the
+    `billing.refund` permission held by a staff role, not by any customer role. `to_original_source:
+    true` is the owner's override only: anyone else gets 403, a blank `override_reason` gets 403, and a
+    granted override is audit-logged as `refund.original_source_override`.
 
     Args:
         refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

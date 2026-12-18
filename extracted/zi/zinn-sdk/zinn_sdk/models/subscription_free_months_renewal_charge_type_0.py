@@ -13,7 +13,7 @@ T = TypeVar("T", bound="SubscriptionFreeMonthsRenewalChargeType0")
 class SubscriptionFreeMonthsRenewalChargeType0:
     """
     Attributes:
-        amount_minor (int): Integer minor units
+        amount_minor (int): Integer minor units, net of tax.
         currency (str):
     """
 

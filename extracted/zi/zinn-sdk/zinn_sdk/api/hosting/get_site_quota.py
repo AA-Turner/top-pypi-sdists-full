@@ -81,7 +81,7 @@ def sync_detailed(
 
      The limits the platform **actually enforces** on this site and what it is using against them. On our
     own fleet the disk and inode caps are a real, kernel-enforced `setquota` applied at provision time
-    (ADR 0013 §5), and until this endpoint they were applied and exposed nowhere — a site could hit an
+    (ADR 0013), and until this endpoint they were applied and exposed nowhere — a site could hit an
     inode or disk cap and the customer's only signal was writes beginning to fail.
 
     Every field is nullable and each `null` is meaningful. A `null` **limit** means no ceiling is
@@ -125,7 +125,7 @@ def sync(
 
      The limits the platform **actually enforces** on this site and what it is using against them. On our
     own fleet the disk and inode caps are a real, kernel-enforced `setquota` applied at provision time
-    (ADR 0013 §5), and until this endpoint they were applied and exposed nowhere — a site could hit an
+    (ADR 0013), and until this endpoint they were applied and exposed nowhere — a site could hit an
     inode or disk cap and the customer's only signal was writes beginning to fail.
 
     Every field is nullable and each `null` is meaningful. A `null` **limit** means no ceiling is
@@ -164,7 +164,7 @@ async def asyncio_detailed(
 
      The limits the platform **actually enforces** on this site and what it is using against them. On our
     own fleet the disk and inode caps are a real, kernel-enforced `setquota` applied at provision time
-    (ADR 0013 §5), and until this endpoint they were applied and exposed nowhere — a site could hit an
+    (ADR 0013), and until this endpoint they were applied and exposed nowhere — a site could hit an
     inode or disk cap and the customer's only signal was writes beginning to fail.
 
     Every field is nullable and each `null` is meaningful. A `null` **limit** means no ceiling is
@@ -206,7 +206,7 @@ async def asyncio(
 
      The limits the platform **actually enforces** on this site and what it is using against them. On our
     own fleet the disk and inode caps are a real, kernel-enforced `setquota` applied at provision time
-    (ADR 0013 §5), and until this endpoint they were applied and exposed nowhere — a site could hit an
+    (ADR 0013), and until this endpoint they were applied and exposed nowhere — a site could hit an
     inode or disk cap and the customer's only signal was writes beginning to fail.
 
     Every field is nullable and each `null` is meaningful. A `null` **limit** means no ceiling is

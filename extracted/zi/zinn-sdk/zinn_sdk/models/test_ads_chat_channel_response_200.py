@@ -21,7 +21,7 @@ class TestAdsChatChannelResponse200:
     Attributes:
         ok (bool):
         failure (TestAdsChatChannelResponse200Failure):
-        data (AdsChatChannel): A Slack or Microsoft Teams channel the organisation's Zinn® Ads alerts go to (za-198).
+        data (AdsChatChannel): A Slack or Microsoft Teams channel the organisation's Zinn® Ads alerts go to.
     """
 
     ok: bool

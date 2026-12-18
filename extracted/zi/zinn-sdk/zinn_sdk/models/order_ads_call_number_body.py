@@ -15,8 +15,8 @@ T = TypeVar("T", bound="OrderAdsCallNumberBody")
 class OrderAdsCallNumberBody:
     """
     Attributes:
-        phone_number (str): E.164
-        forward_to (str): The customer's own US number
+        phone_number (str): E.164, from the search.
+        forward_to (str): The customer's own US number, E.164.
         name (str | Unset):
         first_month_usd_micros (int | Unset): The first-month price the customer was shown by `searchAdsCallNumbers`
             (USD micros). A different price now is refused (`callPriceChanged`), never charged.

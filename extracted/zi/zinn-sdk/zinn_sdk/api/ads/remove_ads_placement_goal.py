@@ -73,7 +73,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Remove a campaign's top-of-page goal (za-187).
+    """Remove a campaign's top-of-page goal.
 
      Gated on `ads.manage`; audit action `ads.placement_goal_remove`. Nothing is sent to the ad account.
 
@@ -107,7 +107,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Remove a campaign's top-of-page goal (za-187).
+    """Remove a campaign's top-of-page goal.
 
      Gated on `ads.manage`; audit action `ads.placement_goal_remove`. Nothing is sent to the ad account.
 
@@ -136,7 +136,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Remove a campaign's top-of-page goal (za-187).
+    """Remove a campaign's top-of-page goal.
 
      Gated on `ads.manage`; audit action `ads.placement_goal_remove`. Nothing is sent to the ad account.
 
@@ -168,7 +168,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Remove a campaign's top-of-page goal (za-187).
+    """Remove a campaign's top-of-page goal.
 
      Gated on `ads.manage`; audit action `ads.placement_goal_remove`. Nothing is sent to the ad account.
 

@@ -89,7 +89,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsWebhooksResponse200]:
-    """The org's webhook endpoints and the Zinn® Ads events each one receives (za-192).
+    """The org's webhook endpoints and the Zinn® Ads events each one receives.
 
      Gated on `ads.view`. Lists every organisation-level webhook notification connection (created at
     `POST /v1/notification-connections` with `kind: webhook`: HTTPS only, a signing secret we mint,
@@ -127,7 +127,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsWebhooksResponse200 | None:
-    """The org's webhook endpoints and the Zinn® Ads events each one receives (za-192).
+    """The org's webhook endpoints and the Zinn® Ads events each one receives.
 
      Gated on `ads.view`. Lists every organisation-level webhook notification connection (created at
     `POST /v1/notification-connections` with `kind: webhook`: HTTPS only, a signing secret we mint,
@@ -160,7 +160,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsWebhooksResponse200]:
-    """The org's webhook endpoints and the Zinn® Ads events each one receives (za-192).
+    """The org's webhook endpoints and the Zinn® Ads events each one receives.
 
      Gated on `ads.view`. Lists every organisation-level webhook notification connection (created at
     `POST /v1/notification-connections` with `kind: webhook`: HTTPS only, a signing secret we mint,
@@ -196,7 +196,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsWebhooksResponse200 | None:
-    """The org's webhook endpoints and the Zinn® Ads events each one receives (za-192).
+    """The org's webhook endpoints and the Zinn® Ads events each one receives.
 
      Gated on `ads.view`. Lists every organisation-level webhook notification connection (created at
     `POST /v1/notification-connections` with `kind: webhook`: HTTPS only, a signing secret we mint,

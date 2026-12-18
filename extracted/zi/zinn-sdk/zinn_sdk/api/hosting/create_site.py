@@ -118,11 +118,10 @@ def sync_detailed(
     managed by the parent organisation: `sites_in_use` is counted across the entitling org's whole
     subtree, so disclosing it to a client-org member would be a cross-tenant aggregate over sibling
     tenants.
-    **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
-    organization holds more than one plan with room on the site's line, `subscription_id` is required
-    and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
-    the newest package silently. A trial is named with `trial_id`. With exactly one package the default
-    is kept.
+    **Which package a site goes on is the caller's to say**. When the organization holds more than one
+    plan with room on the site's line, `subscription_id` is required and its absence is a `422`
+    `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on the newest package
+    silently. A trial is named with `trial_id`. With exactly one package the default is kept.
 
     **A trial's site waits for a verified email address**: a person whose address is not yet confirmed,
     in an organization on a free trial, is refused with `403` and `error.refusal.key` =
@@ -189,11 +188,10 @@ def sync(
     managed by the parent organisation: `sites_in_use` is counted across the entitling org's whole
     subtree, so disclosing it to a client-org member would be a cross-tenant aggregate over sibling
     tenants.
-    **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
-    organization holds more than one plan with room on the site's line, `subscription_id` is required
-    and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
-    the newest package silently. A trial is named with `trial_id`. With exactly one package the default
-    is kept.
+    **Which package a site goes on is the caller's to say**. When the organization holds more than one
+    plan with room on the site's line, `subscription_id` is required and its absence is a `422`
+    `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on the newest package
+    silently. A trial is named with `trial_id`. With exactly one package the default is kept.
 
     **A trial's site waits for a verified email address**: a person whose address is not yet confirmed,
     in an organization on a free trial, is refused with `403` and `error.refusal.key` =
@@ -255,11 +253,10 @@ async def asyncio_detailed(
     managed by the parent organisation: `sites_in_use` is counted across the entitling org's whole
     subtree, so disclosing it to a client-org member would be a cross-tenant aggregate over sibling
     tenants.
-    **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
-    organization holds more than one plan with room on the site's line, `subscription_id` is required
-    and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
-    the newest package silently. A trial is named with `trial_id`. With exactly one package the default
-    is kept.
+    **Which package a site goes on is the caller's to say**. When the organization holds more than one
+    plan with room on the site's line, `subscription_id` is required and its absence is a `422`
+    `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on the newest package
+    silently. A trial is named with `trial_id`. With exactly one package the default is kept.
 
     **A trial's site waits for a verified email address**: a person whose address is not yet confirmed,
     in an organization on a free trial, is refused with `403` and `error.refusal.key` =
@@ -324,11 +321,10 @@ async def asyncio(
     managed by the parent organisation: `sites_in_use` is counted across the entitling org's whole
     subtree, so disclosing it to a client-org member would be a cross-tenant aggregate over sibling
     tenants.
-    **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
-    organization holds more than one plan with room on the site's line, `subscription_id` is required
-    and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
-    the newest package silently. A trial is named with `trial_id`. With exactly one package the default
-    is kept.
+    **Which package a site goes on is the caller's to say**. When the organization holds more than one
+    plan with room on the site's line, `subscription_id` is required and its absence is a `422`
+    `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on the newest package
+    silently. A trial is named with `trial_id`. With exactly one package the default is kept.
 
     **A trial's site waits for a verified email address**: a person whose address is not yet confirmed,
     in an organization on a free trial, is refused with `403` and `error.refusal.key` =

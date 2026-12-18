@@ -26,9 +26,9 @@ class AdsCompetitorGroupsRun:
         waiting (int):
         covered (int): Rival + language pairs that already have a group or a decided proposal.
         groups (list[AdsCompetitorGroup]):
-        applied (int | Unset): za-71: builds and blocks the Automatic mode sent.
-        blocked (int | Unset): za-71: blocks decided this run (applied or proposed).
-        found_rivals (int | Unset): za-73: found competitors waiting for a person to add or dismiss.
+        applied (int | Unset): Builds and blocks the Automatic mode sent.
+        blocked (int | Unset): Blocks decided this run (applied or proposed).
+        found_rivals (int | Unset): Found competitors waiting for a person to add or dismiss.
     """
 
     at: datetime.datetime

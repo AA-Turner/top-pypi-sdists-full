@@ -10,6 +10,7 @@ class SellableLineKind(StrEnum):
     DOMAIN_RENEW = "domain_renew"
     DOMAIN_RESTORE = "domain_restore"
     DOMAIN_TRANSFER = "domain_transfer"
+    DOMAIN_UPDATE_FEE = "domain_update_fee"
     EXTRA = "extra"
     HOSTING_PLAN = "hosting_plan"
     LOCAL_PRESENCE_ADDON = "local_presence_addon"

@@ -548,6 +548,13 @@ def _make_namespace(client: api_client.ApiClient, endpoint: str) -> dict[str, An
         seed: int = 0,
         program: str | None = None,
         labels: dict[str, str | list[str]] | None = None,
+        max_proposals: int | None = None,
+        reflection_minibatch_size: int | None = None,
+        check_fraction: float | None = None,
+        n_folds: int | None = None,
+        max_questions: int | None = None,
+        C: float | None = None,
+        class_weight: str | dict[int, float] | None = None,
     ) -> Deployment:
         """Optimize a DSPy program: ``optimize("gepa", "task.py")``.
 
@@ -576,6 +583,13 @@ def _make_namespace(client: api_client.ApiClient, endpoint: str) -> dict[str, An
                 include=list(include or []),
                 seed=seed,
                 labels=labels,
+                max_proposals=max_proposals,
+                reflection_minibatch_size=reflection_minibatch_size,
+                check_fraction=check_fraction,
+                n_folds=n_folds,
+                max_questions=max_questions,
+                C=C,
+                class_weight=class_weight,
             ),
         )
         record = client.get(f"/api/v1/deployments/{result.deployment_id}")

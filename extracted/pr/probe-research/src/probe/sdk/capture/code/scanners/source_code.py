@@ -2,13 +2,14 @@
 placeholders, code-shaped values, UTF-16 views, notebook cells."""
 
 from __future__ import annotations
+import bisect
 import json
 import re
 import time
 from collections import Counter
 from typing import Any
 
-from ..scanner import ScanDepth, get_scanner
+from ..scanner import ScanDepth, count_character_classes, get_scanner
 
 #: Source files, where `name = <expression>` is ordinary code. The scanner's
 #: key-name tier (``anchored-secret``) exists for transcripts, where a false
@@ -98,6 +99,54 @@ _VERDICT_REACH = 1024
 _VERDICT_LOOKBACK = 256
 _FIRST_WORD = re.compile(r"\s*(\S*)")
 _WORD_RUN = re.compile(r"\w+")
+#: A line break as Python reads one: `\r\n`, `\r` or `\n`.
+_NEWLINE = re.compile(r"\r\n?|\n")
+#: Either character of a line break: a line ends at the first one and starts after the last one.
+_LINE_BREAK = re.compile(r"[\r\n]")
+#: Anchors in a key besides the bare `token` (with `_ANCHOR_WORD`): any of them keeps the hit (D3).
+_OTHER_TOKEN_ANCHOR = re.compile(r"(?i)auth[_ \-]?token|access[_ \-]?token|refresh[_ \-]?token|bearer")
+#: A name in a key or on a `default=` line: `--token-alphabet`, `token_seq`, the `Final` of `TOKEN: Final`.
+_DECLARED_NAME = re.compile(r"[A-Za-z_][\w\-]*")
+#: Encodings spelled with digits, kept whole by `_KEY_WORDS` (`TOKEN_BASE64URL`, `token_b32`).
+_DIGIT_ENCODINGS = ("base64url", "b64url", "base64", "base32", "b64", "b32")
+#: A key's words: `snake_case`, `camelCase`, `HTTPToken`, digits apart except in `_DIGIT_ENCODINGS`. An encoding
+#: ends before any letter of its own case: `b64url`/`B64URL` read alike, `base64Token` is two words.
+_KEY_WORDS = re.compile(
+    r"(?:" + "|".join(word.upper() for word in _DIGIT_ENCODINGS) + r")(?![A-Za-z])"
+    # `Base64`, `Base32`, `Base64url` (camelCase); `B64` is upper case, read above.
+    r"|(?:" + "|".join(_DIGIT_ENCODINGS + tuple(w.capitalize() for w in _DIGIT_ENCODINGS if w[1].isalpha()))
+    + r")(?![a-z])"
+    r"|[A-Z]+(?=[A-Z][a-z]|\b|[^A-Za-z])|[A-Z]?[a-z]+|[A-Z]+|\d+"
+)
+#: Last words that say how a value is held, skipped to reach the head word: `GITHUB_TOKEN_B64` is a token,
+#: `token_mask_b64` a mask. Only encodings ML data uses: any other last word is the head word (D3 rev 3).
+_ENCODING_WORDS = frozenset({"hex", *_DIGIT_ENCODINGS})
+#: Last words that say how a value is written down, skipped the same way (never let off on their own):
+#: `token_ids_json` is ids, `TOKEN_ALPHABET_STR` an alphabet, `TOKEN_STR` a token that keeps its value test.
+_HOLDER_WORDS = frozenset({"str", "string", "text", "json", "value", "val", "raw"})
+#: Last words that say which version, also skipped: `TOKEN_V2`, `BOT_TOKEN_2`, `token_ids_sha1`.
+_VERSION_WORD = re.compile(r"\d+|v\d*")
+#: Head words that name an ML or data quantity (D3 rev 3, fail closed): a name whose only anchor is the bare
+#: `token` is let off only when its head word is one of these (`token_emb`, `PROTEIN_TOKEN_ALPHABET`,
+#: `expected_token_hash`). Any other head word may name a secret (`TOKEN_AUTH`, `TOKEN_HF`) and keeps the hit.
+#: Never add a credential word: `test_scanner.py` pins that.
+_ML_QUANTITY_WORDS = frozenset({
+    # Identity and lookup.
+    "id", "ids", "idx", "idxs", "index", "indices", "hash", "hashes", "sha", "map", "mapping", "table", "list",
+    "dict", "vocab", "vocabulary", "alphabet", "order", "chars", "letters", "symbols", "pattern", "regex",
+    # Representations.
+    "emb", "embs", "embed", "embeds", "embedding", "embeddings", "feat", "feats", "feature", "features", "vec",
+    "vector", "vectors", "tensor", "tensors", "logit", "logits", "prob", "probs", "logprob", "logprobs", "weight",
+    "weights", "mask", "masks", "bias", "norm", "attn", "attention", "head", "heads", "layer", "layers", "signal",
+    # Sequences and structure (Anthrogen: `bonds.py`, `sequence_conditioning.py`, `na_geom_utils.py`).
+    "seq", "seqs", "sequence", "sequences", "passage", "passages", "span", "spans", "window", "atom", "atoms",
+    "bond", "bonds", "frame", "frames", "center", "centre", "coord", "coords", "residue", "residues", "chain",
+    "chains", "type", "types", "label", "labels", "target", "targets", "dropout", "noise",
+    # Sizes and statistics.
+    "dim", "dims", "len", "length", "lengths", "count", "counts", "num", "size", "sizes", "shape", "pos",
+    "position", "positions", "offset", "offsets", "rate", "ratio", "budget", "limit", "usage", "cost", "costs",
+    "freq", "freqs", "frequency", "frequencies", "sigma", "scale", "score", "scores", "loss", "losses", "dist",
+})
 
 
 class _ScanOutOfTime(Exception):
@@ -145,8 +194,8 @@ def _code_shaped(first: str, text: str, uses: Any = None) -> bool:
 def _line_end(text: str, at: int) -> int:
     """The end of ``at``'s line, or ``at + _VERDICT_REACH`` if that comes first."""
     reach = min(len(text), at + _VERDICT_REACH)
-    newline = text.find("\n", at, reach)
-    return reach if newline < 0 else newline
+    newline = _LINE_BREAK.search(text, at, reach)
+    return reach if newline is None else newline.start()
 
 
 def _anchored_verdict(text: str, f: Any, source: bool, uses: Any = None) -> tuple[bool, str | None]:
@@ -155,7 +204,7 @@ def _anchored_verdict(text: str, f: Any, source: bool, uses: Any = None) -> tupl
     the line (a typed field: `password: str = "..."`). Reads `_VERDICT_LOOKBACK`
     before the hit and `_VERDICT_REACH` after it, never the whole line."""
     floor = max(0, f.start - _VERDICT_LOOKBACK)
-    newline = text.rfind("\n", floor, f.start)
+    newline = max(text.rfind("\n", floor, f.start), text.rfind("\r", floor, f.start))
     line_start = floor if newline < 0 else newline + 1
     line_end = _line_end(text, f.start)
     before = text[line_start:f.start]
@@ -184,10 +233,47 @@ def _anchored_verdict(text: str, f: Any, source: bool, uses: Any = None) -> tupl
     if f.start > 0 and text[f.start - 1] in "\"'":
         if source and tail.group("sep") == ":" and _is_type_annotation(text, f.start, line_end):
             return False, key  # `password: "str" = "..."`: the caller reads the literal after it
-        return True, None  # a quoted literal is never code
-    if source and _code_shaped(first, text, uses):
+        # A quoted literal is never code.
+    elif source and _code_shaped(first, text, uses):
         return False, key
+    declared = before[: tail.start()] if key.lower() == "default" else key
+    if source and _is_token_vocabulary(declared, text[f.start:f.end]):
+        return False, None  # `PROTEIN_TOKEN_ALPHABET = "ACDE..."`: ML vocabulary, not a key
     return True, None
+
+
+def _is_token_vocabulary(declaration: str, value: str) -> bool:
+    """Whether every credential-named name in ``declaration`` uses the bare `token` as ML vocabulary (D3): the
+    key (`TOKEN: Final` reads `TOKEN`), or for a `default=` everything the line names before it
+    (`add_argument("--token-alphabet", default=...)`). One name that is a key keeps the hit."""
+    if _OTHER_TOKEN_ANCHOR.search(declaration) or _has_other_anchor(declaration):
+        return False
+    names = [name for name in _DECLARED_NAME.findall(declaration) if _ANCHOR_WORD.search(name)]
+    return bool(names) and all(_is_vocabulary_name(name, value) for name in names)
+
+
+def _has_other_anchor(declaration: str) -> bool:
+    """Whether an anchor besides the bare `token` starts anywhere in ``declaration``: `secret_token`,
+    `TOKEN_KEY`, a spaced `"api key token"`. Every start, not `finditer`: `TOKEN` must not hide the `N_KEY` of
+    `JWT_TOKEN_KEY`."""
+    anchors = (_ANCHOR_WORD.match(declaration, at) for at in range(len(declaration)))
+    return any(m.group().lower() != "token" for m in anchors if m)
+
+
+def _is_vocabulary_name(name: str, value: str) -> bool:
+    """Whether a name whose only anchor is the bare `token` names another thing (D3 rev 3, fail closed): its head
+    word is in `_ML_QUANTITY_WORDS` (`token_emb`, `expected_token_hash`), or it is `token`/`tokens` and the value is
+    one-case letters or digits only (a protein sequence). Encoding, holder and version words are skipped first."""
+    if "token" not in name.lower():
+        return False
+    words = [w.lower() for w in _KEY_WORDS.findall(name)]
+    while words and (words[-1] in _ENCODING_WORDS or words[-1] in _HOLDER_WORDS or _VERSION_WORD.fullmatch(words[-1])):
+        words.pop()
+    if not words:
+        return False
+    if words[-1] in ("token", "tokens"):
+        return count_character_classes(value) < 2
+    return words[-1] in _ML_QUANTITY_WORDS
 
 
 def _get_value(text: str, start: int, line_end: int, first: str) -> str:
@@ -246,7 +332,9 @@ def _placeholder_uri(text: str, f: Any) -> bool:
     return bool(m and _USERINFO_PLACEHOLDER.fullmatch(m.group("pw")))
 
 
-def _counted_rules(text: str, findings: list, source: bool, deadline: float | None = None) -> set[str]:
+def _counted_rules(
+    text: str, findings: list, source: bool, deadline: float | None = None, lines: set[int] | None = None
+) -> set[str]:
     """The rules that keep a file out, after the false-positive rules below.
 
     - A `scheme://user:PASSWORD@` whose password is a slot (`{password}`,
@@ -263,9 +351,20 @@ def _counted_rules(text: str, findings: list, source: bool, deadline: float | No
       re-read as `key = "<the literal later on the line>"`.
 
     Each hit's work is bounded (`_VERDICT_REACH`), and past ``deadline`` (a
-    `time.monotonic()` value) it raises `_ScanOutOfTime`.
+    `time.monotonic()` value) it raises `_ScanOutOfTime`. ``lines``, when
+    given, gets the 1-based line of each hit that counts (D4).
     """
     rules: set[str] = set()
+    newlines: list[int] | None = None
+
+    def note_line(at: int) -> None:
+        nonlocal newlines
+        if lines is None:
+            return
+        if newlines is None:
+            newlines = [m.start() for m in _NEWLINE.finditer(text)]
+        lines.add(bisect.bisect_left(newlines, at) + 1)  # newlines before `at`, plus one
+
     counted: Counter[str] | None = None
     rescanned: dict[str, set[str]] = {}
 
@@ -283,14 +382,19 @@ def _counted_rules(text: str, findings: list, source: bool, deadline: float | No
             continue
         if source and _is_code_example(text, f):
             # The scanner keeps one name for overlapping hits: a vendor token inside stays caught.
-            rules |= {g.rule for g in _VENDOR_SCANNER.scan(text[f.start:f.end])}
+            vendor = {g.rule for g in _VENDOR_SCANNER.scan(text[f.start:f.end])}
+            if vendor:
+                rules |= vendor
+                note_line(f.start)
             continue
         if f.rule != _KEY_NAME_RULE:
             rules.add(f.rule)
+            note_line(f.start)
             continue
         counts, key = _anchored_verdict(text, f, source, uses)
         if counts:
             rules.add(f.rule)
+            note_line(f.start)
             continue
         # The scanner's findings do not overlap, so a vendor token merged into
         # this one lies INSIDE its span: the span is what is read again, once
@@ -298,7 +402,9 @@ def _counted_rules(text: str, findings: list, source: bool, deadline: float | No
         span = text[f.start:f.end]
         if span not in rescanned:
             rescanned[span] = _vendor_rules(span)
-        rules |= rescanned[span]
+        if rescanned[span]:
+            rules |= rescanned[span]
+            note_line(f.start)
         if key:
             # From the VALUE's start: the password rule's span can swallow the
             # `=` (`password: str = "..."` -> `str =`).
@@ -307,7 +413,14 @@ def _counted_rules(text: str, findings: list, source: bool, deadline: float | No
             default = _DEFAULT_LITERAL.search(text, f.start, line_end) if quoted else None
             if default and not _is_placeholder(default.group("lit")):
                 synthetic = f'{key} = "{default.group("lit")}"'
-                rules |= {g.rule for g in _FULL_SCANNER.scan(synthetic) if not _placeholder_uri(synthetic, g)}
+                typed = {
+                    g.rule for g in _FULL_SCANNER.scan(synthetic)
+                    if not _placeholder_uri(synthetic, g)
+                    and not (g.rule == _KEY_NAME_RULE and _is_token_vocabulary(key, synthetic[g.start:g.end]))
+                }
+                if typed:
+                    rules |= typed
+                    note_line(f.start)
     return rules
 
 
@@ -397,7 +510,7 @@ def find_vendor_shapes(raw: bytes | bytearray, codec: str | None = None) -> set[
 
 
 def credential_rules(
-    raw: bytes | bytearray, name: str, *, deadline: float | None = None
+    raw: bytes | bytearray, name: str, *, deadline: float | None = None, lines: set[int] | None = None
 ) -> tuple[str, ...]:
     """Rule names (never a matched value) of the credentials in ``raw``; empty
     when it looks clean. ``name`` is the file's basename. Past ``deadline`` (a
@@ -420,7 +533,8 @@ def credential_rules(
     A source file gets every rule too, read as code (``_counted_rules``, #2000).
 
     A scanner failure is a finding: a file that could not be checked does not
-    ship.
+    ship. ``lines``, when given, gets the 1-based line of each hit (never a
+    value); a notebook's code-cell hits add none (their lines are not the file's).
     """
     lowered = name.lower()
     code = lowered.endswith(_SOURCE_SUFFIXES)
@@ -432,7 +546,7 @@ def credential_rules(
             else:
                 findings = _QUICK_SCANNER.scan(text)
             _check_deadline(deadline)
-            rules |= _counted_rules(text, findings, is_text and code, deadline)
+            rules |= _counted_rules(text, findings, is_text and code, deadline, lines)
         if lowered.endswith(".ipynb") and len(raw) <= NOTEBOOK_DECODE_MAX_BYTES:
             rules |= _notebook_rules(raw, deadline)
     except _ScanOutOfTime:

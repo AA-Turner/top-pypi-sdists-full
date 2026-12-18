@@ -103,7 +103,7 @@ def sync_detailed(
 ) -> Response[Error | SiteCloneAccepted]:
     """Copy this site onto a new domain, as a new site.
 
-     P3-078: on a WordPress multisite network copying the site is refused with `422` and the refusal key
+     On a WordPress multisite network copying the site is refused with `422` and the refusal key
     `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
@@ -132,8 +132,8 @@ def sync_detailed(
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (SiteCloneRequest): Send exactly one of `primary_domain` or `temporary_domain: true`
-            (P2c-089). Both or neither is a 422.
+        body (SiteCloneRequest): Send exactly one of `primary_domain` or `temporary_domain: true`.
+            Both or neither is a 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -163,7 +163,7 @@ def sync(
 ) -> Error | SiteCloneAccepted | None:
     """Copy this site onto a new domain, as a new site.
 
-     P3-078: on a WordPress multisite network copying the site is refused with `422` and the refusal key
+     On a WordPress multisite network copying the site is refused with `422` and the refusal key
     `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
@@ -192,8 +192,8 @@ def sync(
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (SiteCloneRequest): Send exactly one of `primary_domain` or `temporary_domain: true`
-            (P2c-089). Both or neither is a 422.
+        body (SiteCloneRequest): Send exactly one of `primary_domain` or `temporary_domain: true`.
+            Both or neither is a 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -218,7 +218,7 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteCloneAccepted]:
     """Copy this site onto a new domain, as a new site.
 
-     P3-078: on a WordPress multisite network copying the site is refused with `422` and the refusal key
+     On a WordPress multisite network copying the site is refused with `422` and the refusal key
     `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
@@ -247,8 +247,8 @@ async def asyncio_detailed(
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (SiteCloneRequest): Send exactly one of `primary_domain` or `temporary_domain: true`
-            (P2c-089). Both or neither is a 422.
+        body (SiteCloneRequest): Send exactly one of `primary_domain` or `temporary_domain: true`.
+            Both or neither is a 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -276,7 +276,7 @@ async def asyncio(
 ) -> Error | SiteCloneAccepted | None:
     """Copy this site onto a new domain, as a new site.
 
-     P3-078: on a WordPress multisite network copying the site is refused with `422` and the refusal key
+     On a WordPress multisite network copying the site is refused with `422` and the refusal key
     `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
@@ -305,8 +305,8 @@ async def asyncio(
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (SiteCloneRequest): Send exactly one of `primary_domain` or `temporary_domain: true`
-            (P2c-089). Both or neither is a 422.
+        body (SiteCloneRequest): Send exactly one of `primary_domain` or `temporary_domain: true`.
+            Both or neither is a 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

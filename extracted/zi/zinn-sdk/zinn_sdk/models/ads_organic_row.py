@@ -12,7 +12,7 @@ T = TypeVar("T", bound="AdsOrganicRow")
 
 @_attrs_define
 class AdsOrganicRow:
-    """One enabled keyword beside the same query's organic reading (za-191).
+    """One enabled keyword beside the same query's organic reading.
 
     Attributes:
         query (str):

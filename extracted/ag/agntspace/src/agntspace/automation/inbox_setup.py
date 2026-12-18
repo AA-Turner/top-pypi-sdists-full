@@ -14,6 +14,7 @@ from typing import Any
 
 from filelock import FileLock
 
+from agntspace.automation import inbox_safety as safety
 from agntspace.automation.file_inboxes import (
     _DOCUMENTS,
     _OFFLINE,
@@ -26,6 +27,7 @@ from agntspace.automation.file_inboxes import (
     _safe_info,
     parse_policy,
 )
+from agntspace.automation.inbox_journal import Journal
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +94,8 @@ def _available(path: Path) -> bool:
 class ManagedInboxes(FileInboxes):
     """Share a machine policy between web and scheduler, outside the Vault."""
 
+    initialize_downloads = False
+
     def __init__(self, home: Path, vault: Path, settings_service: Any, activity_logger: Any = None):
         self.path = home / "file-inboxes.json"
         self.status_path = home / "file-inboxes.last.json"
@@ -142,6 +146,9 @@ class ManagedInboxes(FileInboxes):
         return self._validate(_read(self.path), roots)
 
     def setup(self) -> dict:
+        return self._setup()[0]
+
+    def _setup(self):
         roots = self._roots()
         data = _read(self.path)
         try:
@@ -169,22 +176,57 @@ class ManagedInboxes(FileInboxes):
                 ]
             else:
                 configured[channel.name] = data["policy"][channel.name]["rules"]
+        review = mode == "preview" and any(c.rules for c in channels)
+        binding = safety.review_binding(self.path.parent, channels) if review else None
+        blocked = review and binding is None
+        if review and binding:
+            try:
+                if Journal.exists(self.path.parent):
+                    safety.Safety(self).unlocked()
+            except safety.ERRORS:
+                blocked = True
+        # A missing account makes validation fail. Its return must not undo
+        # an owner's decision to pause while the account was disconnected.
+        can_pause = (
+            isinstance(data.get("policy"), dict)
+            and data["policy"].get("mode") == "automatic"
+            and isinstance(data.get("version"), str)
+        )
         return {
-            "version": _fingerprint((data, sorted(roots.items()))),
+            "version": _fingerprint((data, sorted(roots.items()), binding)),
             "mode": mode,
+            "activation_blocked": blocked,
+            "can_pause": can_pause,
             "folders": folders,
             "rules": configured,
             "formats": sorted(_DOCUMENTS),
-        }
+        }, binding
 
     def save(self, body: dict) -> dict:
         """Save always returns to preview. Activation accepts a saved version only."""
         roots = self._roots()
         with self.lock:
-            current = self.setup()
+            current, reviewed = self._setup()
             if body.get("version") != current["version"]:
                 raise StalePolicy
             action = body.get("action")
+            home = self.path.parent
+            if isinstance(action, str) and action in safety.ACTIONS:
+                if set(body) != {"version", "action", "token"}:
+                    raise ValueError("Unexpected action fields")
+                try:
+                    safety.Safety(self).action(action, body["token"])
+                except safety.ERRORS as exc:
+                    raise safety.GuardUnavailable from exc
+                self._record(action)
+                return self.setup()
+            existing = None
+            if action != "pause" and Journal.exists(home):
+                try:
+                    existing = safety.Safety(self)
+                    existing.unlocked()
+                except safety.ERRORS as exc:
+                    raise safety.GuardUnavailable from exc
             if action == "save" and set(body) == {"version", "action", "rules"}:
                 rules = body["rules"]
                 if not isinstance(rules, dict) or not rules or set(rules) - roots.keys():
@@ -196,20 +238,24 @@ class ManagedInboxes(FileInboxes):
                     raw[name] = {"root": str(roots[name]), "rules": items}
             elif action in {"enable", "pause", "disconnect"} and set(body) == {"version", "action"}:
                 if action == "disconnect":
+                    if existing:
+                        existing.deactivate()
                     self.path.unlink(missing_ok=True)
                     self.status_path.unlink(missing_ok=True)
                     self.path.with_name(self.path.name + ".downloads.json").unlink(missing_ok=True)
                     self._record(action)
                     return self.setup()
-                if current["mode"] != ("preview" if action == "enable" else "automatic"):
+                if (action == "enable" and current["mode"] != "preview") or (
+                    action == "pause" and not current["can_pause"]
+                ):
                     raise StalePolicy
                 raw = _read(self.path)["policy"]
                 raw["mode"] = "automatic" if action == "enable" else "preview"
             else:
                 raise ValueError("invalid action")
             updated = {"version": secrets.token_hex(16), "policy": raw}
-            _, channels, _ = self._validate(updated, roots)
             if action != "pause":
+                _, channels, _ = self._validate(updated, roots)
                 for source in channels:
                     _directory(source.inbox)
                     for rule in source.rules:
@@ -220,6 +266,20 @@ class ManagedInboxes(FileInboxes):
                             raise ValueError("invalid prefix")
                 if action == "enable" and not any(c.rules for c in channels):
                     raise ValueError("no automatic routes")
+            try:
+                if action == "enable":
+                    safety.require(reviewed)
+                    safety.Safety(self, create=True).enable(channels, updated["version"], reviewed)
+                elif action == "save" and existing:
+                    existing.deactivate()
+                elif action == "pause" and Journal.exists(home):
+                    try:
+                        safety.Safety(self).suspend(_read(self.path)["version"], updated["version"])
+                    except safety.ERRORS:
+                        # Even a corrupted journal must never stop the owner pausing.
+                        log.warning("File inbox receipts unavailable. Transfers paused.")
+            except safety.ERRORS as exc:
+                raise safety.GuardUnavailable from exc
             _write(self.path, updated)
             self._record(action)
             return self.setup()
@@ -237,8 +297,56 @@ class ManagedInboxes(FileInboxes):
             except Exception:
                 log.warning("File inbox settings activity could not be recorded.")
 
+    def _deliver(self, observed):
+        try:
+            with self.lock:
+                return safety.Safety(self).deliver(observed)
+        except safety.ERRORS:
+            return "held"
+
     def preview(self, channel="personal", offset=0, limit=25, view="all") -> dict:
-        result = super().preview(channel, offset, limit, view)
+        # A first read cannot create even the machine lock or a key.
+        if not os.path.lexists(self.path):
+            return {"mode": "off", "managed": True, "channels": []}
+        try:
+            self._roots()
+            if Journal.exists(self.path.parent):
+                with self.lock:
+                    return self._review(channel, offset, limit, view)
+            return self._review(channel, offset, limit, view)
+        except safety.ERRORS:
+            return {"mode": "invalid", "managed": True, "channels": []}
+
+    def _review(self, channel, offset, limit, view):
+        if not Journal.exists(self.path.parent) and not self.policy()[0]:
+            return {**super().preview(channel, offset, limit, view), "managed": True}
+        setup, binding = self._setup()
+        version = setup["version"]
+        details = {"version": version, "status": "review", "receipts": []}
+
+        def offer(observation):
+            return "held", None
+
+        try:
+            automatic, channels, activation = self.policy()
+            if Journal.exists(self.path.parent):
+                guard = safety.Safety(self)
+                details = guard.display(version, automatic)
+                if automatic:
+                    guard.validate(channels, activation)
+                    offer = guard.offers()
+                elif (
+                    details["receipts"]
+                    and details["status"] == "review"
+                    and binding != (guard.active["authority"], guard.active["references"])
+                ):
+                    details["status"] = "unavailable"
+            elif automatic:
+                details["status"] = "unavailable"
+        except safety.ERRORS:
+            details["status"] = "unavailable"
+        result = self._scan(False, channel, offset, limit, view, offer)
+        result["safety"] = details
         result["managed"] = True
         if result["mode"] == "automatic":
             try:
@@ -258,15 +366,27 @@ class ManagedInboxes(FileInboxes):
         try:
             self._roots()
             with self.lock:
-                automatic, _, version = self.policy()
+                automatic, channels, version = self.policy()
                 if self._active != version:
                     self._previous = {}
                     self._active = version
                 if not automatic:
                     self._previous = {}
+                    if Journal.exists(self.path.parent):
+                        guard = safety.Safety(self)
+                        if guard.process_undo():
+                            self._record("reversed")
                     return {"mode": "preview", "channels": []}
-                result = super().poll()
-                if result["mode"] == "automatic":
+                guard = safety.Safety(self)
+                guard.validate(channels, version)
+                if safety._pending(guard.state):
+                    self._previous = {}
+                    return {"mode": "paused", "channels": []}
+            # Do not keep the lock across a whole backlog. Each transfer takes
+            # it again and repeats the reviewed policy and grant checks.
+            result = super().poll()
+            with self.lock:
+                if result["mode"] == "automatic" and self.policy()[2] == version:
                     filed = sum(c["counts"].get("filed", 0) for c in result["channels"])
                     _write(
                         self.status_path, {"version": version, "at": time.time(), "filed": filed}

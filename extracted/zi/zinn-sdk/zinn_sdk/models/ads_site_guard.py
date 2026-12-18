@@ -31,10 +31,10 @@ class AdsSiteGuard:
             monitor (AdsSiteGuardMonitor): One of the org's own uptime monitors (za-N1).
             campaign_ids (list[str]):
             enabled (bool):
-            auto (bool): za-207: made by the platform for a site we host (hosting-aware ads, default on). Its scope is the
-                campaigns whose ads' final URL lands on the site. Deleting one switches it off instead (it would be made again
-                at the next outage).
-            hold_reason (AdsSiteGuardHoldReason): za-207 — why the current hold began.
+            auto (bool): Made by the platform for a site we host (hosting-aware ads, default on). Its scope is the campaigns
+                whose ads' final URL lands on the site. Deleting one switches it off instead (it would be made again at the next
+                outage).
+            hold_reason (AdsSiteGuardHoldReason): Why the current hold began.
             state (AdsSiteGuardState):
             held_at (datetime.datetime | None):
             released_at (datetime.datetime | None):

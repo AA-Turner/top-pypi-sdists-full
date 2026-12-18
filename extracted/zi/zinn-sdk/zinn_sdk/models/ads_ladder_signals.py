@@ -11,9 +11,9 @@ T = TypeVar("T", bound="AdsLadderSignals")
 
 @_attrs_define
 class AdsLadderSignals:
-    """BUILDL2 (za-153) — the customer's own choice of signal per stage: `"1"` (sign-up / lead), `"2"` (activation /
-    qualified), `"3"` (paid) → conversion action resource names (`customers/<id>/conversionActions/<id>`), at most 50
-    each, an action on one stage only; a stage left out follows the business type. `422 badLadderSetting` otherwise.
+    """The customer's own choice of signal per stage: `"1"` (sign-up / lead), `"2"` (activation / qualified), `"3"` (paid)
+    → conversion action resource names (`customers/<id>/conversionActions/<id>`), at most 50 each, an action on one
+    stage only; a stage left out follows the business type. `422 badLadderSetting` otherwise.
 
     """
 

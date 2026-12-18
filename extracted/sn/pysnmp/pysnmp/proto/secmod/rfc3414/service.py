@@ -17,6 +17,7 @@ from pyasn1.error import PyAsn1Error
 from pyasn1.type import constraint, namedtype, univ
 from pysnmp import debug
 from pysnmp.proto import api, errind, error, rfc1155, rfc3411
+from pysnmp.proto.api import verdec
 from pysnmp.proto.secmod.base import AbstractSecurityModel
 from pysnmp.proto.secmod.eso.priv import aes192, aes256, des3
 from pysnmp.proto.secmod.rfc3414.auth import hmacmd5, hmacsha, noauth
@@ -64,6 +65,10 @@ class UsmSecurityParameters(rfc1155.TypeCoercionHackMixIn, univ.Sequence):
         namedtype.NamedType("msgAuthenticationParameters", univ.OctetString()),
         namedtype.NamedType("msgPrivacyParameters", univ.OctetString()),
     )
+
+
+class UserNotActiveError(Exception):
+    """The user exists in the LCD, but has been taken out of service."""
 
 
 class SnmpUSMSecurityModel(AbstractSecurityModel):
@@ -123,11 +128,8 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         AbstractSecurityModel.__init__(self)
         self.__securityParametersSpec = UsmSecurityParameters()
         self.__timeline = {}
-        self.__timelineExpQueue = {}
-        # Authoritative expireAt per engine ID, so a stale expiry registration
-        # can be recognised and cancelled when the timeline is refreshed
-        self.__timelineExpiry = {}
-        self.__expirationTimer = 0
+        # engines whose timeline is only known from an unauthenticated Report
+        self.__unverifiedEngines = set()
         self.__paramsBranchId = -1
 
     def _close(self):
@@ -206,6 +208,13 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         return userName
 
     @staticmethod
+    def __check_user_active(usmUserEntry, tblIdx):
+        # Not the same as a missing user: no other row may replace this one
+        usmUserStatus = usmUserEntry.getNode(usmUserEntry.name + (13,) + tblIdx).syntax
+        if not usmUserStatus.hasValue() or usmUserStatus != 1:
+            raise UserNotActiveError()
+
+    @staticmethod
     def __get_user_info(
         mibInstrumController: MibInstrumController, securityEngineID, userName
     ):
@@ -213,6 +222,10 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             "SNMP-USER-BASED-SM-MIB", "usmUserEntry"
         )
         tblIdx = usmUserEntry.getInstIdFromIndices(securityEngineID, userName)
+        SnmpUSMSecurityModel.__check_user_active(usmUserEntry, tblIdx)
+        SnmpUSMSecurityModel.__check_derived_user(
+            mibInstrumController, usmUserEntry, tblIdx
+        )
         # Get userName & securityName
         usmUserName = usmUserEntry.getNode(usmUserEntry.name + (2,) + tblIdx).syntax
         usmUserSecurityName = usmUserEntry.getNode(
@@ -273,6 +286,112 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         )
         return bool(msgFlags & 0x04)
 
+    @staticmethod
+    def __localize_user_keys(usmUserEntry, pysnmpUsmKeyEntry, tblIdx, securityEngineID):
+        """Return the protocols of a user and its keys for another SNMP engine.
+
+        Raises NoSuchInstanceError or UserNotActiveError if there is no such
+        user at the moment, or no master key to compute the keys from.
+        """
+        cls = SnmpUSMSecurityModel
+        cls.__check_user_active(usmUserEntry, tblIdx)
+        usmUserAuthProtocol = usmUserEntry.getNode(
+            usmUserEntry.name + (5,) + tblIdx
+        ).syntax
+        usmUserPrivProtocol = usmUserEntry.getNode(
+            usmUserEntry.name + (8,) + tblIdx
+        ).syntax
+        pysnmpUsmKeyAuth = pysnmpUsmKeyEntry.getNode(
+            pysnmpUsmKeyEntry.name + (3,) + tblIdx
+        )
+        pysnmpUsmKeyPriv = pysnmpUsmKeyEntry.getNode(
+            pysnmpUsmKeyEntry.name + (4,) + tblIdx
+        )
+
+        if usmUserAuthProtocol not in cls.AUTH_SERVICES:
+            raise error.StatusInformation(
+                errorIndication=errind.unsupportedAuthProtocol
+            )
+        if usmUserPrivProtocol not in cls.PRIV_SERVICES:
+            raise error.StatusInformation(
+                errorIndication=errind.unsupportedPrivProtocol
+            )
+        for protocol, noProtocol, masterKey in (
+            (usmUserAuthProtocol, noauth.NoAuth, pysnmpUsmKeyAuth),
+            (usmUserPrivProtocol, nopriv.NoPriv, pysnmpUsmKeyPriv),
+        ):
+            # A user may only have localized keys. The default value of the
+            # columns is all zeros, which would give a key anybody can compute.
+            if protocol != noProtocol.SERVICE_ID and not any(
+                masterKey.syntax.asNumbers()
+            ):
+                debug.logger & debug.FLAG_SM and debug.logger(
+                    f"__localizeUserKeys: no master key at {masterKey.name}"
+                )
+                raise NoSuchInstanceError(name=masterKey.name)
+
+        localAuthKey = cls.AUTH_SERVICES[usmUserAuthProtocol].localize_key(
+            pysnmpUsmKeyAuth.syntax, securityEngineID
+        )
+        localPrivKey = cls.PRIV_SERVICES[usmUserPrivProtocol].localize_key(
+            usmUserAuthProtocol, pysnmpUsmKeyPriv.syntax, securityEngineID
+        )
+        return usmUserAuthProtocol, localAuthKey, usmUserPrivProtocol, localPrivKey
+
+    @staticmethod
+    def __get_user_origin(usmUserEntry, pysnmpUsmKeyEntry, tblIdx):
+        """Return what the rows for other SNMP engines are made from."""
+        SnmpUSMSecurityModel.__check_user_active(usmUserEntry, tblIdx)
+        return tuple(
+            table.getNode(table.name + (column,) + tblIdx).syntax
+            for table, column in (
+                (usmUserEntry, 5),
+                (usmUserEntry, 8),
+                (pysnmpUsmKeyEntry, 3),
+                (pysnmpUsmKeyEntry, 4),
+            )
+        )
+
+    @staticmethod
+    def __check_derived_user(mibInstrumController, usmUserEntry, tblIdx):
+        """Drop a row made for another SNMP engine that is out of date.
+
+        Such a row is a copy of a user of this engine, with the keys for the
+        other one. The user may have been disabled, deleted, or given other
+        protocols or keys since, over SNMP or otherwise. What has been changed
+        in the row itself, such as its keys by a key change, does not matter.
+
+        Raises NoSuchInstanceError if the row has been dropped.
+        """
+        cls = SnmpUSMSecurityModel
+        usmUserCloneFrom = usmUserEntry.getNode(usmUserEntry.name + (4,) + tblIdx)
+        if not usmUserCloneFrom.syntax.hasValue():
+            return
+        # Not zeroDotZero, nor the usmUserCloneFrom of a user created over SNMP
+        baseIdx = tuple(usmUserCloneFrom.syntax)
+        if len(baseIdx) < 3 or baseIdx[: len(usmUserEntry.name)] == usmUserEntry.name:
+            return
+
+        (pysnmpUsmKeyEntry,) = mibInstrumController.get_mib_builder().import_symbols(  # type: ignore
+            "PYSNMP-USM-MIB", "pysnmpUsmKeyEntry"
+        )
+        try:
+            origin = cls.__get_user_origin(usmUserEntry, pysnmpUsmKeyEntry, baseIdx)
+            # A row that was not made here only needs its user
+            if getattr(usmUserCloneFrom, "userOrigin", origin) == origin:
+                return
+        except (NoSuchInstanceError, UserNotActiveError):
+            pass
+
+        debug.logger & debug.FLAG_SM and debug.logger(
+            f"__checkDerivedUser: dropping the outdated row {tblIdx}"
+        )
+        mibInstrumController.write_variables((
+            usmUserEntry.name + (13,) + tblIdx,
+            "destroy",
+        ))
+        raise NoSuchInstanceError(name=usmUserEntry.name + (13,) + tblIdx)
+
     def __clone_user_info(self, snmpEngine: "SnmpEngine", securityEngineID, userName):
         (snmpEngineID,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
             "__SNMP-FRAMEWORK-MIB", "snmpEngineID"
@@ -282,21 +401,24 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             "SNMP-USER-BASED-SM-MIB", "usmUserEntry"
         )
         tblIdx1 = usmUserEntry.getInstIdFromIndices(snmpEngineID.syntax, userName)
-        # Get proto protocols
+        self.__check_user_active(usmUserEntry, tblIdx1)
         usmUserName = usmUserEntry.getNode(usmUserEntry.name + (2,) + tblIdx1)
         usmUserSecurityName = usmUserEntry.getNode(usmUserEntry.name + (3,) + tblIdx1)
         usmUserCloneFrom = usmUserEntry.getNode(usmUserEntry.name + (4,) + tblIdx1)
-        usmUserAuthProtocol = usmUserEntry.getNode(usmUserEntry.name + (5,) + tblIdx1)
-        usmUserPrivProtocol = usmUserEntry.getNode(usmUserEntry.name + (8,) + tblIdx1)
-        # Get proto keys
         (pysnmpUsmKeyEntry,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
             "PYSNMP-USM-MIB", "pysnmpUsmKeyEntry"
         )
-        pysnmpUsmKeyAuth = pysnmpUsmKeyEntry.getNode(
-            pysnmpUsmKeyEntry.name + (3,) + tblIdx1
-        )
-        pysnmpUsmKeyPriv = pysnmpUsmKeyEntry.getNode(
-            pysnmpUsmKeyEntry.name + (4,) + tblIdx1
+
+        userOrigin = self.__get_user_origin(usmUserEntry, pysnmpUsmKeyEntry, tblIdx1)
+
+        # Localize the keys first: there must be no row without them
+        (
+            usmUserAuthProtocol,
+            localAuthKey,
+            usmUserPrivProtocol,
+            localPrivKey,
+        ) = self.__localize_user_keys(
+            usmUserEntry, pysnmpUsmKeyEntry, tblIdx1, securityEngineID
         )
 
         # Create new row from proto values
@@ -316,33 +438,23 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             usmUserEntry.name + (3,) + tblIdx2
         ).syntax = usmUserSecurityName.syntax
 
-        # Store a reference to original row
-        usmUserEntry.getNode(
-            usmUserEntry.name + (4,) + tblIdx2
-        ).syntax = usmUserCloneFrom.syntax.clone(tblIdx1)
+        # Store a reference to original row, and what it was like
+        derivedCloneFrom = usmUserEntry.getNode(usmUserEntry.name + (4,) + tblIdx2)
+        derivedCloneFrom.syntax = usmUserCloneFrom.syntax.clone(tblIdx1)
+        derivedCloneFrom.userOrigin = userOrigin
 
         # Set protocols
         usmUserEntry.getNode(
             usmUserEntry.name + (5,) + tblIdx2
-        ).syntax = usmUserAuthProtocol.syntax
+        ).syntax = usmUserAuthProtocol
         usmUserEntry.getNode(
             usmUserEntry.name + (8,) + tblIdx2
-        ).syntax = usmUserPrivProtocol.syntax
+        ).syntax = usmUserPrivProtocol
 
-        # Localize and set keys
-        (pysnmpUsmKeyEntry,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
-            "PYSNMP-USM-MIB", "pysnmpUsmKeyEntry"
-        )
+        # Set keys
         pysnmpUsmKeyAuthLocalized = pysnmpUsmKeyEntry.getNode(
             pysnmpUsmKeyEntry.name + (1,) + tblIdx2
         )
-        if usmUserAuthProtocol.syntax in self.AUTH_SERVICES:
-            localizeKey = self.AUTH_SERVICES[usmUserAuthProtocol.syntax].localize_key
-            localAuthKey = localizeKey(pysnmpUsmKeyAuth.syntax, securityEngineID)
-        else:
-            raise error.StatusInformation(
-                errorIndication=errind.unsupportedAuthProtocol
-            )
         if localAuthKey is not None:
             pysnmpUsmKeyAuthLocalized.syntax = pysnmpUsmKeyAuthLocalized.syntax.clone(
                 localAuthKey
@@ -350,15 +462,6 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         pysnmpUsmKeyPrivLocalized = pysnmpUsmKeyEntry.getNode(
             pysnmpUsmKeyEntry.name + (2,) + tblIdx2
         )
-        if usmUserPrivProtocol.syntax in self.PRIV_SERVICES:
-            localizeKey = self.PRIV_SERVICES[usmUserPrivProtocol.syntax].localize_key
-            localPrivKey = localizeKey(
-                usmUserAuthProtocol.syntax, pysnmpUsmKeyPriv.syntax, securityEngineID
-            )
-        else:
-            raise error.StatusInformation(
-                errorIndication=errind.unsupportedPrivProtocol
-            )
         if localPrivKey is not None:
             pysnmpUsmKeyPrivLocalized.syntax = pysnmpUsmKeyPrivLocalized.syntax.clone(
                 localPrivKey
@@ -366,9 +469,9 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         return (
             usmUserName.syntax,
             usmUserSecurityName.syntax,
-            usmUserAuthProtocol.syntax,
+            usmUserAuthProtocol,
             pysnmpUsmKeyAuthLocalized.syntax,
-            usmUserPrivProtocol.syntax,
+            usmUserPrivProtocol,
             pysnmpUsmKeyPrivLocalized.syntax,
         )
 
@@ -434,9 +537,9 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     usmUserName,
                     usmUserSecurityName,
                     usmUserAuthProtocol,
-                    usmUserAuthKeyLocalized and usmUserAuthKeyLocalized.prettyPrint(),
+                    debug.hidden(usmUserAuthKeyLocalized),
                     usmUserPrivProtocol,
-                    usmUserPrivKeyLocalized and usmUserPrivKeyLocalized.prettyPrint(),
+                    debug.hidden(usmUserPrivKeyLocalized),
                     securityEngineID.prettyPrint(),
                     securityName,
                     securityStateReference,
@@ -532,17 +635,15 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                                 usmUserName,
                                 usmUserSecurityName,
                                 usmUserAuthProtocol,
-                                usmUserAuthKeyLocalized
-                                and usmUserAuthKeyLocalized.prettyPrint(),
+                                debug.hidden(usmUserAuthKeyLocalized),
                                 usmUserPrivProtocol,
-                                usmUserPrivKeyLocalized
-                                and usmUserPrivKeyLocalized.prettyPrint(),
+                                debug.hidden(usmUserPrivKeyLocalized),
                                 securityEngineID.prettyPrint(),
                                 securityName,
                             )
                         )
 
-                    except NoSuchInstanceError:
+                    except (NoSuchInstanceError, UserNotActiveError):
                         debug.logger & debug.FLAG_SM and debug.logger(
                             "__generateRequestOrResponseMsg: failed to clone "
                             'USM user for securityEngineID "%s" securityName '
@@ -555,6 +656,14 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     raise error.StatusInformation(
                         errorIndication=errind.unknownSecurityName
                     )
+
+            except UserNotActiveError:
+                debug.logger & debug.FLAG_SM and debug.logger(
+                    f"__generateRequestOrResponseMsg: user of {securityName!r} is not active"
+                )
+                raise error.StatusInformation(
+                    errorIndication=errind.unknownSecurityName
+                )
 
             except PyAsn1Error:
                 debug.logger & debug.FLAG_SM and debug.logger(
@@ -985,7 +1094,7 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         )
 
         # 3.2.1
-        securityParameters, rest = decoder.decode(
+        securityParameters, rest = verdec.decode_message(
             securityParameters, asn1Spec=self.__securityParametersSpec
         )
 
@@ -1106,27 +1215,30 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             )
         )
 
+        # the user is not known for that engine, so only a Report may pass
+        reportOnly = False
+
         if msgUserName:
             # 3.2.4
             try:
-                (
-                    usmUserName,
-                    usmUserSecurityName,
-                    usmUserAuthProtocol,
-                    usmUserAuthKeyLocalized,
-                    usmUserPrivProtocol,
-                    usmUserPrivKeyLocalized,
-                ) = self.__get_user_info(
-                    snmpEngine.message_dispatcher.mib_instrum_controller,
-                    msgAuthoritativeEngineId,
-                    msgUserName,
-                )
-                debug.logger & debug.FLAG_SM and debug.logger(
-                    "processIncomingMsg: read user info from LCD"
-                )
-
-            except NoSuchInstanceError:
                 try:
+                    (
+                        usmUserName,
+                        usmUserSecurityName,
+                        usmUserAuthProtocol,
+                        usmUserAuthKeyLocalized,
+                        usmUserPrivProtocol,
+                        usmUserPrivKeyLocalized,
+                    ) = self.__get_user_info(
+                        snmpEngine.message_dispatcher.mib_instrum_controller,
+                        msgAuthoritativeEngineId,
+                        msgUserName,
+                    )
+                    debug.logger & debug.FLAG_SM and debug.logger(
+                        "processIncomingMsg: read user info from LCD"
+                    )
+
+                except NoSuchInstanceError:
                     (
                         usmUserName,
                         usmUserSecurityName,
@@ -1143,13 +1255,25 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                         "processIncomingMsg: read wildcard user info from LCD"
                     )
 
-                except NoSuchInstanceError:
-                    debug.logger & debug.FLAG_SM and debug.logger(
-                        "processIncomingMsg: unknown securityEngineID {!r} msgUserName {!r}".format(
-                            msgAuthoritativeEngineId, msgUserName
-                        )
+            except (NoSuchInstanceError, UserNotActiveError):
+                debug.logger & debug.FLAG_SM and debug.logger(
+                    "processIncomingMsg: unknown securityEngineID {!r} msgUserName {!r}".format(
+                        msgAuthoritativeEngineId, msgUserName
                     )
+                )
 
+                # Another engine may answer with a Report that names the user
+                # of the request, for instance to say that it is not the engine
+                # the request was meant for. This engine then has no such user
+                # for it, and needs none: such a Report carries no keys.
+                if securityLevel == 1 and msgAuthoritativeEngineId != snmpEngineID:
+                    reportOnly = True
+                    usmUserName = usmUserSecurityName = b""
+                    usmUserAuthProtocol = noauth.NoAuth.SERVICE_ID
+                    usmUserPrivProtocol = nopriv.NoPriv.SERVICE_ID
+                    usmUserAuthKeyLocalized = usmUserPrivKeyLocalized = None
+
+                else:
                     (usmStatsUnknownUserNames,) = mibBuilder.import_symbols(  # type: ignore
                         "__SNMP-USER-BASED-SM-MIB", "usmStatsUnknownUserNames"
                     )
@@ -1178,7 +1302,25 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                 self._cache.pop(securityStateReference)
                 raise error.StatusInformation(errorIndication=errind.invalidMsg)
         else:
-            # empty username used for engineID discovery
+            # Empty username is only used for engineID discovery, which is
+            # always noAuthNoPriv: there is no key to verify anything with
+            if securityLevel != 1:
+                (usmStatsUnknownUserNames,) = mibBuilder.import_symbols(  # type: ignore
+                    "__SNMP-USER-BASED-SM-MIB", "usmStatsUnknownUserNames"
+                )
+                usmStatsUnknownUserNames.syntax += 1
+                raise error.StatusInformation(
+                    errorIndication=errind.unknownSecurityName,
+                    oid=usmStatsUnknownUserNames.name,
+                    val=usmStatsUnknownUserNames.syntax,
+                    securityStateReference=securityStateReference,
+                    securityLevel=securityLevel,
+                    contextEngineId=contextEngineId,
+                    contextName=contextName,
+                    msgUserName=msgUserName,
+                    maxSizeResponseScopedPDU=maxSizeResponseScopedPDU,
+                )
+
             usmUserName = usmUserSecurityName = b""
             usmUserAuthProtocol = noauth.NoAuth.SERVICE_ID
             usmUserPrivProtocol = nopriv.NoPriv.SERVICE_ID
@@ -1309,19 +1451,29 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     "processIncomingMsg: incoming msg authenticated"
                 )
 
-            # synchronize time with authed peer
-            self.__timeline[msgAuthoritativeEngineId] = (
-                securityParameters.getComponentByPosition(1),
-                securityParameters.getComponentByPosition(2),
-                securityParameters.getComponentByPosition(2),
-                int(time.time()),
-            )
+            # Learn the timeline of an engine from its first authenticated
+            # message. After that just 3.2.7b.1 may move it forward, or else a
+            # replayed message would be checked against its own timestamps.
+            # Entries do not expire for the same reason
+            if (
+                securityLevel > 1
+                and msgAuthoritativeEngineId != snmpEngineID
+                and (
+                    msgAuthoritativeEngineId not in self.__timeline
+                    or msgAuthoritativeEngineId in self.__unverifiedEngines
+                )
+            ):
+                self.__unverifiedEngines.discard(msgAuthoritativeEngineId)
+                self.__timeline[msgAuthoritativeEngineId] = (
+                    securityParameters.getComponentByPosition(1),
+                    securityParameters.getComponentByPosition(2),
+                    securityParameters.getComponentByPosition(2),
+                    int(time.time()),
+                )
 
-            self.__schedule_timeline_expiry(msgAuthoritativeEngineId, snmpEngine)
-
-            debug.logger & debug.FLAG_SM and debug.logger(
-                f"processIncomingMsg: store timeline for securityEngineID {msgAuthoritativeEngineId!r}"
-            )
+                debug.logger & debug.FLAG_SM and debug.logger(
+                    f"processIncomingMsg: store timeline for securityEngineID {msgAuthoritativeEngineId!r}"
+                )
 
         # 3.2.7
         if securityLevel == 3 or securityLevel == 2:
@@ -1400,10 +1552,11 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                         msgAuthoritativeEngineTime,
                         int(time.time()),
                     )
-
-                    self.__schedule_timeline_expiry(
-                        msgAuthoritativeEngineId, snmpEngine
-                    )
+                    # 3.2.7b.2 applies to the updated notion, or else a fresh
+                    # message from a peer whose clock was paused looks stale
+                    snmpEngineBoots = msgAuthoritativeEngineBoots
+                    snmpEngineTime = msgAuthoritativeEngineTime
+                    idleTime = 0
 
                     debug.logger & debug.FLAG_SM and debug.logger(
                         "processIncomingMsg: stored timeline msgAuthoritativeEngineBoots {} msgAuthoritativeEngineTime {} for msgAuthoritativeEngineId {!r}".format(
@@ -1418,9 +1571,8 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     snmpEngineBoots == 2147483647
                     or msgAuthoritativeEngineBoots < snmpEngineBoots
                     or msgAuthoritativeEngineBoots == snmpEngineBoots
-                    and abs(
-                        idleTime + int(snmpEngineTime) - int(msgAuthoritativeEngineTime)
-                    )
+                    # only messages older than our notion are stale
+                    and idleTime + int(snmpEngineTime) - int(msgAuthoritativeEngineTime)
                     > 150
                 ):
                     self._cache.pop(securityStateReference)
@@ -1478,7 +1630,9 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                 0
             ).getComponentByPosition(0)
             try:
-                scopedPDU, rest = decoder.decode(decryptedData, asn1Spec=scopedPduSpec)
+                scopedPDU, rest = verdec.decode_message(
+                    decryptedData, asn1Spec=scopedPduSpec
+                )
 
             except PyAsn1Error:
                 debug.logger & debug.FLAG_SM and debug.logger(
@@ -1546,6 +1700,29 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                 PDU=scopedPDU,
             )
 
+        # Engine discovery never carries notifications, so do not let one
+        # reach the application without a user; and without the user it
+        # names, a message can only be a Report
+        pduType = scopedPDU["data"].getComponent().tagSet
+        if (not msgUserName and pduType in rfc3411.NOTIFICATION_CLASS_PDUS) or (
+            reportOnly and pduType not in rfc3411.INTERNAL_CLASS_PDUS
+        ):
+            (usmStatsUnknownUserNames,) = mibBuilder.import_symbols(  # type: ignore
+                "__SNMP-USER-BASED-SM-MIB", "usmStatsUnknownUserNames"
+            )
+            usmStatsUnknownUserNames.syntax += 1
+            raise error.StatusInformation(
+                errorIndication=errind.unknownSecurityName,
+                oid=usmStatsUnknownUserNames.name,
+                val=usmStatsUnknownUserNames.syntax,
+                securityStateReference=securityStateReference,
+                securityLevel=securityLevel,
+                contextEngineId=contextEngineId,
+                contextName=contextName,
+                msgUserName=msgUserName,
+                maxSizeResponseScopedPDU=maxSizeResponseScopedPDU,
+            )
+
         # 3.2.12
         return (
             msgAuthoritativeEngineId,
@@ -1555,53 +1732,29 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             securityStateReference,
         )
 
-    def __schedule_timeline_expiry(self, securityEngineId, snmpEngine):
-        """Register expiry of the cached timeline for *securityEngineId*.
+    def learn_discovered_timeline(self, securityEngineId, securityParameters):
+        """Take engine boots and time from a discovery Report.
 
-        The timeline is refreshed on every authenticated message, so any
-        pending expiry has to be cancelled before a new one is registered.
-        Otherwise the stale registration keeps firing and expires a freshly
-        refreshed entry, and the timeline never survives past its first
-        deadline. Cancelling also keeps the expiry queue from growing by one
-        bucket per received message.
+        Saves the round trip that would otherwise be needed to synchronize the
+        clocks. The Report is not authenticated, so the values only serve until
+        an authenticated message arrives, and never replace ones learned from
+        such a message. The caller must have matched the Report to a request of
+        its own.
         """
-        timerResolution = (
-            snmpEngine.transport_dispatcher is None
-            and 1.0
-            or snmpEngine.transport_dispatcher.get_timer_resolution()  # type: ignore
+        if (
+            securityEngineId in self.__timeline
+            and securityEngineId not in self.__unverifiedEngines
+        ):
+            return
+
+        securityParameters, _ = decoder.decode(
+            securityParameters, asn1Spec=self.__securityParametersSpec
         )
-        expireAt = int(self.__expirationTimer + 300 / timerResolution)
-
-        staleExpireAt = self.__timelineExpiry.pop(securityEngineId, None)
-        if staleExpireAt is not None:
-            staleQueue = self.__timelineExpQueue.get(staleExpireAt)
-            if staleQueue is not None:
-                if securityEngineId in staleQueue:
-                    staleQueue.remove(securityEngineId)
-                if not staleQueue:
-                    del self.__timelineExpQueue[staleExpireAt]
-
-        self.__timelineExpiry[securityEngineId] = expireAt
-        if expireAt not in self.__timelineExpQueue:
-            self.__timelineExpQueue[expireAt] = []
-        self.__timelineExpQueue[expireAt].append(securityEngineId)
-
-    def __expire_timeline_info(self):
-        if self.__expirationTimer in self.__timelineExpQueue:
-            for engineIdKey in self.__timelineExpQueue[self.__expirationTimer]:
-                # Skip stale registrations: this engine's timeline has been
-                # refreshed since, and its expiry rescheduled to a later tick
-                if self.__timelineExpiry.get(engineIdKey) != self.__expirationTimer:
-                    continue
-                del self.__timelineExpiry[engineIdKey]
-                if engineIdKey in self.__timeline:
-                    del self.__timeline[engineIdKey]
-                    debug.logger & debug.FLAG_SM and debug.logger(
-                        f"__expireTimelineInfo: expiring {engineIdKey!r}"
-                    )
-            del self.__timelineExpQueue[self.__expirationTimer]
-        self.__expirationTimer += 1
-
-    def receive_timer_tick(self, snmpEngine: "SnmpEngine", timeNow):
-        """Receive timer ticks from the transport layer."""
-        self.__expire_timeline_info()
+        engineTime = securityParameters.getComponentByPosition(2)
+        self.__timeline[securityEngineId] = (
+            securityParameters.getComponentByPosition(1),
+            engineTime,
+            engineTime,
+            int(time.time()),
+        )
+        self.__unverifiedEngines.add(securityEngineId)

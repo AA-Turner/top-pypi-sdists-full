@@ -19,7 +19,7 @@ class SubscriptionCheaperPlans:
 
     Attributes:
         current_plan_name (str):
-        current_price_minor (int): The current plan's price per period
+        current_price_minor (int): The current plan's price per period, minor units.
         currency (str): ISO 4217 code.
         interval (str):
         offers (list[SubscriptionCheaperPlanOffer]): Cheaper plans in the same product line, closest in price first.

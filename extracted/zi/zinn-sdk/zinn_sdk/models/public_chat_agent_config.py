@@ -32,7 +32,7 @@ class PublicChatAgentConfig:
             same conversation to the team: one widget, AI first, then a person. A public key, already visible on the page.
         strings (PublicChatAgentConfigStrings | Unset): The widget's own words — button labels, placeholder, greeting
             fallback, error line — in the language asked for by `?locale=` (the nearest of the 58 site locales, else
-            English). ⛔ Served here so the embed script carries no language data (§2.19, §2.22).
+            English). ⛔ Served here so the embed script carries no language data.
     """
 
     name: str

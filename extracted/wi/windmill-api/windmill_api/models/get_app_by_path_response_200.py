@@ -48,6 +48,10 @@ class GetAppByPathResponse200:
             then at `/apps/icon/{path}?v={hash}`. An update may name an image by `hash` alone to
             set the image the app stores under it: setting a Lucide icon keeps the stored image,
             and removing the icon (`null`) deletes it.
+        sandbox_optional (Union[Unset, bool]): The app was not isolated when new apps started running isolated, so its
+            deployer may turn
+            `policy.sandbox` off. Absent means false: the app always runs isolated.
+            Returned by the get-app-by-path endpoints (full and lite) only.
         draft_saved_at (Union[Unset, datetime.datetime]):
         draft_base (Union[Unset, str]): The deployed version the draft forked from, as text whatever the
             kind (script hash, flow version id, app version id). Compare to the
@@ -80,6 +84,7 @@ class GetAppByPathResponse200:
     bundle_secret: Union[Unset, str] = UNSET
     labels: Union[Unset, List[str]] = UNSET
     icon: Union[Unset, "GetAppByPathResponse200Icon"] = UNSET
+    sandbox_optional: Union[Unset, bool] = UNSET
     draft_saved_at: Union[Unset, datetime.datetime] = UNSET
     draft_base: Union[Unset, str] = UNSET
     no_deployed: Union[Unset, bool] = UNSET
@@ -116,6 +121,7 @@ class GetAppByPathResponse200:
         if not isinstance(self.icon, Unset):
             icon = self.icon.to_dict()
 
+        sandbox_optional = self.sandbox_optional
         draft_saved_at: Union[Unset, str] = UNSET
         if not isinstance(self.draft_saved_at, Unset):
             draft_saved_at = self.draft_saved_at.isoformat()
@@ -161,6 +167,8 @@ class GetAppByPathResponse200:
             field_dict["labels"] = labels
         if icon is not UNSET:
             field_dict["icon"] = icon
+        if sandbox_optional is not UNSET:
+            field_dict["sandbox_optional"] = sandbox_optional
         if draft_saved_at is not UNSET:
             field_dict["draft_saved_at"] = draft_saved_at
         if draft_base is not UNSET:
@@ -224,6 +232,8 @@ class GetAppByPathResponse200:
         else:
             icon = GetAppByPathResponse200Icon.from_dict(_icon)
 
+        sandbox_optional = d.pop("sandbox_optional", UNSET)
+
         _draft_saved_at = d.pop("draft_saved_at", UNSET)
         draft_saved_at: Union[Unset, datetime.datetime]
         if isinstance(_draft_saved_at, Unset):
@@ -269,6 +279,7 @@ class GetAppByPathResponse200:
             bundle_secret=bundle_secret,
             labels=labels,
             icon=icon,
+            sandbox_optional=sandbox_optional,
             draft_saved_at=draft_saved_at,
             draft_base=draft_base,
             no_deployed=no_deployed,

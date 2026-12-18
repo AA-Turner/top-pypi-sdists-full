@@ -91,10 +91,10 @@ def sync_detailed(
 ) -> Response[Error | SiteFileResult]:
     """Set the permission of one file or folder of the site.
 
-     P2c-092 gap 7. `mode` is one of `0600`, `0640`, `0644` for a file and `0700`, `0750`, `0755` for a
-    folder; a mode that is group- or world-writable is never accepted. A link, the site root and the
-    protected files are refused. The folder listing (`listSiteFiles`) returns each entry's current
-    `mode`. Audited with the path and mode. Requires `sites.view` and `sites.panel_access`. Fleet only.
+     gap 7. `mode` is one of `0600`, `0640`, `0644` for a file and `0700`, `0750`, `0755` for a folder; a
+    mode that is group- or world-writable is never accepted. A link, the site root and the protected
+    files are refused. The folder listing (`listSiteFiles`) returns each entry's current `mode`. Audited
+    with the path and mode. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -129,10 +129,10 @@ def sync(
 ) -> Error | SiteFileResult | None:
     """Set the permission of one file or folder of the site.
 
-     P2c-092 gap 7. `mode` is one of `0600`, `0640`, `0644` for a file and `0700`, `0750`, `0755` for a
-    folder; a mode that is group- or world-writable is never accepted. A link, the site root and the
-    protected files are refused. The folder listing (`listSiteFiles`) returns each entry's current
-    `mode`. Audited with the path and mode. Requires `sites.view` and `sites.panel_access`. Fleet only.
+     gap 7. `mode` is one of `0600`, `0640`, `0644` for a file and `0700`, `0750`, `0755` for a folder; a
+    mode that is group- or world-writable is never accepted. A link, the site root and the protected
+    files are refused. The folder listing (`listSiteFiles`) returns each entry's current `mode`. Audited
+    with the path and mode. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -162,10 +162,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteFileResult]:
     """Set the permission of one file or folder of the site.
 
-     P2c-092 gap 7. `mode` is one of `0600`, `0640`, `0644` for a file and `0700`, `0750`, `0755` for a
-    folder; a mode that is group- or world-writable is never accepted. A link, the site root and the
-    protected files are refused. The folder listing (`listSiteFiles`) returns each entry's current
-    `mode`. Audited with the path and mode. Requires `sites.view` and `sites.panel_access`. Fleet only.
+     gap 7. `mode` is one of `0600`, `0640`, `0644` for a file and `0700`, `0750`, `0755` for a folder; a
+    mode that is group- or world-writable is never accepted. A link, the site root and the protected
+    files are refused. The folder listing (`listSiteFiles`) returns each entry's current `mode`. Audited
+    with the path and mode. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -198,10 +198,10 @@ async def asyncio(
 ) -> Error | SiteFileResult | None:
     """Set the permission of one file or folder of the site.
 
-     P2c-092 gap 7. `mode` is one of `0600`, `0640`, `0644` for a file and `0700`, `0750`, `0755` for a
-    folder; a mode that is group- or world-writable is never accepted. A link, the site root and the
-    protected files are refused. The folder listing (`listSiteFiles`) returns each entry's current
-    `mode`. Audited with the path and mode. Requires `sites.view` and `sites.panel_access`. Fleet only.
+     gap 7. `mode` is one of `0600`, `0640`, `0644` for a file and `0700`, `0750`, `0755` for a folder; a
+    mode that is group- or world-writable is never accepted. A link, the site root and the protected
+    files are refused. The folder listing (`listSiteFiles`) returns each entry's current `mode`. Audited
+    with the path and mode. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.uptime_alert_routing import UptimeAlertRouting
     from ..models.uptime_escalation import UptimeEscalation
 
 
@@ -28,10 +29,15 @@ class UptimeMonitorUpdate:
             answers only visitors in one country. Empty or null checks from any of our locations. ⛔ A country we cannot
             check from is refused with 422 naming the countries we can (`check_from_countries` on the list) — never a silent
             fallback to another country, which would read a geofenced site as down.
-        escalation (None | Unset | UptimeEscalation): ANS-123 slice 4: save the monitor's escalation, or `null` to
-            switch it off. ⛔ A delay outside 5..1440 minutes, an empty list, or a destination that is not one of this
-            organisation's VERIFIED notification destinations the caller may address (an org-level one or the caller's own
-            personal one) is refused with 422, and nothing is saved.
+        escalation (None | Unset | UptimeEscalation): Save the monitor's escalation, or `null` to switch it off. ⛔ A
+            delay outside 5..1440 minutes, an empty list, or a destination that is not one of this organisation's VERIFIED
+            notification destinations the caller may address (an org-level one or the caller's own personal one) is refused
+            with 422, and nothing is saved.
+        alerts (UptimeAlertRouting | Unset): Where this monitor's down and recovery alerts go. An empty `connection_ids`
+            means every notification destination routed for the `sites` topic (the behaviour before the setting existed).
+            Destinations are re-checked when an alert is sent: one deleted, unverified or muted since is not sent to.
+            `email` false skips the member e-mail (never the in-app copy) only while at least one listed destination is
+            healthy; if none is when the alert is sent, the e-mail goes out after all.
     """
 
     enabled: bool | Unset = UNSET
@@ -39,6 +45,7 @@ class UptimeMonitorUpdate:
     name: str | Unset = UNSET
     check_from: None | str | Unset = UNSET
     escalation: None | Unset | UptimeEscalation = UNSET
+    alerts: UptimeAlertRouting | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,6 +71,10 @@ class UptimeMonitorUpdate:
         else:
             escalation = self.escalation
 
+        alerts: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.alerts, Unset):
+            alerts = self.alerts.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -77,11 +88,14 @@ class UptimeMonitorUpdate:
             field_dict["check_from"] = check_from
         if escalation is not UNSET:
             field_dict["escalation"] = escalation
+        if alerts is not UNSET:
+            field_dict["alerts"] = alerts
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.uptime_alert_routing import UptimeAlertRouting  # noqa: PLC0415
         from ..models.uptime_escalation import UptimeEscalation  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -117,12 +131,20 @@ class UptimeMonitorUpdate:
 
         escalation = _parse_escalation(d.pop("escalation", UNSET))
 
+        _alerts = d.pop("alerts", UNSET)
+        alerts: UptimeAlertRouting | Unset
+        if isinstance(_alerts, Unset):
+            alerts = UNSET
+        else:
+            alerts = UptimeAlertRouting.from_dict(_alerts)
+
         uptime_monitor_update = cls(
             enabled=enabled,
             fast_checks=fast_checks,
             name=name,
             check_from=check_from,
             escalation=escalation,
+            alerts=alerts,
         )
 
         uptime_monitor_update.additional_properties = d

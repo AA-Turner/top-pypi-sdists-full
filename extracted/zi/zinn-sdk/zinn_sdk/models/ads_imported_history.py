@@ -14,8 +14,8 @@ T = TypeVar("T", bound="AdsImportedHistory")
 
 @_attrs_define
 class AdsImportedHistory:
-    """za-263: the connected account's own history read back on Temporal (month by month, resumable, deferred to Google's
-    reset when the day's op budget is spent). Money in integer micros; conversions in thousandths.
+    """The connected account's own history read back on Temporal (month by month, resumable, deferred to Google's reset
+    when the day's op budget is spent). Money in integer micros; conversions in thousandths.
 
         Attributes:
             state (AdsImportedHistoryState):

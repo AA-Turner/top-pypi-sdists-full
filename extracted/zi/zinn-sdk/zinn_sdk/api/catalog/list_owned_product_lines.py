@@ -69,18 +69,16 @@ def sync_detailed(
      The product lines the caller's organization has, or has ever had, something on — for narrowing a
     list of what they already own, never for choosing what to buy.
 
-    ⚖️ **Owner, 2026-09-08:** *"in the filters it shows all product lines, even when they do not have
-    any products in that line or never brought it, it should only show the hosting types they actually
-    own or used so to speak."* Measured that morning on a real account with seven sites across **two**
-    lines, the sites filter offered **sixteen**; fourteen of them could only narrow the list to nothing.
+     Measured that morning on a real account with seven sites across **two** lines, the sites filter
+    offered **sixteen**; fourteen of them could only narrow the list to nothing.
 
     A line is returned when the organization has a **site** on it — including `deleted` sites, so the
     deleted-sites screen stays filterable and a line whose sites are all gone stays listed. ⚖️ **Sites
-    only since P2-133** (V2 review 2026-11-16, *"list only lines with sites"*): a subscription with no
-    site on its line (Zinn® Ads, Boards, AI Hosting, Managed Databases, Cloud Servers) no longer adds
-    the line, because the filter narrows sites and that option could only ever narrow the list to
-    nothing. The site read follows the selected organization, so a white-label client never sees a line
-    (such as `internal`) that only its reseller holds.
+    only** (V2 review 2026-11-16, *"list only lines with sites"*): a subscription with no site on its
+    line (Zinn® Ads, Boards, AI Hosting, Managed Databases, Cloud Servers) no longer adds the line,
+    because the filter narrows sites and that option could only ever narrow the list to nothing. The
+    site read follows the selected organization, so a white-label client never sees a line (such as
+    `internal`) that only its reseller holds.
 
     ⛔ **Not the list to offer when somebody is BUYING.** Restricting a purchase flow to lines already
     owned means a customer can never buy their first line. Use `listProductLines` (or
@@ -122,18 +120,16 @@ def sync(
      The product lines the caller's organization has, or has ever had, something on — for narrowing a
     list of what they already own, never for choosing what to buy.
 
-    ⚖️ **Owner, 2026-09-08:** *"in the filters it shows all product lines, even when they do not have
-    any products in that line or never brought it, it should only show the hosting types they actually
-    own or used so to speak."* Measured that morning on a real account with seven sites across **two**
-    lines, the sites filter offered **sixteen**; fourteen of them could only narrow the list to nothing.
+     Measured that morning on a real account with seven sites across **two** lines, the sites filter
+    offered **sixteen**; fourteen of them could only narrow the list to nothing.
 
     A line is returned when the organization has a **site** on it — including `deleted` sites, so the
     deleted-sites screen stays filterable and a line whose sites are all gone stays listed. ⚖️ **Sites
-    only since P2-133** (V2 review 2026-11-16, *"list only lines with sites"*): a subscription with no
-    site on its line (Zinn® Ads, Boards, AI Hosting, Managed Databases, Cloud Servers) no longer adds
-    the line, because the filter narrows sites and that option could only ever narrow the list to
-    nothing. The site read follows the selected organization, so a white-label client never sees a line
-    (such as `internal`) that only its reseller holds.
+    only** (V2 review 2026-11-16, *"list only lines with sites"*): a subscription with no site on its
+    line (Zinn® Ads, Boards, AI Hosting, Managed Databases, Cloud Servers) no longer adds the line,
+    because the filter narrows sites and that option could only ever narrow the list to nothing. The
+    site read follows the selected organization, so a white-label client never sees a line (such as
+    `internal`) that only its reseller holds.
 
     ⛔ **Not the list to offer when somebody is BUYING.** Restricting a purchase flow to lines already
     owned means a customer can never buy their first line. Use `listProductLines` (or
@@ -171,18 +167,16 @@ async def asyncio_detailed(
      The product lines the caller's organization has, or has ever had, something on — for narrowing a
     list of what they already own, never for choosing what to buy.
 
-    ⚖️ **Owner, 2026-09-08:** *"in the filters it shows all product lines, even when they do not have
-    any products in that line or never brought it, it should only show the hosting types they actually
-    own or used so to speak."* Measured that morning on a real account with seven sites across **two**
-    lines, the sites filter offered **sixteen**; fourteen of them could only narrow the list to nothing.
+     Measured that morning on a real account with seven sites across **two** lines, the sites filter
+    offered **sixteen**; fourteen of them could only narrow the list to nothing.
 
     A line is returned when the organization has a **site** on it — including `deleted` sites, so the
     deleted-sites screen stays filterable and a line whose sites are all gone stays listed. ⚖️ **Sites
-    only since P2-133** (V2 review 2026-11-16, *"list only lines with sites"*): a subscription with no
-    site on its line (Zinn® Ads, Boards, AI Hosting, Managed Databases, Cloud Servers) no longer adds
-    the line, because the filter narrows sites and that option could only ever narrow the list to
-    nothing. The site read follows the selected organization, so a white-label client never sees a line
-    (such as `internal`) that only its reseller holds.
+    only** (V2 review 2026-11-16, *"list only lines with sites"*): a subscription with no site on its
+    line (Zinn® Ads, Boards, AI Hosting, Managed Databases, Cloud Servers) no longer adds the line,
+    because the filter narrows sites and that option could only ever narrow the list to nothing. The
+    site read follows the selected organization, so a white-label client never sees a line (such as
+    `internal`) that only its reseller holds.
 
     ⛔ **Not the list to offer when somebody is BUYING.** Restricting a purchase flow to lines already
     owned means a customer can never buy their first line. Use `listProductLines` (or
@@ -222,18 +216,16 @@ async def asyncio(
      The product lines the caller's organization has, or has ever had, something on — for narrowing a
     list of what they already own, never for choosing what to buy.
 
-    ⚖️ **Owner, 2026-09-08:** *"in the filters it shows all product lines, even when they do not have
-    any products in that line or never brought it, it should only show the hosting types they actually
-    own or used so to speak."* Measured that morning on a real account with seven sites across **two**
-    lines, the sites filter offered **sixteen**; fourteen of them could only narrow the list to nothing.
+     Measured that morning on a real account with seven sites across **two** lines, the sites filter
+    offered **sixteen**; fourteen of them could only narrow the list to nothing.
 
     A line is returned when the organization has a **site** on it — including `deleted` sites, so the
     deleted-sites screen stays filterable and a line whose sites are all gone stays listed. ⚖️ **Sites
-    only since P2-133** (V2 review 2026-11-16, *"list only lines with sites"*): a subscription with no
-    site on its line (Zinn® Ads, Boards, AI Hosting, Managed Databases, Cloud Servers) no longer adds
-    the line, because the filter narrows sites and that option could only ever narrow the list to
-    nothing. The site read follows the selected organization, so a white-label client never sees a line
-    (such as `internal`) that only its reseller holds.
+    only** (V2 review 2026-11-16, *"list only lines with sites"*): a subscription with no site on its
+    line (Zinn® Ads, Boards, AI Hosting, Managed Databases, Cloud Servers) no longer adds the line,
+    because the filter narrows sites and that option could only ever narrow the list to nothing. The
+    site read follows the selected organization, so a white-label client never sees a line (such as
+    `internal`) that only its reseller holds.
 
     ⛔ **Not the list to offer when somebody is BUYING.** Restricting a purchase flow to lines already
     owned means a customer can never buy their first line. Use `listProductLines` (or

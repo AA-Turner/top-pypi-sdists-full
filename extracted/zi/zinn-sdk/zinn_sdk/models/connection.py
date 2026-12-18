@@ -62,8 +62,8 @@ class Connection:
             `null` when it has never been tested. ⛔ `null` means **never checked**, which is a different fact from "checked,
             and everything passed" — do not render it as a tick. When present it always carries `checked_at`, because it is
             a measurement frozen at that moment and the customer can revoke a permission at their vendor a second later.
-        health (ConnectionHealth | None | Unset): P4-089: what the scheduled read-only re-check (every 6 hours) last
-            concluded, or `null` when it has not run on this connection yet. `null` is not "ok".
+        health (ConnectionHealth | None | Unset): What the scheduled read-only re-check (every 6 hours) last concluded,
+            or `null` when it has not run on this connection yet. `null` is not "ok".
     """
 
     id: UUID

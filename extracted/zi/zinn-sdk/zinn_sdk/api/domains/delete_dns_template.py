@@ -62,7 +62,7 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Delete a saved DNS template.
 
-     P4-063. Removes the template only; records already applied from it stay in their zones. Requires
+     Removes the template only; records already applied from it stay in their zones. Requires
     `domains.dns.manage`, RLS-scoped; 404 outside your scope.
 
     Args:
@@ -94,7 +94,7 @@ def sync(
 ) -> Any | Error | None:
     """Delete a saved DNS template.
 
-     P4-063. Removes the template only; records already applied from it stay in their zones. Requires
+     Removes the template only; records already applied from it stay in their zones. Requires
     `domains.dns.manage`, RLS-scoped; 404 outside your scope.
 
     Args:
@@ -121,7 +121,7 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Delete a saved DNS template.
 
-     P4-063. Removes the template only; records already applied from it stay in their zones. Requires
+     Removes the template only; records already applied from it stay in their zones. Requires
     `domains.dns.manage`, RLS-scoped; 404 outside your scope.
 
     Args:
@@ -151,7 +151,7 @@ async def asyncio(
 ) -> Any | Error | None:
     """Delete a saved DNS template.
 
-     P4-063. Removes the template only; records already applied from it stay in their zones. Requires
+     Removes the template only; records already applied from it stay in their zones. Requires
     `domains.dns.manage`, RLS-scoped; 404 outside your scope.
 
     Args:

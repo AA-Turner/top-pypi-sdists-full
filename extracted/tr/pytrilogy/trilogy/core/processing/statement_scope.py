@@ -7,20 +7,19 @@ from __future__ import annotations
 
 from trilogy.core.env_processor import generate_graph
 from trilogy.core.graph_models import ReferenceGraph, ScopeDatasources
-from trilogy.core.models.author import (
-    Concept,
-    HavingClause,
+from trilogy.core.models.author.concept import Concept
+from trilogy.core.models.author.conditions import HavingClause, WhereClause
+from trilogy.core.models.author.lineage import (
     MultiSelectLineage,
     OrderBy,
     SelectLineage,
-    WhereClause,
 )
-from trilogy.core.models.build import (
-    BuildDatasource,
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.lineage import (
     BuildMultiSelectLineage,
     BuildSelectLineage,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.partial_bridging import (
     decide_exclusion,

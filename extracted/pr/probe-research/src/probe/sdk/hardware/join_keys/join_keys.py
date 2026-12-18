@@ -1,9 +1,11 @@
-"""Join keys: where this process runs (its GPUs, node, pod, container, SLURM job, pid namespace), sent on the
-writer lease beat so the server ties a node daemon's GPU occupants to this run (probe-node P0)."""
+"""Join keys: where this process runs (its GPUs, node, pod, container, SLURM job, pid namespace), sent with the
+lease a create or reopen registers and on the writer lease beat, so the server ties a node daemon's GPU occupants,
+and a Kubernetes pod's end (D9, D10), to this run (probe-node P0)."""
 
 from __future__ import annotations
 
 import os
+import re
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -14,7 +16,18 @@ from probe.sdk.hardware.join_keys.cgroup import parse_cgroup
 #: `PROBE_JOIN_KEYS=0` (or false/off) sends none and asks no metadata server; `PROBE_HW=0` drops gpu_uuids.
 OFF_ENV = "PROBE_JOIN_KEYS"
 #: Every field a beat may carry (the server's WriterBeat), each omitted when unknown.
-FIELDS = ("gpu_uuids", "node_key", "instance_id", "pod_uid", "container_id", "k8s_node", "slurm_job_id", "pidns")
+FIELDS = ("gpu_uuids", "node_key", "instance_id", "pod_uid", "container_id", "k8s_node", "slurm_job_id", "pidns",
+          "k8s_namespace", "pod_name")
+#: The pod's namespace file every service-account mount holds (no file: no token is mounted).
+SERVICEACCOUNT_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
+#: Kubernetes' own limits (a DNS label, a DNS subdomain): a longer value is not a pod's and is left out, as the
+#: server refuses a beat whose field is longer.
+MAX_NAMESPACE_CHARS = 63
+MAX_POD_NAME_CHARS = 253
+#: A kubelet pod directory on a mount's source path (`/var/lib/kubelet/pods/<uid>/etc-hosts`).
+_KUBELET_POD_DIR = re.compile(r"(?:^|/)pods/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/")
+#: The files the kubelet mounts from the pod's own directory into every container.
+_KUBELET_FILES = ("/etc/hosts", "/dev/termination-log", "/etc/hostname")
 #: The beat's lease sessions whose last sent keys are remembered; past this the oldest are forgotten.
 _MAX_SESSIONS = 256
 PROCFS_ROOT = Path("/proc")
@@ -25,7 +38,11 @@ def is_enabled(env: Mapping[str, str] | None = None) -> bool:
     return str(env.get(OFF_ENV, "1")).strip().lower() not in ("0", "false", "off")
 
 
-def read_local_keys(env: Mapping[str, str] | None = None, procfs_root: Path = PROCFS_ROOT) -> dict[str, Any]:
+def read_local_keys(
+    env: Mapping[str, str] | None = None,
+    procfs_root: Path = PROCFS_ROOT,
+    serviceaccount_dir: Path = SERVICEACCOUNT_DIR,
+) -> dict[str, Any]:
     """The keys the environment and /proc hold (microseconds; Linux only, nothing elsewhere). Never raises."""
     env = os.environ if env is None else env
     keys: dict[str, Any] = {}
@@ -33,17 +50,53 @@ def read_local_keys(env: Mapping[str, str] | None = None, procfs_root: Path = PR
         cgroup = parse_cgroup(_read_text(procfs_root / "self" / "cgroup"))
     except Exception:  # noqa: BLE001
         cgroup = parse_cgroup("")
+    in_pod = bool((env.get("KUBERNETES_SERVICE_HOST") or "").strip())
     pod_uid = (env.get("POD_UID") or "").strip() or cgroup.pod_uid
+    if not pod_uid and in_pod:
+        # cgroup v2 with its own cgroup namespace (containerd's default) shows `0::/`: no pod in it.
+        pod_uid = _find_kubelet_pod_uid(_read_text(procfs_root / "self" / "mountinfo"))
     slurm_job_id = (env.get("SLURM_JOB_ID") or "").strip() or cgroup.slurm_job_id
     k8s_node = (env.get("NODE_NAME") or "").strip()
     for name, value in (("pod_uid", pod_uid), ("container_id", cgroup.container_id),
                         ("k8s_node", k8s_node), ("slurm_job_id", slurm_job_id)):
         if value:
             keys[name] = value
+    if in_pod:
+        keys.update(_read_pod_name(env, serviceaccount_dir))
     try:
         keys["pidns"] = int((procfs_root / "self" / "ns" / "pid").stat().st_ino)
     except (OSError, ValueError):
         pass
+    return keys
+
+
+def _find_kubelet_pod_uid(mountinfo: str) -> str | None:
+    """The pod UID in the source path of a file the kubelet mounts from the pod's directory (mountinfo's 4th
+    field is the mount's root, its 5th where it is mounted), else None."""
+    for line in mountinfo.splitlines():
+        fields = line.split()
+        if len(fields) > 4 and fields[4] in _KUBELET_FILES and (match := _KUBELET_POD_DIR.search(fields[3])):
+            return match.group(1)
+    return None
+
+
+def _read_pod_name(env: Mapping[str, str], serviceaccount_dir: Path) -> dict[str, str]:
+    """The pod's namespace and name: the downward API's `POD_NAMESPACE`/`POD_NAME` when set, else the mounted
+    service account's namespace and the hostname (a pod's hostname is its name unless its spec sets one)."""
+    namespace = (env.get("POD_NAMESPACE") or "").strip() or _read_text(serviceaccount_dir / "namespace").strip()
+    name = (env.get("POD_NAME") or "").strip() or (env.get("HOSTNAME") or "").strip()
+    if not name:
+        import socket
+
+        try:
+            name = socket.gethostname().strip()
+        except OSError:
+            name = ""
+    keys: dict[str, str] = {}
+    if namespace and len(namespace) <= MAX_NAMESPACE_CHARS:
+        keys["k8s_namespace"] = namespace
+    if name and len(name) <= MAX_POD_NAME_CHARS:
+        keys["pod_name"] = name
     return keys
 
 
@@ -169,6 +222,16 @@ def warm_join_keys() -> None:
         _COLLECTOR.get_current()
     except Exception:  # noqa: BLE001
         pass
+
+
+def get_lease_join_keys() -> dict[str, Any]:
+    """The keys read so far (the cheap ones at once, the slow ones once their thread is done), for the create or
+    reopen that registers a lease: a pod killed before its first beat still names its run (D10). Not marked sent:
+    the first beat carries them again, for a server that drops them here. Never raises, never waits."""
+    try:
+        return _COLLECTOR.get_current()
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def get_beat_join_keys(run_id: str, session_id: str) -> dict[str, Any]:

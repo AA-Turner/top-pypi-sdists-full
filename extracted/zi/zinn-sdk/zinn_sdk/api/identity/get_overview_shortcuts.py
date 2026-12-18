@@ -66,9 +66,7 @@ def sync_detailed(
 ) -> Response[Error | OverviewShortcuts]:
     """Get this person's Overview shortcut cards.
 
-     The shortcut cards this person pinned to their dashboard Overview, in the order they appear. ⚖️
-    Owner, 2026-09-11: *"on the overview screen we should have shortcuts to most-used sections, and the
-    user should be able to select from all the sections and menu items to add their own shortcuts"*.
+     The shortcut cards this person pinned to their dashboard Overview, in the order they appear.
 
     ⛔ The ids are the dashboard's own navigation ids and are stored OPAQUELY. The section list is built
     per render from the caller's entitlements, permissions, brand and product lines — roughly 200
@@ -103,9 +101,7 @@ def sync(
 ) -> Error | OverviewShortcuts | None:
     """Get this person's Overview shortcut cards.
 
-     The shortcut cards this person pinned to their dashboard Overview, in the order they appear. ⚖️
-    Owner, 2026-09-11: *"on the overview screen we should have shortcuts to most-used sections, and the
-    user should be able to select from all the sections and menu items to add their own shortcuts"*.
+     The shortcut cards this person pinned to their dashboard Overview, in the order they appear.
 
     ⛔ The ids are the dashboard's own navigation ids and are stored OPAQUELY. The section list is built
     per render from the caller's entitlements, permissions, brand and product lines — roughly 200
@@ -136,9 +132,7 @@ async def asyncio_detailed(
 ) -> Response[Error | OverviewShortcuts]:
     """Get this person's Overview shortcut cards.
 
-     The shortcut cards this person pinned to their dashboard Overview, in the order they appear. ⚖️
-    Owner, 2026-09-11: *"on the overview screen we should have shortcuts to most-used sections, and the
-    user should be able to select from all the sections and menu items to add their own shortcuts"*.
+     The shortcut cards this person pinned to their dashboard Overview, in the order they appear.
 
     ⛔ The ids are the dashboard's own navigation ids and are stored OPAQUELY. The section list is built
     per render from the caller's entitlements, permissions, brand and product lines — roughly 200
@@ -171,9 +165,7 @@ async def asyncio(
 ) -> Error | OverviewShortcuts | None:
     """Get this person's Overview shortcut cards.
 
-     The shortcut cards this person pinned to their dashboard Overview, in the order they appear. ⚖️
-    Owner, 2026-09-11: *"on the overview screen we should have shortcuts to most-used sections, and the
-    user should be able to select from all the sections and menu items to add their own shortcuts"*.
+     The shortcut cards this person pinned to their dashboard Overview, in the order they appear.
 
     ⛔ The ids are the dashboard's own navigation ids and are stored OPAQUELY. The section list is built
     per render from the caller's entitlements, permissions, brand and product lines — roughly 200

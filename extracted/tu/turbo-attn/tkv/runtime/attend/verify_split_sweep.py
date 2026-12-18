@@ -181,7 +181,10 @@ class _GraphTimer:
         self.rng = random.Random(0x7A5)
 
     def __call__(self, batch: int, contexts: list[int], candidates: tuple[int, ...]):
-        run = self._build(batch, contexts)
+        return self.measure(self._build(batch, contexts), candidates)
+
+    def measure(self, run, candidates):
+        """Time already prepared launches with interleaved graph replays."""
         graphs: dict[int, torch.cuda.CUDAGraph] = {}
         try:
             for s in candidates:
@@ -216,13 +219,15 @@ class _GraphTimer:
             graphs.clear()
             torch.cuda.empty_cache()
 
-    def _build(self, batch: int, contexts: list[int]) -> Callable[[int], torch.Tensor]:
+    def _build(
+        self, batch: int, contexts: list[int], *, compact_capacity: int = 0
+    ) -> Callable[[int], torch.Tensor]:
         sh = self.shape
         dev = self.device
         block_m = sh.block_m
         hq = sh.num_kv_heads * sh.gqa_ratio
         lengths = [int(c) + block_m for c in contexts]
-        pages_per_seq = (max(lengths) + self.page_size - 1) // self.page_size
+        pages_per_seq = (max(max(lengths), compact_capacity) + self.page_size - 1) // self.page_size
         npage = batch * pages_per_seq
         table = torch.randperm(npage, device=dev).int().reshape(batch, pages_per_seq)
         seq_lens = torch.tensor(lengths, device=dev, dtype=torch.int32)
@@ -258,6 +263,12 @@ class _GraphTimer:
             torch.cumsum(seq_lens, 0, dtype=torch.int32, out=cu_k[1:])
 
             def run(splits: int) -> torch.Tensor:
+                if compact_capacity and splits < 0:
+                    from tkv.kernels.cuda.prefill.compact_verify import launch
+
+                    return launch(
+                        q, cache, table, cu_k, kc=kc, vc=vc, scale=scale, ring=ring, splits=-splits
+                    )
                 return turbo_prefill_from_paged_cache_varlen(
                     q,
                     cache,
@@ -632,7 +643,7 @@ def tune_verify_splits(
         logger.debug(
             f"{mark}: no record for fp {_fingerprint_sha8(fp)} covers this ladder — measuring now (pre-capture; "
             f"batches 1..{max_num_seqs}, rungs={list(rungs)}, candidates={list(candidates)}); "
-            f"a later boot reads {verify_cache_path(fp)} back and times nothing",
+            f"a later boot reuses the split table at {verify_cache_path(fp)}",
         )
 
         def closed_form(num_seqs: int) -> int:
@@ -729,8 +740,55 @@ def tune_verify_splits(
     elif route_crossover:
         for b, from_ctx in sorted(route_crossover.items()):
             emit_route_crossover(shape, b, from_ctx, "source=record")
+    compact_splits = 0
+    if (
+        time_scenario is None
+        and flags.mtp_autotune_boot_sweep
+        and not flags.accept_invariant
+        and device.type == "cuda"
+        and shape.route == ROUTE_TURBO_ATTN_INT8
+        and shape.loader == LOADER_TKV
+        and dtype == torch.bfloat16
+        and shape.k_bw == shape.v_bw == 4
+        and shape.vq_k
+        and shape.vq_v
+        and shape.head_dim in (128, 256)
+        and shape.num_kv_heads == 2
+        and shape.gqa_ratio * shape.head_dim == 2048
+        and shape.block_m in (8, 16)
+        and page_size in (4, 128)
+        and not (page_size == 4 and shape.ring)
+        and table.get(1, 1) > 1
+        and not (torch.distributed.is_available() and torch.distributed.is_initialized())
+        and torch.cuda.get_device_capability(device) == (8, 9)
+    ):
+        from tkv.runtime.attend.compact_select import race, split_count
+
+        probe = _GraphTimer(
+            shape,
+            device=device,
+            page_size=page_size,
+            dtype=dtype,
+            k_centroids=k_centroids,
+            v_centroids=v_centroids,
+        )
+        try:
+            with torch.cuda.device(device):
+                capacity = min(max_context_len, max(VERIFY_SPLIT_CANDIDATES) * 64)
+                if race(probe, table[1], capacity):
+                    compact_splits = split_count(capacity, page_size)
+        except Exception as exc:
+            if _is_unrecoverable_cuda_error(exc):
+                raise
+            logger.warning("Compact verify unavailable, keeping tuned split: %s", exc)
+        finally:
+            # The timing graphs no longer own the arena. Release their recorded
+            # views before the next geometry (including on a stock cache hit).
+            _release_transients()
     publish_verify_split_table(shape, table)
     _reserve_partials_for(shape, table, device)
+    if compact_splits:
+        _reserve_partials(shape, compact_splits, shape.block_m, device)
     logger.debug(
         f"{mark}: {regime} fp={_fingerprint_sha8(fp)} table="
         + ",".join(f"{b}:{s}" for b, s in sorted(table.items())),

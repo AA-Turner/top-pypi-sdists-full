@@ -86,6 +86,11 @@ SPEC_ROUTES_WITHOUT_SDK = {
     "/api/v2/ai/llm/detokenize": "Detokenize (wrapped via utils/chat/detokenize.py)",
     "/api/v2/ai/llm/tokenize": "Tokenize (wrapped via utils/chat/tokenize.py)",
     "/api/v2/ai/embeddings/text": "Text embedding for semantic search in the UI (no SDK flow)",
+    "/api/v2/ai/embeddings/signature": "Signature embedding for semantic search in the UI (no SDK flow)",
+    "/api/v2/ai/embeddings/image": "Image embedding for similar-image search in the UI (no SDK flow)",
+    "/api/v2/ai/vision/detect-faces": "Face detection for face search in the UI (no SDK flow)",
+    "/api/v2/ai/speech/transcribe": "Dictation in the UI (no SDK flow)",
+    "/api/v2/ai/speech/translate": "Transcript translation in the UI (no SDK flow)",
     # File operations (multipart upload/download, not yet SDK-wrapped)
     "/api/v1/files/content/{os_workspace}/{entity_id}": "Database-stored file content",
     "/api/v1/files/download-blob/{filename}": "Blob download",
@@ -145,6 +150,9 @@ SPEC_ROUTES_WITHOUT_SDK = {
     # Resumable (tus) attachment uploads (tus 1.0.0 client protocol, not SDK-suitable)
     "/api/v2/entities/{os_workspace}/{entity_uid}/attachment/uploads": "tus create/discovery",
     "/api/v2/entities/{os_workspace}/{entity_uid}/attachment/uploads/{upload_id}": "tus offset/append/abort",
+    # Resumable (tus) workspace and folder imports (UI and init-datasources clients)
+    "/api/v2/imports": "Import create",
+    "/api/v2/imports/{import_id}/upload": "tus discovery/offset/append/abort",
     # Geocoding
     "/api/v1/geocoding/geocode": "Geocoding lookup",
     "/api/v1/geocoding/reverse": "Reverse geocoding",

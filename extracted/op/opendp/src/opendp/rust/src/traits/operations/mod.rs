@@ -28,13 +28,13 @@ pub trait CheckAtom: CheckNull + Sized + Clone + PartialEq + Debug + Send + Sync
         fallible!(FailedFunction, "bounds check is not implemented")
     }
     fn check_member(&self, bounds: Option<Bounds<Self>>, nan: bool) -> Fallible<bool> {
+        if self.is_null() {
+            return Ok(nan);
+        }
         if let Some(bounds) = bounds {
             if !self.is_bounded(bounds)? {
                 return Ok(false);
             }
-        }
-        if !nan && self.is_null() {
-            return Ok(false);
         }
         Ok(true)
     }
@@ -250,16 +250,6 @@ impl_CheckAtom_number!(chrono::NaiveDate);
 #[cfg(feature = "polars")]
 impl_CheckAtom_number!(chrono::NaiveTime);
 
-impl CheckAtom for (f32, f32) {
-    fn is_bounded(&self, bounds: Bounds<Self>) -> Fallible<bool> {
-        bounds.member(self)
-    }
-}
-impl CheckAtom for (f64, f64) {
-    fn is_bounded(&self, bounds: Bounds<Self>) -> Fallible<bool> {
-        bounds.member(self)
-    }
-}
 impl_CheckAtom_number!(RBig IBig);
 
 macro_rules! impl_CheckAtom_simple {

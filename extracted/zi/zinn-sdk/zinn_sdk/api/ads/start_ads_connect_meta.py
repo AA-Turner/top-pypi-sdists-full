@@ -86,7 +86,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectMetaBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectMetaResponse200]:
-    """Meta's authorize URL to connect Meta (Facebook and Instagram) ad accounts (za-40).
+    """Meta's authorize URL to connect Meta (Facebook and Instagram) ad accounts.
 
      Gated on `ads.manage`. The same flow as Google's and Microsoft's, over Facebook Login for Business
     (OAuth 2, scope `ads_read`): the browser goes to `authorize_url`
@@ -124,7 +124,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectMetaBody | Unset = UNSET,
 ) -> Error | StartAdsConnectMetaResponse200 | None:
-    """Meta's authorize URL to connect Meta (Facebook and Instagram) ad accounts (za-40).
+    """Meta's authorize URL to connect Meta (Facebook and Instagram) ad accounts.
 
      Gated on `ads.manage`. The same flow as Google's and Microsoft's, over Facebook Login for Business
     (OAuth 2, scope `ads_read`): the browser goes to `authorize_url`
@@ -157,7 +157,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectMetaBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectMetaResponse200]:
-    """Meta's authorize URL to connect Meta (Facebook and Instagram) ad accounts (za-40).
+    """Meta's authorize URL to connect Meta (Facebook and Instagram) ad accounts.
 
      Gated on `ads.manage`. The same flow as Google's and Microsoft's, over Facebook Login for Business
     (OAuth 2, scope `ads_read`): the browser goes to `authorize_url`
@@ -193,7 +193,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectMetaBody | Unset = UNSET,
 ) -> Error | StartAdsConnectMetaResponse200 | None:
-    """Meta's authorize URL to connect Meta (Facebook and Instagram) ad accounts (za-40).
+    """Meta's authorize URL to connect Meta (Facebook and Instagram) ad accounts.
 
      Gated on `ads.manage`. The same flow as Google's and Microsoft's, over Facebook Login for Business
     (OAuth 2, scope `ads_read`): the browser goes to `authorize_url`

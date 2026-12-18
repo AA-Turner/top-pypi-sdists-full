@@ -17,9 +17,14 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from uuid import UUID
 
-from flwr.proto.control_pb2 import Notification  # pylint: disable=E0611
+from flwr.proto.control_pb2 import (  # pylint: disable=E0611
+    GetNotificationPreferencesResponse,
+    Notification,
+    NotificationPreferences,
+)
 from flwr.proto.task_pb2 import Task  # pylint: disable=E0611
 
 
@@ -39,16 +44,6 @@ class Notifier(ABC):
         """
 
     @abstractmethod
-    def create_notification(self, notification: Notification) -> None:
-        """Persist producer content when notifications are enabled.
-
-        Parameters
-        ----------
-        notification : Notification
-            Content and recipient supplied by a trusted producer.
-        """
-
-    @abstractmethod
     def list_notifications(self, flwr_aid: str) -> list[Notification]:
         """Return a recipient's notifications, including archived items.
 
@@ -61,6 +56,43 @@ class Notifier(ABC):
         -------
         list[Notification]
             Owned notifications, newest first.
+        """
+
+    @abstractmethod
+    def get_notification_preferences(
+        self, flwr_aid: str
+    ) -> GetNotificationPreferencesResponse:
+        """Return grouped activities with the recipient's resolved channel settings.
+
+        Parameters
+        ----------
+        flwr_aid : str
+            Account ID resolved by the authenticated caller.
+
+        Returns
+        -------
+        GetNotificationPreferencesResponse
+            Ordered activity groups with effective settings and channel labels.
+        """
+
+    @abstractmethod
+    def set_notification_preferences(
+        self, flwr_aid: str, preferences: Sequence[NotificationPreferences]
+    ) -> None:
+        """Atomically update the recipient's supplied activity/channel settings.
+
+        Parameters
+        ----------
+        flwr_aid : str
+            Account ID resolved by the authenticated caller.
+        preferences : Sequence[NotificationPreferences]
+            Distinct supported activities and their explicit channel choices.
+            Omitted activities and channels retain their settings.
+
+        Raises
+        ------
+        FlowerError
+            An activity is repeated or an activity/channel is unsupported.
         """
 
     @abstractmethod

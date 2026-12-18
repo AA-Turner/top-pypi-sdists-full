@@ -108,7 +108,7 @@ def sync_detailed(
     (`Site.provider_refusal`), the body names the network to rebuild on; the site's provider placements
     are released so it is placed afresh on that vendor.
 
-    ⛔ Nothing here calls Temporal (§2.9). The status change and a `site.created` event commit in one
+    ⛔ Nothing here calls Temporal. The status change and a `site.created` event commit in one
     transaction and the existing consumer starts the workflow, so a Temporal outage cannot leave the row
     half-moved.
 
@@ -118,11 +118,11 @@ def sync_detailed(
     rebuilds: a failing verdict is a `422` with `refusal.ownDns.*` naming the fix (for example the token
     permission it lacks), and the site does not move.
 
-    **Row 45 (s1014).** A `provisioning` site past its measured p90 is STALLED: Retry terminates the old
-    run and starts afresh (row-locked, so a double press starts one workflow; the second answers
-    `refusal: in_flight`). A `failed` site is refused with `422` (`refusal.sites.retryCoolingDown`) for
-    3 minutes after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in
-    good standing - exactly when `Site.install.retry.enabled` is `false`.
+    **Row 45.** A `provisioning` site past its measured p90 is STALLED: Retry terminates the old run and
+    starts afresh (row-locked, so a double press starts one workflow; the second answers `refusal:
+    in_flight`). A `failed` site is refused with `422` (`refusal.sites.retryCoolingDown`) for 3 minutes
+    after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in good
+    standing - exactly when `Site.install.retry.enabled` is `false`.
 
     **Choose the application (PROVFIX r2).** A PHP application site created with no application
     (`Site.install.application.required`) fails the same way on every build, so a retry without
@@ -178,7 +178,7 @@ def sync(
     (`Site.provider_refusal`), the body names the network to rebuild on; the site's provider placements
     are released so it is placed afresh on that vendor.
 
-    ⛔ Nothing here calls Temporal (§2.9). The status change and a `site.created` event commit in one
+    ⛔ Nothing here calls Temporal. The status change and a `site.created` event commit in one
     transaction and the existing consumer starts the workflow, so a Temporal outage cannot leave the row
     half-moved.
 
@@ -188,11 +188,11 @@ def sync(
     rebuilds: a failing verdict is a `422` with `refusal.ownDns.*` naming the fix (for example the token
     permission it lacks), and the site does not move.
 
-    **Row 45 (s1014).** A `provisioning` site past its measured p90 is STALLED: Retry terminates the old
-    run and starts afresh (row-locked, so a double press starts one workflow; the second answers
-    `refusal: in_flight`). A `failed` site is refused with `422` (`refusal.sites.retryCoolingDown`) for
-    3 minutes after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in
-    good standing - exactly when `Site.install.retry.enabled` is `false`.
+    **Row 45.** A `provisioning` site past its measured p90 is STALLED: Retry terminates the old run and
+    starts afresh (row-locked, so a double press starts one workflow; the second answers `refusal:
+    in_flight`). A `failed` site is refused with `422` (`refusal.sites.retryCoolingDown`) for 3 minutes
+    after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in good
+    standing - exactly when `Site.install.retry.enabled` is `false`.
 
     **Choose the application (PROVFIX r2).** A PHP application site created with no application
     (`Site.install.application.required`) fails the same way on every build, so a retry without
@@ -243,7 +243,7 @@ async def asyncio_detailed(
     (`Site.provider_refusal`), the body names the network to rebuild on; the site's provider placements
     are released so it is placed afresh on that vendor.
 
-    ⛔ Nothing here calls Temporal (§2.9). The status change and a `site.created` event commit in one
+    ⛔ Nothing here calls Temporal. The status change and a `site.created` event commit in one
     transaction and the existing consumer starts the workflow, so a Temporal outage cannot leave the row
     half-moved.
 
@@ -253,11 +253,11 @@ async def asyncio_detailed(
     rebuilds: a failing verdict is a `422` with `refusal.ownDns.*` naming the fix (for example the token
     permission it lacks), and the site does not move.
 
-    **Row 45 (s1014).** A `provisioning` site past its measured p90 is STALLED: Retry terminates the old
-    run and starts afresh (row-locked, so a double press starts one workflow; the second answers
-    `refusal: in_flight`). A `failed` site is refused with `422` (`refusal.sites.retryCoolingDown`) for
-    3 minutes after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in
-    good standing - exactly when `Site.install.retry.enabled` is `false`.
+    **Row 45.** A `provisioning` site past its measured p90 is STALLED: Retry terminates the old run and
+    starts afresh (row-locked, so a double press starts one workflow; the second answers `refusal:
+    in_flight`). A `failed` site is refused with `422` (`refusal.sites.retryCoolingDown`) for 3 minutes
+    after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in good
+    standing - exactly when `Site.install.retry.enabled` is `false`.
 
     **Choose the application (PROVFIX r2).** A PHP application site created with no application
     (`Site.install.application.required`) fails the same way on every build, so a retry without
@@ -311,7 +311,7 @@ async def asyncio(
     (`Site.provider_refusal`), the body names the network to rebuild on; the site's provider placements
     are released so it is placed afresh on that vendor.
 
-    ⛔ Nothing here calls Temporal (§2.9). The status change and a `site.created` event commit in one
+    ⛔ Nothing here calls Temporal. The status change and a `site.created` event commit in one
     transaction and the existing consumer starts the workflow, so a Temporal outage cannot leave the row
     half-moved.
 
@@ -321,11 +321,11 @@ async def asyncio(
     rebuilds: a failing verdict is a `422` with `refusal.ownDns.*` naming the fix (for example the token
     permission it lacks), and the site does not move.
 
-    **Row 45 (s1014).** A `provisioning` site past its measured p90 is STALLED: Retry terminates the old
-    run and starts afresh (row-locked, so a double press starts one workflow; the second answers
-    `refusal: in_flight`). A `failed` site is refused with `422` (`refusal.sites.retryCoolingDown`) for
-    3 minutes after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in
-    good standing - exactly when `Site.install.retry.enabled` is `false`.
+    **Row 45.** A `provisioning` site past its measured p90 is STALLED: Retry terminates the old run and
+    starts afresh (row-locked, so a double press starts one workflow; the second answers `refusal:
+    in_flight`). A `failed` site is refused with `422` (`refusal.sites.retryCoolingDown`) for 3 minutes
+    after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in good
+    standing - exactly when `Site.install.retry.enabled` is `false`.
 
     **Choose the application (PROVFIX r2).** A PHP application site created with no application
     (`Site.install.application.required`) fails the same way on every build, so a retry without

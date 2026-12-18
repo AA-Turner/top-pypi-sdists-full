@@ -26,7 +26,7 @@ class AdsSiteTagFirstParty:
         script_name (str | Unset):
         last_error (str | Unset): An error code: tokenRejected, permissionMissing, zoneNotFound, rateLimited,
             unavailable, unexpected or routeMissing; empty when ok.
-        token_hint (str | Unset): The token's last four characters
+        token_hint (str | Unset): The token's last four characters, never the token.
         checked_at (datetime.datetime | None | Unset):
     """
 

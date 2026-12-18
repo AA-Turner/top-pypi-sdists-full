@@ -25,7 +25,7 @@ class LeadsSearchSample:
         address_masked (str):
         grade (str):
         title (str):
-        name_masked (str): Each word's first letter only
+        name_masked (str): Each word's first letter only, or empty.
         company_type (str):
         size_band (str):
         verified (bool):

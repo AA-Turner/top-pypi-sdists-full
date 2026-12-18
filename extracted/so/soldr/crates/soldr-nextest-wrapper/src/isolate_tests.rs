@@ -42,11 +42,12 @@ fn toolchain_homes_are_reached_through_the_private_home_not_exported() {
         (".cargo", soldr_core::core::resolve_cargo_home()),
         (".rustup", soldr_core::core::resolve_rustup_home()),
     ] {
-        let explicit = std::env::var_os(if leaf == ".cargo" {
-            "CARGO_HOME"
+        let explicit = (if leaf == ".cargo" {
+            EnvKey::CargoHome
         } else {
-            "RUSTUP_HOME"
+            EnvKey::RustupHome
         })
+        .get_os()
         .is_some_and(|value| !value.is_empty());
         if let Some(resolved) = resolved.filter(|path| path.is_dir() && !explicit) {
             assert_eq!(std::fs::read_link(home.join(leaf)).ok(), Some(resolved));
@@ -65,20 +66,43 @@ fn a_missing_root_fails_instead_of_running_unisolated() {
 fn outer_routes_shims_and_extraction_cache_are_not_inherited() {
     let base = kernal_api::fs::TemporaryDirectory::new().expect("tmp");
     let mut command = Command::new("true");
-    command.env("SOLDR_BROKER_SERVICE", "soldr-daemon-outer");
-    command.env("RUSTC_WRAPPER", "/caller/.soldr/shims/rustc");
-    command.env("FORGE_NODE_CACHE", "1");
-    command.env("SOLDR_EXTRACT_CACHE_DIR", "/caller/shared/extracted");
+    command.env_key(
+        soldr_core::core::EnvKey::SoldrBrokerService,
+        "soldr-daemon-outer",
+    );
+    command.env_key(
+        soldr_core::core::EnvKey::RustcWrapper,
+        "/caller/.soldr/shims/rustc",
+    );
+    command.env_key(
+        soldr_core::core::EnvKey::ForgeCargoMirrorConfig,
+        "/opt/runner/cargo-mirror.toml",
+    );
+    command.env_key(soldr_core::core::EnvKey::ForgeNodeCache, "1");
+    command.env_key(
+        soldr_core::core::EnvKey::SoldrExtractCacheDir,
+        "/caller/shared/extracted",
+    );
+    command.env_key(
+        soldr_core::core::EnvKey::SoldrSharedToolsDir,
+        "/caller/shared/tools",
+    );
     // soldr#4447: an outer `soldr --no-cache` exports this for its own
     // re-entries; a test's nested soldr must decide caching for itself.
-    command.env("SOLDR_CACHE_ENABLED", "0");
+    command.env_key(soldr_core::core::EnvKey::SoldrCacheEnabled, "0");
+    command.env_key(soldr_core::core::EnvKey::SoldrGlobalDelegating, "1");
+    // A runner image's read-only toolchain lower is outer state too.
+    command.env_key(
+        soldr_core::core::EnvKey::SoldrToolchainLower,
+        "/opt/runner/soldr-lower",
+    );
     apply(&mut command, base.path()).expect("apply");
     for name in OUTER_SESSION_ENVS {
         assert!(
             command
                 .get_envs()
-                .any(|(key, value)| key == name && value.is_none()),
-            "{name} is removed"
+                .any(|(key, value)| name.matches(key) && value.is_none()),
+            "{name:?} is removed"
         );
     }
     assert!(
@@ -86,6 +110,25 @@ fn outer_routes_shims_and_extraction_cache_are_not_inherited() {
             .get_envs()
             .any(|(key, value)| key == "SOLDR_CACHE_ENABLED" && value.is_none()),
         "the outer front door's no-cache choice is not inherited"
+    );
+    assert!(
+        command
+            .get_envs()
+            .any(|(key, value)| key == "SOLDR_GLOBAL_DELEGATING" && value.is_none()),
+        "a test starts a fresh invocation even when CI delegated to a newer Soldr"
+    );
+}
+
+#[test]
+fn tests_never_delegate_to_a_global_soldr() {
+    let base = kernal_api::fs::TemporaryDirectory::new().expect("tmp");
+    let mut command = Command::new("true");
+    apply(&mut command, base.path()).expect("apply");
+    assert!(
+        command.get_envs().any(|(key, value)| {
+            key == "SOLDR_NO_GLOBAL_DELEGATION" && value == Some(std::ffi::OsStr::new("1"))
+        }),
+        "a test's soldr is the build under test, not the runner's global one"
     );
 }
 

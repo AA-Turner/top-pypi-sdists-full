@@ -19,7 +19,7 @@ T = TypeVar("T", bound="SitePlanOption")
 @_attrs_define
 class SitePlanOption:
     """One catalogue plan, already scored against this site. A refusal is a **code**, never a sentence: the engine sends no
-    prose a customer reads, because it would be one language on every screen that renders it (§2.7).
+    prose a customer reads, because it would be one language on every screen that renders it.
 
         Attributes:
             plan_code (str): The plan's code in our catalogue.
@@ -42,8 +42,8 @@ class SitePlanOption:
             eligible (bool): Whether `changeSitePlan` would accept this option.
             blocked_reason (str): Why it is not eligible, as a **stable code** the client localises — `no_price`,
                 `no_package_type`, `unknown_package_type`, `different_target`, `platform_mismatch`, `usage_exceeds`,
-                `account_over_limit`, `renewal_unpaid` (P1-087: a renewal is unpaid, so only a cheaper plan may be chosen; pay
-                the renewal first to move to this one). Empty when the option is eligible, and empty for the plan the site is
+                `account_over_limit`, `renewal_unpaid` (: a renewal is unpaid, so only a cheaper plan may be chosen, pay the
+                renewal first to move to this one). Empty when the option is eligible, and empty for the plan the site is
                 already on.
 
                 ⛔ `usage_exceeds` and `account_over_limit` are **two different refusals and are deliberately not merged**.
@@ -64,8 +64,8 @@ class SitePlanOption:
                 identifiers the client localises, not prose.
             quote (None | SitePlanQuote): What this change would cost. Null for an option that is not eligible — there is no
                 honest figure to state for a change that will be refused.
-            lve_tier (str | Unset): P1-120: the LVE performance rung (a `lve_ladder` key) the site would run on from this
-                plan, before its box floor and boosts. Blank when it could not be read.
+            lve_tier (str | Unset): The LVE performance rung (a `lve_ladder` key) the site would run on from this plan,
+                before its box floor and boosts. Blank when it could not be read.
     """
 
     plan_code: str

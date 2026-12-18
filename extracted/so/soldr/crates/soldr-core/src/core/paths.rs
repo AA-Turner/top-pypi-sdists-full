@@ -2,19 +2,40 @@
 //! `resolve_cargo_home` / `resolve_rustup_home` helpers.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 use thiserror::Error;
 
+use super::SoldrError;
 use super::{home_dir, non_empty_env_path, soldr_root_from_env_var};
-use super::{SoldrError, CARGO_HOME_ENV_VAR, RUSTUP_HOME_ENV_VAR};
 
 pub const SOLDR_CACHE_DIR_ENV_VAR: &str = "SOLDR_CACHE_DIR";
 /// Optional override for the host-shared content-addressed toolchain store
 /// (soldr#4516). When unset or empty, [`SoldrPaths::toolchain_store`] anchors
 /// at `~/.soldr/toolchain-store` independent of `SOLDR_CACHE_DIR`.
 pub const SOLDR_TOOLCHAIN_STORE_ENV_VAR: &str = "SOLDR_TOOLCHAIN_STORE";
+/// Explicit location of the soldr-managed rustup home (soldr#4850).
+pub const SOLDR_RUSTUP_HOME_ENV_VAR: &str = "SOLDR_RUSTUP_HOME";
+
+/// Why the managed rustup home is where it is (soldr#4850).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RustupHomeAnchor {
+    /// `SOLDR_RUSTUP_HOME`.
+    Override,
+    /// `~/.soldr/rustup`, shared by every `SOLDR_CACHE_DIR` root.
+    Shared,
+    /// `<root>/rustup`: scoped and synthetic roots, a lower-backed run, or a
+    /// host with no home directory.
+    Root,
+}
+/// Optional override for the host-shared immutable tools/SDK root (soldr#4744).
+/// When unset or empty, [`SoldrPaths::shared_tools_root`] anchors at `~/.soldr`
+/// independent of `SOLDR_CACHE_DIR` so distinct cache roots reuse stamped `bin/`
+/// and `sdk/` trees and share verified extracted trees via hardlinks. Set to
+/// `off` or `0` to disable host-level sharing and keep tools isolated per root.
+pub const SOLDR_SHARED_TOOLS_DIR_ENV_VAR: &str = "SOLDR_SHARED_TOOLS_DIR";
 const CARGO_ABORT_LOG_FILE: &str = "cargo-aborts.jsonl";
 /// Persistent record of every small-tool probe (soldr#3389).
 pub const SMALL_TOOL_LOG_FILE: &str = "small-tools.jsonl";
@@ -33,6 +54,13 @@ fn default_home_dir_name() -> &'static str {
     ".soldr"
 }
 
+/// The home-anchored default root (`~/.soldr`), ignoring `SOLDR_CACHE_DIR`
+/// and `SOLDR_SCOPE`. Host-level bookkeeping about *other* roots (the private
+/// root registry, soldr#4828) lives here.
+pub fn default_root() -> Result<PathBuf, SoldrError> {
+    home_dir().map(|home| home.join(default_home_dir_name()))
+}
+
 /// The soldr version segment used by per-version `~/.soldr/v<X.Y.Z>/**`
 /// state. Source of truth for `SoldrPaths::versioned_root` and
 /// `SoldrPaths::versioned_shims_dir`. See zackees/soldr#743 for the
@@ -47,6 +75,10 @@ pub const MANAGED_SHIM_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct SoldrPaths {
     pub root: PathBuf,
     unscoped_root: PathBuf,
+    /// Home-anchored `~/.soldr` root when this instance came from an explicit
+    /// unscoped `SOLDR_CACHE_DIR` pointing outside `~/.soldr` (soldr#4489 §4).
+    /// Always `None` for the default `~/.soldr`, `with_root`, and `scoped`.
+    global_home_root: Option<PathBuf>,
     pub bin: PathBuf,
     /// Directory holding the pinned-zccache install (issue #426). Lives at
     /// the user's home-anchored `~/.soldr/bin/` independent of
@@ -66,28 +98,105 @@ pub struct SoldrPaths {
     /// `root.join("toolchain-store")` so isolated runs never share writable
     /// state or write under `~/.soldr`.
     pub toolchain_store: PathBuf,
+    /// The soldr-managed rustup home (soldr#4850). `$SOLDR_RUSTUP_HOME` when
+    /// set and non-empty, otherwise `~/.soldr/rustup` independent of
+    /// `SOLDR_CACHE_DIR`, so every private root reuses one set of installed
+    /// toolchains instead of downloading its own. `<root>/rustup` for
+    /// `with_root`, `scoped`, a run with `SOLDR_TOOLCHAIN_LOWER` set (its
+    /// links are per root), and a host with no home directory. Concurrent
+    /// users are serialized by the home lock (`rustup_home_lock`).
+    rustup_home: PathBuf,
+    rustup_home_anchor: RustupHomeAnchor,
+    /// Host-shared root for immutable fetched `bin/`, `sdk/`, and verified
+    /// extracted-tree caches (soldr#4744). Resolves to `$SOLDR_SHARED_TOOLS_DIR`
+    /// when set and non-empty (with `off`/`0` collapsing to `root`), otherwise
+    /// anchored at `~/.soldr` independent of `SOLDR_CACHE_DIR` (falling back to
+    /// `root` when no home directory exists). For synthetic-root construction
+    /// (`SoldrPaths::with_root`, used by tests) and scoped roots
+    /// (`SoldrPaths::scoped`, soldr#4308), this collapses to `root` so isolated
+    /// runs never share writable state or touch `~/.soldr`.
+    pub shared_tools_root: PathBuf,
     pub cache: PathBuf,
     pub config_file: PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SharedToolsOverride {
+    Default,
+    Disabled,
+    Explicit(PathBuf),
+}
+
+fn shared_tools_override_from_env(value: Option<&OsStr>) -> SharedToolsOverride {
+    match non_empty_env_path(value) {
+        None => SharedToolsOverride::Default,
+        Some(path)
+            if path
+                .to_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case("off") || s == "0") =>
+        {
+            SharedToolsOverride::Disabled
+        }
+        Some(path) => SharedToolsOverride::Explicit(path),
+    }
+}
+
 impl SoldrPaths {
     pub fn new() -> Result<Self, SoldrError> {
-        Self::from_env_values(
-            std::env::var_os(SOLDR_CACHE_DIR_ENV_VAR).as_deref(),
-            std::env::var_os(SOLDR_TOOLCHAIN_STORE_ENV_VAR).as_deref(),
+        Self::from_env_values_with_shared(
+            crate::core::EnvKey::SoldrCacheDir.get_os().as_deref(),
+            crate::core::EnvKey::SoldrToolchainStore.get_os().as_deref(),
+            crate::core::EnvKey::SoldrSharedToolsDir.get_os().as_deref(),
         )
+        .map(|paths| {
+            paths.with_rustup_home_env(
+                crate::core::EnvKey::SoldrRustupHome.get_os().as_deref(),
+                crate::core::EnvKey::SoldrToolchainLower.get_os().as_deref(),
+            )
+        })
     }
 
+    /// Apply `SOLDR_RUSTUP_HOME` and the lower rule to an unscoped instance.
+    /// A scoped instance is left on its private `<root>/rustup`.
+    fn with_rustup_home_env(
+        mut self,
+        rustup_home_value: Option<&OsStr>,
+        lower_value: Option<&OsStr>,
+    ) -> Self {
+        if self.root != self.unscoped_root {
+            return self;
+        }
+        if let Some(explicit) = non_empty_env_path(rustup_home_value) {
+            self.rustup_home = explicit;
+            self.rustup_home_anchor = RustupHomeAnchor::Override;
+        } else if non_empty_env_path(lower_value).is_some() {
+            self.rustup_home = self.root.join("rustup");
+            self.rustup_home_anchor = RustupHomeAnchor::Root;
+        }
+        self
+    }
+
+    #[cfg(test)]
     fn from_env_values(
         cache_dir_value: Option<&OsStr>,
         toolchain_store_value: Option<&OsStr>,
     ) -> Result<Self, SoldrError> {
+        Self::from_env_values_with_shared(cache_dir_value, toolchain_store_value, None)
+    }
+
+    fn from_env_values_with_shared(
+        cache_dir_value: Option<&OsStr>,
+        toolchain_store_value: Option<&OsStr>,
+        shared_tools_value: Option<&OsStr>,
+    ) -> Result<Self, SoldrError> {
         let env_root = soldr_root_from_env_var(cache_dir_value).transpose()?;
         let env_toolchain_store = non_empty_env_path(toolchain_store_value);
-        let paths = Self::from_env_root_and_home_with_store(
+        let env_shared_tools = shared_tools_override_from_env(shared_tools_value);
+        let paths = Self::from_env_root_and_home_with_stores(
             env_root,
             home_dir().map(|h| h.join(default_home_dir_name())),
             env_toolchain_store,
+            env_shared_tools,
         )?;
         Ok(match super::scope::current_scope() {
             Some(scope) => paths.scoped(&scope),
@@ -96,8 +205,9 @@ impl SoldrPaths {
     }
 
     /// soldr#4308: move every writable path under `<root>/scopes/<id>/`.
-    /// Both `pinned_bin` and `toolchain_store` follow the scope root: a scope
-    /// never sees another scope's writable state or writes under `~/.soldr`.
+    /// `pinned_bin`, `toolchain_store`, and `shared_tools_root` all follow the
+    /// scope root: a scope never sees another scope's writable state or writes
+    /// under `~/.soldr`.
     #[must_use]
     pub fn scoped(&self, scope: &super::scope::ScopeId) -> Self {
         let mut paths = Self::with_root(scope.apply_to_root(&self.root));
@@ -106,9 +216,55 @@ impl SoldrPaths {
         paths
     }
 
+    /// The soldr-managed rustup home: shared across roots by default, see
+    /// the `rustup_home` field (soldr#4839, soldr#4850).
+    pub fn managed_rustup_home(&self) -> PathBuf {
+        self.rustup_home.clone()
+    }
+
+    /// Why [`Self::managed_rustup_home`] is where it is.
+    pub fn rustup_home_anchor(&self) -> RustupHomeAnchor {
+        self.rustup_home_anchor
+    }
+
+    /// The soldr-managed cargo home of this root (soldr#4842).
+    pub fn managed_cargo_home(&self) -> PathBuf {
+        self.root.join("cargo")
+    }
+
     /// Root for public caches shared by scopes.
     pub fn unscoped_root(&self) -> &Path {
         &self.unscoped_root
+    }
+
+    /// Home `~/.soldr` root for global private-root registration (soldr#4489 §4).
+    ///
+    /// Returns `Some(home_soldr_root)` only when constructed via env with an
+    /// explicit `SOLDR_CACHE_DIR` pointing outside `~/.soldr` and NOT under a
+    /// scope. Always `None` for `SoldrPaths::with_root`, `SoldrPaths::scoped`,
+    /// and the default `~/.soldr` root so synthetic/scoped runs never touch
+    /// `~/.soldr/state.sqlite3`.
+    pub fn global_registration_home_root(&self) -> Option<&Path> {
+        self.global_home_root.as_deref()
+    }
+
+    /// Default extracted-tree cache directory (`<dir>/proxy/trees`).
+    ///
+    /// For unscoped runs this anchors at `shared_tools_root/proxy/trees`
+    /// (`~/.soldr/proxy/trees` or `$SOLDR_SHARED_TOOLS_DIR/proxy/trees`,
+    /// collapsing to `root/proxy/trees` for `SoldrPaths::with_root`), so
+    /// distinct `SOLDR_CACHE_DIR` roots share verified extracted trees via
+    /// hardlinks (soldr#4744). For scoped runs (`SoldrPaths::scoped`), it
+    /// stays under `unscoped_root/proxy/trees` (preserving soldr#4322
+    /// intra-root scope sharing without touching `$HOME/.soldr` when
+    /// `SOLDR_CACHE_DIR` is set).
+    #[must_use]
+    pub fn default_extract_cache_dir(&self) -> PathBuf {
+        if self.root != self.unscoped_root {
+            self.unscoped_root.join("proxy/trees")
+        } else {
+            self.shared_tools_root.join("proxy/trees")
+        }
     }
 
     /// Inner constructor split out so tests can inject explicit `env_root`
@@ -123,13 +279,31 @@ impl SoldrPaths {
         Self::from_env_root_and_home_with_store(env_root, home_root, None)
     }
 
+    #[cfg(test)]
     fn from_env_root_and_home_with_store(
         env_root: Option<PathBuf>,
         home_root: Result<PathBuf, SoldrError>,
         toolchain_store_override: Option<PathBuf>,
     ) -> Result<Self, SoldrError> {
+        Self::from_env_root_and_home_with_stores(
+            env_root,
+            home_root,
+            toolchain_store_override,
+            SharedToolsOverride::Default,
+        )
+    }
+
+    fn from_env_root_and_home_with_stores(
+        env_root: Option<PathBuf>,
+        home_root: Result<PathBuf, SoldrError>,
+        toolchain_store_override: Option<PathBuf>,
+        shared_tools_override: SharedToolsOverride,
+    ) -> Result<Self, SoldrError> {
         let root = match (&env_root, &home_root) {
-            (Some(env), _) => env.clone(),
+            (Some(env), _) => {
+                reject_nested_cache_dir(env, home_root.as_deref().ok())?;
+                env.clone()
+            }
             (None, Ok(home)) => home.clone(),
             (None, Err(_)) => return Err(SoldrError::NoHomeDir),
         };
@@ -145,6 +319,12 @@ impl SoldrPaths {
             Ok(home) => home.join("bin"),
             Err(_) => root.join("bin"),
         };
+        // soldr#4850: the managed rustup home is host-anchored too, so a
+        // private SOLDR_CACHE_DIR root reuses installed toolchains.
+        let (rustup_home, rustup_home_anchor) = match &home_root {
+            Ok(home) => (home.join("rustup"), RustupHomeAnchor::Shared),
+            Err(_) => (root.join("rustup"), RustupHomeAnchor::Root),
+        };
         // Same host-anchoring rule for the toolchain store (soldr#4516),
         // with an explicit `SOLDR_TOOLCHAIN_STORE` override taking priority.
         let toolchain_store = match (toolchain_store_override, &home_root) {
@@ -152,13 +332,30 @@ impl SoldrPaths {
             (None, Ok(home)) => home.join("toolchain-store"),
             (None, Err(_)) => root.join("toolchain-store"),
         };
+        let global_home_root = match (&env_root, &home_root) {
+            (Some(env), Ok(home)) if !same_root_path(env, home) => Some(home.clone()),
+            _ => None,
+        };
+        // Same host-anchoring rule for immutable fetched bin/ & sdk/ tools and
+        // verified extracted trees (soldr#4744), with `SOLDR_SHARED_TOOLS_DIR`
+        // override (or `off`/`0` opt-out).
+        let shared_tools_root = match (shared_tools_override, &home_root) {
+            (SharedToolsOverride::Disabled, _) => root.clone(),
+            (SharedToolsOverride::Explicit(explicit), _) => explicit,
+            (SharedToolsOverride::Default, Ok(home)) => home.clone(),
+            (SharedToolsOverride::Default, Err(_)) => root.clone(),
+        };
         Ok(Self {
             bin: root.join("bin"),
             pinned_bin,
             toolchain_store,
+            rustup_home,
+            rustup_home_anchor,
+            shared_tools_root,
             cache: root.join("cache"),
             config_file: root.join("config.toml"),
             unscoped_root: root.clone(),
+            global_home_root,
             root,
         })
     }
@@ -167,15 +364,19 @@ impl SoldrPaths {
         let bin = root.join("bin");
         Self {
             bin: bin.clone(),
-            // Tests use synthetic roots and rely on the pin and toolchain
-            // store landing inside the test workspace. Collapse them into
-            // `root` so isolation works; production goes through
-            // `from_env_values` which anchors them at the user's home.
+            // Tests use synthetic roots and rely on the pin, toolchain store,
+            // and shared tools root landing inside the test workspace. Collapse
+            // them into `root` so isolation works; production goes through
+            // `from_env_values_with_shared` which anchors them at the user's home.
             pinned_bin: bin,
             toolchain_store: root.join("toolchain-store"),
+            rustup_home: root.join("rustup"),
+            rustup_home_anchor: RustupHomeAnchor::Root,
+            shared_tools_root: root.clone(),
             cache: root.join("cache"),
             config_file: root.join("config.toml"),
             unscoped_root: root.clone(),
+            global_home_root: None,
             root,
         }
     }
@@ -184,10 +385,11 @@ impl SoldrPaths {
         std::fs::create_dir_all(&self.bin)?;
         std::fs::create_dir_all(&self.pinned_bin)?;
         std::fs::create_dir_all(&self.cache)?;
+        super::spotlight::ensure_excluded(&self.cache);
         // soldr#4308: mount the read-only lower only when one is configured,
         // so the default layout is untouched.
         if let Some(lower) = super::scope::toolchain_lower() {
-            super::scope::mount_lower_toolchains(&self.root, &self.root.join("rustup"), &lower)?;
+            super::scope::mount_lower_toolchains(&self.root, &self.managed_rustup_home(), &lower)?;
         }
         Ok(())
     }
@@ -232,6 +434,150 @@ impl SoldrPaths {
     pub fn load_config(&self) -> Result<SoldrConfig, SoldrConfigLoadError> {
         SoldrConfig::load(&self.config_file)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Nested SOLDR_CACHE_DIR guard (soldr#4745)
+// ---------------------------------------------------------------------------
+
+/// Reject `SOLDR_CACHE_DIR` when it points to the `cache/` subdirectory of the
+/// default `~/.soldr` root or of another existing soldr root (soldr#4745).
+///
+/// Confusing the env var name `SOLDR_CACHE_DIR` with the `cache/` subdir inside
+/// a soldr root silently materializes a complete duplicate root
+/// (`bin/`, `rustup/`, `cache/`, `state.sqlite3`, ...) inside `cache/`.
+fn reject_nested_cache_dir(env_root: &Path, home_root: Option<&Path>) -> Result<(), SoldrError> {
+    let normalized_env = absolutize_and_normalize(env_root);
+    let canon_env = best_effort_canonicalize(&normalized_env);
+
+    if let Some(home_root) = home_root {
+        let home_cache = absolutize_and_normalize(&home_root.join("cache"));
+        if normalized_env == home_cache || canon_env == best_effort_canonicalize(&home_cache) {
+            return Err(nested_cache_dir_error(env_root, home_root));
+        }
+    }
+
+    if is_cache_leaf(&normalized_env) {
+        if let Some(parent) = normalized_env.parent() {
+            if looks_like_soldr_root(parent) {
+                return Err(nested_cache_dir_error(env_root, parent));
+            }
+        }
+    }
+
+    if is_cache_leaf(&canon_env) {
+        if let Some(parent) = canon_env.parent() {
+            if normalized_env.parent() != Some(parent) && looks_like_soldr_root(parent) {
+                return Err(nested_cache_dir_error(env_root, parent));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn nested_cache_dir_error(env_root: &Path, parent_root: &Path) -> SoldrError {
+    SoldrError::Other(format!(
+        "{SOLDR_CACHE_DIR_ENV_VAR} points to '{}', which is the cache/ subdirectory of the \
+         soldr root '{}'; set {SOLDR_CACHE_DIR_ENV_VAR} to '{}' (or unset it) instead to avoid \
+         nesting a duplicate soldr root",
+        env_root.display(),
+        parent_root.display(),
+        parent_root.display(),
+    ))
+}
+
+fn is_cache_leaf(path: &Path) -> bool {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| name.eq_ignore_ascii_case("cache"))
+}
+
+fn absolutize_and_normalize(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        normalize_lexical(path)
+    } else if let Ok(cwd) = std::env::current_dir() {
+        normalize_lexical(&cwd.join(path))
+    } else {
+        normalize_lexical(path)
+    }
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !matches!(
+                    out.components().next_back(),
+                    Some(Component::RootDir | Component::Prefix(_))
+                ) {
+                    out.push(component.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn best_effort_canonicalize(normalized: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(normalized) {
+        return canon;
+    }
+    let mut suffix = Vec::new();
+    let mut cursor = normalized;
+    while let (Some(parent), Some(name)) = (cursor.parent(), cursor.file_name()) {
+        suffix.push(name);
+        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+            let mut result = canon_parent;
+            for part in suffix.into_iter().rev() {
+                result.push(part);
+            }
+            return result;
+        }
+        cursor = parent;
+    }
+    normalized.to_path_buf()
+}
+
+fn looks_like_soldr_root(dir: &Path) -> bool {
+    if dir.join("state.sqlite3").is_file()
+        || dir.join("builds.sqlite3").is_file()
+        || dir.join("events.sqlite3").is_file()
+        || dir.join("targets.sqlite3").is_file()
+        || dir.join("config.toml").is_file()
+        || dir.join("root-owner.lock").is_file()
+        || dir.join("build-leases").is_dir()
+    {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        is_versioned_soldr_dir(&entry.file_name()) && entry.file_type().is_ok_and(|ft| ft.is_dir())
+    })
+}
+
+fn is_versioned_soldr_dir(name: &OsStr) -> bool {
+    let Some(rest) = name.to_str().and_then(|s| s.strip_prefix('v')) else {
+        return false;
+    };
+    let mut parts = rest.split('.');
+    let (Some(major), Some(minor), Some(patch)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let patch_digits = patch.split('-').next().unwrap_or("");
+    !major.is_empty()
+        && major.bytes().all(|b| b.is_ascii_digit())
+        && !minor.is_empty()
+        && minor.bytes().all(|b| b.is_ascii_digit())
+        && !patch_digits.is_empty()
+        && patch_digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 // ---------------------------------------------------------------------------
@@ -282,6 +628,47 @@ pub struct SoldrConfig {
     /// `soldr install` source-cache retention knobs (soldr#2310).
     #[serde(default)]
     pub install: InstallConfig,
+    /// Eager background `prune-target --keep-latest` settings (soldr#3809).
+    #[serde(default)]
+    pub prune: PruneConfig,
+}
+
+/// `prune` section of `config.toml` (soldr#3809).
+///
+/// ```toml
+/// [prune]
+/// enabled   = true  # opt-out; on by default
+/// idle_secs = 3600  # prune targets idle for at least 1 hour
+/// ```
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PruneConfig {
+    /// Whether the daemon eagerly runs keep-latest pruning on idle Cargo
+    /// `target/` directories. Defaults to `true` (opt-out).
+    #[serde(default = "PruneConfig::default_enabled")]
+    pub enabled: bool,
+    /// Minimum idle duration (in seconds since last build) before a target
+    /// directory becomes eligible for eager keep-latest pruning.
+    #[serde(default = "PruneConfig::default_idle_secs")]
+    pub idle_secs: u64,
+}
+
+impl PruneConfig {
+    pub const fn default_enabled() -> bool {
+        true
+    }
+    pub const fn default_idle_secs() -> u64 {
+        3600
+    }
+}
+
+impl Default for PruneConfig {
+    fn default() -> Self {
+        Self {
+            enabled: Self::default_enabled(),
+            idle_secs: Self::default_idle_secs(),
+        }
+    }
 }
 
 /// `install` section of `config.toml` (soldr#2310).
@@ -484,10 +871,10 @@ pub struct AutoGcConfig {
     #[serde(default = "AutoGcConfig::default_min_age_secs")]
     pub min_age_secs: u64,
     /// Age-based eviction of idle workspace `target/` directories
-    /// (soldr#4031). When non-zero, the background sweeper deletes every
-    /// registered or discovered `target/` (under the GC allowlist roots)
-    /// that has not been used for this many days, regardless of free
-    /// space. Defaults to 14; `0` disables the pass.
+    /// (soldr#4031, soldr#4489 §2). When non-zero, the background sweeper
+    /// deletes every registered or discovered `target/` (under the GC
+    /// allowlist roots) that has not been built for this many days,
+    /// regardless of free space. Defaults to 3; `0` disables the pass.
     #[serde(default = "AutoGcConfig::default_stale_target_days")]
     pub stale_target_days: u64,
     /// Content-addressed dedupe of immutable `target/` artifacts across
@@ -513,7 +900,7 @@ impl AutoGcConfig {
         3600
     }
     pub const fn default_stale_target_days() -> u64 {
-        14
+        3
     }
     pub const fn default_dedupe_targets() -> bool {
         true
@@ -575,21 +962,31 @@ pub enum SoldrConfigLoadError {
 }
 
 /// Resolve `$CARGO_HOME` if set and non-empty, otherwise `~/.cargo`.
-/// Returns `None` when neither resolves cleanly.
 pub fn resolve_cargo_home() -> Option<PathBuf> {
-    if let Some(path) = non_empty_env_path(std::env::var_os(CARGO_HOME_ENV_VAR).as_deref()) {
+    let env = super::toolchain_homes::ToolchainEnv::from_process();
+    if let Some(path) = non_empty_env_path(env.cargo_home.as_deref()) {
         return Some(path);
     }
     home_dir().ok().map(|home| home.join(".cargo"))
 }
 
 /// Resolve `$RUSTUP_HOME` if set and non-empty, otherwise `~/.rustup`.
-/// Returns `None` when neither resolves cleanly.
 pub fn resolve_rustup_home() -> Option<PathBuf> {
-    if let Some(path) = non_empty_env_path(std::env::var_os(RUSTUP_HOME_ENV_VAR).as_deref()) {
+    let env = super::toolchain_homes::ToolchainEnv::from_process();
+    if let Some(path) = non_empty_env_path(env.rustup_home.as_deref()) {
         return Some(path);
     }
     home_dir().ok().map(|home| home.join(".rustup"))
+}
+
+fn same_root_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    matches!(
+        (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+        (Ok(ca), Ok(cb)) if ca == cb
+    )
 }
 
 #[cfg(test)]

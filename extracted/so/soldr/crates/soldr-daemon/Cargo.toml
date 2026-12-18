@@ -23,6 +23,7 @@ serde_json = { workspace = true }
 kernal-api = { workspace = true, features = ["hash-sha256", "ipc-raw", "rt", "log-tracing", "log-appender", "log-subscriber"] }
 thiserror = { workspace = true }
 rusqlite = { workspace = true }
+fjall = { workspace = true }
 # soldr#2899: the daemon hosts zccache's embedded service, which is
 # unconditional API. It never enters zccache's standalone CLI or daemon
 # entry point. `mimalloc-allocator` is enabled so the RSS-ceiling watchdog
@@ -40,13 +41,8 @@ tokio-console = [
     "zccache/tokio-console",
 ]
 
-# Unix-only PID-liveness probe (kill(pid, 0)) and detached spawn
-# (setsid); Windows uses inline OpenProcess declarations.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+[dev-dependencies]
+kernal-api = { workspace = true, features = ["rt-test-util"] }
 
 [lints]
 workspace = true

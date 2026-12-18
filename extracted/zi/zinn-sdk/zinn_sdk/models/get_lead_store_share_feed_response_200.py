@@ -24,9 +24,9 @@ class GetLeadStoreShareFeedResponse200:
         resume (str):
         records (list[GetLeadStoreShareFeedResponse200RecordsItem]):
         suppressed (list[str]):
-        legal_desk_local_parts (list[str]): Owner order A322: the legal/complaint-desk local parts (privacy, legal,
-            dmca, gdpr, abuse ...). An address whose local part (any +tag dropped) is on this list is never mailed and never
-            sent to ZeroBounce, in any project; such leads are never in `records`.
+        legal_desk_local_parts (list[str]): The legal/complaint-desk local parts (privacy, legal, dmca, gdpr, abuse...).
+            An address whose local part (any +tag dropped) is on this list is never mailed and never sent to ZeroBounce, in
+            any project; such leads are never in `records`.
     """
 
     as_of: datetime.datetime

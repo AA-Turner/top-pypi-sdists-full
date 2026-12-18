@@ -17,7 +17,7 @@ class AiSiteAgentAllowance:
     """
     Attributes:
         tier (str): The tier this organization falls into.
-        monthly (int): Checks from the tier
+        monthly (int): Checks from the tier, per month.
         granted (int): Extra checks granted by staff that have not expired.
         total (int): `monthly` + `granted`.
         used (int): Billable checks used this period. Ticket and staff checks are never counted.

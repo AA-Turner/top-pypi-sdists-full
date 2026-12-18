@@ -14,7 +14,7 @@ T = TypeVar("T", bound="CdnSwapMoveBack")
 
 @_attrs_define
 class CdnSwapMoveBack:
-    """What a move back did (P6e-031).
+    """What a move back did.
 
     Attributes:
         swap (CdnSwap): A CDN move and what it is waiting for.

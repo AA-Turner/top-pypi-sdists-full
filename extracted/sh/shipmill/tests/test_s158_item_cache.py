@@ -8,14 +8,19 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from shipmill import doctor, item_cache, item_list, model
+from shipmill import doctor, item_cache, item_list, item_marks, model
+from shipmill.agent_marker import marked
 from shipmill.errors import ReleaseError
 from shipmill.item_cache import Cache, Mode
 from shipmill.model import ItemFacts, ItemRef, Kind, Known, Labels, Unread
+from shipmill.question_family import relay_pair
+
+from . import items, questions, threads, verdicts
 
 REPO = "acme/widget"
 OTHER = "acme/lib"
@@ -37,7 +42,34 @@ FINGERPRINT = {
     9: "140cd3a7b24db43ef402efc96fc94308062d1b9ad18ef475a587c0667d3e5a16",  # #2934: {Bk} keys, reverts from #1
     10: "e0fbbb7b78f99b6466b5f617536bf29e70e3c3e9ae07b875e2c1476aeefcf3b0",  # #2924: verdict ids, grouping
     11: "09e85d516999b759efde9a22a5145fb5b7de0982792e84697f841bbe21c17f2b",  # #2939: a pull request's fork
+    12: "ecd06540a97e54b6152046723d1d552600a79f4fd6c0a047176f281bbdff6201",  # spec 160 part 3: texts and marks
+    13: "ecd06540a97e54b6152046723d1d552600a79f4fd6c0a047176f281bbdff6201",  # #2960: relays and notes
+    14: "ecd06540a97e54b6152046723d1d552600a79f4fd6c0a047176f281bbdff6201",  # #2960: verdicts from markers
+    15: "ecd06540a97e54b6152046723d1d552600a79f4fd6c0a047176f281bbdff6201",  # #2960: builds and evidence from marks
+    16: "67e8564cc2cd2a9ffb52383dd737d28b597f583c956dfd6334cfa195a96ac20c",  # #2960: an upgrade read from its pair
+    17: "67e8564cc2cd2a9ffb52383dd737d28b597f583c956dfd6334cfa195a96ac20c",  # #2960: the thread kinds from pairs
+    18: "67e8564cc2cd2a9ffb52383dd737d28b597f583c956dfd6334cfa195a96ac20c",  # #2960: holds and reverts from pairs
+    19: "67e8564cc2cd2a9ffb52383dd737d28b597f583c956dfd6334cfa195a96ac20c",  # #2960: depends from readings
+    20: "41dd3ce1f4ddf0b555a1b97db960024ec718fa0a70d70e342665239e0d39c0fc",  # #2960: no VETO mark, no done
+    21: "3bcd463ebafd750ae5bb8a82bab8e7eddd15974b687f5016d8bab0ab2e43e21f",  # #2960: the slimmed Remark and ItemFacts
+    22: "36bf80e4f9fae3923a3b39b41bb24d18e9335e8587c6e3aae3288dbded6268f1",  # #3053: goals, their ref, kind and facts
+    23: "db3a2b4014353821dc0311a25c103d53aa40329714dc2758e0d05242fe30785f",  # #2918: verdicts, and all tables
 }
+
+
+LINK_COLUMNS = ("src", "dst", "kind", "seq", "dst_ref")
+TEXT_COLUMNS = ("item", "seq", "text", "login", "association", "bot", "at", "edited", "shipmill")
+MARK_COLUMNS = ("item", "seq", "line", "kind", "keys", "author", "at", "head")
+
+
+def decoded(encoded: item_cache.Encoded, row: dict[str, object] | None = None) -> Known:
+    """An item's rows decoded as the cache reads them back, its items row replaced by row"""
+    return item_cache.decode(
+        encoded.row if row is None else row,
+        [dict(zip(LINK_COLUMNS, link, strict=True)) for link in encoded.links],
+        [dict(zip(TEXT_COLUMNS, text, strict=True)) for text in encoded.texts],
+        [dict(zip(MARK_COLUMNS, mark, strict=True)) for mark in encoded.marks],
+    )
 
 
 def ref(number: int, repo: str = REPO) -> ItemRef:
@@ -81,6 +113,8 @@ class Forge:
                 blockers,
                 None if pull is None else pull.head,
                 None if pull is None else pull.rollup,
+                None if pull is None else f"branch-{facts.ref.number}",
+                pull is not None and pull.fork,
             )
         else:
             self.listed.get(facts.ref.repo.casefold(), {}).pop(facts.ref.number, None)
@@ -166,51 +200,30 @@ GIT_ENV = {
     "GIT_COMMITTER_EMAIL": "t@example.com",
 }
 
+APP = model.Author("app[bot]", model.Association.NONE, bot=True)
 DERIVED = {"state", "holder", "own", "chain", "walk", "verdict", "trusted", "due", "until_due", "body", "text", "note"}
 
 
 def test_s158_2_a_row_holds_the_facts_alone(tmp_path: Path, cache: Cache, forge: Forge) -> None:
-    said = model.Remark(
-        model.Author("roman", model.Association.OWNER),
-        T0,
-        mark=model.CommentMark.TRIAGE,
-        verdict=model.TriageVerdict(None, True, (model.GoalRef.parse("G-23"),)),
-    )
-    forge.put(issue(1, comments=(said,), labels=Labels.of(["bug"]), goal=model.GoalRef.parse("G-15")))
+    owner = model.Author("roman", model.Association.OWNER)
+    said = threads.remark(verdicts.verdict("implement", serves=("G-23",), repo=REPO), owner, T0, repo=REPO, id=11)
+    body = threads.item_body(owner, T0, repo=REPO, serves=["G-15"])
+    forge.put(issue(1, comments=(said,), labels=Labels.of(["bug"]), body=body))
     cache.read([ref(1)], max_age=DAY)
     row = rows(tmp_path / "shipmill")[f"{REPO}#1"]
     columns = set(row.keys())
     rest = json.loads(row["facts"])
-    assert columns == {"key", "repo", "kind", "open", "title", "updated_at", "closed_at", "goal", "project"} | {
+    assert columns == {"key", "repo", "kind", "open", "title", "updated_at", "closed_at", "project"} | {
         "read_at",
         "facts",
     }
     assert not (columns | set(rest)) & DERIVED
-    comment = rest["comments"][0]
-    assert set(comment) == {
-        "author",
-        "at",
-        "agent",
-        "mark",
-        "verdict",
-        "decision",
-        "handoff",
-        "holds",
-        "relay",
-        "reverted",
-        "check",
-        "done",
-    }
-    assert comment["verdict"] == {
-        "word": None,
-        "implement": True,
-        "serves": ["G-23"],
-        "plan": False,
-        "revisit": None,
-        "lead": [],
-        "hits": None,
-        "grouped": [],
-    }  # what the read parsed, not its text
+    assert "comments" not in rest and "check" not in rest and "depends" not in rest  # S-160-18: no field per kind
+    db = sqlite3.connect(tmp_path / "shipmill" / item_cache.NAME)
+    marks = [tuple(r) for r in db.execute("SELECT seq, kind, keys FROM marks ORDER BY seq, line")]
+    db.close()
+    assert marks[0][:2] == (0, "item") and json.loads(marks[0][2]) == {"serves": "G-15"}
+    assert (marks[2][:2], json.loads(marks[2][2])) == ((1, "verdict"), {"word": "implement", "serves": "G-23"})
 
 
 def test_s158_3_the_list_read_deletes_exactly_the_three_stale_rows(cache: Cache, forge: Forge, clock: Clock) -> None:
@@ -250,8 +263,8 @@ def test_s158_4_a_change_to_the_facts_shape_fails_until_the_schema_is_raised() -
     shape = item_cache.fingerprint()
     digest = hashlib.sha256("\n".join(shape).encode()).hexdigest()
     assert digest == FINGERPRINT[item_cache.SCHEMA], "model.ItemFacts changed: raise item_cache.SCHEMA"
-    assert "ItemFacts.comments: tuple[shipmill.model.Remark, ...]" in shape
-    assert any(line.startswith("CommentMark: [") for line in shape)
+    assert "ItemFacts.comments: tuple[Remark, ...]" in shape
+    assert "ItemFacts.body: TextFacts | None" in shape and "Remark.marks: tuple[Marker, ...]" in shape
 
 
 def test_s158_4_a_change_to_a_markers_extraction_fails_until_the_schema_is_raised() -> None:
@@ -260,7 +273,8 @@ def test_s158_4_a_change_to_a_markers_extraction_fails_until_the_schema_is_raise
     node = {
         "number": 7,
         "title": "Plans page",
-        "body": "Serves: G-2\n\nDepends on #5",
+        "body": items.body("Depends on #5", serves=("G-2",)),  # shipmill's own body, its pair (spec 160)
+        "createdAt": "2026-12-01T09:00:00Z",
         "updatedAt": "2026-12-01T10:00:00Z",
         "author": {"__typename": "User", "login": "roman"},
         "authorAssociation": "OWNER",
@@ -270,25 +284,25 @@ def test_s158_4_a_change_to_a_markers_extraction_fails_until_the_schema_is_raise
         "comments": {
             "nodes": [
                 {
-                    "body": "<!-- shipmill:needs-decision -->\n@roman Decision needed: which?\n\n1. --x\n2. --y",
+                    "body": questions.question("which?", ("--x", "--y"), to="roman"),
                     "createdAt": "2026-12-01T10:30:00Z",
                     "author": {"__typename": "Bot", "login": "shipmill-acme"},
                     "authorAssociation": "NONE",
                 },
                 {
-                    "body": "Triage: **implement**. Serves: G-2.\n\nWaits on #6.",
+                    "body": verdicts.verdict("implement", ".\n\nWaits on #6.", serves=("G-2",)),
                     "createdAt": "2026-12-01T11:00:00Z",
                     "author": {"__typename": "Bot", "login": "shipmill-acme"},
                     "authorAssociation": "NONE",
                 },
                 {
-                    "body": "<!-- shipmill:handoff -->\n> Run the check\n\n<!-- shipmill:agent -->",
+                    "body": threads.handoff(threads.quote("Run the check"), step="Run the check"),
                     "createdAt": "2026-12-02T11:00:00Z",
                     "author": {"__typename": "User", "login": "roman"},
                     "authorAssociation": "OWNER",
                 },
                 {
-                    "body": "Decision by `@roman`\n\n3. --z\n\n<!-- shipmill:agent -->",
+                    "body": marked(relay_pair("o/r", by="roman", option=3, refused="format")),
                     "createdAt": "2026-12-03T11:00:00Z",
                     "author": {"__typename": "Bot", "login": "shipmill-acme"},
                     "authorAssociation": "NONE",
@@ -309,108 +323,26 @@ def test_s158_4_a_change_to_a_markers_extraction_fails_until_the_schema_is_raise
         "parent": None,
     }
     facts = triage.issue_facts(node, ("acme", "widget"))
-    row, links = item_cache.encode(facts, T0)
+    encoded = item_cache.encode(facts, T0)
+    row, links = encoded.row, encoded.links
     assert json.loads(str(row["facts"])) == {
         "ref": "acme/widget#7",
         "labels": ["bug"],
         "author": ["roman", "OWNER", False],
-        "comments": [
-            {
-                "author": ["shipmill-acme[bot]", "NONE", True],
-                "at": "2026-12-01T10:30:00+00:00",
-                "agent": False,
-                "mark": "question",
-                "verdict": None,
-                "decision": None,
-                "handoff": None,
-                "holds": [],
-                "relay": None,
-                "reverted": None,
-                "done": False,
-                "check": None,
-            },
-            {
-                "author": ["shipmill-acme[bot]", "NONE", True],
-                "at": "2026-12-01T11:00:00+00:00",
-                "agent": False,
-                "mark": "triage",
-                "verdict": {
-                    "word": None,
-                    "implement": True,
-                    "serves": ["G-2"],
-                    "plan": False,
-                    "revisit": None,
-                    "lead": ["G-2"],
-                    "hits": None,
-                    "grouped": [],
-                },
-                "decision": None,
-                "handoff": None,
-                "holds": ["acme/widget#6"],
-                "relay": None,
-                "reverted": None,
-                "done": False,
-                "check": None,
-            },
-            {
-                "author": ["roman", "OWNER", False],
-                "at": "2026-12-02T11:00:00+00:00",
-                "agent": True,
-                "mark": "handoff",
-                "verdict": None,
-                "decision": None,
-                "handoff": "Run the check",
-                "holds": [],
-                "relay": None,
-                "reverted": None,
-                "done": False,
-                "check": None,
-            },
-            {
-                "author": ["shipmill-acme[bot]", "NONE", True],
-                "at": "2026-12-03T11:00:00+00:00",
-                "agent": True,
-                "mark": "relay",
-                "verdict": None,
-                "decision": None,
-                "handoff": None,
-                "holds": [],
-                "relay": {"by": "roman", "veto": False, "refusals": ["format"]},
-                "reverted": None,
-                "done": False,
-                "check": None,
-            },
-            {
-                "author": ["amy", "NONE", False],
-                "at": "2026-12-04T11:00:00+00:00",
-                "agent": False,
-                "mark": None,
-                "verdict": None,
-                "decision": None,
-                "handoff": None,
-                "holds": [],
-                "relay": None,
-                "reverted": None,
-                "done": True,
-                "check": None,
-            },
-        ],
         "pull": None,
-        "upgrade": None,
         "closed_as": None,
-        "check": False,
         "close": None,
         "child_count": 0,
-        "builds": None,
-        "evidence": [],
         "blocked_by": ["acme/lib#4"],
-        "depends": {"refs": ["acme/widget#5"], "malformed": [], "unfilled": []},
         "pulls": [],
         "assignees": ["amy"],
         "milestone": "1.5.0",
-    }, "a marker's extraction changed: raise item_cache.SCHEMA"
-    assert row["goal"] == "G-2"
-    assert [(dst, kind) for _, dst, kind, _, _ in links] == [("acme/lib#4", "waits_on"), ("acme/widget#5", "waits_on")]
+    }, "a row's facts changed: raise item_cache.SCHEMA"
+    # S-160-19: what each text says is its marks rows, its keys as its line spells them
+    kinds = [(seq, kind) for _, seq, _, kind, _, _, _, head in encoded.marks if head]
+    assert kinds == [(0, "item"), (1, "needs-decision"), (2, "verdict"), (3, "handoff"), (4, "relay")]
+    assert item_marks.goal_of(facts, None) == model.GoalRef.parse("G-2")
+    assert [(dst, kind) for _, dst, kind, _, _ in links] == [("acme/lib#4", "waits_on")]
 
 
 def test_s158_5_a_read_lists_once_and_reads_only_what_is_missing_or_old(
@@ -569,7 +501,6 @@ def test_item_cache_the_codec_round_trips_facts_and_refuses_what_a_type_refuses(
         Kind.ISSUE,
         title="Plans page",
         updated_at=iso(T0),
-        goal=model.GoalRef.parse("G-2"),
         project=ref(3),
         waits_on=(ref(9), ref(4, OTHER), ref(5)),
         parent=ref(2, OTHER),
@@ -578,14 +509,8 @@ def test_item_cache_the_codec_round_trips_facts_and_refuses_what_a_type_refuses(
         labels=Labels.of(["Bug", "role:maintainer"]),
         author=model.Author("roman", model.Association.OWNER),
         comments=(
-            model.Remark(
-                model.Author("app[bot]", model.Association.NONE),
-                T0,
-                agent=True,
-                mark=model.CommentMark.NOTE,
-                decision=model.DecisionNote("roman", "ship it", "the next release"),
-                holds=(ref(9),),
-            ),
+            threads.remark(questions.note("ship it", by="roman", until="the next release"), APP, T0, repo=REPO, id=12),
+            threads.remark(threads.waits_on(str(ref(9)), repo=REPO), APP, T0, repo=REPO),
         ),
     )
     forge.put(facts)
@@ -593,38 +518,31 @@ def test_item_cache_the_codec_round_trips_facts_and_refuses_what_a_type_refuses(
     cache.read([ref(7), ref(20)], max_age=DAY)
     assert cache.known(ref(7)) == Known(facts, T0)
     assert cache.known(ref(20)) == Known(forge.facts[ref(20)], T0)
-    row, links = item_cache.encode(facts, T0)
-    bad = {**row, "goal": "goal two"}
-    with pytest.raises(ReleaseError, match="no goal id"):
-        item_cache.decode(
-            bad, [dict(zip(("src", "dst", "kind", "seq", "dst_ref"), link, strict=True)) for link in links]
-        )
-    with pytest.raises(ReleaseError, match="doesn't parse"):
-        item_cache.decode(
-            row, [{"src": row["key"], "dst": "acme/widget#9", "kind": "blocks", "seq": 0, "dst_ref": "acme/widget#9"}]
-        )
+    encoded = item_cache.encode(facts, T0)
+    bad = {**encoded.row, "facts": str(encoded.row["facts"]).replace('"acme/widget#7"', '"acme/widget#seven"')}
     with pytest.raises(ReleaseError):
-        item_cache.decode({**row, "facts": str(row["facts"]).replace('"OWNER"', '"OWNERS"', 1)}, [])
+        decoded(encoded, bad)
+    wrong = [("acme/widget#7", "acme/widget#9", "blocks", 0, "acme/widget#9")]
+    with pytest.raises(ReleaseError, match="doesn't parse"):
+        decoded(replace(encoded, links=wrong))
+    with pytest.raises(ReleaseError):
+        decoded(replace(encoded, texts=[(*t[:4], "OWNERS", *t[5:]) for t in encoded.texts]))
 
 
 @pytest.mark.parametrize("login", ["legacy-", "old--name", "jane_acme"])
 def test_item_cache_a_login_github_serves_round_trips(cache: Cache, forge: Forge, login: str) -> None:
     author = model.Author(login, model.Association.CONTRIBUTOR)
-    remark = model.Remark(author, T0, mark=model.CommentMark.NOTE, decision=model.DecisionNote(login, "ship it"))
+    remark = threads.remark(questions.note("ship it", by=login), author, T0, repo=REPO)
     facts = issue(8, author=author, comments=(remark,))
     forge.put(facts)
     cache.read([ref(8)], max_age=DAY)
     assert cache.known(ref(8)) == Known(facts, T0)
-    row, links = item_cache.encode(facts, T0)
-    decoded = item_cache.decode(
-        row, [dict(zip(("src", "dst", "kind", "seq", "dst_ref"), link, strict=True)) for link in links]
-    )
-    assert decoded == Known(facts, T0)
+    assert decoded(item_cache.encode(facts, T0)) == Known(facts, T0)
 
 
 def test_s158_25_each_link_row_comes_from_a_relation_field(cache: Cache, forge: Forge) -> None:
     facts = issue(1, waits_on=(ref(2),), parent=ref(3), children=(ref(4),), closes=(ref(5),))
-    _, links = item_cache.encode(facts, T0)
+    links = item_cache.encode(facts, T0).links
     assert [(dst, kind) for _, dst, kind, _, _ in links] == [
         ("acme/widget#2", "waits_on"),
         ("acme/widget#3", "parent"),
@@ -655,14 +573,19 @@ def test_s158_27_the_list_read_reads_a_pulls_head_and_rollup() -> None:
         "updatedAt": iso(T0),
         "labels": {"nodes": []},
         "headRefOid": HEAD_A,
+        "headRefName": "fix/x",
+        "isCrossRepository": False,
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]},
     }
     found = item_list.listed(node, Kind.PULL)
     assert (found.head, found.rollup) == (HEAD_A, model.Rollup.FAILURE)
+    assert (found.branch, found.fork) == ("fix/x", False)  # S-161-4: the stack clause's head branch
     bare = item_list.listed({**node, "commits": {"nodes": [{"commit": {"statusCheckRollup": None}}]}}, Kind.PULL)
     assert bare.rollup is None
     with pytest.raises(ReleaseError, match="headRefOid"):
         item_list.listed({**node, "headRefOid": "nope"}, Kind.PULL)
+    with pytest.raises(ReleaseError, match="headRefName and isCrossRepository"):
+        item_list.listed({**node, "isCrossRepository": "no"}, Kind.PULL)
 
 
 def test_s158_28_another_repos_item_lists_its_repo_once(cache: Cache, forge: Forge, clock: Clock) -> None:

@@ -251,12 +251,14 @@ impl<'edit, 'doc> Cursor<'edit, 'doc> {
 
     /// Request a style for the selected scalar.
     ///
-    /// For a variant written with [`crate::with::yaml_tag`] in this transaction,
-    /// the style must preserve the payload's implicit type. Serde can buffer
-    /// the payload before selecting the variant.
+    /// Serde can read `!Port 80` and `!Port '80'` as different payloads of
+    /// a [`crate::with::yaml_tag`] enum. If the serializer writes a variant
+    /// or Serde buffers one when reading the edited document, the style must
+    /// preserve the payload's implicit type.
     ///
     /// # Errors
     /// Returns an error if the node is not a scalar or the style changes its YAML type.
+    /// A type change in a buffered enum payload can also fail the edit at commit.
     /// The edit fails at commit if the requested style cannot represent the final value.
     pub fn set_scalar_style(&mut self, style: ScalarStyle) -> Result<(), Error> {
         self.context
@@ -307,24 +309,6 @@ impl<'doc> MappingMut<'_, 'doc> {
             state,
             context,
         })
-    }
-
-    /// Borrow the mapping at `name`, inserting an empty mapping if the key is absent.
-    ///
-    /// # Errors
-    /// Returns an error if an existing value is not a mapping, the key is ambiguous,
-    /// or an editing limit is exceeded. Existing values are never replaced.
-    pub fn ensure_mapping(&mut self, name: &str) -> Result<MappingMut<'_, 'doc>, Error> {
-        self.entry(name)?.or_mapping()
-    }
-
-    /// Borrow the sequence at `name`, inserting an empty sequence if the key is absent.
-    ///
-    /// # Errors
-    /// Returns an error if an existing value is not a sequence, the key is ambiguous,
-    /// or an editing limit is exceeded. Existing values are never replaced.
-    pub fn ensure_sequence(&mut self, name: &str) -> Result<SequenceMut<'_, 'doc>, Error> {
-        self.entry(name)?.or_sequence()
     }
 
     /// Set the value at string key `name`, appending the entry if absent.

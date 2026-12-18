@@ -10,23 +10,26 @@ requests run against loopback fixtures.
 """
 
 import base64
+import json
+import select
+import socket
+import subprocess
+import sys
+import time
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from itertools import pairwise
-import json
-import os
 from pathlib import Path
-import select
-import socket
-import subprocess
-import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
-import time
 from urllib.request import urlopen
 from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "src"))
+from soldr import _env  # noqa: E402
+from soldr._env import EnvKey  # noqa: E402
 
 CACHE = "/twirp/github.actions.results.api.v1.CacheService/"
 ARTIFACT = "/twirp/github.actions.results.api.v1.ArtifactService/"
@@ -81,7 +84,9 @@ def process(*args, **kwargs):
 def startup_line(child, stream, marker):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        ready, _, _ = select.select([stream], [], [], max(0, deadline - time.monotonic()))
+        ready, _, _ = select.select(
+            [stream], [], [], max(0, deadline - time.monotonic())
+        )
         if not ready:
             break
         line = stream.readline()
@@ -93,34 +98,37 @@ def startup_line(child, stream, marker):
 
 
 def token(reference):
-    claims = base64.urlsafe_b64encode(json.dumps({"scp": "Actions.Results:1:2"}).encode())
+    claims = base64.urlsafe_b64encode(
+        json.dumps({"scp": "Actions.Results:1:2"}).encode()
+    )
     return f"e30.{claims.decode().rstrip('=')}.{sha256(reference.encode()).hexdigest()}"
 
 
 def run_action(root, action, gateway, reference, key, *, expect_hit=None):
     output = root / "output"
     output.write_text("")
-    env = {
-        **os.environ,
-        "NO_PROXY": "127.0.0.1",
-        "ACTIONS_RESULTS_URL": gateway + "/",
-        "ACTIONS_RUNTIME_TOKEN": token(reference),
-        "ACTIONS_CACHE_SERVICE_V2": "true",
-        "GITHUB_EVENT_NAME": "push",
-        "GITHUB_REF": reference,
-        "GITHUB_WORKSPACE": str(root),
-        "GITHUB_OUTPUT": str(output),
-        "GITHUB_REPOSITORY": "forge-ci/soldr",
-        "GITHUB_RUN_ID": "1",
-        "RUNNER_TEMP": str(root),
-        "INPUT_KEY": key,
-        "INPUT_NAME": key,
-        "INPUT_PATH": "payload",
-        "INPUT_COMPRESSION-LEVEL": "0",
-        "INPUT_OVERWRITE": "false",
-        "INPUT_INCLUDE-HIDDEN-FILES": "false",
-        "INPUT_IF-NO-FILES-FOUND": "error",
-    }
+    env = _env.child_env(
+        values={
+            EnvKey.NO_PROXY: "127.0.0.1",
+            EnvKey.ACTIONS_RESULTS_URL: gateway + "/",
+            EnvKey.ACTIONS_RUNTIME_TOKEN: token(reference),
+            EnvKey.ACTIONS_CACHE_SERVICE_V2: "true",
+            EnvKey.GITHUB_EVENT_NAME: "push",
+            EnvKey.GITHUB_REF: reference,
+            EnvKey.GITHUB_WORKSPACE: str(root),
+            EnvKey.GITHUB_OUTPUT: str(output),
+            EnvKey.GITHUB_REPOSITORY: "forge-ci/soldr",
+            EnvKey.GITHUB_RUN_ID: "1",
+            EnvKey.RUNNER_TEMP: str(root),
+            EnvKey.INPUT_KEY: key,
+            EnvKey.INPUT_NAME: key,
+            EnvKey.INPUT_PATH: "payload",
+            EnvKey.INPUT_COMPRESSION_LEVEL: "0",
+            EnvKey.INPUT_OVERWRITE: "false",
+            EnvKey.INPUT_INCLUDE_HIDDEN_FILES: "false",
+            EnvKey.INPUT_IF_NO_FILES_FOUND: "error",
+        }
+    )
     with TemporaryFile(mode="w+t") as log:
         result = subprocess.run(
             ["node", str(root / f"{action}.js")],
@@ -187,7 +195,9 @@ class Origin(BaseHTTPRequestHandler):
     def do_POST(self):
         raw_body = self.rfile.read(int(self.headers["Content-Length"]))
         body = json.loads(raw_body)
-        self.server.requests.append((self.path, body, self.headers.get("Authorization")))
+        self.server.requests.append(
+            (self.path, body, self.headers.get("Authorization"))
+        )
         response = {"ok": False}
         if self.path == LOOKUP and body["key"] == "outage":
             proxy = self.server.proxy
@@ -216,7 +226,10 @@ class Origin(BaseHTTPRequestHandler):
         byte_range = self.headers.get("x-ms-range") or self.headers.get("range")
         if byte_range:
             start, end = byte_range.removeprefix("bytes=").split("-")
-            start, end = int(start), min(int(end) if end else len(data) - 1, len(data) - 1)
+            start, end = (
+                int(start),
+                min(int(end) if end else len(data) - 1, len(data) - 1),
+            )
             self.reply(
                 206,
                 data[start : end + 1],
@@ -264,17 +277,20 @@ def scenario(root, executable, module):
                 "--exact",
                 f"{module.split('::', 1)[1]}::actions_cache_v4_proxy_child",
                 "--nocapture",
-                env={
-                    **os.environ,
-                    "SOLDR_TEST_ACTIONS_STORE": str(store),
-                    "SOLDR_TEST_ACTIONS_ORIGIN": origin_url,
-                },
+                env=_env.child_env(
+                    values={
+                        EnvKey.SOLDR_TEST_ACTIONS_STORE: str(store),
+                        EnvKey.SOLDR_TEST_ACTIONS_ORIGIN: origin_url,
+                    }
+                ),
                 stdout=subprocess.PIPE,
                 bufsize=0,
             )
         )
         origin.proxy = proxy
-        backend = startup_line(proxy, proxy.stdout, b"proxy=").split(b"=", 1)[1].decode()
+        backend = (
+            startup_line(proxy, proxy.stdout, b"proxy=").split(b"=", 1)[1].decode()
+        )
         # The fixture uses the runner gateway's named-location 502/503/504
         # fallback. Route saves locally here to exercise Soldr's save API.
         local = f"proxy_pass http://{backend};"
@@ -339,7 +355,10 @@ def exercise(root, store, fallback, gateway, proxy, requests, uploads):
     for ref in (PR2, MAIN):
         run_action(root, "restore-only", gateway, ref, "pr-cache", expect_hit=False)
         assert not payload.exists()
-    assert [request[2] for request in requests] == [f"Bearer {token(PR2)}", f"Bearer {token(MAIN)}"]
+    assert [request[2] for request in requests] == [
+        f"Bearer {token(PR2)}",
+        f"Bearer {token(MAIN)}",
+    ]
 
     run_action(root, "restore-only", gateway, PR1, "outage", expect_hit=True)
     assert proxy.poll() is not None and payload.read_text() == "default archive"

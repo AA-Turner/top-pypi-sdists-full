@@ -35,7 +35,7 @@ T = TypeVar("T", bound="AdsConnectionSettingsUpdate")
 
 @_attrs_define
 class AdsConnectionSettingsUpdate:
-    """One connected account's autopilot settings (UI1, za-18). Only what is sent changes. Plan rules: `auto` in `modes`,
+    """One connected account's autopilot settings. Only what is sent changes. Plan rules: `auto` in `modes`,
     `hold_until_sale` and `roas_target_pct` need autopilot (Starter and above); more than one language in `markets` and
     turning `competitor_automation` on need Pro and above. Turning a thing off is never refused.
 
@@ -62,13 +62,13 @@ class AdsConnectionSettingsUpdate:
             auto_push_tests (bool | Unset):
             push_test_max_running (int | Unset):
             push_test_confidence_pct (int | Unset):
-            budget_raise_mode (AdsBudgetRaiseMode | Unset): za-144 — a converting campaign held back by its budget (≥50% of
+            budget_raise_mode (AdsBudgetRaiseMode | Unset): A converting campaign held back by its budget (≥50% of
                 impressions lost to budget at a cost per conversion at or below the account's, 7 days): `auto` raises it +25% by
-                itself, `suggest` (the default) queues the raise for approval, `off` only flags it (za-142). Never a budget
-                changed in the last 7 days; the spend ceiling always wins.
+                itself, `suggest` (the default) queues the raise for approval, `off` only flags it. Never a budget changed in
+                the last 7 days; the spend ceiling always wins.
             budget_raise_scope (AdsConnectionSettingsUpdateBudgetRaiseScope | Unset):
-            budget_raise_built (bool | Unset): za-111: campaigns Zinn® Ads built are raised by themselves while the
-                autopilot is on. Turning it back on counts from that moment (nothing back-dated).
+            budget_raise_built (bool | Unset): Campaigns Zinn® Ads built are raised by themselves while the autopilot is on.
+                Turning it back on counts from that moment (nothing back-dated).
             budget_raise_campaigns (AdsConnectionSettingsUpdateBudgetRaiseCampaigns | Unset): Google campaign id (digits) →
                 mode, at most 500. Setting `auto` (for all or for a campaign) needs autopilot (Starter and above).
             pacing_mode (AdsPacingMode | Unset): za-N17 — when the month-end spend forecast drifts beyond
@@ -78,17 +78,16 @@ class AdsConnectionSettingsUpdate:
                 only warns.
             pacing_deviation_pct (int | Unset):
             pacing_target_minor (int | None | Unset):
-            pacing_strategy (AdsPacingStrategy | Unset): za-199 (BUDGETMV1) — how the month's money is spread over its days:
-                `even` (the same each day), `day_of_week` (the account's own weekday pattern over the last 28 days; the forecast
-                runs on it too), `front_loaded` (each day weighted by the days left, the 1st heaviest). The correction scales
-                the budgets to today's share of what is left.
+            pacing_strategy (AdsPacingStrategy | Unset): How the month's money is spread over its days: `even` (the same
+                each day), `day_of_week` (the account's own weekday pattern over the last 28 days; the forecast runs on it too),
+                `front_loaded` (each day weighted by the days left, the 1st heaviest). The correction scales the budgets to
+                today's share of what is left.
             pacing_change_cap_pct (int | Unset):
             pacing_rollover (bool | Unset):
             pacing_pause_over (bool | Unset):
             pacing_minimums (AdsConnectionSettingsUpdatePacingMinimums | Unset):
             tidy_paused_days (int | None | Unset):
-            shield_min_clicks (int | None | Unset): IPROTATE (za-59). null = recommended. `422 badShieldSetting` outside the
-                bounds.
+            shield_min_clicks (int | None | Unset): Null = recommended. `422 badShieldSetting` outside the bounds.
             shield_stale_days (int | None | Unset):
             shield_waste_min_clicks (int | None | Unset):
             tidy_paused_mode (AdsConnectionSettingsUpdateTidyPausedMode | Unset): Setting `auto` needs autopilot (Starter
@@ -96,8 +95,8 @@ class AdsConnectionSettingsUpdate:
             conversion_lag_days (int | None | Unset):
             cta_words (list[str] | Unset): Trimmed and de-duplicated; more than 10 or one over 60 characters is `422
                 badCtaWords`.
-            free_plan_campaigns (list[str] | Unset): za-251: Google campaign ids whose product has a free plan / free
-                listing (replaces the list; digits only, de-duplicated). Anything else is `422 badFreePlanCampaigns`.
+            free_plan_campaigns (list[str] | Unset): Google campaign ids whose product has a free plan / free listing
+                (replaces the list; digits only, de-duplicated). Anything else is `422 badFreePlanCampaigns`.
             offer_profiles (AdsConnectionSettingsUpdateOfferProfiles | Unset): OFFERFIT: `{campaign_id: profile | null}` —
                 the customer's own words for what a campaign sells (`sells` required, up to 20 items of 120 characters each);
                 `null` resets it to the automatic profile. Campaigns not named are unchanged. No `sells` is `422
@@ -106,8 +105,8 @@ class AdsConnectionSettingsUpdate:
                 account currency); null = back to the recommended value. Out of range is `422 badWasteSetting`.
             cluster_min_terms (int | None | Unset): WASTEFIX r3 — the customer's own cluster size; null = back to the
                 recommended 5. Out of range is `422 badWasteSetting`.
-            focus_min_conversions (int | None | Unset): ADSFOCUS-GUARD (za-258) — the customer's own floor of account
-                conversions for the campaign-focus switch; null = back to the recommended 15. Out of range is `422 badLimit`.
+            focus_min_conversions (int | None | Unset): The customer's own floor of account conversions for the campaign-
+                focus switch; null = back to the recommended 15. Out of range is `422 badLimit`.
             excluded_countries (list[str] | Unset): ISO 3166-1 alpha-2 codes Google can target; anything else is `422
                 badExcludedCountries`.
             country_waste_mode (AdsConnectionSettingsUpdateCountryWasteMode | Unset):
@@ -119,12 +118,12 @@ class AdsConnectionSettingsUpdate:
             country_cut_rate_pct (int | Unset):
             country_cut_keep (list[str] | Unset): ISO 3166-1 alpha-2 codes Google can target; anything else is `422
                 badCountryCutSetting`.
-            business_type (AdsBusinessType | Unset): BUILDL2 (za-153) — the kind of business the account sells for; it
-                decides which conversion action is each signal-ladder stage's signal by default (by Google's conversion-action
-                category) and how long the truth (stage 3) takes to arrive. `""` = not chosen (every category is read). Changes
-                what is measured, never what is written.
-            ladder_signals (AdsLadderSignals | Unset): BUILDL2 (za-153) — the customer's own choice of signal per stage:
-                `"1"` (sign-up / lead), `"2"` (activation / qualified), `"3"` (paid) → conversion action resource names
+            business_type (AdsBusinessType | Unset): The kind of business the account sells for; it decides which conversion
+                action is each signal-ladder stage's signal by default (by Google's conversion-action category) and how long the
+                truth (stage 3) takes to arrive. `""` = not chosen (every category is read). Changes what is measured, never
+                what is written.
+            ladder_signals (AdsLadderSignals | Unset): The customer's own choice of signal per stage: `"1"` (sign-up /
+                lead), `"2"` (activation / qualified), `"3"` (paid) → conversion action resource names
                 (`customers/<id>/conversionActions/<id>`), at most 50 each, an action on one stage only; a stage left out
                 follows the business type. `422 badLadderSetting` otherwise.
             campaign_ladder (AdsCampaignLadder | Unset): BUILDL3 (gap a) — one account can sell two kinds of thing (hosting

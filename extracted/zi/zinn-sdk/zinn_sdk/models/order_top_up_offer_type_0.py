@@ -11,7 +11,7 @@ T = TypeVar("T", bound="OrderTopUpOfferType0")
 
 @_attrs_define
 class OrderTopUpOfferType0:
-    """`getOrderPaymentOptions` only (DAY-0842). The credit a saved card would add so account credit pays this whole order
+    """`getOrderPaymentOptions` only. The credit a saved card would add so account credit pays this whole order
     (`topUpAndPayOrder`); `null` when not offered (settled, credit already covers it, a reseller's client, or the card
     rail cannot pay it).
 

@@ -8,13 +8,13 @@ from collections.abc import Collection, Mapping
 from datetime import datetime
 from typing import Any
 
-from pydantic import Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from probe.foundation.compat.compat import StrEnum
 from .live.attempt import AttemptEnd, AttemptKind, AttemptOutcome, AttemptProgress, AttemptStart
 from .outcome import SampleSplit
 from .result import SampleErrorReason
-from .samples import MAX_KEY_CHARS, Sample
+from .samples import MAX_KEY_CHARS, MAX_TRIAL_FILES, MAX_TRIAL_PATH_CHARS, Sample
 from .task import MAX_TASK_KEY_CHARS, Scenario
 
 
@@ -158,6 +158,28 @@ _SAMPLE_PART = Sample.project(
 
 #: What every part carries whatever its role.
 _ALWAYS_SENT = frozenset({"key", "role", "seal_step"})
+#: The roles whose part may name files to link (`files_to_link`): those that own `environment`.
+_LINKING_ROLES = (_HARBOR, _GENERATOR)
+
+
+class FileToLink(BaseModel):
+    """A file a part names by its stored name because its upload had not landed when the part went (EL N17): the
+    server links it to the part's `environment` once stored, and answers 503 `files_pending` until then, for at most
+    an hour after `named_at`. Never stored on the part itself."""
+
+    #: The run file's name (`samples/e<epoch>/<attempt key>/<file>`).
+    name: str = Field(min_length=1, max_length=MAX_TRIAL_PATH_CHARS)
+    #: Its `TrialFile.path` and `role` once linked.
+    path: str = Field(max_length=MAX_TRIAL_PATH_CHARS)
+    role: str = Field(max_length=64)
+    kind: str | None = Field(default=None, max_length=32)
+    #: The bytes' digest when the SDK knows it: only that version links (another version is not this file).
+    sha256: str | None = Field(default=None, max_length=128)
+    #: When the part named it (unix seconds, the SDK's clock): bounds the wait, so a file never stored cannot hold
+    #: its run's later writes forever.
+    named_at: float = Field(ge=0)
+    #: Linked as a log (`environment.logs`), else an output.
+    is_log: bool = False
 
 
 def find_foreign_fields(role: PartRole, fields: dict) -> list[str]:
@@ -181,6 +203,8 @@ class SamplePartIn(_SAMPLE_PART):
     end: AttemptEnd | None = None
     #: The producer key of the attempt this one replaces (Harbor `retry_of`): that one reads superseded.
     supersedes_key: str | None = Field(default=None, max_length=MAX_KEY_CHARS)
+    #: Files whose upload had not landed when this part went (EL N17): linked into `environment` by the server.
+    files_to_link: list[FileToLink] = Field(default_factory=list, max_length=2 * MAX_TRIAL_FILES)
     #: Fields it sent that its role does not own (`FIELD_OWNERS`), taken off it: the writer counts them.
     _stripped_fields: tuple[str, ...] = PrivateAttr(default=())
 
@@ -193,6 +217,8 @@ class SamplePartIn(_SAMPLE_PART):
         fields = {name: getattr(self, name) for name in type(self).model_fields if name not in _ALWAYS_SENT}
         # Stripped, never refused (D20): a 422 would cost every other part, seal and task of the batch.
         self._stripped_fields = tuple(find_foreign_fields(self.role, fields))
+        if self.files_to_link and self.role not in _LINKING_ROLES:
+            self._stripped_fields += ("files_to_link",)
         for name in self._stripped_fields:
             object.__setattr__(self, name, type(self).model_fields[name].get_default(call_default_factory=True))
             self.__pydantic_fields_set__.discard(name)
@@ -238,7 +264,7 @@ class SamplePartIn(_SAMPLE_PART):
         stays in flight. Reads unchecked fields too (a dropped part's, `model_construct`), as `is_final` does."""
         if self.split not in (SampleSplit.EVAL, SampleSplit.SFT):  # an unchecked part's junk split names neither
             return False
-        if self.metrics or self.extras:
+        if self.metrics or self.extras or getattr(self, "files_to_link", None):
             return True
         environment = self.environment  # a model, or an unchecked part's map (anything else holds no files)
         found = environment if isinstance(environment, Mapping) else getattr(environment, "__dict__", None) or {}

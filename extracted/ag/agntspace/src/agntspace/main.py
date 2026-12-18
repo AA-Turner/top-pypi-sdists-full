@@ -4344,12 +4344,12 @@ async def lifespan(app: FastAPI):
     )
     app.state.finance_inbox_watcher = finance_inbox_watcher
 
-    from agntspace.automation.file_inboxes import FileInboxes
+    from agntspace.automation.file_inboxes import OperatorInboxes
     from agntspace.automation.inbox_setup import ManagedInboxes
 
     _file_config = os.environ.get("AGNTSPACE_FILE_INBOX_CONFIG", "").strip()
     app.state.file_inboxes = (
-        FileInboxes(Path(_file_config), settings.root_dir, settings_service, activity_logger)
+        OperatorInboxes(Path(_file_config), settings.root_dir, settings_service, activity_logger)
         if _file_config else
         ManagedInboxes(settings.app_dir, settings.root_dir, settings_service, activity_logger)
     )

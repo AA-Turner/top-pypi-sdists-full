@@ -67,12 +67,12 @@ def sync_detailed(
     into it before decoding anything, and refuses a bad signature, an unknown `key_id`, another
     `format`, or a catalogue older than the one it already has. Cacheable for an hour.
 
-    The catalogue keeps itself current (owner decision 2026-10-13): a daily workflow reads every
-    provider's model list, adds new models, keeps the newest two of each family `current` and marks
-    older ones `retiring` with the `successor` a saved choice should move to, then re-signs and stores a
-    new release — which this endpoint serves within the hour, with no deploy. Each model carries
-    `family`, `released`, `status`, `capabilities`, `max_output_tokens` and its price; image models are
-    listed under `image_models`, and `recommended` includes an `image` task.
+    The catalogue keeps itself current: a daily workflow reads every provider's model list, adds new
+    models, keeps the newest two of each family `current` and marks older ones `retiring` with the
+    `successor` a saved choice should move to, then re-signs and stores a new release — which this
+    endpoint serves within the hour, with no deploy. Each model carries `family`, `released`, `status`,
+    `capabilities`, `max_output_tokens` and its price; image models are listed under `image_models`, and
+    `recommended` includes an `image` task.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -108,12 +108,12 @@ def sync(
     into it before decoding anything, and refuses a bad signature, an unknown `key_id`, another
     `format`, or a catalogue older than the one it already has. Cacheable for an hour.
 
-    The catalogue keeps itself current (owner decision 2026-10-13): a daily workflow reads every
-    provider's model list, adds new models, keeps the newest two of each family `current` and marks
-    older ones `retiring` with the `successor` a saved choice should move to, then re-signs and stores a
-    new release — which this endpoint serves within the hour, with no deploy. Each model carries
-    `family`, `released`, `status`, `capabilities`, `max_output_tokens` and its price; image models are
-    listed under `image_models`, and `recommended` includes an `image` task.
+    The catalogue keeps itself current: a daily workflow reads every provider's model list, adds new
+    models, keeps the newest two of each family `current` and marks older ones `retiring` with the
+    `successor` a saved choice should move to, then re-signs and stores a new release — which this
+    endpoint serves within the hour, with no deploy. Each model carries `family`, `released`, `status`,
+    `capabilities`, `max_output_tokens` and its price; image models are listed under `image_models`, and
+    `recommended` includes an `image` task.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -145,12 +145,12 @@ async def asyncio_detailed(
     into it before decoding anything, and refuses a bad signature, an unknown `key_id`, another
     `format`, or a catalogue older than the one it already has. Cacheable for an hour.
 
-    The catalogue keeps itself current (owner decision 2026-10-13): a daily workflow reads every
-    provider's model list, adds new models, keeps the newest two of each family `current` and marks
-    older ones `retiring` with the `successor` a saved choice should move to, then re-signs and stores a
-    new release — which this endpoint serves within the hour, with no deploy. Each model carries
-    `family`, `released`, `status`, `capabilities`, `max_output_tokens` and its price; image models are
-    listed under `image_models`, and `recommended` includes an `image` task.
+    The catalogue keeps itself current: a daily workflow reads every provider's model list, adds new
+    models, keeps the newest two of each family `current` and marks older ones `retiring` with the
+    `successor` a saved choice should move to, then re-signs and stores a new release — which this
+    endpoint serves within the hour, with no deploy. Each model carries `family`, `released`, `status`,
+    `capabilities`, `max_output_tokens` and its price; image models are listed under `image_models`, and
+    `recommended` includes an `image` task.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -184,12 +184,12 @@ async def asyncio(
     into it before decoding anything, and refuses a bad signature, an unknown `key_id`, another
     `format`, or a catalogue older than the one it already has. Cacheable for an hour.
 
-    The catalogue keeps itself current (owner decision 2026-10-13): a daily workflow reads every
-    provider's model list, adds new models, keeps the newest two of each family `current` and marks
-    older ones `retiring` with the `successor` a saved choice should move to, then re-signs and stores a
-    new release — which this endpoint serves within the hour, with no deploy. Each model carries
-    `family`, `released`, `status`, `capabilities`, `max_output_tokens` and its price; image models are
-    listed under `image_models`, and `recommended` includes an `image` task.
+    The catalogue keeps itself current: a daily workflow reads every provider's model list, adds new
+    models, keeps the newest two of each family `current` and marks older ones `retiring` with the
+    `successor` a saved choice should move to, then re-signs and stores a new release — which this
+    endpoint serves within the hour, with no deploy. Each model carries `family`, `released`, `status`,
+    `capabilities`, `max_output_tokens` and its price; image models are listed under `image_models`, and
+    `recommended` includes an `image` task.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

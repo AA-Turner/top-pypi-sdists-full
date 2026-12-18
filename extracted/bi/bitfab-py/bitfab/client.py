@@ -181,6 +181,7 @@ from bitfab.verdicts import VerdictsClient
 from bitfab.warn_once import warn_once
 
 if TYPE_CHECKING:
+    from bitfab.browserbase import BitfabBrowserbaseIntegration
     from bitfab.langgraph_integration import BitfabLangGraphIntegration
     from bitfab.livekit_agents import BitfabLiveKitIntegration
 
@@ -718,6 +719,7 @@ class SpanContext(TypedDict, total=False):
     spanId: str
     threadId: int
     contexts: list[ContextEntry]
+    rootOnlyContexts: list[ContextEntry]
     surface: CaptureSurface
     enclosingTrace: TraceLink
     variantChain: VariantChain
@@ -2357,6 +2359,81 @@ class Bitfab:
             mock_tools_on_replay=mock_tools_on_replay,
         )
 
+    def get_browserbase_integration(
+        self,
+        trace_function_key: str,
+        *,
+        browserbase_client: Any = None,
+        mock_steps_on_replay: bool = True,
+        redact: Callable[[str], str] | None = None,
+    ) -> BitfabBrowserbaseIntegration:
+        """Get experimental recording and per-step replay for Browserbase.
+
+        ``integration.instrument(page, session=session)`` traces what drives a
+        Browserbase session: a Playwright page, a Stagehand session, or an MCP
+        server connected to Browserbase's hosted MCP server. Each step records
+        one replayable trace under this key, with the page it ran on and what
+        the site answered kept on its root.
+        ``integration.run_step(build_browser=...)`` is the replay registry
+        entry point that runs one recorded step again in a new Browserbase
+        session that only sees the recorded web data. Requires ``websockets``
+        (``pip install 'bitfab-py[browserbase]'``). This API may change before
+        it is stable.
+
+        Example::
+
+            from browserbase import Browserbase
+
+            browserbase = Browserbase()
+            steps = client.get_browserbase_integration(
+                "browser-step", browserbase_client=browserbase
+            )
+            session = browserbase.sessions.create()
+            browser = playwright.chromium.connect_over_cdp(session.connect_url)
+            page = steps.instrument(browser.contexts[0].pages[0], session=session)
+            page.goto("https://example.com")
+
+        Args:
+            trace_function_key: Groups traces under this key in Bitfab
+            browserbase_client: The ``browserbase.Browserbase`` or
+                ``browserbase.AsyncBrowserbase`` client that looks up a session
+                given by ID and creates the sessions replays run in. Omitted,
+                Bitfab calls Browserbase's API itself with
+                ``BROWSERBASE_API_KEY``.
+            mock_steps_on_replay: ``True`` gives each step its recorded result
+                without running it when a function that takes browser steps is
+                itself replayed, such as your agent. ``False`` runs the steps
+                live. Replaying one step with ``run_step`` always runs it.
+            redact: Called with each text a step records before it is sent: its
+                arguments, result, and error, the page, and the site's
+                responses and addresses. Returns the text to record. A replay
+                runs the step with the redacted arguments. What your own spans
+                around a step record does not pass through it. Passwords typed
+                into password fields, cookies, request headers, and request
+                bodies are never read from the browser.
+
+        Raises:
+            ImportError: If ``websockets`` is not installed
+        """
+        try:
+            import websockets.asyncio.client  # noqa: F401
+        except ImportError as err:
+            raise ImportError(
+                "The Browserbase integration requires websockets 13 or later. "
+                "Install it with: pip install 'bitfab-py[browserbase]'"
+            ) from err
+
+        from bitfab.browserbase import BitfabBrowserbaseIntegration
+
+        self._prepare_framework_integration()
+        return BitfabBrowserbaseIntegration(
+            client=self,
+            trace_function_key=trace_function_key,
+            browserbase_client=browserbase_client,
+            mock_steps_on_replay=mock_steps_on_replay,
+            redact=redact,
+        )
+
     def get_langgraph_callback_handler(self, trace_function_key: str):
         """Get a LangGraph/LangChain callback handler for tracing.
 
@@ -2792,28 +2869,37 @@ class Bitfab:
         self,
         trace_function_key: str,
         *,
+        description: str,
+        name: str | None = None,
         args: Sequence[Any] | None = None,
         kwargs: Mapping[str, Any] | None = None,
-        name: str,
-        description: str,
         sandboxes: Mapping[str, Any] | None = None,
         trigger: Any = None,
         data: Any = None,
         category_ids: Sequence[str] | None = None,
     ) -> str:
-        """Save a scenario from an input alone, with no trace behind it.
+        """Save a scenario with no trace behind it, from a description alone or with an input.
 
-        Nothing runs: the input is recorded exactly as a traced call to the
-        function would record it, and ``replay(scenario_ids=[...])`` later
-        calls the function with it. Use it for a case that never happened in
-        production, where ``seed_trace`` would need a real run.
+        Nothing runs. With an input, it is recorded exactly as a traced call
+        to the function would record it, and ``replay(scenario_ids=[...])``
+        later calls the function with it. Without one, the scenario waits for
+        an input to be written (by hand, or by Bitfab from the function's
+        parameters) and replay leaves it out until then. Use it for a case
+        that never happened in production, where ``seed_trace`` would need a
+        real run. A function nothing has traced yet is created, with one
+        warning naming it so a mistyped key is noticed.
 
         Args:
             trace_function_key: The function the scenario replays through.
-            args: Positional arguments for the call. Omitted means none.
-            kwargs: Keyword arguments for the call. Omitted means none.
-            name: The scenario's title. Must not be blank.
-            description: What the scenario covers. Must not be blank.
+            description: What the scenario covers. Required, and must not be
+                blank.
+            name: The scenario's title. Omitted lets Bitfab name it. Must not
+                be blank when passed.
+            args: Positional arguments for the call.
+            kwargs: Keyword arguments for the call. Leaving out both ``args``
+                and ``kwargs`` saves the scenario with no input yet. Earlier
+                versions of the SDK read that as a call with no arguments,
+                which is now written ``args=[]`` or ``kwargs={}``.
             sandboxes: The state each sandbox starts from when the scenario
                 is replayed, by sandbox name, in the shape that sandbox's
                 ``start`` returns. It must be JSON. Omitted means sandboxes
@@ -2827,13 +2913,46 @@ class Bitfab:
             The scenario ID, usable with ``replay(scenario_ids=[...])``.
 
         Raises:
-            ValueError: When ``name`` or ``description`` is blank, or the
-                input is too large to record, before any request.
+            ValueError: When ``description`` is blank, ``name`` is passed
+                blank, or the input is too large to record, before any
+                request.
         """
-        if not name.strip():
-            raise ValueError("seed_scenario needs a name.")
         if not description.strip():
             raise ValueError("seed_scenario needs a description.")
+        if name is not None and not name.strip():
+            raise ValueError("seed_scenario needs a name when one is passed.")
+        body: dict[str, Any] = {
+            "traceFunctionKey": trace_function_key,
+            "description": description,
+        }
+        if name is not None:
+            body["name"] = name
+        if args is not None or kwargs is not None:
+            body.update(self._scenario_input(trace_function_key, args, kwargs))
+        if sandboxes:
+            body["sandboxes"] = dict(sandboxes)
+        if trigger is not None:
+            body["trigger"] = trigger
+        if data is not None:
+            body["data"] = data
+        if category_ids:
+            body["categoryIds"] = list(category_ids)
+        response = self.http_client.seed_scenario(body)
+        if response.get("traceFunctionCreated") is True:
+            warn_once(
+                f"seed-scenario-created-function:{trace_function_key}",
+                f"Bitfab had no trace function '{trace_function_key}', so seeding "
+                "this scenario just created it. If the key is mistyped, seed the "
+                "scenario again under the right key.",
+            )
+        return response["scenario"]["id"]
+
+    def _scenario_input(
+        self,
+        trace_function_key: str,
+        args: Sequence[Any] | None,
+        kwargs: Mapping[str, Any] | None,
+    ) -> dict[str, Any]:
         call_args = tuple(args or ())
         call_kwargs = dict(kwargs or {})
         readable, too_large, _ = self._readable_inputs(call_args, call_kwargs)
@@ -2843,25 +2962,11 @@ class Bitfab:
                 f"({too_large_reason(_MAX_HUMAN_PAYLOAD_BYTES)}), so it cannot "
                 "be saved as a scenario."
             )
-        body: dict[str, Any] = {
-            "traceFunctionKey": trace_function_key,
-            "name": name,
-            "description": description,
-            "input": readable,
-            "sdkLanguage": "python",
-        }
+        fields: dict[str, Any] = {"input": readable, "sdkLanguage": "python"}
         input_meta = self._input_meta(call_args, call_kwargs, readable).meta
         if input_meta is not None:
-            body["inputMeta"] = input_meta
-        if sandboxes:
-            body["sandboxes"] = dict(sandboxes)
-        if trigger is not None:
-            body["trigger"] = trigger
-        if data is not None:
-            body["data"] = data
-        if category_ids:
-            body["categoryIds"] = list(category_ids)
-        return self.http_client.seed_scenario(body)["scenario"]["id"]
+            fields["inputMeta"] = input_meta
+        return fields
 
     def replay(
         self,
@@ -3010,9 +3115,12 @@ class Bitfab:
                 that already has a name keeps it. Requires
                 ``experiment_group_id``.
             baseline_experiment_id: Optional UUID of an earlier experiment to
-                compare this run against. When set, the run's summary measures
-                against that experiment instead of the original traces. The
-                server refuses an experiment outside your organization.
+                compare this run against. The server refuses an experiment
+                outside your organization. When omitted, the run is compared
+                against the last matching experiment on the trace function's
+                baseline branch, or against the original traces when there is
+                none. Pass ``"original-traces"`` to always compare against the
+                original traces.
             skip_experiment_group: Runs without an experiment group, for
                 scripts and schedules whose runs should not be grouped. Cannot
                 be combined with ``experiment_group_id`` or
@@ -3663,9 +3771,10 @@ class Bitfab:
 
             def _safe_send_span(span_context: SpanContext, **send_kwargs: Any) -> None:
                 try:
-                    runtime_contexts: list[ContextEntry] = span_context.get(
-                        "contexts", []
-                    )
+                    runtime_contexts: list[ContextEntry] = [
+                        *span_context.get("contexts", []),
+                        *span_context.get("rootOnlyContexts", []),
+                    ]
                     if runtime_contexts:
                         send_kwargs["contexts"] = runtime_contexts
                     runtime_prompt: str | None = span_context.get("prompt")
@@ -3952,7 +4061,9 @@ class Bitfab:
                         ),
                         variant=variant,
                     )
-                    matched = [o for o in overrides if o.match(node)]
+                    matched = [
+                        o for o in overrides if subtree.unrecorded(o.match, node)
+                    ]
                     if matched:
                         return (
                             "overrides",
@@ -4104,7 +4215,11 @@ class Bitfab:
                     kind = "override"
                     for matched in matched_overrides:
                         raw_value = matched.value
-                        injected = raw_value(ctx) if callable(raw_value) else raw_value
+                        injected = (
+                            subtree.unrecorded(raw_value, ctx)
+                            if callable(raw_value)
+                            else raw_value
+                        )
                         if injected is not NO_MOCK_OVERRIDE:
                             break
                     else:
@@ -4334,11 +4449,11 @@ class Bitfab:
                         get_original_output=get_original_output,
                     )
                     for override in overrides:
-                        if not override.match(node):
+                        if not subtree.unrecorded(override.match, node):
                             continue
                         raw_value = override.value
                         injected = (
-                            raw_value(override_ctx)
+                            subtree.unrecorded(raw_value, override_ctx)
                             if callable(raw_value)
                             else raw_value
                         )
@@ -7636,6 +7751,26 @@ class BitfabFunction:
             self._trace_function_key,
             retell_client=retell_client,
             mock_tools_on_replay=mock_tools_on_replay,
+        )
+
+    def get_browserbase_integration(
+        self,
+        *,
+        browserbase_client: Any = None,
+        mock_steps_on_replay: bool = True,
+        redact: Callable[[str], str] | None = None,
+    ) -> BitfabBrowserbaseIntegration:
+        """Get the experimental Browserbase integration bound to this key.
+
+        Equivalent to ``Bitfab.get_browserbase_integration(key)``; see that
+        method for what it records and replays. This API may change before it
+        is stable.
+        """
+        return self._client.get_browserbase_integration(
+            self._trace_function_key,
+            browserbase_client=browserbase_client,
+            mock_steps_on_replay=mock_steps_on_replay,
+            redact=redact,
         )
 
     def get_deep_agents_integration(

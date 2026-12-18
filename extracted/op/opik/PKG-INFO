@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: opik
-Version: 2.5.1
+Version: 2.5.4
 Summary: Comet tool for logging and evaluating LLM traces
 Home-page: https://www.comet.com
 Author: Comet ML Inc.
@@ -31,7 +31,7 @@ Requires-Dist: httpx<=0.29.0
 Requires-Dist: rapidfuzz<4.0.0,>=3.0.0
 Requires-Dist: rapidfuzz<=3.14.7
 Requires-Dist: openai
-Requires-Dist: openai<=3.68.0
+Requires-Dist: openai<=3.69.1
 Requires-Dist: pydantic-settings!=2.9.0,<3.0.0,>=2.0.0
 Requires-Dist: pydantic-settings<=2.16.4
 Requires-Dist: pydantic<3.0.0,>=2.0.0
@@ -65,7 +65,7 @@ Requires-Dist: uvicorn>=0.23.0; extra == "proxy"
 Provides-Extra: evaluation
 Requires-Dist: litellm!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.97,>=1.79.2; python_version < "3.11" and extra == "evaluation"
 Requires-Dist: litellm!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.106,>=1.79.2; python_version >= "3.11" and extra == "evaluation"
-Requires-Dist: litellm<=1.113.4; extra == "evaluation"
+Requires-Dist: litellm<=1.113.5; extra == "evaluation"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

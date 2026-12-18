@@ -27,15 +27,15 @@ class SeoResearchInput:
             `position`, `search_volume`, `url`), with `compared`, `own_checked`, `their_checked` and `own_complete`.
             `own_complete: false` means the site ranks for more phrases than one report reads, so a listed phrase is "not
             among its strongest", not proven absent; `compared: false` means a list could not be read and NO gap is
-            reported. With the default provider the comparison is EXACT (P5-056): one read compares both domains' complete
-            rankings, so `exact: true`, `own_complete: true`, `total` counts every gap phrase and each row adds
-            `keyword_difficulty`, `keyword_difficulty_type` (easy, medium or hard; null without a score), `cpc_minor`,
-            `traffic` and `intent`. Not a domain, or the site itself, is refused `422` before anything is spent. The rival
-            adds that one read to the run's measured cost.
-        related (bool | Unset): `keywords` only (P5-058): also list the searches shown as related to the phrase, two
-            steps out, tagged `related`. Its own add-on, charged once at `SeoAccount.related_keywords_price_micros` (the
-            same price `getVisibilityRunPrice` names as `related_keywords_micros` for the dashboard), from credit, only when
-            the results come back. Default: False.
+            reported. With the default provider the comparison is EXACT: one read compares both domains' complete rankings,
+            so `exact: true`, `own_complete: true`, `total` counts every gap phrase and each row adds `keyword_difficulty`,
+            `keyword_difficulty_type` (easy, medium or hard; null without a score), `cpc_minor`, `traffic` and `intent`. Not
+            a domain, or the site itself, is refused `422` before anything is spent. The rival adds that one read to the
+            run's measured cost.
+        related (bool | Unset): `keywords` only: also list the searches shown as related to the phrase, two steps out,
+            tagged `related`. Its own add-on, charged once at `SeoAccount.related_keywords_price_micros` (the same price
+            `getVisibilityRunPrice` names as `related_keywords_micros` for the dashboard), from credit, only when the
+            results come back. Default: False.
     """
 
     seed: str | Unset = UNSET

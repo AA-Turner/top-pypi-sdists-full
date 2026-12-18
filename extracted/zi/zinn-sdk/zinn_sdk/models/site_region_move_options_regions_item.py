@@ -14,7 +14,7 @@ class SiteRegionMoveOptionsRegionsItem:
     """
     Attributes:
         code (str):
-        country (str): ISO 3166 alpha-2
+        country (str): ISO 3166 alpha-2, or empty.
         available (bool):
     """
 

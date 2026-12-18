@@ -18,7 +18,7 @@ class DeleteBalanceGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.7.0"
+    ] = "2.8.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -59,7 +59,7 @@ class DeleteBalanceParamsTypedDict(TypedDict):
     feature_id: NotRequired[str]
     r"""The ID of the feature."""
     balance_id: NotRequired[str]
-    r"""The ID of the balance to delete."""
+    r"""The ID of the balance to delete. Pass a rollover's ID (from the balance's rollovers) to delete only that rollover, leaving its balance untouched."""
     recalculate_balances: NotRequired[bool]
     r"""If true, deduct the deleted balance's remaining amount from the customer's other balances for the same feature after deletion."""
     interval: NotRequired[DeleteBalanceInterval]
@@ -77,7 +77,7 @@ class DeleteBalanceParams(BaseModel):
     r"""The ID of the feature."""
 
     balance_id: Optional[str] = None
-    r"""The ID of the balance to delete."""
+    r"""The ID of the balance to delete. Pass a rollover's ID (from the balance's rollovers) to delete only that rollover, leaving its balance untouched."""
 
     recalculate_balances: Optional[bool] = None
     r"""If true, deduct the deleted balance's remaining amount from the customer's other balances for the same feature after deletion."""

@@ -78,7 +78,7 @@ def sync_detailed(
 ) -> Response[Error | GetMarketplaceListingNdaResponse200]:
     """A live listing's NDA in your language, and whether your organisation has signed.
 
-     `nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
+     `Nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
     paragraph is translated, whole in English (never mixed) — `nda.locale` is the language actually
     shown. `shown_sha256` is what you send back to sign.
 
@@ -114,7 +114,7 @@ def sync(
 ) -> Error | GetMarketplaceListingNdaResponse200 | None:
     """A live listing's NDA in your language, and whether your organisation has signed.
 
-     `nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
+     `Nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
     paragraph is translated, whole in English (never mixed) — `nda.locale` is the language actually
     shown. `shown_sha256` is what you send back to sign.
 
@@ -145,7 +145,7 @@ async def asyncio_detailed(
 ) -> Response[Error | GetMarketplaceListingNdaResponse200]:
     """A live listing's NDA in your language, and whether your organisation has signed.
 
-     `nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
+     `Nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
     paragraph is translated, whole in English (never mixed) — `nda.locale` is the language actually
     shown. `shown_sha256` is what you send back to sign.
 
@@ -179,7 +179,7 @@ async def asyncio(
 ) -> Error | GetMarketplaceListingNdaResponse200 | None:
     """A live listing's NDA in your language, and whether your organisation has signed.
 
-     `nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
+     `Nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
     paragraph is translated, whole in English (never mixed) — `nda.locale` is the language actually
     shown. `shown_sha256` is what you send back to sign.
 

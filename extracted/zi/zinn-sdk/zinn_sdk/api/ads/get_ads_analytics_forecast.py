@@ -164,7 +164,7 @@ def sync_detailed(
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsForecastResponse200]:
     """This month's spend so far, the month-end forecast with its band, and the spend ceiling it is held
-    against (za-284).
+    against.
 
      Always the CURRENT month (UTC), over the screen's network, account, campaign, country, device and
     product/site filters (its date range does not apply). The forecast is the pacing card's own, per
@@ -251,7 +251,7 @@ def sync(
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsForecastResponse200 | None:
     """This month's spend so far, the month-end forecast with its band, and the spend ceiling it is held
-    against (za-284).
+    against.
 
      Always the CURRENT month (UTC), over the screen's network, account, campaign, country, device and
     product/site filters (its date range does not apply). The forecast is the pacing card's own, per
@@ -333,7 +333,7 @@ async def asyncio_detailed(
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsForecastResponse200]:
     """This month's spend so far, the month-end forecast with its band, and the spend ceiling it is held
-    against (za-284).
+    against.
 
      Always the CURRENT month (UTC), over the screen's network, account, campaign, country, device and
     product/site filters (its date range does not apply). The forecast is the pacing card's own, per
@@ -418,7 +418,7 @@ async def asyncio(
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsForecastResponse200 | None:
     """This month's spend so far, the month-end forecast with its band, and the spend ceiling it is held
-    against (za-284).
+    against.
 
      Always the CURRENT month (UTC), over the screen's network, account, campaign, country, device and
     product/site filters (its date range does not apply). The forecast is the pacing card's own, per

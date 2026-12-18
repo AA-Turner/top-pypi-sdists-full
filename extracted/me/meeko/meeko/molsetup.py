@@ -7,6 +7,7 @@
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from collections import defaultdict
+from functools import lru_cache
 from dataclasses import asdict, dataclass, field
 import json
 eol="\n"
@@ -14,6 +15,8 @@ import logging
 import warnings
 from typing import Union
 from typing import Optional, Any
+
+from importlib.resources import files
 
 import numpy as np
 from rdkit import Chem
@@ -39,6 +42,12 @@ else:
 from .utils import rdkitutils
 
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=None)
+def _mol_from_smarts(smarts: str):
+    return Chem.MolFromSmarts(smarts)
+
 
 # region DEFAULT VALUES
 DEFAULT_PDBINFO = None
@@ -838,7 +847,7 @@ class MoleculeSetup(BaseJSONParsable):
         for (idx1, idx2, idx3, idx4), angle in zip(index_list, angle_list):
             bond_id = Bond.get_bond_id(idx2, idx3)
             if bond_id in rotamers:
-                raise RuntimeError("repeated bond %d-$d" % bond_id)
+                raise RuntimeError("repeated bond %d-%d" % bond_id)
             if not self.bond_info[bond_id].rotatable:
                 raise RuntimeError(
                     "trying to add rotamer for non rotatable bond %d-%d" % bond_id
@@ -1654,8 +1663,6 @@ class RDKitMoleculeSetup(MoleculeSetup, MoleculeSetupExternalToolkit, BaseJSONPa
 
         Parameters
         ----------
-        compute_gasteiger_charges: bool
-            Indicates whether we should compute gasteiger charges.
         coords: list[np.ndarray]
             Atom coordinates for the RDKit Mol.
 
@@ -1669,13 +1676,14 @@ class RDKitMoleculeSetup(MoleculeSetup, MoleculeSetupExternalToolkit, BaseJSONPa
             raise ValueError("Template key is none and compute_charges is false. Something has gone terribly wrong. ")
 
         temp_compute_charges = None
-        if charge_model == "read":
+        # automatically calculate charge_models omitted in templates
+        if charge_model in ["read", "espaloma_charge", "espaloma_onnx"]:
             # pqr option, leave this here for now. 
             # since read pqr is computed by the first function. 
             temp_compute_charges = self.compute_charges
             self.compute_charges = True
 
-        if self.compute_charges: # not from template --recompute_charges option
+        if self.compute_charges: # not from template --compute_charges option
             charges = self.calculate_charges(charge_model, read_charges_from_prop)
         else: # read from template json
             charges = self.get_charges_from_template(charge_model, template_charge)
@@ -1691,7 +1699,7 @@ class RDKitMoleculeSetup(MoleculeSetup, MoleculeSetupExternalToolkit, BaseJSONPa
             self.add_atom(
                 atom_index=idx,
                 pdbinfo=rdkitutils.getPdbInfoNoNull(a),
-                charge=charges[idx],
+                charge=float(charges[idx]),  # numpy objs (e.g. from espaloma_onnx) are not JSON serializable
                 coord=coords[idx],
                 atomic_num=a.GetAtomicNum(),
                 is_ignore=False,
@@ -1713,6 +1721,25 @@ class RDKitMoleculeSetup(MoleculeSetup, MoleculeSetupExternalToolkit, BaseJSONPa
             except Exception as e:
                 print("gasteiger charge computation failed with: ")
                 print(e)
+                raise e
+
+        elif charge_model == "espaloma_onnx":
+            from .espaloma_onnx import charges_from_onnx
+
+            onnx_file = files("meeko.data").joinpath("espaloma_charges_0.0.8.onnx")
+            if read_charges_from_prop is not None: 
+                raise ValueError("Conflicting options: charge_model cannot be espaloma_onnx and read_charges_from_prop cannot both be set.")
+
+            try:
+                if self.mol.GetNumAtoms() == 1: 
+                    charges = [self.mol.GetAtomWithIdx(0).GetFormalCharge()]
+                else:
+                    charges = charges_from_onnx(self.mol, onnx_file)
+            except Exception as e: 
+                print("Espaloma_onnx charge computation failed with with exception:")
+                print(e)
+                raise e
+
         
         elif charge_model == "nagl":
             if read_charges_from_prop is not None: 
@@ -1739,9 +1766,30 @@ class RDKitMoleculeSetup(MoleculeSetup, MoleculeSetupExternalToolkit, BaseJSONPa
 
                 charges = mol_off.partial_charges.magnitude.tolist()
             except Exception as e:
-                print("NAGL charge computation failed with with exception:")
-                print(e)
+                print("NAGL charge computation failed.")
                 print("Make sure you've installed the latest version of openff")
+                raise e
+
+        elif charge_model == "espaloma_charge":
+            try:
+                from espaloma_charge import charge
+            except ImportError as e:
+                print(e)
+                msg = "package espaloma_charge is required, may be installed from conda-forge,"
+                msg += " e.g., micromamba install espaloma_charge -c conda-forge,"
+                msg += " or from PyPI, e.g., pip install espaloma_charge"
+                raise ImportError(msg)
+
+            if read_charges_from_prop is not None: 
+                raise ValueError("Conflicting options: charge_model cannot be espaloma_charge and read_charges_from_prop cannot both be set.")
+
+            try:
+                charges = charge(self.mol)
+            except Exception as e:
+                print("Espaloma_charge computation failed.")
+                print("Most likely an issue with the espaloma_charge package")
+                raise e
+                     
 
         elif read_charges_from_prop is not None: 
             if not isinstance(read_charges_from_prop, str) or not read_charges_from_prop: 
@@ -1802,7 +1850,7 @@ class RDKitMoleculeSetup(MoleculeSetup, MoleculeSetupExternalToolkit, BaseJSONPa
             case "zero":
                 charges = [0.0] * self.mol.GetNumAtoms()
             case _:
-                raise ValueError("Incompatible charge model requested from charge template. Use --recompute_charges")
+                raise ValueError("Incompatible charge model requested from charge template. Use --compute_charges")
         
         # make sure order of charge is same for both version of the residue
         charges = np.array(charges)
@@ -1838,7 +1886,7 @@ class RDKitMoleculeSetup(MoleculeSetup, MoleculeSetupExternalToolkit, BaseJSONPa
         -------
         The substruct matches in the RDKit Mol for the given SMARTS.
         """
-        p = Chem.MolFromSmarts(smarts)
+        p = _mol_from_smarts(smarts)
         # the default maxMatches is 1000, which is insufficient for very large molecules
         # a very flexible smarts "[*]~[*]~[*](~[*])~[*]~[*]" produced 2.1 M matches
         # with a molecule (protein) consisting of 10k arginines. The default herein

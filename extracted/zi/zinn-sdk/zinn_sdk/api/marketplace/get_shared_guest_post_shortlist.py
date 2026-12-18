@@ -77,8 +77,8 @@ def sync_detailed(
 ) -> Response[Error | GuestPostShortlistPage]:
     """A shared shortlist, for a signed-in viewer (real domains).
 
-     ANS-132 slice 3, owner rule 1a (2026-11-15): real domains reach only a signed-in user. Any signed-in
-    user may open a valid link. An unknown or stopped token is 404.
+     1a (2026-11-15): real domains reach only a signed-in user. Any signed-in user may open a valid link.
+    An unknown or stopped token is 404.
 
     Args:
         token (str):
@@ -112,8 +112,8 @@ def sync(
 ) -> Error | GuestPostShortlistPage | None:
     """A shared shortlist, for a signed-in viewer (real domains).
 
-     ANS-132 slice 3, owner rule 1a (2026-11-15): real domains reach only a signed-in user. Any signed-in
-    user may open a valid link. An unknown or stopped token is 404.
+     1a (2026-11-15): real domains reach only a signed-in user. Any signed-in user may open a valid link.
+    An unknown or stopped token is 404.
 
     Args:
         token (str):
@@ -142,8 +142,8 @@ async def asyncio_detailed(
 ) -> Response[Error | GuestPostShortlistPage]:
     """A shared shortlist, for a signed-in viewer (real domains).
 
-     ANS-132 slice 3, owner rule 1a (2026-11-15): real domains reach only a signed-in user. Any signed-in
-    user may open a valid link. An unknown or stopped token is 404.
+     1a (2026-11-15): real domains reach only a signed-in user. Any signed-in user may open a valid link.
+    An unknown or stopped token is 404.
 
     Args:
         token (str):
@@ -175,8 +175,8 @@ async def asyncio(
 ) -> Error | GuestPostShortlistPage | None:
     """A shared shortlist, for a signed-in viewer (real domains).
 
-     ANS-132 slice 3, owner rule 1a (2026-11-15): real domains reach only a signed-in user. Any signed-in
-    user may open a valid link. An unknown or stopped token is 404.
+     1a (2026-11-15): real domains reach only a signed-in user. Any signed-in user may open a valid link.
+    An unknown or stopped token is 404.
 
     Args:
         token (str):

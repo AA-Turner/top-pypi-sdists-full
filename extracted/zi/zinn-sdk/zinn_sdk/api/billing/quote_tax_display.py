@@ -93,15 +93,15 @@ def sync_detailed(
 
     **A consumer is shown the VAT-inclusive figure; a business with a VIES-validated VAT number is shown
     net.** `display_mode` says which — read it, never derive it. The discriminator is **validation
-    state**, not "has typed a VAT number": an unvalidated number is charged VAT (§2.3), so treating it
-    as a business would understate what the customer pays.
+    state**, not "has typed a VAT number": an unvalidated number is charged VAT, so treating it as a
+    business would understate what the customer pays.
 
     ⛔ **This endpoint rates; it never prices.** The caller passes amounts it already holds from the
     catalogue, so this cannot become a second source of prices that drifts from the first.
 
     ⭐ **Both figures always come back**, whichever one leads, so a frontend picks a field rather than
-    multiplying by a rate. A rate applied in TypeScript is a float applied to money (§2.8) *and* a
-    second implementation of the tax rules — one rounding rule away from the invoice, for ever.
+    multiplying by a rate. A rate applied in TypeScript is a float applied to money *and* a second
+    implementation of the tax rules — one rounding rule away from the invoice, for ever.
 
     ⛔ **`indeterminate: true` means the supply could not be rated** (usually a member state with no
     `TaxRate` row) and the net figure is being returned with `notice: vat_at_checkout`. It is not an
@@ -155,15 +155,15 @@ def sync(
 
     **A consumer is shown the VAT-inclusive figure; a business with a VIES-validated VAT number is shown
     net.** `display_mode` says which — read it, never derive it. The discriminator is **validation
-    state**, not "has typed a VAT number": an unvalidated number is charged VAT (§2.3), so treating it
-    as a business would understate what the customer pays.
+    state**, not "has typed a VAT number": an unvalidated number is charged VAT, so treating it as a
+    business would understate what the customer pays.
 
     ⛔ **This endpoint rates; it never prices.** The caller passes amounts it already holds from the
     catalogue, so this cannot become a second source of prices that drifts from the first.
 
     ⭐ **Both figures always come back**, whichever one leads, so a frontend picks a field rather than
-    multiplying by a rate. A rate applied in TypeScript is a float applied to money (§2.8) *and* a
-    second implementation of the tax rules — one rounding rule away from the invoice, for ever.
+    multiplying by a rate. A rate applied in TypeScript is a float applied to money *and* a second
+    implementation of the tax rules — one rounding rule away from the invoice, for ever.
 
     ⛔ **`indeterminate: true` means the supply could not be rated** (usually a member state with no
     `TaxRate` row) and the net figure is being returned with `notice: vat_at_checkout`. It is not an
@@ -212,15 +212,15 @@ async def asyncio_detailed(
 
     **A consumer is shown the VAT-inclusive figure; a business with a VIES-validated VAT number is shown
     net.** `display_mode` says which — read it, never derive it. The discriminator is **validation
-    state**, not "has typed a VAT number": an unvalidated number is charged VAT (§2.3), so treating it
-    as a business would understate what the customer pays.
+    state**, not "has typed a VAT number": an unvalidated number is charged VAT, so treating it as a
+    business would understate what the customer pays.
 
     ⛔ **This endpoint rates; it never prices.** The caller passes amounts it already holds from the
     catalogue, so this cannot become a second source of prices that drifts from the first.
 
     ⭐ **Both figures always come back**, whichever one leads, so a frontend picks a field rather than
-    multiplying by a rate. A rate applied in TypeScript is a float applied to money (§2.8) *and* a
-    second implementation of the tax rules — one rounding rule away from the invoice, for ever.
+    multiplying by a rate. A rate applied in TypeScript is a float applied to money *and* a second
+    implementation of the tax rules — one rounding rule away from the invoice, for ever.
 
     ⛔ **`indeterminate: true` means the supply could not be rated** (usually a member state with no
     `TaxRate` row) and the net figure is being returned with `notice: vat_at_checkout`. It is not an
@@ -272,15 +272,15 @@ async def asyncio(
 
     **A consumer is shown the VAT-inclusive figure; a business with a VIES-validated VAT number is shown
     net.** `display_mode` says which — read it, never derive it. The discriminator is **validation
-    state**, not "has typed a VAT number": an unvalidated number is charged VAT (§2.3), so treating it
-    as a business would understate what the customer pays.
+    state**, not "has typed a VAT number": an unvalidated number is charged VAT, so treating it as a
+    business would understate what the customer pays.
 
     ⛔ **This endpoint rates; it never prices.** The caller passes amounts it already holds from the
     catalogue, so this cannot become a second source of prices that drifts from the first.
 
     ⭐ **Both figures always come back**, whichever one leads, so a frontend picks a field rather than
-    multiplying by a rate. A rate applied in TypeScript is a float applied to money (§2.8) *and* a
-    second implementation of the tax rules — one rounding rule away from the invoice, for ever.
+    multiplying by a rate. A rate applied in TypeScript is a float applied to money *and* a second
+    implementation of the tax rules — one rounding rule away from the invoice, for ever.
 
     ⛔ **`indeterminate: true` means the supply could not be rated** (usually a member state with no
     `TaxRate` row) and the net figure is being returned with `notice: vat_at_checkout`. It is not an

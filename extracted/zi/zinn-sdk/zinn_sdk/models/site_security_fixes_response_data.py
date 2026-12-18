@@ -20,8 +20,8 @@ class SiteSecurityFixesResponseData:
     """
     Attributes:
         enabled (bool): Whether this site receives automatic security fixes.
-        deactivate_unfixed (bool): P3-074. Whether a vulnerable plugin with no published fix is switched off by the
-            daily check (false = reported only, the default).
+        deactivate_unfixed (bool): Whether a vulnerable plugin with no published fix is switched off by the daily check
+            (false = reported only, the default).
         plugin_auto_updates (SiteSecurityFixesResponseDataPluginAutoUpdates): What the site's plugin auto-update policy
             really covers. `site_wide` is the site-wide switch; `except` names the plugins whose own setting differs from it
             (on when the site is off, off when the site is on).

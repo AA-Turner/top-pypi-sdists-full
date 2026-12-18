@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from ipaddress import ip_address
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..compat import StrEnum
 from .compute import (
@@ -17,6 +18,15 @@ from .compute import (
     NodeKeySource,
     Pricing,
 )
+
+#: `NodeInventory.ip_addresses` names at most this many addresses.
+MAX_NODE_IP_ADDRESSES = 32
+
+
+def check_ip_address(value: str) -> str:
+    """An IPv4 or IPv6 address, written as Python writes it (an IPv6 one compressed, lower case): two writers of one
+    address store one string."""
+    return str(ip_address(value.strip()))
 
 
 class EnrollmentTokenKind(StrEnum):
@@ -70,6 +80,15 @@ class NodeInventory(BaseModel):
     kernel: str | None = None
     #: GPU UUID pairs joined by NVLink, as "uuidA|uuidB".
     nvlink_pairs: list[str] = Field(default_factory=list)
+    #: The machine's own addresses (up interfaces; no loopback or link-local), as the OS lists them. A scheduler
+    #: that names a machine by its address (Ray's `node_ip`) is matched to its node through them. Empty: an older
+    #: daemon, or none read.
+    ip_addresses: list[str] = Field(default_factory=list, max_length=MAX_NODE_IP_ADDRESSES)
+
+    @field_validator("ip_addresses")
+    @classmethod
+    def check_ip_addresses(cls, values: list[str]) -> list[str]:
+        return [check_ip_address(value) for value in values]
 
 
 class EnrollIn(BaseModel):

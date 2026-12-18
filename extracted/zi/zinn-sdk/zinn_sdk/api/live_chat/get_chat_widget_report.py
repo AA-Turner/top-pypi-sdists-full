@@ -101,7 +101,7 @@ def sync_detailed(
     to: datetime.date | Unset = UNSET,
     export: GetChatWidgetReportExport | Unset = UNSET,
 ) -> Response[Error | GetChatWidgetReportResponse200]:
-    """Chat reports for this widget, per day, with range totals (ANS-126).
+    """Chat reports for this widget, per day, with range totals.
 
      Requires `livechat.view` or `livechat.manage`. Chats, AI resolved, missed, average first reply time
     and visitor ratings per UTC day of the chat's start, every day in the range included. Defaults to
@@ -144,7 +144,7 @@ def sync(
     to: datetime.date | Unset = UNSET,
     export: GetChatWidgetReportExport | Unset = UNSET,
 ) -> Error | GetChatWidgetReportResponse200 | None:
-    """Chat reports for this widget, per day, with range totals (ANS-126).
+    """Chat reports for this widget, per day, with range totals.
 
      Requires `livechat.view` or `livechat.manage`. Chats, AI resolved, missed, average first reply time
     and visitor ratings per UTC day of the chat's start, every day in the range included. Defaults to
@@ -182,7 +182,7 @@ async def asyncio_detailed(
     to: datetime.date | Unset = UNSET,
     export: GetChatWidgetReportExport | Unset = UNSET,
 ) -> Response[Error | GetChatWidgetReportResponse200]:
-    """Chat reports for this widget, per day, with range totals (ANS-126).
+    """Chat reports for this widget, per day, with range totals.
 
      Requires `livechat.view` or `livechat.manage`. Chats, AI resolved, missed, average first reply time
     and visitor ratings per UTC day of the chat's start, every day in the range included. Defaults to
@@ -223,7 +223,7 @@ async def asyncio(
     to: datetime.date | Unset = UNSET,
     export: GetChatWidgetReportExport | Unset = UNSET,
 ) -> Error | GetChatWidgetReportResponse200 | None:
-    """Chat reports for this widget, per day, with range totals (ANS-126).
+    """Chat reports for this widget, per day, with range totals.
 
      Requires `livechat.view` or `livechat.manage`. Chats, AI resolved, missed, average first reply time
     and visitor ratings per UTC day of the chat's start, every day in the range included. Defaults to

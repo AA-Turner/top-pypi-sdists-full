@@ -84,7 +84,7 @@ def sync_detailed(
 ) -> Response[BulkJob | Error]:
     """Put every site a bulk job changed back to its previous value.
 
-     P3-155. Starts a new job that applies, for each site the job SUCCEEDED on, the value that site held
+     Starts a new job that applies, for each site the job SUCCEEDED on, the value that site held
     immediately before (sites that differed each get their own). Supported for PHP version, force HTTPS,
     canonical host and site mode. A job that is still running is a `422`
     (`refusal.bulk.jobUndoStillRunning`); one already undone is a `422` (`jobAlreadyUndone`); one with
@@ -121,7 +121,7 @@ def sync(
 ) -> BulkJob | Error | None:
     """Put every site a bulk job changed back to its previous value.
 
-     P3-155. Starts a new job that applies, for each site the job SUCCEEDED on, the value that site held
+     Starts a new job that applies, for each site the job SUCCEEDED on, the value that site held
     immediately before (sites that differed each get their own). Supported for PHP version, force HTTPS,
     canonical host and site mode. A job that is still running is a `422`
     (`refusal.bulk.jobUndoStillRunning`); one already undone is a `422` (`jobAlreadyUndone`); one with
@@ -153,7 +153,7 @@ async def asyncio_detailed(
 ) -> Response[BulkJob | Error]:
     """Put every site a bulk job changed back to its previous value.
 
-     P3-155. Starts a new job that applies, for each site the job SUCCEEDED on, the value that site held
+     Starts a new job that applies, for each site the job SUCCEEDED on, the value that site held
     immediately before (sites that differed each get their own). Supported for PHP version, force HTTPS,
     canonical host and site mode. A job that is still running is a `422`
     (`refusal.bulk.jobUndoStillRunning`); one already undone is a `422` (`jobAlreadyUndone`); one with
@@ -188,7 +188,7 @@ async def asyncio(
 ) -> BulkJob | Error | None:
     """Put every site a bulk job changed back to its previous value.
 
-     P3-155. Starts a new job that applies, for each site the job SUCCEEDED on, the value that site held
+     Starts a new job that applies, for each site the job SUCCEEDED on, the value that site held
     immediately before (sites that differed each get their own). Supported for PHP version, force HTTPS,
     canonical host and site mode. A job that is still running is a `422`
     (`refusal.bulk.jobUndoStillRunning`); one already undone is a `422` (`jobAlreadyUndone`); one with

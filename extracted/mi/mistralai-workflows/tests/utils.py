@@ -55,8 +55,10 @@ def emitted(events: Sequence[Any], categories: Collection[WorkflowEventCategory]
     return [event for event in events if event.event_type.category in categories]
 
 
-def create_http_test_worker_client(transport: httpx.AsyncBaseTransport) -> PrivateWorkerClient:
-    client = get_worker_client(base_url="http://localhost", api_key="test-key")
+def create_http_test_worker_client(
+    transport: httpx.AsyncBaseTransport, base_url: str = "http://localhost"
+) -> PrivateWorkerClient:
+    client = get_worker_client(base_url=base_url, api_key="test-key")
     async_client = client.sdk_configuration.async_client
     assert async_client is not None
     setattr(async_client, "_transport", transport)

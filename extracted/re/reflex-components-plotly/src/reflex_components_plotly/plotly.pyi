@@ -60,7 +60,7 @@ class Plotly(NoSSRComponent):
     def create(
         cls,
         *children,
-        data: Any | Var[Any] | None = None,
+        data: Any | Var[Any | None] | None = None,
         layout: Var[dict] | dict | None = None,
         template: Any | Var[Any] | None = None,
         config: Var[dict] | dict | None = None,
@@ -178,7 +178,7 @@ class PlotlyBasic(Plotly):
     def create(
         cls,
         *children,
-        data: Any | Var[Any] | None = None,
+        data: Any | Var[Any | None] | None = None,
         layout: Var[dict] | dict | None = None,
         template: Any | Var[Any] | None = None,
         config: Var[dict] | dict | None = None,
@@ -292,7 +292,7 @@ class PlotlyCartesian(Plotly):
     def create(
         cls,
         *children,
-        data: Any | Var[Any] | None = None,
+        data: Any | Var[Any | None] | None = None,
         layout: Var[dict] | dict | None = None,
         template: Any | Var[Any] | None = None,
         config: Var[dict] | dict | None = None,
@@ -406,7 +406,7 @@ class PlotlyGeo(Plotly):
     def create(
         cls,
         *children,
-        data: Any | Var[Any] | None = None,
+        data: Any | Var[Any | None] | None = None,
         layout: Var[dict] | dict | None = None,
         template: Any | Var[Any] | None = None,
         config: Var[dict] | dict | None = None,
@@ -520,7 +520,7 @@ class PlotlyGl3d(Plotly):
     def create(
         cls,
         *children,
-        data: Any | Var[Any] | None = None,
+        data: Any | Var[Any | None] | None = None,
         layout: Var[dict] | dict | None = None,
         template: Any | Var[Any] | None = None,
         config: Var[dict] | dict | None = None,
@@ -634,7 +634,7 @@ class PlotlyGl2d(Plotly):
     def create(
         cls,
         *children,
-        data: Any | Var[Any] | None = None,
+        data: Any | Var[Any | None] | None = None,
         layout: Var[dict] | dict | None = None,
         template: Any | Var[Any] | None = None,
         config: Var[dict] | dict | None = None,
@@ -748,7 +748,7 @@ class PlotlyMap(Plotly):
     def create(
         cls,
         *children,
-        data: Any | Var[Any] | None = None,
+        data: Any | Var[Any | None] | None = None,
         layout: Var[dict] | dict | None = None,
         template: Any | Var[Any] | None = None,
         config: Var[dict] | dict | None = None,
@@ -863,7 +863,7 @@ class PlotlyMapbox(PlotlyMap):
         def create(
             cls,
             *children,
-            data: Any | Var[Any] | None = None,
+            data: Any | Var[Any | None] | None = None,
             layout: Var[dict] | dict | None = None,
             template: Any | Var[Any] | None = None,
             config: Var[dict] | dict | None = None,
@@ -977,7 +977,7 @@ class PlotlyMapbox(PlotlyMap):
         def create(
             cls,
             *children,
-            data: Any | Var[Any] | None = None,
+            data: Any | Var[Any | None] | None = None,
             layout: Var[dict] | dict | None = None,
             template: Any | Var[Any] | None = None,
             config: Var[dict] | dict | None = None,
@@ -1089,7 +1089,7 @@ class PlotlyMapbox(PlotlyMap):
     def create(
         cls,
         *children,
-        data: Any | Var[Any] | None = None,
+        data: Any | Var[Any | None] | None = None,
         layout: Var[dict] | dict | None = None,
         template: Any | Var[Any] | None = None,
         config: Var[dict] | dict | None = None,
@@ -1203,7 +1203,7 @@ class PlotlyFinance(Plotly):
     def create(
         cls,
         *children,
-        data: Any | Var[Any] | None = None,
+        data: Any | Var[Any | None] | None = None,
         layout: Var[dict] | dict | None = None,
         template: Any | Var[Any] | None = None,
         config: Var[dict] | dict | None = None,
@@ -1317,7 +1317,7 @@ class PlotlyStrict(Plotly):
     def create(
         cls,
         *children,
-        data: Any | Var[Any] | None = None,
+        data: Any | Var[Any | None] | None = None,
         layout: Var[dict] | dict | None = None,
         template: Any | Var[Any] | None = None,
         config: Var[dict] | dict | None = None,

@@ -49,12 +49,12 @@ class ExtraPurchase:
             never recurred (a one-off); `active` = a scheduled charge exists; `ended` = it recurred and no longer does.
             Three values rather than a boolean because a one-off and a lapsed subscription are opposite facts that
             `recurring: false` would report identically — only `ended` belongs in an expired section.
-        name (str): P2-110: what was bought, in the reader's language (`?locale=`, else the account's stored language).
-            Resolved from the add-on whatever its catalogue state, so a withdrawn or staff-only add-on is still named; falls
-            back to the name captured at purchase time.
-        money_taken (bool | None): P2-110: `true` money was taken for this purchase, `false` none was (a $0 purchase, or
-            its order was never paid), `null` this cannot be said (an order refunded since, or a purchase paid from credit).
-            A failed purchase's message is chosen from it.
+        name (str): What was bought, in the reader's language (`?locale=`, else the account's stored language). Resolved
+            from the add-on whatever its catalogue state, so a withdrawn or staff-only add-on is still named; falls back to
+            the name captured at purchase time.
+        money_taken (bool | None): `True` money was taken for this purchase, `false` none was (a $0 purchase, or its
+            order was never paid), `null` this cannot be said (an order refunded since, or a purchase paid from credit). A
+            failed purchase's message is chosen from it.
         failure_class (ExtraPurchaseFailureClassType1 | ExtraPurchaseFailureClassType2Type1 |
             ExtraPurchaseFailureClassType3Type1 | None): Why the purchase ended, as a class a client translates (`null` when
             it carries no reason). `failure_reason` is engine prose in English, sometimes a staff note, and is kept for
@@ -78,10 +78,10 @@ class ExtraPurchase:
             all.
         renews_as (ExtraPurchaseRenewsAsType1 | None | Unset): Q321 — the smaller tier of the same SEO tool chosen for
             the next renewal (`scheduleExtraTierSwitch`), or `null` when the purchase renews as itself.
-        arrears (ExtraPurchaseArrears | None | Unset): s1014 R40 GAP-5/6/7 (V1 parity). `null`, or this add-on's unpaid
-            renewal: `grace` — it keeps working until `freezes_on` (3 days after the renewal fell due); `frozen` — it is
-            paused. `amount_owed` is the total of the unpaid renewal `orders` (tax included); paying all of them is paying
-            in full, and a paused add-on then comes back automatically within minutes.
+        arrears (ExtraPurchaseArrears | None | Unset): `null`, or this add-on's unpaid renewal: `grace` — it keeps
+            working until `freezes_on` (3 days after the renewal fell due); `frozen` — it is paused. `amount_owed` is the
+            total of the unpaid renewal `orders` (tax included); paying all of them is paying in full, and a paused add-on
+            then comes back automatically within minutes.
         sla_due_at (datetime.datetime | None | Unset):
         completed_at (datetime.datetime | None | Unset):
         comp_ends_at (datetime.datetime | None | Unset): When a staff comp stops granting (`null` = until refunded;

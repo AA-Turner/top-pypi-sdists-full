@@ -20,8 +20,8 @@ class SiteTranslationRefresh:
         fields_registered (int):
         fields_retired (int): Sources removed because the site no longer has them. Reported rather than silent: a
             destructive step that says nothing is indistinguishable from one that did nothing.
-        skipped_not_in_good_standing (bool | Unset): §2.46 — counted and surfaced, never silent. `documents: 0` because
-            the account is on hold looks identical to a pass that could not see any work.
+        skipped_not_in_good_standing (bool | Unset): Counted and surfaced, never silent. `documents: 0` because the
+            account is on hold looks identical to a pass that could not see any work.
         refused (str | Unset): Why nothing was read, empty when it was.
         copies_queued (bool | Unset): True for a hosted static or PHP site: the translated page copies are being rebuilt
             in the background and the counts above are zero until they land.

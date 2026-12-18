@@ -86,11 +86,10 @@ def sync_detailed(
 ) -> Response[Error | RenewNowOrder]:
     """Get the ONE unpaid order that renews this subscription now.
 
-     The "Renew now" button (ONEPAY-A2, owner 2026-11-19: *"we need a proper renew now button at any
-    time"*). Works at any time: before the due date (pays the next period ahead), after it, and while
-    the subscription is frozen (a hand-paid plan freezes on its due date with no grace; paying restores
-    the same sites). ⛔⛔ **No money is taken here**: the client settles the returned order through `POST
-    /v1/orders/{orderId}/pay`, which offers every rail.
+     The "Renew now" button (ONEPAY-A2,). Works at any time: before the due date (pays the next period
+    ahead), after it, and while the subscription is frozen (a hand-paid plan freezes on its due date
+    with no grace; paying restores the same sites). ⛔⛔ **No money is taken here**: the client settles
+    the returned order through `POST /v1/orders/{orderId}/pay`, which offers every rail.
 
     Creates **or reuses** exactly one unpaid order. The renewal order already waiting for the current
     period (the one the reminder mails link) is returned as it is; otherwise an unpaid prepayment for
@@ -134,11 +133,10 @@ def sync(
 ) -> Error | RenewNowOrder | None:
     """Get the ONE unpaid order that renews this subscription now.
 
-     The "Renew now" button (ONEPAY-A2, owner 2026-11-19: *"we need a proper renew now button at any
-    time"*). Works at any time: before the due date (pays the next period ahead), after it, and while
-    the subscription is frozen (a hand-paid plan freezes on its due date with no grace; paying restores
-    the same sites). ⛔⛔ **No money is taken here**: the client settles the returned order through `POST
-    /v1/orders/{orderId}/pay`, which offers every rail.
+     The "Renew now" button (ONEPAY-A2,). Works at any time: before the due date (pays the next period
+    ahead), after it, and while the subscription is frozen (a hand-paid plan freezes on its due date
+    with no grace; paying restores the same sites). ⛔⛔ **No money is taken here**: the client settles
+    the returned order through `POST /v1/orders/{orderId}/pay`, which offers every rail.
 
     Creates **or reuses** exactly one unpaid order. The renewal order already waiting for the current
     period (the one the reminder mails link) is returned as it is; otherwise an unpaid prepayment for
@@ -177,11 +175,10 @@ async def asyncio_detailed(
 ) -> Response[Error | RenewNowOrder]:
     """Get the ONE unpaid order that renews this subscription now.
 
-     The "Renew now" button (ONEPAY-A2, owner 2026-11-19: *"we need a proper renew now button at any
-    time"*). Works at any time: before the due date (pays the next period ahead), after it, and while
-    the subscription is frozen (a hand-paid plan freezes on its due date with no grace; paying restores
-    the same sites). ⛔⛔ **No money is taken here**: the client settles the returned order through `POST
-    /v1/orders/{orderId}/pay`, which offers every rail.
+     The "Renew now" button (ONEPAY-A2,). Works at any time: before the due date (pays the next period
+    ahead), after it, and while the subscription is frozen (a hand-paid plan freezes on its due date
+    with no grace; paying restores the same sites). ⛔⛔ **No money is taken here**: the client settles
+    the returned order through `POST /v1/orders/{orderId}/pay`, which offers every rail.
 
     Creates **or reuses** exactly one unpaid order. The renewal order already waiting for the current
     period (the one the reminder mails link) is returned as it is; otherwise an unpaid prepayment for
@@ -223,11 +220,10 @@ async def asyncio(
 ) -> Error | RenewNowOrder | None:
     """Get the ONE unpaid order that renews this subscription now.
 
-     The "Renew now" button (ONEPAY-A2, owner 2026-11-19: *"we need a proper renew now button at any
-    time"*). Works at any time: before the due date (pays the next period ahead), after it, and while
-    the subscription is frozen (a hand-paid plan freezes on its due date with no grace; paying restores
-    the same sites). ⛔⛔ **No money is taken here**: the client settles the returned order through `POST
-    /v1/orders/{orderId}/pay`, which offers every rail.
+     The "Renew now" button (ONEPAY-A2,). Works at any time: before the due date (pays the next period
+    ahead), after it, and while the subscription is frozen (a hand-paid plan freezes on its due date
+    with no grace; paying restores the same sites). ⛔⛔ **No money is taken here**: the client settles
+    the returned order through `POST /v1/orders/{orderId}/pay`, which offers every rail.
 
     Creates **or reuses** exactly one unpaid order. The renewal order already waiting for the current
     period (the one the reminder mails link) is returned as it is; otherwise an unpaid prepayment for

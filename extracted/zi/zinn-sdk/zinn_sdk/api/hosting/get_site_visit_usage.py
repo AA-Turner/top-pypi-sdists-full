@@ -80,9 +80,9 @@ def sync_detailed(
     allowance they count against. RLS-scoped to a site the caller can view (`sites.view`); an out-of-
     scope or unknown id is a `404`, exactly like `getSite`.
 
-    **A visit is a human page view with bots excluded** (owner ruling 2026-08-11). Crawlers, automated
-    agents, assets, redirects and error responses are all excluded, and `excludedPageViews` reports how
-    many were — the rule is published so a customer can check it rather than take it on trust.
+    **A visit is a human page view with bots excluded**. Crawlers, automated agents, assets, redirects
+    and error responses are all excluded, and `excludedPageViews` reports how many were — the rule is
+    published so a customer can check it rather than take it on trust.
 
     **The organisation's totals are returned with the site's own** because a site figure cannot be read
     without its denominator: 40,000 views is unremarkable on Agency Growth and a chargeable overage on
@@ -123,9 +123,9 @@ def sync(
     allowance they count against. RLS-scoped to a site the caller can view (`sites.view`); an out-of-
     scope or unknown id is a `404`, exactly like `getSite`.
 
-    **A visit is a human page view with bots excluded** (owner ruling 2026-08-11). Crawlers, automated
-    agents, assets, redirects and error responses are all excluded, and `excludedPageViews` reports how
-    many were — the rule is published so a customer can check it rather than take it on trust.
+    **A visit is a human page view with bots excluded**. Crawlers, automated agents, assets, redirects
+    and error responses are all excluded, and `excludedPageViews` reports how many were — the rule is
+    published so a customer can check it rather than take it on trust.
 
     **The organisation's totals are returned with the site's own** because a site figure cannot be read
     without its denominator: 40,000 views is unremarkable on Agency Growth and a chargeable overage on
@@ -161,9 +161,9 @@ async def asyncio_detailed(
     allowance they count against. RLS-scoped to a site the caller can view (`sites.view`); an out-of-
     scope or unknown id is a `404`, exactly like `getSite`.
 
-    **A visit is a human page view with bots excluded** (owner ruling 2026-08-11). Crawlers, automated
-    agents, assets, redirects and error responses are all excluded, and `excludedPageViews` reports how
-    many were — the rule is published so a customer can check it rather than take it on trust.
+    **A visit is a human page view with bots excluded**. Crawlers, automated agents, assets, redirects
+    and error responses are all excluded, and `excludedPageViews` reports how many were — the rule is
+    published so a customer can check it rather than take it on trust.
 
     **The organisation's totals are returned with the site's own** because a site figure cannot be read
     without its denominator: 40,000 views is unremarkable on Agency Growth and a chargeable overage on
@@ -202,9 +202,9 @@ async def asyncio(
     allowance they count against. RLS-scoped to a site the caller can view (`sites.view`); an out-of-
     scope or unknown id is a `404`, exactly like `getSite`.
 
-    **A visit is a human page view with bots excluded** (owner ruling 2026-08-11). Crawlers, automated
-    agents, assets, redirects and error responses are all excluded, and `excludedPageViews` reports how
-    many were — the rule is published so a customer can check it rather than take it on trust.
+    **A visit is a human page view with bots excluded**. Crawlers, automated agents, assets, redirects
+    and error responses are all excluded, and `excludedPageViews` reports how many were — the rule is
+    published so a customer can check it rather than take it on trust.
 
     **The organisation's totals are returned with the site's own** because a site figure cannot be read
     without its denominator: 40,000 views is unremarkable on Agency Growth and a chargeable overage on

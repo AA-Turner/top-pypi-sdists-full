@@ -10,8 +10,8 @@ T = TypeVar("T", bound="ComputePanelBuildWaitType0")
 
 @_attrs_define
 class ComputePanelBuildWaitType0:
-    """P3-005: how long a server ordered now with the Zinn® panel should take to be ready for sites. A panel server is
-    built on a bounded number of build slots; the rest wait for one, so the screen states the wait BEFORE payment.
+    """How long a server ordered now with the Zinn® panel should take to be ready for sites. A panel server is built on a
+    bounded number of build slots; the rest wait for one, so the screen states the wait BEFORE payment.
     `estimated_minutes` is one build (measured median, or the measured typical build when there is no recent sample) per
     full round of slots ahead plus this order's own, rounded up to 5. Null when the panel is not offered on the range or
     the queue could not be read — never a guessed estimate. Cached for 60 seconds.

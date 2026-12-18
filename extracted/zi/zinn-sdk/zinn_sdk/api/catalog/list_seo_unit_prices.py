@@ -70,10 +70,9 @@ def sync_detailed(
 
      The price of one unit of every Zinn® SEO credit tool (a rank check, an audit page, a map-grid point,
     a content brief and the rest), read from the same price rows the point of spend reads, plus the
-    minimum a run is ever charged (USD 0.02, owner ruling A238: measured cost x 4, rounded up to USD
-    0.001; the link check stays USD 0.028). The public price page, the cost guide and `llms-full.txt`
-    are generated from this, never typed (P5-065). **Public** catalogue data: no auth, no tenant scope,
-    no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like `listCatalogPlans`.
+    minimum a run is ever charged. The public price page, the cost guide and `llms-full.txt` are
+    generated from this, never typed. **Public** catalogue data: no auth, no tenant scope, no vendor
+    cost. Money is integer micro-dollars. Cacheable like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):
@@ -106,10 +105,9 @@ def sync(
 
      The price of one unit of every Zinn® SEO credit tool (a rank check, an audit page, a map-grid point,
     a content brief and the rest), read from the same price rows the point of spend reads, plus the
-    minimum a run is ever charged (USD 0.02, owner ruling A238: measured cost x 4, rounded up to USD
-    0.001; the link check stays USD 0.028). The public price page, the cost guide and `llms-full.txt`
-    are generated from this, never typed (P5-065). **Public** catalogue data: no auth, no tenant scope,
-    no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like `listCatalogPlans`.
+    minimum a run is ever charged. The public price page, the cost guide and `llms-full.txt` are
+    generated from this, never typed. **Public** catalogue data: no auth, no tenant scope, no vendor
+    cost. Money is integer micro-dollars. Cacheable like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):
@@ -137,10 +135,9 @@ async def asyncio_detailed(
 
      The price of one unit of every Zinn® SEO credit tool (a rank check, an audit page, a map-grid point,
     a content brief and the rest), read from the same price rows the point of spend reads, plus the
-    minimum a run is ever charged (USD 0.02, owner ruling A238: measured cost x 4, rounded up to USD
-    0.001; the link check stays USD 0.028). The public price page, the cost guide and `llms-full.txt`
-    are generated from this, never typed (P5-065). **Public** catalogue data: no auth, no tenant scope,
-    no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like `listCatalogPlans`.
+    minimum a run is ever charged. The public price page, the cost guide and `llms-full.txt` are
+    generated from this, never typed. **Public** catalogue data: no auth, no tenant scope, no vendor
+    cost. Money is integer micro-dollars. Cacheable like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):
@@ -171,10 +168,9 @@ async def asyncio(
 
      The price of one unit of every Zinn® SEO credit tool (a rank check, an audit page, a map-grid point,
     a content brief and the rest), read from the same price rows the point of spend reads, plus the
-    minimum a run is ever charged (USD 0.02, owner ruling A238: measured cost x 4, rounded up to USD
-    0.001; the link check stays USD 0.028). The public price page, the cost guide and `llms-full.txt`
-    are generated from this, never typed (P5-065). **Public** catalogue data: no auth, no tenant scope,
-    no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like `listCatalogPlans`.
+    minimum a run is ever charged. The public price page, the cost guide and `llms-full.txt` are
+    generated from this, never typed. **Public** catalogue data: no auth, no tenant scope, no vendor
+    cost. Money is integer micro-dollars. Cacheable like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):

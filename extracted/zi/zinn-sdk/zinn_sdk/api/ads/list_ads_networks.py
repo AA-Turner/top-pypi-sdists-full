@@ -64,7 +64,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsNetworksResponse200]:
-    """Every ad network Zinn® Ads has a driver for (za-54).
+    """Every ad network Zinn® Ads has a driver for.
 
      Gated on `ads.view`. Read from the one network registry, never a call to a vendor. Each row names
     the network (`label`, a proper noun), the click id it adds to a landing URL, what the autopilot does
@@ -94,7 +94,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsNetworksResponse200 | None:
-    """Every ad network Zinn® Ads has a driver for (za-54).
+    """Every ad network Zinn® Ads has a driver for.
 
      Gated on `ads.view`. Read from the one network registry, never a call to a vendor. Each row names
     the network (`label`, a proper noun), the click id it adds to a landing URL, what the autopilot does
@@ -120,7 +120,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsNetworksResponse200]:
-    """Every ad network Zinn® Ads has a driver for (za-54).
+    """Every ad network Zinn® Ads has a driver for.
 
      Gated on `ads.view`. Read from the one network registry, never a call to a vendor. Each row names
     the network (`label`, a proper noun), the click id it adds to a landing URL, what the autopilot does
@@ -148,7 +148,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsNetworksResponse200 | None:
-    """Every ad network Zinn® Ads has a driver for (za-54).
+    """Every ad network Zinn® Ads has a driver for.
 
      Gated on `ads.view`. Read from the one network registry, never a call to a vendor. Each row names
     the network (`label`, a proper noun), the click id it adds to a landing URL, what the autopilot does

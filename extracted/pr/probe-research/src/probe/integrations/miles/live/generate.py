@@ -14,11 +14,11 @@ import threading
 from contextvars import ContextVar
 from typing import Any
 
-from probe.integrations.miles.samples.mapping import SAMPLING_KEY, SCHEDULED_STEP_KEY
+from probe.integrations.miles.samples.mapping import SAMPLING_KEY, SCHEDULED_STEP_KEY, START_TASK_KEY
 from probe.sdk.run.samples import to_sampling_settings
 
 from .engines import CURRENT
-from .live import LIVE, LiveRollouts
+from .live import LIVE, LiveRollouts, set_start_task
 from .rollout import Rollout
 
 log = logging.getLogger(__name__)
@@ -66,8 +66,11 @@ class ProbeGenerate:
             _warn_once("start", exc)
             rollout = None
         settings = _call_quietly(to_sampling_settings, getattr(input, "sampling_params", None))
-        if rollout is None:
-            return _stamp_sampling(await self.inner(input), settings)
+        if rollout is None:  # not recording yet (a writer still opening): its samples still keep the task it runs
+            task = _call_quietly(functools.partial(set_start_task, is_agent=self.is_agent), sample,
+                                 getattr(input, "args", None))
+            output = _stamp_sampling(await self.inner(input), settings)
+            return _stamp_task(output, task["task_key"] if task else None)
         token = CURRENT.set(rollout)
         try:
             while True:
@@ -112,6 +115,16 @@ def _stamp_sampling(output: Any, settings: dict | None) -> Any:
         for sample in samples if isinstance(samples, list) else [samples]:
             if isinstance(getattr(sample, "metadata", None), dict):
                 sample.metadata[SAMPLING_KEY] = dict(settings)
+    return output
+
+
+def _stamp_task(output: Any, task_key: str | None) -> Any:
+    """The task its try started under on each sample it returned (``output``, returned as is): `finish_try`'s stamp
+    for a try no live row names."""
+    samples = getattr(output, "samples", None)
+    for sample in samples if isinstance(samples, list) else [samples]:
+        if task_key and isinstance(getattr(sample, "metadata", None), dict):
+            sample.metadata[START_TASK_KEY] = task_key
     return output
 
 

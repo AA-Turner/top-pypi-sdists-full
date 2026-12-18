@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: TestAdsWebhookBody,
 ) -> Response[Error | TestAdsWebhookResponse202]:
-    """Send one signed example of a Zinn® Ads event to a webhook endpoint (za-192).
+    """Send one signed example of a Zinn® Ads event to a webhook endpoint.
 
      Gated on `ads.manage`; audit action `ads.webhook_test`. Queues one example `event` (marked `"test":
     true`, ids all zero) to the endpoint; the delivery sweep sends it within a minute, signed exactly
@@ -129,7 +129,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: TestAdsWebhookBody,
 ) -> Error | TestAdsWebhookResponse202 | None:
-    """Send one signed example of a Zinn® Ads event to a webhook endpoint (za-192).
+    """Send one signed example of a Zinn® Ads event to a webhook endpoint.
 
      Gated on `ads.manage`; audit action `ads.webhook_test`. Queues one example `event` (marked `"test":
     true`, ids all zero) to the endpoint; the delivery sweep sends it within a minute, signed exactly
@@ -162,7 +162,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: TestAdsWebhookBody,
 ) -> Response[Error | TestAdsWebhookResponse202]:
-    """Send one signed example of a Zinn® Ads event to a webhook endpoint (za-192).
+    """Send one signed example of a Zinn® Ads event to a webhook endpoint.
 
      Gated on `ads.manage`; audit action `ads.webhook_test`. Queues one example `event` (marked `"test":
     true`, ids all zero) to the endpoint; the delivery sweep sends it within a minute, signed exactly
@@ -198,7 +198,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: TestAdsWebhookBody,
 ) -> Error | TestAdsWebhookResponse202 | None:
-    """Send one signed example of a Zinn® Ads event to a webhook endpoint (za-192).
+    """Send one signed example of a Zinn® Ads event to a webhook endpoint.
 
      Gated on `ads.manage`; audit action `ads.webhook_test`. Queues one example `event` (marked `"test":
     true`, ids all zero) to the endpoint; the delivery sweep sends it within a minute, signed exactly

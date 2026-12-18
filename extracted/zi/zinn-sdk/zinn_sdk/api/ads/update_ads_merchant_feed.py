@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsMerchantFeedBody,
 ) -> Response[Error | UpdateAdsMerchantFeedResponse200]:
-    """Change the feed audit's settings (za-188).
+    """Change the feed audit's settings.
 
      Gated on `ads.manage`; audit action `ads.merchant_feed_update`. `mode` `off` stops the audit;
     `waste_threshold_micros` `null` resets the waste threshold to Recommended; `store_id` is the
@@ -129,7 +129,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UpdateAdsMerchantFeedBody,
 ) -> Error | UpdateAdsMerchantFeedResponse200 | None:
-    """Change the feed audit's settings (za-188).
+    """Change the feed audit's settings.
 
      Gated on `ads.manage`; audit action `ads.merchant_feed_update`. `mode` `off` stops the audit;
     `waste_threshold_micros` `null` resets the waste threshold to Recommended; `store_id` is the
@@ -162,7 +162,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsMerchantFeedBody,
 ) -> Response[Error | UpdateAdsMerchantFeedResponse200]:
-    """Change the feed audit's settings (za-188).
+    """Change the feed audit's settings.
 
      Gated on `ads.manage`; audit action `ads.merchant_feed_update`. `mode` `off` stops the audit;
     `waste_threshold_micros` `null` resets the waste threshold to Recommended; `store_id` is the
@@ -198,7 +198,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UpdateAdsMerchantFeedBody,
 ) -> Error | UpdateAdsMerchantFeedResponse200 | None:
-    """Change the feed audit's settings (za-188).
+    """Change the feed audit's settings.
 
      Gated on `ads.manage`; audit action `ads.merchant_feed_update`. `mode` `off` stops the audit;
     `waste_threshold_micros` `null` resets the waste threshold to Recommended; `store_id` is the

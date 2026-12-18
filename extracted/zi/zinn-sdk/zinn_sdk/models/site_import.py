@@ -51,9 +51,9 @@ class SiteImport:
             codes as `ArchivePlatform.platform`. ⛔ Empty means *not established*, never *plain HTML*; the two lead a
             customer to different expectations.
         pre_restore_backup_id (str | Unset): The safety backup taken of the target site immediately before this restore
-            overwrote it. ⚖️ Owner ruling 2026-09-08: a restore onto a site that already has content is gated behind a
-            backup. Empty when none was taken — no site attached, or a platform that cannot produce our archive — which the
-            job screen states rather than implying.
+            overwrote it. A restore onto a site that already has content is gated behind a backup. Empty when none was taken
+            — no site attached, or a platform that cannot produce our archive — which the job screen states rather than
+            implying.
         bundle_bytes (int | Unset):
         started_at (datetime.datetime | None | Unset):
         finished_at (datetime.datetime | None | Unset):

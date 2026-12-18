@@ -1,7 +1,7 @@
 //! Linux host utilization and PSI from procfs.
 
 use super::resources::cgroup_v2_dir_from;
-use crate::host::pressure::{CpuTicks, HostPressure, MemoryHeadroom, Pressure};
+use crate::host::pressure::{CpuTicks, HostPressure, MemoryHeadroom, Pressure, StallTotals};
 use crate::host::resources::{meminfo_bytes, HostResourceSnapshot, CGROUP_V2_ROOT};
 use std::fs;
 use std::path::Path;
@@ -16,6 +16,126 @@ pub(crate) fn read_cpu_ticks() -> Option<CpuTicks> {
 
 pub(crate) fn read_memory_headroom() -> MemoryHeadroom {
     memory_headroom_at(Path::new("/proc"), Path::new(CGROUP_V2_ROOT))
+}
+
+/// Memory PSI for a caller that needs an immediate answer (soldr#4902): the
+/// caller's own cgroup hierarchy when it has one, otherwise the host.
+pub(crate) fn read_memory_pressure() -> Option<Pressure> {
+    memory_pressure_at(Path::new("/proc"), Path::new(CGROUP_V2_ROOT))
+}
+
+/// CPU PSI for a caller that needs an immediate answer (soldr#4902): the
+/// caller's own cgroup hierarchy (a CFS-throttled container stalls here), else
+/// the host.
+pub(crate) fn read_cpu_pressure() -> Option<Pressure> {
+    cpu_pressure_at(Path::new("/proc"), Path::new(CGROUP_V2_ROOT))
+}
+
+/// Cumulative PSI stall time (soldr#4997) of memory, I/O and CPU for the
+/// caller's own cgroup, else the host. Deltas of these counters show a brief
+/// throttle that the ten-second `avg10` averages smooth away.
+pub(crate) fn read_stall_totals() -> Option<StallTotals> {
+    stall_totals_at(Path::new("/proc"), Path::new(CGROUP_V2_ROOT))
+}
+
+fn stall_totals_at(proc: &Path, cgroup_root: &Path) -> Option<StallTotals> {
+    let cgroup = own_cgroup(proc, cgroup_root);
+    let read = |resource: &str| {
+        let own = cgroup
+            .as_deref()
+            .map(|dir| dir.join(format!("{resource}.pressure")));
+        own.and_then(|path| fs::read_to_string(path).ok())
+            .or_else(|| fs::read_to_string(proc.join("pressure").join(resource)).ok())
+            .and_then(|raw| parse_stall_totals(&raw))
+    };
+    Some(StallTotals {
+        memory: read("memory")?,
+        io: read("io")?,
+        cpu: read("cpu")?,
+    })
+}
+
+/// `(some, full)` cumulative stall microseconds. CPU `full` may be absent on
+/// older kernels, in which case it reads as zero.
+fn parse_stall_totals(input: &str) -> Option<(u64, u64)> {
+    let total = |category: &str| {
+        input
+            .lines()
+            .find(|line| line.split_ascii_whitespace().next() == Some(category))?
+            .split_ascii_whitespace()
+            .find_map(|field| field.strip_prefix("total=")?.parse::<u64>().ok())
+    };
+    Some((total("some")?, total("full").unwrap_or(0)))
+}
+
+/// Cumulative `(nr_periods, nr_throttled)` of the most-throttled cgroup in the
+/// caller's hierarchy (soldr#4937): a child without a quota never throttles
+/// itself, its quota-bearing ancestor does.
+pub(crate) fn read_cpu_throttle_counters() -> Option<(u64, u64)> {
+    cpu_throttle_counters_at(Path::new("/proc"), Path::new(CGROUP_V2_ROOT))
+}
+
+/// The tightest `cpu.max` quota, in CPUs, anywhere in the caller's hierarchy.
+pub(crate) fn read_cpu_quota_cpus() -> Option<f64> {
+    cpu_quota_cpus_at(Path::new("/proc"), Path::new(CGROUP_V2_ROOT))
+}
+
+fn own_cgroup(proc: &Path, cgroup_root: &Path) -> Option<std::path::PathBuf> {
+    fs::read_to_string(proc.join("self/cgroup"))
+        .ok()
+        .and_then(|membership| cgroup_v2_dir_from(&membership, cgroup_root))
+}
+
+fn cpu_throttle_counters_at(proc: &Path, cgroup_root: &Path) -> Option<(u64, u64)> {
+    let cgroup = own_cgroup(proc, cgroup_root)?;
+    cgroup
+        .ancestors()
+        .take_while(|path| path.starts_with(cgroup_root))
+        .filter_map(|dir| parse_cpu_stat_throttle(&fs::read_to_string(dir.join("cpu.stat")).ok()?))
+        .filter(|(periods, _)| *periods > 0)
+        .max_by(|a, b| {
+            let share = |(periods, throttled): &(u64, u64)| *throttled as f64 / *periods as f64;
+            share(a).total_cmp(&share(b))
+        })
+}
+
+fn parse_cpu_stat_throttle(stat: &str) -> Option<(u64, u64)> {
+    let field = |name: &str| {
+        stat.lines()
+            .find_map(|line| line.strip_prefix(name)?.trim().parse::<u64>().ok())
+    };
+    Some((field("nr_periods ")?, field("nr_throttled ")?))
+}
+
+fn cpu_quota_cpus_at(proc: &Path, cgroup_root: &Path) -> Option<f64> {
+    let cgroup = own_cgroup(proc, cgroup_root)?;
+    cgroup
+        .ancestors()
+        .take_while(|path| path.starts_with(cgroup_root))
+        .filter_map(|dir| {
+            let raw = fs::read_to_string(dir.join("cpu.max")).ok()?;
+            let mut parts = raw.split_whitespace();
+            let quota: f64 = parts.next()?.parse().ok()?;
+            let period: f64 = parts.next()?.parse().ok()?;
+            (quota > 0.0 && period > 0.0).then_some(quota / period)
+        })
+        .min_by(f64::total_cmp)
+}
+
+fn cpu_pressure_at(proc: &Path, cgroup_root: &Path) -> Option<Pressure> {
+    let cgroup = fs::read_to_string(proc.join("self/cgroup"))
+        .ok()
+        .and_then(|membership| cgroup_v2_dir_from(&membership, cgroup_root));
+    cgroup_hierarchy_psi(cgroup.as_deref(), cgroup_root, "cpu", true)
+        .or_else(|| pressure(&proc.join("pressure/cpu"), true))
+}
+
+fn memory_pressure_at(proc: &Path, cgroup_root: &Path) -> Option<Pressure> {
+    let cgroup = fs::read_to_string(proc.join("self/cgroup"))
+        .ok()
+        .and_then(|membership| cgroup_v2_dir_from(&membership, cgroup_root));
+    cgroup_hierarchy_psi(cgroup.as_deref(), cgroup_root, "memory", false)
+        .or_else(|| pressure(&proc.join("pressure/memory"), false))
 }
 
 pub(crate) fn read_pressure(previous: &mut Option<CpuTicks>) -> Option<HostPressure> {
@@ -35,11 +155,7 @@ fn memory_headroom_at(proc: &Path, cgroup_root: &Path) -> MemoryHeadroom {
     memory_headroom_for(cgroup.as_deref(), proc, cgroup_root)
 }
 
-fn memory_headroom_for(
-    cgroup: Option<&Path>,
-    proc: &Path,
-    cgroup_root: &Path,
-) -> MemoryHeadroom {
+fn memory_headroom_for(cgroup: Option<&Path>, proc: &Path, cgroup_root: &Path) -> MemoryHeadroom {
     let meminfo = fs::read_to_string(proc.join("meminfo")).ok();
     let resources =
         HostResourceSnapshot::read_admission_memory_at(cgroup, cgroup_root, meminfo.as_deref());
@@ -102,6 +218,7 @@ fn sample_at(cpu_busy: f64, proc: &Path, cgroup_root: &Path) -> Option<HostPress
         available_bytes: headroom.available_bytes,
         effective_memory_limit_bytes: headroom.effective_memory_limit_bytes,
         available_is_cgroup: headroom.available_is_cgroup,
+        cpu_throttled: None,
     })
 }
 
@@ -170,6 +287,16 @@ mod tests {
     }
 
     #[test]
+    fn stall_totals_read_the_cumulative_microsecond_counters() {
+        let sample =
+            "some avg10=17.82 avg60=3.00 total=300\nfull avg10=0.21 avg60=0.30 total=101\n";
+        assert_eq!(parse_stall_totals(sample), Some((300, 101)));
+        let old_cpu = "some avg10=1.00 avg60=1.00 total=77\n";
+        assert_eq!(parse_stall_totals(old_cpu), Some((77, 0)));
+        assert_eq!(parse_stall_totals("full avg10=0 total=5"), None);
+    }
+
+    #[test]
     fn pressure_uses_avg10_and_accepts_older_cpu_psi() {
         let sample =
             "some avg10=17.82 avg60=3.00 total=300\nfull avg10=0.21 avg60=0.30 total=101\n";
@@ -190,7 +317,11 @@ mod tests {
 mod cgroup_tests {
     use super::*;
 
-    fn setup_fixture() -> (kernal_api::fs::TemporaryDirectory, std::path::PathBuf, std::path::PathBuf) {
+    fn setup_fixture() -> (
+        kernal_api::fs::TemporaryDirectory,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) {
         let fixture = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let proc = fixture.path().join("proc");
         let root = fixture.path().join("cgroup");
@@ -209,6 +340,117 @@ mod cgroup_tests {
         fs::write(proc.join("pressure/memory"), psi(2, 1)).unwrap();
         fs::write(proc.join("pressure/io"), psi(3, 0)).unwrap();
         (fixture, proc, root)
+    }
+
+    #[test]
+    fn unbounded_cache_heavy_host_uses_memavailable() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let (_fixture, proc, root) = setup_fixture();
+        fs::write(
+            proc.join("meminfo"),
+            format!(
+                "MemTotal: {} kB\nMemFree: {} kB\nMemAvailable: {} kB\n",
+                251 * GIB / 1024,
+                6 * GIB / 1024,
+                206 * GIB / 1024,
+            ),
+        )
+        .unwrap();
+        fs::write(
+            proc.join("pressure/memory"),
+            "some avg10=0.40\nfull avg10=0.00\n",
+        )
+        .unwrap();
+        for (path, current) in [
+            (root.clone(), 202 * GIB),
+            (root.join("slice"), 138 * GIB),
+            (root.join("slice/job"), 38 * GIB),
+        ] {
+            fs::write(path.join("memory.max"), "max\n").unwrap();
+            fs::write(path.join("memory.high"), "max\n").unwrap();
+            fs::write(path.join("memory.current"), current.to_string()).unwrap();
+            fs::write(
+                path.join("memory.pressure"),
+                "some avg10=0.40\nfull avg10=0.00\n",
+            )
+            .unwrap();
+        }
+
+        let sampled = sample_at(10.0, &proc, &root).unwrap();
+        assert_eq!(sampled.available_bytes, Some(206 * GIB));
+        assert_eq!(sampled.effective_memory_limit_bytes, Some(251 * GIB));
+        assert!(!sampled.available_is_cgroup);
+        assert_eq!(sampled.cgroup_memory.unwrap().some, 0.4);
+    }
+
+    #[test]
+    fn memory_pressure_prefers_the_own_cgroup_hierarchy_and_falls_back_to_host() {
+        let (_fixture, proc, root) = setup_fixture();
+        let cgroup = root.join("slice/job");
+        // Host says 2/1; the job's own hierarchy (parent slice) says 9/3.
+        fs::write(
+            root.join("slice/memory.pressure"),
+            "some avg10=9\nfull avg10=3\n",
+        )
+        .unwrap();
+        fs::write(
+            cgroup.join("memory.pressure"),
+            "some avg10=0\nfull avg10=0\n",
+        )
+        .unwrap();
+        let own = memory_pressure_at(&proc, &root).unwrap();
+        assert_eq!((own.some, own.full), (9.0, 3.0));
+        // No cgroup membership: the host reading is used.
+        fs::write(proc.join("self/cgroup"), "").unwrap();
+        let host = memory_pressure_at(&proc, &root).unwrap();
+        assert_eq!((host.some, host.full), (2.0, 1.0));
+        // No PSI anywhere: unknown, not zero.
+        fs::remove_file(proc.join("pressure/memory")).unwrap();
+        assert!(memory_pressure_at(&proc, &root).is_none());
+    }
+
+    #[test]
+    fn cpu_pressure_reads_a_throttled_cgroup_hierarchy_else_the_host() {
+        let (_fixture, proc, root) = setup_fixture();
+        // A CFS-throttled job container: its own cpu.pressure carries the stall.
+        fs::write(
+            root.join("slice/job/cpu.pressure"),
+            "some avg10=41.5\nfull avg10=6.0\n",
+        )
+        .unwrap();
+        let own = cpu_pressure_at(&proc, &root).unwrap();
+        assert_eq!((own.some, own.full), (41.5, 6.0));
+        // No cgroup membership: the host reading (1/0 in the fixture).
+        fs::write(proc.join("self/cgroup"), "").unwrap();
+        let host = cpu_pressure_at(&proc, &root).unwrap();
+        assert_eq!((host.some, host.full), (1.0, 0.0));
+        fs::remove_file(proc.join("pressure/cpu")).unwrap();
+        assert!(cpu_pressure_at(&proc, &root).is_none());
+    }
+
+    #[test]
+    fn a_job_quota_and_its_throttling_are_read_from_the_cgroup_hierarchy() {
+        let (_fixture, proc, root) = setup_fixture();
+        assert_eq!(cpu_quota_cpus_at(&proc, &root), None);
+        assert_eq!(cpu_throttle_counters_at(&proc, &root), None);
+        // The quota sits on the lane slice; the job cgroup below has none.
+        fs::write(root.join("slice/cpu.max"), "700000 100000\n").unwrap();
+        fs::write(root.join("slice/job/cpu.max"), "max 100000\n").unwrap();
+        assert_eq!(cpu_quota_cpus_at(&proc, &root), Some(7.0));
+        // A tighter quota below wins.
+        fs::write(root.join("slice/job/cpu.max"), "250000 100000\n").unwrap();
+        assert_eq!(cpu_quota_cpus_at(&proc, &root), Some(2.5));
+        fs::write(
+            root.join("slice/cpu.stat"),
+            "usage_usec 5\nnr_periods 3372\nnr_throttled 797\nthrottled_usec 360000000\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("slice/job/cpu.stat"),
+            "usage_usec 5\nnr_periods 10\nnr_throttled 0\n",
+        )
+        .unwrap();
+        assert_eq!(cpu_throttle_counters_at(&proc, &root), Some((3372, 797)));
     }
 
     #[test]

@@ -15,9 +15,10 @@ import weakref
 from probe.sdk import errors
 from probe.sdk.hardware.grid import HW_STEP_SECONDS
 from probe.sdk.hardware.mappings import MappingPack
-from probe.sdk.hardware.hardware import HwMonitor, elect_leader
+from probe.sdk.hardware.hardware import HwMonitor, take_collector_lock
 from probe.sdk.hardware.resources.gpu import open_gpu_resource
 from probe.sdk.hardware.resources.openmetrics import OpenMetricsResource
+from probe.sdk.hardware.resources.cgroup import CgroupResource
 from probe.sdk.hardware.resources.system import SystemResource
 from probe.sdk.routes import WriteOp, path_for
 from probe.sdk.run.files.record_route import OLD_RECORD_PATH, ask_record_route
@@ -106,6 +107,9 @@ def build_sources() -> list:
     if system is not None:
         system.families = frozenset({"system"})
         sources.append(system)
+    cgroup = CgroupResource.create()  # its own family: a node_exporter claiming "system" never hides the limit
+    if cgroup is not None:
+        sources.append(cgroup)
     gpu = open_gpu_resource()
     if gpu is not None:
         gpu.families = frozenset({"gpu"})
@@ -186,14 +190,18 @@ def _iso(step: int) -> str:
 
 
 def maybe_start(client, run_handle, hw_flag: bool | None):
-    """Start the collector if enabled and this process is the node leader. Returns the monitor or None. Never raises."""
+    """Start the collector if enabled and this process is the node leader. Returns the monitor or None. Never raises.
+    Called where a run is opened and where a job joins one (`fluent/attach.py`): the machine's lock keeps one."""
+    lock = None
     try:
         if not hw_enabled(hw_flag):
             return None
-        if not elect_leader(run_handle.id):
+        lock = take_collector_lock(run_handle.id)
+        if lock is None:
             return None
         sources = build_sources()
         if not sources:
+            lock.release()
             return None
         identity = {"host": socket.gethostname()}
         monitor = HwMonitor(
@@ -206,6 +214,7 @@ def maybe_start(client, run_handle, hw_flag: bool | None):
             on_start=functools.partial(
                 _publish_from_sources, client, weakref.ref(run_handle), run_handle.id, sources
             ),
+            on_stop=lock.release,
         )
         # An abandoned Run (never finished, unreferenced) stops its collector when collected, like its
         # heartbeat. The callback holds the monitor weakly: finalize() keeps it alive as long as the Run.
@@ -218,6 +227,8 @@ def maybe_start(client, run_handle, hw_flag: bool | None):
         return monitor
     except Exception:  # noqa: BLE001 — a broken collector must never touch the run
         logger.debug("hw: collector failed to start", exc_info=True)
+        if lock is not None:
+            lock.release()
         return None
 
 

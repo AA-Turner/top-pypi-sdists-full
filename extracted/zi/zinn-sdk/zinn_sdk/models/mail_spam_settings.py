@@ -14,7 +14,7 @@ T = TypeVar("T", bound="MailSpamSettings")
 
 @_attrs_define
 class MailSpamSettings:
-    """A domain's spam settings (P4-073).
+    """A domain's spam settings.
 
     Attributes:
         allow (list[str]): Senders always delivered to the inbox (addresses or whole domains).

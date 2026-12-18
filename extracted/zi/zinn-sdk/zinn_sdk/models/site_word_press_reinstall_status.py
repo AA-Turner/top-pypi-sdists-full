@@ -15,7 +15,7 @@ T = TypeVar("T", bound="SiteWordPressReinstallStatus")
 
 @_attrs_define
 class SiteWordPressReinstallStatus:
-    """The latest live reinstall of a site's WordPress core files (P3-095).
+    """The latest live reinstall of a site's WordPress core files.
 
     Attributes:
         run (None | SiteWordPressReinstallStatusRunType0):

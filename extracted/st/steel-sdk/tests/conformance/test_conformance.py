@@ -932,6 +932,7 @@ def test_secret_connections_test_escaped() -> None:
 def test_sessions_create_full() -> None:
     def call(client: Steel) -> object:
         return client.sessions.create(
+            idempotency_key="idempotency-key",
             block_ads=True,
             ca_certificates=["string"],
             concurrency=-9007199254740991,

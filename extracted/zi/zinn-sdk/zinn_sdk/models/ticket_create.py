@@ -36,27 +36,27 @@ class TicketCreate:
                 client's behalf. Must be a **descendant** of the ticket's org or the request is a `404`; your client never sees
                 this ticket, or us.
             deflection_id (UUID | Unset): The AI attempt (`POST /v1/tickets/deflect` with `ask_ai`) the customer saw before
-                choosing "This didn't solve it — send to the team" (s1014 L39, TICKETAI) — counted as answered-then-ticketed. A
-                new ticket needs one unless `category` is `abuse` or `legal`; see `createTicket`.
-            category (TicketCreateCategory | Unset): What the request is about, as the form's category picker offers it
-                (s1014 TICKETAI). `abuse` and `legal` (abuse reports, legal / GDPR requests) go straight to the team with no AI
-                attempt; every other value needs one, unless `kind` is `suggestion`. `zinn_ads` is also a report sent from
-                inside Zinn® Ads. Every product line sold has a value (P2-145: `server` a cloud server or VPS, `aged_domain`,
-                `marketplace` an order, selling or a payout, `database`, `boards`, `campaigns`, `lms`, `reselling`), listed in
-                the form's order with `other` last; the picked topic is handed to the support AI and the triage model with the
-                message. Default: TicketCreateCategory.VALUE_0.
+                choosing "This didn't solve it — send to the team" — counted as answered-then-ticketed. A new ticket needs one
+                unless `category` is `abuse` or `legal`; see `createTicket`.
+            category (TicketCreateCategory | Unset): What the request is about, as the form's category picker offers it.
+                `abuse` and `legal` (abuse reports, legal / GDPR requests) go straight to the team with no AI attempt; every
+                other value needs one, unless `kind` is `suggestion`. `zinn_ads` is also a report sent from inside Zinn® Ads.
+                Every product line sold has a value (: `server` a cloud server or VPS, `aged_domain`, `marketplace` an order,
+                selling or a payout, `database`, `boards`, `campaigns`, `lms`, `reselling`), listed in the form's order with
+                `other` last; the picked topic is handed to the support AI and the triage model with the message. Default:
+                TicketCreateCategory.VALUE_0.
             kind (TicketKindValue | Unset): Whether the customer is reporting a problem or suggesting an improvement. Every
                 ticket that predates the field is a `problem`. `feature_request` (the dashboard's "Request a feature": an
                 integration, a feature, an add-on or a bigger size of something we sell) and `bug_report` (the dashboard's
-                "Report a bug") go to the team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner
-                2026-11-29). Default: TicketKindValue.PROBLEM.
+                "Report a bug") go to the team with no AI attempt and reach staff as a labelled notice. Default:
+                TicketKindValue.PROBLEM.
             context (None | TicketContextType0 | Unset): Where in the product the customer was when they opened the ticket,
                 filled in by the dashboard (Zinn® Ads "Report a problem" / "Suggest an improvement"). Free text from the
                 customer's own session, shown to staff as-is; it grants nothing and is never resolved against another tenant's
                 data. Null when the ticket was not opened from a product screen.
-            grant_access (bool | Unset): "Give support access to this site" (s1014 L39): the customer's consent for staff to
-                sign in to `site_id` while this ticket is open, for 7 days at most. Ignored without `site_id`. Listed on the
-                ticket as `access`; withdraw with `revokeTicketAccess`. Default: False.
+            grant_access (bool | Unset): "Give support access to this site": the customer's consent for staff to sign in to
+                `site_id` while this ticket is open, for 7 days at most. Ignored without `site_id`. Listed on the ticket as
+                `access`; withdraw with `revokeTicketAccess`. Default: False.
     """
 
     subject: str

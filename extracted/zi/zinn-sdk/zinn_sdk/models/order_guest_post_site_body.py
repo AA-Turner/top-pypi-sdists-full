@@ -19,8 +19,8 @@ class OrderGuestPostSiteBody:
     Attributes:
         offer_index (int | Unset):  Default: 0.
         note (str | Unset): Shown on the order ticket after payment.
-        content (OrderGuestPostSiteBodyContent | Unset): Who writes the article (ANS-132): `own` (the buyer's article,
-            in `article`), `seller` (the site writes it; `topic` optional) or `ai` (an AI draft the buyer approved, in
+        content (OrderGuestPostSiteBodyContent | Unset): Who writes the article: `own` (the buyer's article, in
+            `article`), `seller` (the site writes it; `topic` optional) or `ai` (an AI draft the buyer approved, in
             `article`). Checked against the offer's `article_mode`. Omitted = note-only order.
         article (str | Unset): The article text or a link to it; required for own and ai.
         topic (str | Unset): The topic the article should cover.

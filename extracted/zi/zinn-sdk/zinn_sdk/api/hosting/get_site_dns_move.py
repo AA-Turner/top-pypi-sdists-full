@@ -88,12 +88,12 @@ def sync_detailed(
 ) -> Response[Error | SiteDnsMoveState]:
     """The DNS providers this site can move to, and its latest DNS move.
 
-     The "Change DNS provider" panel (DAY-0845, owner ruling 2026-11-26). `choices` lists every provider
-    this site may move its zone to, the current one excluded: free providers (Footprint-Free only, the
-    one line that names a DNS vendor) and paid upgrades (Amazon Route 53, on any line) with their priced
-    catalogue row. `move` is the latest move, or `null` if the zone has never been moved (not a 404).
-    Empty `choices` for a site whose DNS is the customer's own connected account: that zone is changed
-    in their account. Requires `sites.view`.
+     The "Change DNS provider" panel. `choices` lists every provider this site may move its zone to, the
+    current one excluded: free providers (Footprint-Free only, the one line that names a DNS vendor) and
+    paid upgrades (Amazon Route 53, on any line) with their priced catalogue row. `move` is the latest
+    move, or `null` if the zone has never been moved (not a 404). Empty `choices` for a site whose DNS
+    is the customer's own connected account: that zone is changed in their account. Requires
+    `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -128,12 +128,12 @@ def sync(
 ) -> Error | SiteDnsMoveState | None:
     """The DNS providers this site can move to, and its latest DNS move.
 
-     The "Change DNS provider" panel (DAY-0845, owner ruling 2026-11-26). `choices` lists every provider
-    this site may move its zone to, the current one excluded: free providers (Footprint-Free only, the
-    one line that names a DNS vendor) and paid upgrades (Amazon Route 53, on any line) with their priced
-    catalogue row. `move` is the latest move, or `null` if the zone has never been moved (not a 404).
-    Empty `choices` for a site whose DNS is the customer's own connected account: that zone is changed
-    in their account. Requires `sites.view`.
+     The "Change DNS provider" panel. `choices` lists every provider this site may move its zone to, the
+    current one excluded: free providers (Footprint-Free only, the one line that names a DNS vendor) and
+    paid upgrades (Amazon Route 53, on any line) with their priced catalogue row. `move` is the latest
+    move, or `null` if the zone has never been moved (not a 404). Empty `choices` for a site whose DNS
+    is the customer's own connected account: that zone is changed in their account. Requires
+    `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -163,12 +163,12 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteDnsMoveState]:
     """The DNS providers this site can move to, and its latest DNS move.
 
-     The "Change DNS provider" panel (DAY-0845, owner ruling 2026-11-26). `choices` lists every provider
-    this site may move its zone to, the current one excluded: free providers (Footprint-Free only, the
-    one line that names a DNS vendor) and paid upgrades (Amazon Route 53, on any line) with their priced
-    catalogue row. `move` is the latest move, or `null` if the zone has never been moved (not a 404).
-    Empty `choices` for a site whose DNS is the customer's own connected account: that zone is changed
-    in their account. Requires `sites.view`.
+     The "Change DNS provider" panel. `choices` lists every provider this site may move its zone to, the
+    current one excluded: free providers (Footprint-Free only, the one line that names a DNS vendor) and
+    paid upgrades (Amazon Route 53, on any line) with their priced catalogue row. `move` is the latest
+    move, or `null` if the zone has never been moved (not a 404). Empty `choices` for a site whose DNS
+    is the customer's own connected account: that zone is changed in their account. Requires
+    `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -201,12 +201,12 @@ async def asyncio(
 ) -> Error | SiteDnsMoveState | None:
     """The DNS providers this site can move to, and its latest DNS move.
 
-     The "Change DNS provider" panel (DAY-0845, owner ruling 2026-11-26). `choices` lists every provider
-    this site may move its zone to, the current one excluded: free providers (Footprint-Free only, the
-    one line that names a DNS vendor) and paid upgrades (Amazon Route 53, on any line) with their priced
-    catalogue row. `move` is the latest move, or `null` if the zone has never been moved (not a 404).
-    Empty `choices` for a site whose DNS is the customer's own connected account: that zone is changed
-    in their account. Requires `sites.view`.
+     The "Change DNS provider" panel. `choices` lists every provider this site may move its zone to, the
+    current one excluded: free providers (Footprint-Free only, the one line that names a DNS vendor) and
+    paid upgrades (Amazon Route 53, on any line) with their priced catalogue row. `move` is the latest
+    move, or `null` if the zone has never been moved (not a 404). Empty `choices` for a site whose DNS
+    is the customer's own connected account: that zone is changed in their account. Requires
+    `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

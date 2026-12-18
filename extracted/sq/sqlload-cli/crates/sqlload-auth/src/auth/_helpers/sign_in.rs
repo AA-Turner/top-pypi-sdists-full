@@ -1,6 +1,8 @@
 //! Sign a person in to Snowflake in the browser: by a redirect to a loopback port, or by pasting the address the browser ended on when it cannot reach this machine.
 
-use std::io::{IsTerminal, Write};
+use std::io::IsTerminal;
+
+use crate::auth::main::say::say;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -63,7 +65,7 @@ pub(crate) struct SignedCode {
 
 /// Sign in through the browser and exchange the code for tokens. Without a terminal this fails at once, as nobody is there to sign in.
 pub(crate) async fn sign_in(client: &OauthClient, io: &SignInIo) -> Result<OauthTokens, ApiError> {
-    let unattended = "run `sqlload debug` from a terminal once, or use auth = { method = \"key_pair\" } or { method = \"pat\" } for unattended runs";
+    let unattended = "run `sqlload debug` from a terminal once, or sign in with a key pair or a programmatic access token for unattended runs";
     let consent = Consent {
         provider: SNOWFLAKE_PROVIDER,
         who: &client.user,
@@ -296,9 +298,4 @@ fn open_browser(url: &str) -> bool {
         }
     }
     true
-}
-
-/// Tell the person signing in what to do, on stderr so stdout stays the command's output.
-pub(crate) fn say(text: &str) {
-    let _ = writeln!(std::io::stderr(), "{text}");
 }

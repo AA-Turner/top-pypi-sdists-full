@@ -102,12 +102,17 @@ COMMANDS: Tuple[Command, ...] = (
                "browser through `tokensafe panel`.",
        examples=("tokensafe desktop", "tokensafe desktop --where")),
     _c("doctor", "Audit MCP/skill/rules overhead, repair configs, audit prompts.",
-       _GS, "tokensafe doctor [--fix | --cleanup | --prod [--url URL] | prompt-audit [DIR] [--json]]",
+       _GS, "tokensafe doctor [--fix|--cleanup|--prod|prompt-audit|hook-budget] [--json]",
        aliases=("audit", "tax"),
        details="Reports per-host capabilities, conflicting tools and static context tax, "
                "then optionally fixes ghost tokens, orphan hooks and prod permissions."),
 
     # ------------------------------------------------------------------ everyday
+    _c("report", "Waste report: repeat reads, loops, cache misses and the fix.",
+       _ED, "tokensafe report --waste [--days N] [--json]",
+       details="Read-only breakdown of repeat reads, loops/mistakes, apply_edits "
+               "without path, folded large results, cache misses and guard blocks. "
+               "--waste is accepted; the report is the command's only job."),
     _c("stats", "Savings report for the terminal.", _ED, "tokensafe stats [--json]",
        aliases=("dashboard",),
        details="--json prints the same canonical numbers as `tokensafe savings --json`."),
@@ -143,10 +148,11 @@ COMMANDS: Tuple[Command, ...] = (
        _ED, "tokensafe compact <transcript.jsonl>", aliases=("fold",),
        details="Requires at least four steps and ~1k tokens of history."),
     _c("transcripts", "Analyze or A/B-compare agent transcripts.",
-       _ED, "tokensafe transcripts [--recent N] [--accuracy] [--json] [--compare A B]",
+       _ED, "tokensafe transcripts [--recent N] [--accuracy] [--tools] [--json] [--compare A B]",
        aliases=("transcript",),
        details="Pass --agent NAME, --path FILE, or --session ID to filter; --accuracy "
-               "computes command-layer accuracy (invalid_input, masked_exit, smart_read)."),
+               "computes command-layer accuracy (invalid_input, masked_exit, smart_read); "
+               "--tools aggregates tool usage per session and tool name."),
     _c("trajectory", "Record a versioned session trajectory JSON and offline HTML viewer.",
        _ED, "tokensafe trajectory <record|site|show> [options]",
        details="Consolidates transcripts, SQLite metrics, and study summaries into one "
@@ -170,6 +176,25 @@ COMMANDS: Tuple[Command, ...] = (
                "delivered, model-invented, model-output or absent. A string found first "
                "in response.reasoning, with a clean request in that same call, is the "
                "model's own invention — not an injection."),
+    _c("screen", "Screen untrusted content for prompt injection before the model reads it.",
+       _ED, "tokensafe screen \"<text>\" [--origin web] [--json] | --file PATH",
+       aliases=("content-screen",),
+       details="Two-stage: deterministic heuristics on every piece (instruction "
+               "overrides, role spoofing, concealment, hidden text, encoded payloads, "
+               "honey tokens), then stage two only on what stage one flagged. "
+               "Verdicts: clean, suspect, quarantined (exit code 1)."),
+    _c("canary", "Honey-token tripwires: mint, scan, rotate canaries an honest agent never touches.",
+       _ED, "tokensafe canary <list|mint|scan|revoke|rotate> [args] [--json]",
+       aliases=("honeytoken", "honeytokens"),
+       details="A canary is a TS-CANARY-… string planted where a secret would be. "
+               "Touching it in a command, a file write or tool output blocks with a "
+               "refusal that echoes the token, so the block survives a subagent hand-off."),
+    _c("test-integrity", "Advisory: did an edit weaken tests instead of fixing the code?",
+       _ED, "tokensafe test-integrity --diff <file|-> | <test paths...> [--json]",
+       aliases=("test_integrity",),
+       details="Flags grading config edits, removed assertions, skips, early exits, "
+               "tautological asserts and empty test bodies. Advisory only: exit 1 when "
+               "a high-severity finding is present."),
     _c("dict", "String catalogs: list suspect keys, then write values back in place.",
        _ED, "tokensafe dict <lint|coverage|show|apply> --locale L [--base en] [--json]",
        aliases=("i18n",),
@@ -261,7 +286,10 @@ COMMANDS: Tuple[Command, ...] = (
     _c("acp", "ACP agent server over stdio (Zed, JetBrains, Neovim, Emacs).",
        _SX, "tokensafe acp [--print-command]"),
     _c("benchmark", "Zero-loss benchmark suite over simulated scenarios.",
-       _SX, "tokensafe benchmark [--real [--repo=KEY | --here]]", aliases=("bench",)),
+       _SX, "tokensafe benchmark [--real [--repo=KEY | --here]]", aliases=("bench",),
+       details="--repo DIR --tasks FILE --arms A,B runs the eval harness against one repo "
+               "and prints each arm's delta to plain; add --dry-run to print the plan "
+               "without a provider call."),
     _c("eval", "Measured agent eval: turns, bytes, schema tax, verify time.",
        _SX, "tokensafe eval --tasks FILE [--repo DIR ...] [--arms A,B] [--rule FILE] [--publish]",
        details="Flags: --repos A,B, --max-steps N, --budget USD, --model M, --rule FILE (repeatable), "

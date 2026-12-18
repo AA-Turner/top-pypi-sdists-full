@@ -60,8 +60,8 @@ def sync_detailed(
 ) -> Response[Error | SignupProduct]:
     """The product a product-site sign-up is for, and its free tier.
 
-     P5-147. The product sites link `/signup?product=<slug>`; the sign-up card names the product and,
-    where it has a counted free tier, says how much is free. `free_quota` is read from the constant the
+     The product sites link `/signup?product=<slug>`; the sign-up card names the product and, where it
+    has a counted free tier, says how much is free. `free_quota` is read from the constant the
     entitlement code enforces (Zinn® Uptime: the free monitors), never typed into the dashboard. Every
     slug answers `200`; an unknown or quota-less product has `free_quota: null`. No database read;
     cacheable for five minutes.
@@ -95,8 +95,8 @@ def sync(
 ) -> Error | SignupProduct | None:
     """The product a product-site sign-up is for, and its free tier.
 
-     P5-147. The product sites link `/signup?product=<slug>`; the sign-up card names the product and,
-    where it has a counted free tier, says how much is free. `free_quota` is read from the constant the
+     The product sites link `/signup?product=<slug>`; the sign-up card names the product and, where it
+    has a counted free tier, says how much is free. `free_quota` is read from the constant the
     entitlement code enforces (Zinn® Uptime: the free monitors), never typed into the dashboard. Every
     slug answers `200`; an unknown or quota-less product has `free_quota: null`. No database read;
     cacheable for five minutes.
@@ -125,8 +125,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SignupProduct]:
     """The product a product-site sign-up is for, and its free tier.
 
-     P5-147. The product sites link `/signup?product=<slug>`; the sign-up card names the product and,
-    where it has a counted free tier, says how much is free. `free_quota` is read from the constant the
+     The product sites link `/signup?product=<slug>`; the sign-up card names the product and, where it
+    has a counted free tier, says how much is free. `free_quota` is read from the constant the
     entitlement code enforces (Zinn® Uptime: the free monitors), never typed into the dashboard. Every
     slug answers `200`; an unknown or quota-less product has `free_quota: null`. No database read;
     cacheable for five minutes.
@@ -158,8 +158,8 @@ async def asyncio(
 ) -> Error | SignupProduct | None:
     """The product a product-site sign-up is for, and its free tier.
 
-     P5-147. The product sites link `/signup?product=<slug>`; the sign-up card names the product and,
-    where it has a counted free tier, says how much is free. `free_quota` is read from the constant the
+     The product sites link `/signup?product=<slug>`; the sign-up card names the product and, where it
+    has a counted free tier, says how much is free. `free_quota` is read from the constant the
     entitlement code enforces (Zinn® Uptime: the free monitors), never typed into the dashboard. Every
     slug answers `200`; an unknown or quota-less product has `free_quota: null`. No database read;
     cacheable for five minutes.

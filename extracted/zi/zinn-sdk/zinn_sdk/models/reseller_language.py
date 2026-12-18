@@ -15,7 +15,7 @@ class ResellerLanguage:
     Attributes:
         code (str):
         name (str): The language's English name.
-        native_name (str): The endonym
+        native_name (str): The endonym, as its speakers write it.
         rtl (bool):
         offered (bool): Whether your clients may choose it. True for every language when you have made no choice.
     """

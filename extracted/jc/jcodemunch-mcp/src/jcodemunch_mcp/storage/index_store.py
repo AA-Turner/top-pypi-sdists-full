@@ -760,7 +760,19 @@ INDEX_VERSION = 17
 #   fields and constants too. Every Java symbol recorded none. Stored symbols
 #   change on unchanged source, so indexes and parse caches refresh through
 #   the generation.
-PARSER_GENERATION = 44
+# 45 (L-462): a Kotlin annotation that tree-sitter-kotlin reads as an
+#   expression before an expression-bodied `fun` (`@GetMapping("/x")` above
+#   `fun f() = g(this)` and another declaration) is recorded on that `fun`;
+#   it recorded none. Stored symbols change on unchanged source, so indexes
+#   and parse caches refresh through the generation.
+# 46 (L-453, L-471, L-472, L-387): Swift attributes, Apex annotations and
+#   Groovy annotations are recorded as decorators, and a Groovy method or
+#   class under an annotation with arguments is indexed (the arguments broke
+#   it into an ERROR node, so it was absent). Rust `mod x;` is an import
+#   edge, and Scala wildcard and same-package uses are edges as Java's and
+#   Kotlin's are. Stored symbols and `files.imports` change on unchanged
+#   source, so indexes and parse caches refresh through the generation.
+PARSER_GENERATION = 46
 
 
 @dataclass(frozen=True)

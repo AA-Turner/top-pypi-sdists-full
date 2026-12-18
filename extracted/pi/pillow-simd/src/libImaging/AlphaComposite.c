@@ -19,11 +19,14 @@ typedef struct {
     UINT8 a;
 } rgba8;
 
+/**
+ * Alpha-composite imSrc over imDst, returning a newly allocated result.
+ *
+ * Contract: imDst and imSrc are read-only and may alias each other.
+ */
 Imaging
 ImagingAlphaComposite(Imaging imDst, Imaging imSrc) {
     Imaging imOut;
-    int x, y;
-    int xsize = imDst->xsize;
     __m128i mm_max_alpha = _mm_set1_epi32(255);
     __m128i mm_max_alpha2 = _mm_set1_epi32(255 * 255);
     __m128i mm_zero = _mm_setzero_si128();
@@ -62,12 +65,16 @@ ImagingAlphaComposite(Imaging imDst, Imaging imSrc) {
         return NULL;
     }
 
-    for (y = 0; y < imDst->ysize; y++) {
-        rgba8 *dst = (rgba8 *)imDst->image[y];
-        rgba8 *src = (rgba8 *)imSrc->image[y];
-        rgba8 *out = (rgba8 *)imOut->image[y];
+    // Invariant over the loop.
+    int xsize = imDst->xsize;
+    int ysize = imDst->ysize;
 
-        x = 0;
+    for (int y = 0; y < ysize; y++) {
+        // restrict safe: imDst/imSrc are read-only, imOut is a fresh allocation.
+        rgba8 *restrict dst = (rgba8 *)imDst->image[y];
+        rgba8 *restrict src = (rgba8 *)imSrc->image[y];
+        rgba8 *restrict out = (rgba8 *)imOut->image[y];
+        int x = 0;
 
 #if defined(__AVX2__)
 

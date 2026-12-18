@@ -31,9 +31,15 @@
 //! invocation) has already returned -- caught by hand while smoke-testing
 //! this against the real binary, not by any written test.
 
+use crate::core::CommandEnvExt as _;
 use kernal_api::rt::tokio;
 use running_process::{DaemonStdio, DaemonStdioSource, EnvironmentPolicy};
 use std::time::{Duration, Instant};
+
+#[path = "broker_spawn_staging.rs"]
+mod staging;
+#[allow(unused_imports)]
+use staging::{replace_staged_image, same_file_contents, stage_broker_image, stage_nonce};
 
 /// How long the front door actively waits for a freshly-spawned broker's
 /// control listener. Bounded so a wedged or slow-starting broker can never
@@ -58,7 +64,11 @@ pub(crate) const BROKER_AUTOSPAWN_ENV: &str = "SOLDR_BROKER_AUTOSPAWN";
 /// still fails loudly with "soldr broker is unreachable" rather than
 /// silently running uncached.
 pub(crate) fn broker_enabled() -> bool {
-    broker_enabled_for(std::env::var_os(BROKER_AUTOSPAWN_ENV).as_deref())
+    broker_enabled_for(
+        crate::core::EnvKey::SoldrBrokerAutospawn
+            .get_os()
+            .as_deref(),
+    )
 }
 
 pub(crate) fn broker_enabled_for(autospawn: Option<&std::ffi::OsStr>) -> bool {
@@ -71,38 +81,22 @@ pub(crate) fn broker_enabled_for(autospawn: Option<&std::ffi::OsStr>) -> bool {
 /// overlay the child can resolve a different home/runtime fallback than the
 /// elected starter.
 pub(crate) fn broker_spawn_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    filter_broker_spawn_env(std::env::vars_os())
+    filter_broker_spawn_env(crate::core::snapshot_vars_os())
 }
 
 /// The per-user identity variables that select a home, config, runtime, or
 /// temp location. `UserBaseline` rebuilds these from the passwd entry (Unix)
 /// or the user profile (Windows), i.e. from the *real* account, so a spawn
 /// that must stay under the caller's home has to overlay them explicitly.
-const HOME_IDENTITY_ENV_VARS: &[&str] = &[
-    "HOME",
-    "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "XDG_CONFIG_HOME",
-    "XDG_RUNTIME_DIR",
-    "TMPDIR",
-];
-
 fn is_home_identity_env(name: &std::ffi::OsStr) -> bool {
-    let name = name.to_string_lossy().to_ascii_uppercase();
-    HOME_IDENTITY_ENV_VARS.contains(&name.as_str())
+    crate::core::env::DaemonEnvKey::home(name).is_some()
 }
 
 fn filter_broker_spawn_env(
     vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 ) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     vars.into_iter()
-        .filter(|(name, _)| {
-            name.to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("SOLDR_")
-                || is_home_identity_env(name)
-        })
+        .filter(|(name, _)| crate::core::env::DaemonEnvKey::broker(name).is_some())
         .collect()
 }
 
@@ -110,7 +104,7 @@ fn filter_broker_spawn_env(
 /// it launches.
 ///
 /// The broker spawns daemons under `UserBaseline`, which rebuilds `HOME` (and
-/// the rest of [`HOME_IDENTITY_ENV_VARS`]) from the real account. A broker
+/// the rest of the home identity variables) from the real account. A broker
 /// started under a test fixture's throwaway `HOME` therefore launched daemons
 /// whose `HOME` was the developer's real one: they could resolve the real
 /// broker endpoint, the real `~/dev` GC roots and the real default Soldr root,
@@ -121,7 +115,7 @@ fn filter_broker_spawn_env(
 /// the daemons it launches inherit that same identity. `SOLDR_*` stays with
 /// the route's service-definition labels, which are authoritative per route.
 pub(crate) fn daemon_home_identity_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    filter_daemon_home_identity_env(std::env::vars_os())
+    filter_daemon_home_identity_env(crate::core::snapshot_vars_os())
 }
 
 pub(crate) fn filter_daemon_home_identity_env(
@@ -327,12 +321,23 @@ fn ensure_stable_broker_ready(diagnostics_eligible: bool) -> Result<(), String> 
         .build()
         .map_err(|error| format!("could not create readiness runtime: {error}"))?;
     crate::startup_trace::phase(crate::startup_trace::phase::BROKER_PROBE_RUNTIME);
-    // The hot path for an already-live broker: this dial is the whole of
-    // `ensure_stable_broker_ready` when nothing needs resurrecting.
+    let job_image = if crate::core::EnvKey::SoldrBrokerReplaceOnSkew
+        .var()
+        .is_ok_and(|value| value == "1")
+    {
+        Some(crate::broker_server::broker_image_instance_id().map_err(|error| error.to_string())?)
+    } else {
+        None
+    };
+    let replace_job_broker = |observed: &str| {
+        crate::broker_policy::job_broker_needs_replacement(observed, job_image.as_deref())
+    };
     let observed_instance = broker_instance_at(&runtime, &endpoint.bind_endpoint);
     crate::startup_trace::phase(crate::startup_trace::phase::BROKER_ADMIN_PROBE);
     if let Some(observed) = observed_instance {
-        if known_bad_broker_retirement_candidate(&observed).is_none() {
+        if !replace_job_broker(&observed)
+            && known_bad_broker_retirement_candidate(&observed).is_none()
+        {
             if diagnostics_eligible {
                 warn_on_broker_image_mismatch(&observed, &endpoint.executable_path);
             }
@@ -340,15 +345,38 @@ fn ensure_stable_broker_ready(diagnostics_eligible: bool) -> Result<(), String> 
         }
     }
 
-    let resurrection_deadline = Instant::now() + RESURRECTION_WAIT_TIMEOUT;
+    let deadlines = crate::broker_deadlines::BrokerDeadlines::from_env();
+    let resurrection_start = Instant::now();
+    let mut resurrection_deadline = resurrection_start + RESURRECTION_WAIT_TIMEOUT;
+    let mut extended_resurrection = false;
+    let mut final_attempt = false;
     let lease = loop {
         match crate::broker_lease::BrokerLease::acquire(&endpoint.lease_database_path) {
             Ok(lease) => break lease,
             Err(crate::broker_lease::BrokerLeaseError::Fenced) => {
-                if stable_broker_is_ready(&runtime, &endpoint.bind_endpoint) {
+                if broker_instance_at(&runtime, &endpoint.bind_endpoint).is_some_and(|instance| {
+                    !replace_job_broker(&instance)
+                        && known_bad_broker_retirement_candidate(&instance).is_none()
+                }) {
                     return Ok(());
                 }
                 if Instant::now() >= resurrection_deadline {
+                    if !extended_resurrection {
+                        extended_resurrection = true;
+                        let extended = resurrection_wait_budget(
+                            &deadlines,
+                            crate::broker_deadlines::PressureReading::sample(),
+                        );
+                        if resurrection_start + extended > resurrection_deadline {
+                            resurrection_deadline = resurrection_start + extended;
+                            std::thread::sleep(crate::broker_lease::BrokerLease::contention_delay());
+                            continue;
+                        }
+                    }
+                    if !final_attempt {
+                        final_attempt = true;
+                        continue;
+                    }
                     return Err(format!(
                         "broker resurrection lease expired without readiness at {}",
                         endpoint.bind_endpoint
@@ -378,58 +406,18 @@ fn ensure_stable_broker_ready(diagnostics_eligible: bool) -> Result<(), String> 
                 .flatten()
         });
         if let Some(instance) = instance {
-            // soldr#2549: the broker is a stable, long-lived singleton for its
-            // user-home endpoint. A package-version or image-digest mismatch is
-            // a loud diagnostic condition, never a lifecycle action — this path
-            // must not stop, kill, replace, or stage over a live broker. The
-            // running Soldr image still gets a closely-aligned daemon: the
-            // route's service name is keyed on the daemon image hash, so the
-            // stable broker launches (or adopts) a matching daemon generation
-            // behind itself and the prior daemon drains under daemon lifecycle
-            // policy. Operators recover deliberately with `soldr broker remove`.
-            if let Some(candidate) = known_bad_broker_retirement_candidate(&instance) {
-                lease.check_fence().map_err(|error| error.to_string())?;
-                match crate::broker_cmd::retire_known_bad_broker(
-                    &endpoint.bind_endpoint,
+            let candidate = known_bad_broker_retirement_candidate(&instance);
+            if candidate.is_some() || replace_job_broker(&instance) {
+                let retired = retire_mismatched_broker(
+                    &endpoint,
                     &instance,
-                    &endpoint.executable_path,
                     &lease,
-                ) {
-                    Ok(
-                        outcome @ crate::broker_cmd::KnownBadBrokerRetirementOutcome::Retired {
-                            ..
-                        },
-                    )
-                    | Ok(
-                        outcome @ crate::broker_cmd::KnownBadBrokerRetirementOutcome::AlreadyExited,
-                    ) => {
-                        if diagnostics_eligible {
-                            emit_known_bad_broker_retirement(&candidate, outcome);
-                        }
-                    }
-                    Ok(crate::broker_cmd::KnownBadBrokerRetirementOutcome::IdentityChanged) => {
-                        if diagnostics_eligible {
-                            emit_known_bad_broker_retirement(
-                                &candidate,
-                                crate::broker_cmd::KnownBadBrokerRetirementOutcome::IdentityChanged,
-                            );
-                            if let Some(current) =
-                                broker_instance_at(&runtime, &endpoint.bind_endpoint)
-                            {
-                                warn_on_broker_image_mismatch(&current, &endpoint.executable_path);
-                            }
-                        }
-                        return Ok(());
-                    }
-                    Err(error) => {
-                        if diagnostics_eligible {
-                            emit_known_bad_broker_retirement_failure(
-                                &candidate,
-                                &error.to_string(),
-                            );
-                        }
-                        return Err(error.to_string());
-                    }
+                    candidate.as_ref(),
+                    job_image.as_deref(),
+                    diagnostics_eligible,
+                )?;
+                if !retired {
+                    return Ok(());
                 }
             } else {
                 if diagnostics_eligible {
@@ -463,19 +451,25 @@ fn ensure_stable_broker_ready(diagnostics_eligible: bool) -> Result<(), String> 
         })?;
         crate::startup_trace::phase(crate::startup_trace::phase::BROKER_STAGE_IMAGE);
 
-        let log_file = open_append(
-            &endpoint
-                .executable_path
-                .parent()
-                .expect("broker executable has a parent")
-                .join("broker-spawn.log"),
-        )
-        .ok_or_else(|| "could not open stable broker spawn log".to_string())?;
+        let broker_dir = endpoint
+            .executable_path
+            .parent()
+            .expect("broker executable has a parent");
+        let log_file = open_append(&broker_dir.join("broker-spawn.log"))
+            .ok_or_else(|| "could not open stable broker spawn log".to_string())?;
         let mut command = std::process::Command::new(&endpoint.executable_path);
         command.args(["broker", "serve"]);
-        command.envs(broker_spawn_env());
-        command.env(
-            crate::broker_server::BROKER_INSTANCE_ID_ENV,
+        // soldr#4763: detach the long-lived broker from the caller's ephemeral
+        // workspace directory before exec so removing that workspace cannot
+        // leave the broker with an ENOENT cwd (or block deletion on Windows).
+        command.current_dir(broker_dir);
+        for (name, value) in broker_spawn_env() {
+            crate::core::env::DaemonEnvKey::broker(&name)
+                .expect("filtered broker environment")
+                .set_on(&mut command, value);
+        }
+        command.env_key(
+            crate::core::EnvKey::SoldrInternalBrokerInstanceId,
             broker_instance_id,
         );
         let stdio = daemon_stdio(&log_file);
@@ -497,18 +491,57 @@ fn ensure_stable_broker_ready(diagnostics_eligible: bool) -> Result<(), String> 
     result
 }
 
+/// Use the same PID and lease fencing for a known-bad broker and for an
+/// explicitly job-owned broker. Concurrent newcomers re-probe under the lease.
+fn retire_mismatched_broker(
+    endpoint: &crate::broker_identity::ResolvedBrokerEndpoint,
+    instance: &str,
+    lease: &crate::broker_lease::BrokerLease,
+    candidate: Option<&crate::broker_policy::KnownBadBrokerRetirement>,
+    job_image: Option<&str>,
+    diagnostics: bool,
+) -> Result<bool, String> {
+    use crate::broker_cmd::KnownBadBrokerRetirementOutcome::IdentityChanged;
+    lease.check_fence().map_err(|error| error.to_string())?;
+    let result = crate::broker_cmd::retire_known_bad_broker(
+        &endpoint.bind_endpoint,
+        instance,
+        &endpoint.executable_path,
+        lease,
+    );
+    if diagnostics {
+        match (candidate, &result) {
+            (Some(candidate), Ok(outcome)) => emit_known_bad_broker_retirement(candidate, *outcome),
+            (Some(candidate), Err(error)) => {
+                emit_known_bad_broker_retirement_failure(candidate, &error.to_string());
+            }
+            (None, Ok(outcome)) => eprintln!(
+                "soldr: job-local broker version skew: {} -> {} ({})",
+                short_broker_identity(instance),
+                short_broker_identity(job_image.unwrap_or_default()),
+                outcome.outcome(),
+            ),
+            (None, Err(error)) => eprintln!("soldr: job-local broker replacement failed: {error}"),
+        }
+    }
+    result
+        .map(|outcome| outcome != IdentityChanged)
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(debug_assertions)]
 fn test_pause_after_lease_acquired(
     lease: &crate::broker_lease::BrokerLease,
 ) -> Result<bool, String> {
-    let Some(milliseconds) = std::env::var("SOLDR_TEST_BROKER_LEASE_PAUSE_MS")
+    let Some(milliseconds) = crate::core::EnvKey::SoldrTestBrokerLeasePauseMs
+        .var()
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|value| *value > 0)
     else {
         return Ok(true);
     };
-    if let Some(path) = std::env::var_os("SOLDR_TEST_BROKER_LEASE_READY_FILE") {
+    if let Some(path) = crate::core::EnvKey::SoldrTestBrokerLeaseReadyFile.get_os() {
         let _ = std::fs::write(path, b"acquired\n");
     }
     // Sleep in short slices so a SIGSTOP'd test owner notices wall-clock
@@ -526,6 +559,26 @@ fn test_pause_after_lease_acquired(
     }
 }
 
+pub(crate) fn spawn_wait_budget(
+    deadlines: &crate::broker_deadlines::BrokerDeadlines,
+    reading: crate::broker_deadlines::PressureReading,
+) -> Duration {
+    match crate::broker_deadlines::pressure_first_response(deadlines, reading) {
+        Some((extended, _)) => SPAWN_WAIT_TIMEOUT.max(extended),
+        None => SPAWN_WAIT_TIMEOUT,
+    }
+}
+
+pub(crate) fn resurrection_wait_budget(
+    deadlines: &crate::broker_deadlines::BrokerDeadlines,
+    reading: crate::broker_deadlines::PressureReading,
+) -> Duration {
+    match crate::broker_deadlines::pressure_first_response(deadlines, reading) {
+        Some((extended, _)) => RESURRECTION_WAIT_TIMEOUT.max(extended),
+        None => RESURRECTION_WAIT_TIMEOUT,
+    }
+}
+
 fn wait_for_stable_broker(
     runtime: &tokio::runtime::Runtime,
     endpoint: &str,
@@ -534,8 +587,12 @@ fn wait_for_stable_broker(
         running_process::DaemonChild,
     )>,
 ) -> Result<(), String> {
-    let deadline = Instant::now() + SPAWN_WAIT_TIMEOUT;
-    let mut next_renew = Instant::now() + Duration::from_secs(1);
+    let deadlines = crate::broker_deadlines::BrokerDeadlines::from_env();
+    let start = Instant::now();
+    let mut budget = SPAWN_WAIT_TIMEOUT;
+    let mut deadline = start + budget;
+    let mut extended_for_pressure = false;
+    let mut next_renew = start + Duration::from_secs(1);
     loop {
         if stable_broker_is_ready(runtime, endpoint) {
             return Ok(());
@@ -554,9 +611,22 @@ fn wait_for_stable_broker(
             }
         }
         if Instant::now() >= deadline {
+            if !extended_for_pressure && owned.is_some() {
+                extended_for_pressure = true;
+                let stretched = spawn_wait_budget(
+                    &deadlines,
+                    crate::broker_deadlines::PressureReading::sample(),
+                );
+                if stretched > budget {
+                    budget = stretched;
+                    deadline = start + budget;
+                    std::thread::sleep(POLL_INTERVAL);
+                    continue;
+                }
+            }
             return Err(format!(
                 "stable broker did not answer readiness at {endpoint} within {}ms",
-                SPAWN_WAIT_TIMEOUT.as_millis()
+                budget.as_millis()
             ));
         }
         std::thread::sleep(POLL_INTERVAL);
@@ -570,7 +640,8 @@ fn wait_for_stable_broker(
 /// route. Production builds do not contain this seam.
 #[cfg(debug_assertions)]
 fn test_mark_replacement_ready_after_wait(ready: Result<(), String>) -> Result<(), String> {
-    let path = std::env::var_os("SOLDR_TEST_KNOWN_BAD_REPLACEMENT_READY_FILE")
+    let path = crate::core::EnvKey::SoldrTestKnownBadReplacementReadyFile
+        .get_os()
         .map(std::path::PathBuf::from);
     write_test_replacement_ready_marker(ready, path.as_deref())
 }
@@ -806,123 +877,6 @@ pub(crate) fn retire_admission_endpoint(endpoint: &str) -> Result<(), String> {
             "could not retire the broker admission endpoint at {endpoint}: {error}"
         )),
     }
-}
-
-fn stage_broker_image(
-    target: &std::path::Path,
-    lease: &crate::broker_lease::BrokerLease,
-) -> Result<(), String> {
-    use std::io::{Read as _, Write as _};
-
-    let source = std::env::current_exe().map_err(|error| error.to_string())?;
-    if source == target {
-        return lease.renew().map_err(|error| error.to_string());
-    }
-    let mut next_renew = Instant::now() + Duration::from_secs(1);
-    let mut checkpoint = || -> Result<(), String> {
-        if Instant::now() >= next_renew {
-            lease.renew().map_err(|error| error.to_string())?;
-            next_renew = Instant::now() + Duration::from_secs(1);
-        }
-        Ok(())
-    };
-    if target.exists() && same_file_contents(&source, target, &mut checkpoint)? {
-        return lease.renew().map_err(|error| error.to_string());
-    }
-    crate::shim_materialize::require_relocatable(&source, "the stable broker image")?;
-    let parent = target
-        .parent()
-        .ok_or_else(|| "stable broker path has no parent".to_string())?;
-    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let suffix =
-        if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows {
-            ".exe"
-        } else {
-            ""
-        };
-    let temporary = parent.join(format!(
-        ".soldr-broker.stage-{}-{:016x}{suffix}",
-        std::process::id(),
-        stage_nonce()
-    ));
-    struct RemoveStagingFile(std::path::PathBuf);
-    impl Drop for RemoveStagingFile {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _remove_staging_file = RemoveStagingFile(temporary.clone());
-    let mut input = std::fs::File::open(&source).map_err(|error| error.to_string())?;
-    let mut output = std::fs::File::create(&temporary).map_err(|error| error.to_string())?;
-    let mut buffer = vec![0_u8; 1024 * 1024];
-    loop {
-        let read = input.read(&mut buffer).map_err(|error| error.to_string())?;
-        if read == 0 {
-            break;
-        }
-        output
-            .write_all(&buffer[..read])
-            .map_err(|error| error.to_string())?;
-        checkpoint()?;
-    }
-    output.flush().map_err(|error| error.to_string())?;
-    crate::platform::fs::permissions::make_private(&temporary)
-        .map_err(|error| error.to_string())?;
-    soldr_platform::durability::sync_file_unless_none(&output)
-        .map_err(|error| error.to_string())?;
-    drop(output);
-    drop(input);
-    #[cfg(debug_assertions)]
-    staging_test::pause_after_sync();
-    // A blocking flush can outlive the lease. Reacquire only the exact
-    // generation and fence the atomic replacement against a contender.
-    lease
-        .publish_image(|| replace_staged_image(&temporary, target))
-        .map_err(|error| error.to_string())?;
-    #[cfg(debug_assertions)]
-    staging_test::note_publication();
-    Ok(())
-}
-
-fn same_file_contents(
-    left: &std::path::Path,
-    right: &std::path::Path,
-    checkpoint: &mut impl FnMut() -> Result<(), String>,
-) -> Result<bool, String> {
-    use std::io::Read as _;
-
-    let left_meta = std::fs::metadata(left).map_err(|error| error.to_string())?;
-    let right_meta = std::fs::metadata(right).map_err(|error| error.to_string())?;
-    if left_meta.len() != right_meta.len() {
-        return Ok(false);
-    }
-    let hash = |path: &std::path::Path,
-                checkpoint: &mut dyn FnMut() -> Result<(), String>|
-     -> Result<zccache::hash::ContentHash, String> {
-        let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-        let mut hasher = zccache::hash::StreamHasher::new();
-        let mut buffer = vec![0_u8; 1024 * 1024];
-        loop {
-            let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-            checkpoint()?;
-        }
-        Ok(hasher.finalize())
-    };
-    Ok(hash(left, checkpoint)? == hash(right, checkpoint)?)
-}
-
-fn stage_nonce() -> u64 {
-    let mut bytes = [0_u8; 8];
-    let _ = kernal_api::random::SecureRandom::fill(&mut bytes);
-    u64::from_le_bytes(bytes)
-}
-
-fn replace_staged_image(source: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
-    crate::platform::fs::replace::atomic_replace(source, target)
 }
 
 #[derive(Debug, PartialEq, Eq)]

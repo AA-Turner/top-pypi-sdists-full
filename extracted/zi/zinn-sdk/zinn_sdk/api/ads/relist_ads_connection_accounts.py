@@ -83,12 +83,12 @@ def sync_detailed(
 ) -> Response[Error | RelistAdsConnectionAccountsResponse200]:
     """Add accounts from the sign-in this account was connected with.
 
-     ADSUI1 (za-245). Gated on `ads.manage`; audit action `ads.connection_relist`. Lists again every ad
-    account the connection's sign-in reaches now (accounts made at the network since appear), stores the
-    list on that sign-in's grant and returns its id: the dashboard opens the ordinary account picker on
-    it (`GET /v1/ads/connect/{network}/grants/{grant_id}`), where the accounts already connected are
-    marked. `grant_id` is `null` when only a new sign-in can list them (the sign-in is gone, or the
-    network refused its token).
+     Gated on `ads.manage`; audit action `ads.connection_relist`. Lists again every ad account the
+    connection's sign-in reaches now (accounts made at the network since appear), stores the list on
+    that sign-in's grant and returns its id: the dashboard opens the ordinary account picker on it (`GET
+    /v1/ads/connect/{network}/grants/{grant_id}`), where the accounts already connected are marked.
+    `grant_id` is `null` when only a new sign-in can list them (the sign-in is gone, or the network
+    refused its token).
 
     Args:
         connection_id (UUID):
@@ -119,12 +119,12 @@ def sync(
 ) -> Error | RelistAdsConnectionAccountsResponse200 | None:
     """Add accounts from the sign-in this account was connected with.
 
-     ADSUI1 (za-245). Gated on `ads.manage`; audit action `ads.connection_relist`. Lists again every ad
-    account the connection's sign-in reaches now (accounts made at the network since appear), stores the
-    list on that sign-in's grant and returns its id: the dashboard opens the ordinary account picker on
-    it (`GET /v1/ads/connect/{network}/grants/{grant_id}`), where the accounts already connected are
-    marked. `grant_id` is `null` when only a new sign-in can list them (the sign-in is gone, or the
-    network refused its token).
+     Gated on `ads.manage`; audit action `ads.connection_relist`. Lists again every ad account the
+    connection's sign-in reaches now (accounts made at the network since appear), stores the list on
+    that sign-in's grant and returns its id: the dashboard opens the ordinary account picker on it (`GET
+    /v1/ads/connect/{network}/grants/{grant_id}`), where the accounts already connected are marked.
+    `grant_id` is `null` when only a new sign-in can list them (the sign-in is gone, or the network
+    refused its token).
 
     Args:
         connection_id (UUID):
@@ -150,12 +150,12 @@ async def asyncio_detailed(
 ) -> Response[Error | RelistAdsConnectionAccountsResponse200]:
     """Add accounts from the sign-in this account was connected with.
 
-     ADSUI1 (za-245). Gated on `ads.manage`; audit action `ads.connection_relist`. Lists again every ad
-    account the connection's sign-in reaches now (accounts made at the network since appear), stores the
-    list on that sign-in's grant and returns its id: the dashboard opens the ordinary account picker on
-    it (`GET /v1/ads/connect/{network}/grants/{grant_id}`), where the accounts already connected are
-    marked. `grant_id` is `null` when only a new sign-in can list them (the sign-in is gone, or the
-    network refused its token).
+     Gated on `ads.manage`; audit action `ads.connection_relist`. Lists again every ad account the
+    connection's sign-in reaches now (accounts made at the network since appear), stores the list on
+    that sign-in's grant and returns its id: the dashboard opens the ordinary account picker on it (`GET
+    /v1/ads/connect/{network}/grants/{grant_id}`), where the accounts already connected are marked.
+    `grant_id` is `null` when only a new sign-in can list them (the sign-in is gone, or the network
+    refused its token).
 
     Args:
         connection_id (UUID):
@@ -184,12 +184,12 @@ async def asyncio(
 ) -> Error | RelistAdsConnectionAccountsResponse200 | None:
     """Add accounts from the sign-in this account was connected with.
 
-     ADSUI1 (za-245). Gated on `ads.manage`; audit action `ads.connection_relist`. Lists again every ad
-    account the connection's sign-in reaches now (accounts made at the network since appear), stores the
-    list on that sign-in's grant and returns its id: the dashboard opens the ordinary account picker on
-    it (`GET /v1/ads/connect/{network}/grants/{grant_id}`), where the accounts already connected are
-    marked. `grant_id` is `null` when only a new sign-in can list them (the sign-in is gone, or the
-    network refused its token).
+     Gated on `ads.manage`; audit action `ads.connection_relist`. Lists again every ad account the
+    connection's sign-in reaches now (accounts made at the network since appear), stores the list on
+    that sign-in's grant and returns its id: the dashboard opens the ordinary account picker on it (`GET
+    /v1/ads/connect/{network}/grants/{grant_id}`), where the accounts already connected are marked.
+    `grant_id` is `null` when only a new sign-in can list them (the sign-in is gone, or the network
+    refused its token).
 
     Args:
         connection_id (UUID):

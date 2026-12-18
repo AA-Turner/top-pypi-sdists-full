@@ -78,8 +78,8 @@ def sync_detailed(
 ) -> Response[Error | SiteBackgroundWorkerList]:
     """List a Laravel site's queue workers.
 
-     The queue workers kept running for the site (P3-121). `can_create` is false on a site with no
-    installed Laravel app and at 5 workers. Requires `sites.view` and `sites.panel_access`.
+     The queue workers kept running for the site. `can_create` is false on a site with no installed
+    Laravel app and at 5 workers. Requires `sites.view` and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -111,8 +111,8 @@ def sync(
 ) -> Error | SiteBackgroundWorkerList | None:
     """List a Laravel site's queue workers.
 
-     The queue workers kept running for the site (P3-121). `can_create` is false on a site with no
-    installed Laravel app and at 5 workers. Requires `sites.view` and `sites.panel_access`.
+     The queue workers kept running for the site. `can_create` is false on a site with no installed
+    Laravel app and at 5 workers. Requires `sites.view` and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -139,8 +139,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteBackgroundWorkerList]:
     """List a Laravel site's queue workers.
 
-     The queue workers kept running for the site (P3-121). `can_create` is false on a site with no
-    installed Laravel app and at 5 workers. Requires `sites.view` and `sites.panel_access`.
+     The queue workers kept running for the site. `can_create` is false on a site with no installed
+    Laravel app and at 5 workers. Requires `sites.view` and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -170,8 +170,8 @@ async def asyncio(
 ) -> Error | SiteBackgroundWorkerList | None:
     """List a Laravel site's queue workers.
 
-     The queue workers kept running for the site (P3-121). `can_create` is false on a site with no
-    installed Laravel app and at 5 workers. Requires `sites.view` and `sites.panel_access`.
+     The queue workers kept running for the site. `can_create` is false on a site with no installed
+    Laravel app and at 5 workers. Requires `sites.view` and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

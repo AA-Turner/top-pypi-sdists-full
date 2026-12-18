@@ -24,7 +24,7 @@ class SiteDatabaseImport:
         part_size (int):
         part_count (int):
         file_name (str):
-        message (str): Why it failed
+        message (str): Why it failed, when `status` is `failed`.
         safety_export_id (UUID): The safety copy taken before the load; download it with `getSiteDatabaseExport` under
             this id once the import has run.
         expires_at (datetime.datetime):

@@ -94,7 +94,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsRuleSpec,
 ) -> Response[Error | UpdateAdsRuleResponse200]:
-    """Change a rule, or switch it on or off (za-196).
+    """Change a rule, or switch it on or off.
 
      Gated on `ads.manage`; audit action `ads.rule_update`. Any field of the spec, validated as on
     create; `enabled: false` pauses its schedule (nothing runs), `true` resumes it. The cooldown history
@@ -142,7 +142,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsRuleSpec,
 ) -> Error | UpdateAdsRuleResponse200 | None:
-    """Change a rule, or switch it on or off (za-196).
+    """Change a rule, or switch it on or off.
 
      Gated on `ads.manage`; audit action `ads.rule_update`. Any field of the spec, validated as on
     create; `enabled: false` pauses its schedule (nothing runs), `true` resumes it. The cooldown history
@@ -185,7 +185,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsRuleSpec,
 ) -> Response[Error | UpdateAdsRuleResponse200]:
-    """Change a rule, or switch it on or off (za-196).
+    """Change a rule, or switch it on or off.
 
      Gated on `ads.manage`; audit action `ads.rule_update`. Any field of the spec, validated as on
     create; `enabled: false` pauses its schedule (nothing runs), `true` resumes it. The cooldown history
@@ -231,7 +231,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsRuleSpec,
 ) -> Error | UpdateAdsRuleResponse200 | None:
-    """Change a rule, or switch it on or off (za-196).
+    """Change a rule, or switch it on or off.
 
      Gated on `ads.manage`; audit action `ads.rule_update`. Any field of the spec, validated as on
     create; `enabled: false` pauses its schedule (nothing runs), `true` resumes it. The cooldown history

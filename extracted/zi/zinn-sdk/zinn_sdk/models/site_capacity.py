@@ -39,9 +39,9 @@ class SiteCapacity:
                 without a plan. A client must say "contact support" for this, never "choose a plan", or it sells somebody a plan
                 they may already have. Example: False.
             awaiting_provider_plan (bool): The organization is a client of a reseller and its provider has not set up a plan
-                (package) for it yet, so nothing can be created (P5-157). It inherits nothing from the reseller's own plan. A
-                client must say "your provider has not set up a plan for you yet" and never offer our plans; existing sites keep
-                running. Example: False.
+                (package) for it yet, so nothing can be created. It inherits nothing from the reseller's own plan. A client must
+                say "your provider has not set up a plan for you yet" and never offer our plans; existing sites keep running.
+                Example: False.
             disclosed (bool): Whether the figures below are populated. False when the caller lacks `billing.view`, or when
                 the governing plan belongs to an organization outside their scope. Example: True.
             managed_elsewhere (bool): There IS a plan, and it is not this caller's to see — a client organization hosted

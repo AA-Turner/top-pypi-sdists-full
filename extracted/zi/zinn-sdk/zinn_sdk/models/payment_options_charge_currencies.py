@@ -12,9 +12,8 @@ T = TypeVar("T", bound="PaymentOptionsChargeCurrencies")
 @_attrs_define
 class PaymentOptionsChargeCurrencies:
     """The ISO currency each offered rail CHARGES in, keyed by provider code. Equal to the purchase currency for a card
-    rail; `USD` for a rail that cannot present it (PayPal outside its currencies) and always `USD` for crypto (owner
-    ruling 2026-11-08). The price stays in the purchase currency; the screen shows the USD figure with the local amount
-    as "≈".
+    rail; `USD` for a rail that cannot present it (PayPal outside its currencies) and always `USD` for crypto. The price
+    stays in the purchase currency; the screen shows the USD figure with the local amount as "≈".
 
         Example:
             {'stripe': 'UZS', 'paypal': 'USD', 'nowpayments': 'USD'}

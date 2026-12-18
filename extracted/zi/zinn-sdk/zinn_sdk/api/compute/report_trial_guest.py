@@ -83,8 +83,8 @@ def sync_detailed(
     per machine per 5-minute bucket (a repeat in the same bucket replaces it); `401` for an unknown
     token. The engine suspends only when sustained full CPU AND mining-pool connections are seen
     together; either alone, or a reporter gone silent, only alerts staff. Throttled `guest-report`
-    60/min. DAY-0466: the same timer is installed on every machine built on a supplier that publishes no
-    CPU, memory or disk series from outside the guest; its readings answer `GET
+    60/min.: the same timer is installed on every machine built on a supplier that publishes no CPU,
+    memory or disk series from outside the guest; its readings answer `GET
     /v1/compute/servers/{serverId}/metrics` for that machine. The mining-pool count is reported only by
     a trial-credit machine.
 
@@ -123,8 +123,8 @@ def sync(
     per machine per 5-minute bucket (a repeat in the same bucket replaces it); `401` for an unknown
     token. The engine suspends only when sustained full CPU AND mining-pool connections are seen
     together; either alone, or a reporter gone silent, only alerts staff. Throttled `guest-report`
-    60/min. DAY-0466: the same timer is installed on every machine built on a supplier that publishes no
-    CPU, memory or disk series from outside the guest; its readings answer `GET
+    60/min.: the same timer is installed on every machine built on a supplier that publishes no CPU,
+    memory or disk series from outside the guest; its readings answer `GET
     /v1/compute/servers/{serverId}/metrics` for that machine. The mining-pool count is reported only by
     a trial-credit machine.
 
@@ -158,8 +158,8 @@ async def asyncio_detailed(
     per machine per 5-minute bucket (a repeat in the same bucket replaces it); `401` for an unknown
     token. The engine suspends only when sustained full CPU AND mining-pool connections are seen
     together; either alone, or a reporter gone silent, only alerts staff. Throttled `guest-report`
-    60/min. DAY-0466: the same timer is installed on every machine built on a supplier that publishes no
-    CPU, memory or disk series from outside the guest; its readings answer `GET
+    60/min.: the same timer is installed on every machine built on a supplier that publishes no CPU,
+    memory or disk series from outside the guest; its readings answer `GET
     /v1/compute/servers/{serverId}/metrics` for that machine. The mining-pool count is reported only by
     a trial-credit machine.
 
@@ -196,8 +196,8 @@ async def asyncio(
     per machine per 5-minute bucket (a repeat in the same bucket replaces it); `401` for an unknown
     token. The engine suspends only when sustained full CPU AND mining-pool connections are seen
     together; either alone, or a reporter gone silent, only alerts staff. Throttled `guest-report`
-    60/min. DAY-0466: the same timer is installed on every machine built on a supplier that publishes no
-    CPU, memory or disk series from outside the guest; its readings answer `GET
+    60/min.: the same timer is installed on every machine built on a supplier that publishes no CPU,
+    memory or disk series from outside the guest; its readings answer `GET
     /v1/compute/servers/{serverId}/metrics` for that machine. The mining-pool count is reported only by
     a trial-credit machine.
 

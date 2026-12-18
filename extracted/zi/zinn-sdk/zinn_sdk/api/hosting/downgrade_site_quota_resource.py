@@ -97,9 +97,9 @@ def sync_detailed(
 ) -> Response[Error | SiteQuotaResource]:
     """Reduce a site's allowance — refused while the site is over the target.
 
-     Owner ruling: downgrades are allowed **only when the site is not over the limit**. The check is made
-    against a **live** reading of the box, not a stored sample: a downgrade is an irreversible narrowing
-    the customer meets at their next write, so an hour-old figure could license one that is already
+     Downgrades are allowed **only when the site is not over the limit**. The check is made against a
+    **live** reading of the box, not a stored sample: a downgrade is an irreversible narrowing the
+    customer meets at their next write, so an hour-old figure could license one that is already
     breached.
 
     ⛔ An **unreadable** usage is a refusal, not a pass. If the box cannot be measured the request
@@ -148,9 +148,9 @@ def sync(
 ) -> Error | SiteQuotaResource | None:
     """Reduce a site's allowance — refused while the site is over the target.
 
-     Owner ruling: downgrades are allowed **only when the site is not over the limit**. The check is made
-    against a **live** reading of the box, not a stored sample: a downgrade is an irreversible narrowing
-    the customer meets at their next write, so an hour-old figure could license one that is already
+     Downgrades are allowed **only when the site is not over the limit**. The check is made against a
+    **live** reading of the box, not a stored sample: a downgrade is an irreversible narrowing the
+    customer meets at their next write, so an hour-old figure could license one that is already
     breached.
 
     ⛔ An **unreadable** usage is a refusal, not a pass. If the box cannot be measured the request
@@ -194,9 +194,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteQuotaResource]:
     """Reduce a site's allowance — refused while the site is over the target.
 
-     Owner ruling: downgrades are allowed **only when the site is not over the limit**. The check is made
-    against a **live** reading of the box, not a stored sample: a downgrade is an irreversible narrowing
-    the customer meets at their next write, so an hour-old figure could license one that is already
+     Downgrades are allowed **only when the site is not over the limit**. The check is made against a
+    **live** reading of the box, not a stored sample: a downgrade is an irreversible narrowing the
+    customer meets at their next write, so an hour-old figure could license one that is already
     breached.
 
     ⛔ An **unreadable** usage is a refusal, not a pass. If the box cannot be measured the request
@@ -243,9 +243,9 @@ async def asyncio(
 ) -> Error | SiteQuotaResource | None:
     """Reduce a site's allowance — refused while the site is over the target.
 
-     Owner ruling: downgrades are allowed **only when the site is not over the limit**. The check is made
-    against a **live** reading of the box, not a stored sample: a downgrade is an irreversible narrowing
-    the customer meets at their next write, so an hour-old figure could license one that is already
+     Downgrades are allowed **only when the site is not over the limit**. The check is made against a
+    **live** reading of the box, not a stored sample: a downgrade is an irreversible narrowing the
+    customer meets at their next write, so an hour-old figure could license one that is already
     breached.
 
     ⛔ An **unreadable** usage is a refusal, not a pass. If the box cannot be measured the request

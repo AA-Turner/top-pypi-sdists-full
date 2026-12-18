@@ -11,7 +11,7 @@ T = TypeVar("T", bound="AdsXCampaign")
 
 @_attrs_define
 class AdsXCampaign:
-    """One X Ads campaign and its budgets (za-43). Money is micros of `currency` (§2.8).
+    """One X Ads campaign and its budgets. Money is micros of `currency`.
 
     Attributes:
         id (str):

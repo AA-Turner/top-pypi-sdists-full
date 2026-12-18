@@ -24,10 +24,10 @@ class AdsCompetitorGroup:
         language (str): The market's language code.
         campaign_id (str):
         ad_group (str): The proposed group, `<Rival> alternative`.
-        status (AdsCompetitorGroupStatus): applied = sent by the Automatic mode, with an Undo (za-71).
-        kind (AdsCompetitorGroupKind | Unset): za-71: a built group, or a blocked rival's campaign negatives.
-        verdict (AdsCompetitorGroupVerdict | Unset): za-71: why a block blocks.
-        negatives (list[str] | Unset): za-71: the EXACT campaign negatives of a block.
+        status (AdsCompetitorGroupStatus): applied = sent by the Automatic mode, with an Undo.
+        kind (AdsCompetitorGroupKind | Unset): A built group, or a blocked rival's campaign negatives.
+        verdict (AdsCompetitorGroupVerdict | Unset): Why a block blocks.
+        negatives (list[str] | Unset): The EXACT campaign negatives of a block.
         refused (list[str] | Unset): Searches of a block the pre-check refused (an enabled keyword's query, or a search
             that converted); the rest were still sent.
         campaign (str | Unset):

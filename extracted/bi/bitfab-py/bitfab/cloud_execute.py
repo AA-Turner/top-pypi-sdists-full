@@ -284,13 +284,13 @@ def validate_environment(values: Any) -> None:
             )
         if SECRET_ENV_NAME.search(name):
             raise ValueError(
-                f"{name} looks like a secret, and {ENV_FLAG} values are stored in the snapshot commit on GitHub. Map it in the workflow's replay step env from a GitHub secret instead, then set it with bitfab-replay --cloud-secrets"
+                f"{name} looks like a secret, and {ENV_FLAG} values are stored in the snapshot commit on GitHub. Map it in the workflow's replay step env from a GitHub secret instead, then set it with bitfab-run-scenarios --cloud-secrets"
             )
         if "\x00" in value or "\n" in value or "\r" in value:
             raise ValueError(f"{name} must be a single-line value")
         if URL_PASSWORD.search(value):
             raise ValueError(
-                f"{name} holds a URL with a password, and {ENV_FLAG} values are stored in the snapshot commit on GitHub. Map it in the workflow's replay step env from a GitHub secret instead, then set it with bitfab-replay --cloud-secrets"
+                f"{name} holds a URL with a password, and {ENV_FLAG} values are stored in the snapshot commit on GitHub. Map it in the workflow's replay step env from a GitHub secret instead, then set it with bitfab-run-scenarios --cloud-secrets"
             )
     if sum(len(name) + len(value) for name, value in values.items()) > 16000:
         raise ValueError("Replay environment exceeds 16000 characters")
@@ -300,7 +300,7 @@ def refuse_git_code_change(replay: list[str], where: str) -> None:
     kind = flag_value(replay, CODE_CHANGE_FLAG)
     if kind in CHECKOUT_ONLY_CODE_CHANGES:
         raise ValueError(
-            f"{where} as it is on GitHub, with no snapshot of a checkout, so --code-change {kind} has nothing to compare against there; pass --code-change default-branch, --code-change ref with {CODE_CHANGE_BASE_FLAG}, --code-change skip, or --code-change manual with --code-change-file, or start it with bitfab-replay --cloud and no --cloud-ref, which resolves {kind} from your checkout before upload"
+            f"{where} as it is on GitHub, with no snapshot of a checkout, so --code-change {kind} has nothing to compare against there; pass --code-change default-branch, --code-change ref with {CODE_CHANGE_BASE_FLAG}, --code-change skip, or --code-change manual with --code-change-file, or start it with bitfab-run-scenarios --cloud and no --cloud-ref, which resolves {kind} from your checkout before upload"
         )
     if kind == "ref" and not BRANCH_NAME.fullmatch(
         flag_value(replay, CODE_CHANGE_BASE_FLAG) or ""
@@ -342,7 +342,7 @@ def workflow_environment_conflicts(root: Path, values: dict[str, str]) -> None:
     conflicts = sorted(name for name in values if name in mapped)
     if conflicts:
         raise ValueError(
-            f"The workflow already reads {', '.join(conflicts)} from a GitHub secret, so a replay cannot set it; update the secret with bitfab-replay --cloud-secrets"
+            f"The workflow already reads {', '.join(conflicts)} from a GitHub secret, so a replay cannot set it; update the secret with bitfab-run-scenarios --cloud-secrets"
         )
 
 
@@ -361,7 +361,7 @@ def check_secrets(root: Path) -> None:
             for line in os.environ.get(name, "").splitlines()[1:]
         ):
             say(
-                f"::warning title=Bitfab replay::{name} has a line of three characters or fewer, such as a lone brace in multi-line JSON, and GitHub masks that text everywhere in this log. Store it on one line; bitfab-replay --cloud-secrets does this for JSON"
+                f"::warning title=Bitfab replay::{name} has a line of three characters or fewer, such as a lone brace in multi-line JSON, and GitHub masks that text everywhere in this log. Store it on one line; bitfab-run-scenarios --cloud-secrets does this for JSON"
             )
 
 
@@ -385,7 +385,7 @@ def snapshot_request(root: Path, commit: str) -> dict[str, Any]:
         )
     if os.environ.get("GITHUB_REF_NAME") != PREFIX + str(request.get("id")):
         raise ValueError(
-            "The runner replays only the snapshot branch its request names; start replays with bitfab-replay --cloud"
+            "The runner replays only the snapshot branch its request names; start replays with bitfab-run-scenarios --cloud"
         )
     validate_arguments(request.get("args"))
     if "env" in request:
@@ -436,7 +436,7 @@ def dispatched_request() -> dict[str, Any]:
     text = (str(supplied) if js_truthy(supplied) else "").strip()
     if text in ("", "-"):
         raise ValueError(
-            f"A replay of {branch} takes its request from the workflow_dispatch request input, and this run has none; start replays with bitfab-replay --cloud, or --cloud --cloud-ref {branch} to replay the branch as it is"
+            f"A replay of {branch} takes its request from the workflow_dispatch request input, and this run has none; start replays with bitfab-run-scenarios --cloud, or --cloud --cloud-ref {branch} to replay the branch as it is"
         )
     request = decode_request(text)
     if not isinstance(request, dict):
@@ -499,7 +499,7 @@ def check_out_snapshot_base(root: Path, commit: str, branch: Any) -> str | None:
         base = git(root, "rev-parse", "--verify", "-q", f"{commit}^")
     except CommandError:
         say(
-            "This checkout does not include the commit the snapshot was taken on, so the experiment records no code change and the snapshot commit instead of your branch; set fetch-depth: 2 on the workflow's checkout step, or run bitfab-replay --cloud-update"
+            "This checkout does not include the commit the snapshot was taken on, so the experiment records no code change and the snapshot commit instead of your branch; set fetch-depth: 2 on the workflow's checkout step, or run bitfab-run-scenarios --cloud-update"
         )
         return None
     if isinstance(branch, str) and BRANCH_NAME.fullmatch(branch):
@@ -658,7 +658,7 @@ def fetched_base(root: Path, ref: str, token: str | None) -> str:
         hint = (
             "check that it exists on GitHub"
             if token
-            else f"the workflow passes no {GIT_TOKEN_ENV} to fetch it with, so run bitfab-replay --cloud-update and commit the workflow it updates"
+            else f"the workflow passes no {GIT_TOKEN_ENV} to fetch it with, so run bitfab-run-scenarios --cloud-update and commit the workflow it updates"
         )
         raise ValueError(
             f"Could not fetch {ref} from origin to compare against ({error}); {hint}, or pass --code-change skip"
@@ -718,7 +718,7 @@ def warn_if_workflow_outdated() -> None:
         )
     if problems:
         runner_warning(
-            f"This workflow {' and '.join(problems)}. Run bitfab-replay --cloud-update and commit the workflow it updates"
+            f"This workflow {' and '.join(problems)}. Run bitfab-run-scenarios --cloud-update and commit the workflow it updates"
         )
 
 
@@ -807,7 +807,7 @@ def github_run_identity() -> str:
     bearer = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
     if not url or not bearer:
         raise CommandError(
-            "The workflow does not grant id-token: write, so this run cannot prove to Bitfab which run it is; run bitfab-replay --cloud-update to add it"
+            "The workflow does not grant id-token: write, so this run cannot prove to Bitfab which run it is; run bitfab-run-scenarios --cloud-update to add it"
         )
     separator = "&" if "?" in url else "?"
     request = urllib.request.Request(

@@ -1,70 +1,100 @@
 """Segment and breakdown engine: a concept broken down by reportable segment, reconciled.
 
-    from edgar.xbrl.segments import breakdown
+    from edgar.xbrl.segments import breakdown, segments
     bd = breakdown(xbrl, "Revenue", by="segment")
+    seg = segments(xbrl)          # revenue, profit, assets and views in one object
 
 The engine is a pure function of one filing's `XBRL` object. `Financials.breakdown()` is the
 user-facing wrapper. Design: edgar/xbrl/design/segments-breakdown-design.md.
 """
 from __future__ import annotations
 
+import copy
+import dataclasses
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import pandas as pd
 
 from edgar.exceptions import SegmentDataNotFoundError, ValidationError
 from edgar.xbrl.core import element_catalog_key
-from edgar.xbrl.segments.axes import SEGMENT_AXIS, axis_from_column, dim_column, local_name, resolve_axis
-from edgar.xbrl.segments.discovery import REVENUE_FAMILY, resolve_concept, segment_role
-from edgar.xbrl.segments.hierarchy import classify_tops, member_tree
+from edgar.xbrl.segments.axes import (
+    AXIS_ALIASES,
+    SEGMENT_AXIS,
+    axis_from_column,
+    dim_column,
+    local_name,
+    resolve_axis,
+)
+from edgar.xbrl.segments.discovery import (
+    REVENUE_FAMILY,
+    element_id,
+    resolve_concept,
+    segment_role,
+    segment_roles,
+    suggest_views,
+)
+from edgar.xbrl.segments.hierarchy import _is_member, classify_tops, member_tree
 from edgar.xbrl.segments.models import Breakdown, BreakdownRow, Reconciliation, _frozen
 from edgar.xbrl.segments.periods import ReportingPeriod, document_context, reporting_periods
+from edgar.xbrl.segments.profit import ProfitChoice, ProfitMeasure
 from edgar.xbrl.segments.reconcile import Candidate, Tolerance, parent_candidates, search, top_candidates
+from edgar.xbrl.segments.report import SegmentReport, segments
 from edgar.xbrl.segments.values import PeriodFacts, describe_signature, value_members
 
-__all__ = ["breakdown", "Breakdown", "BreakdownRow", "Reconciliation", "SegmentDataNotFoundError"]
+__all__ = ["breakdown", "segments", "Breakdown", "BreakdownRow", "Reconciliation", "SegmentReport",
+           "ProfitMeasure", "ProfitChoice", "SegmentDataNotFoundError"]
 
 _LABEL_ROLES = ("http://www.xbrl.org/2003/role/terseLabel",
                 "http://www.xbrl.org/2003/role/label",
                 "http://www.xbrl.org/2003/role/verboseLabel")
 
 
-def breakdown(xbrl, concept: str = "Revenue", by="segment", period: Optional[str] = None,
-              *, filing: Optional[str] = None) -> Breakdown:
-    """Break a concept down by reportable segment for every reporting period of a filing.
+def breakdown(xbrl, concept: str = "Revenue", by="segment",
+              period: Union[None, str, int, Sequence[Union[str, int]]] = None,
+              *, filing: Optional[str] = None,
+              targets: Optional[Dict[str, float]] = None) -> Breakdown:
+    """Break a concept down along one axis for every reporting period of a filing.
 
     Args:
         xbrl: the filing's XBRL object.
-        concept: a QName such as 'us-gaap:Revenues', or 'Revenue' for the first revenue
-            concept the filing tags by segment.
-        by: 'segment' or its axis QName 'us-gaap:StatementBusinessSegmentsAxis'.
+        concept: a QName such as 'us-gaap:Revenues', 'Revenue' for the first revenue
+            concept the filing tags on the axis, or a ProfitMeasure from `segments()`.
+        by: 'segment', 'geography', 'product' or 'industry', or the QName of one of their
+            axes, such as 'us-gaap:StatementBusinessSegmentsAxis'. For all but segment the rows are
+            the members of one presentation table that add up (`Breakdown.classification`).
         period: None for every reporting period (the fiscal years of a 10-K, the quarters
-            of a 10-Q); 'YTD' for a 10-Q's year-to-date periods; or one period as a label
-            ('FY2025'), a period key or an end date.
+            of a 10-Q); 'YTD' for a 10-Q's year-to-date periods; one period as a label
+            ('FY2025'), a period key or an end date; or a list of periods, in the order to
+            show them. Listed periods without segment facts are skipped with a warning.
         filing: how to name the filing in errors; defaults to the entity and period.
+        targets: period key -> the amount to reconcile to when the filing has no consolidated
+            fact for that period. A statement line built from member facts (DIS cost of sales:
+            services plus products) passes its own values, so the breakdown is checked against
+            the number on the statement instead of being left not checkable.
 
     Raises:
         ValidationError: unknown `by=` or `period=`.
-        SegmentDataNotFoundError: the filing tags no segment facts for the concept.
+        SegmentDataNotFoundError: the filing tags no facts for the concept on the axis.
     """
     doc = document_context(xbrl)
     filing_name = filing or doc.describe()
     frame = xbrl.facts.query().with_dimensions().to_dataframe()
     dim_cols = [c for c in frame.columns if c.startswith("dim_")]
-    axis, alias = resolve_axis(by, [axis_from_column(c) for c in dim_cols])
+    axis, alias = resolve_axis(by)
     seg_col = dim_column(axis)
     if frame.empty:
         raise SegmentDataNotFoundError(filing=filing_name, reason="the filing has no XBRL facts")
     ndims = frame[dim_cols].notna().sum(axis=1) if dim_cols else pd.Series(0, index=frame.index)
 
+    concept = getattr(concept, "concept", concept)     # a ProfitMeasure from segments()
     qname, note = resolve_concept(frame, concept, seg_col, ndims, xbrl=xbrl, axis=axis)
     if qname is None:
         revenue = frame[frame.concept.isin(REVENUE_FAMILY)]
         views = sorted({axis_from_column(c) for c in dim_cols if revenue[c].notna().any()})
         raise SegmentDataNotFoundError(
-            filing=filing_name, views=views,
-            reason=f"no revenue concept is tagged on the segment axis ({SEGMENT_AXIS}) "
+            filing=filing_name, views=views, suggestions=suggest_views(xbrl, frame, concept, axis),
+            reason=f"no revenue concept is tagged on the {alias} axis ({axis}) "
                    f"with a consolidated total")
     numeric = frame.numeric_value.notna()
     cf = frame[(frame.concept == qname) & numeric]
@@ -74,8 +104,8 @@ def breakdown(xbrl, concept: str = "Revenue", by="segment", period: Optional[str
     if seg_col not in cf or cf[seg_col].isna().all():
         views = sorted({axis_from_column(c) for c in dim_cols if cf[c].notna().any()})
         raise SegmentDataNotFoundError(
-            filing=filing_name, views=views,
-            reason=f"{qname} is not tagged on the segment axis ({SEGMENT_AXIS})")
+            filing=filing_name, views=views, suggestions=suggest_views(xbrl, frame, qname, axis),
+            reason=f"{qname} is not tagged on the {alias} axis ({axis})")
 
     cf = cf.copy()
     cf["_ndims"] = ndims.loc[cf.index]
@@ -84,21 +114,20 @@ def breakdown(xbrl, concept: str = "Revenue", by="segment", period: Optional[str
     seg_facts = cf[cf[seg_col].notna()].copy()
     seg_facts["_segment_member"] = seg_facts[seg_col]
     groups = reporting_periods(cf, consolidated, seg_facts, doc)
-    selected = _select_periods(groups, period, filing_name)
+    selected, skipped = _select_periods(groups, period, filing_name, alias)
 
-    role = segment_role(xbrl, axis, qname)
-    tree = member_tree(role)
-    order = list(tree) + [m for m in dict.fromkeys(seg_facts[seg_col]) if m not in tree]
     labels = _Labels(xbrl, frame)
-
     used_dims = [c for c in dim_cols if cf[c].notna().any()]
-    run = _consistent_run(selected, cf, used_dims, order, tree, labels, note)
+    run, classification = _classified_run(xbrl, axis, qname, cf, seg_col, selected, used_dims,
+                                          labels, note, targets or {})
     per_period, reconciliation, basis, warnings = run.per_period, run.reconciliation, run.basis, run.warnings
+    if skipped:
+        warnings = list(warnings) + [(None, f"No {alias} facts for {', '.join(skipped)}; not shown")]
 
     if not per_period:
         raise SegmentDataNotFoundError(filing=filing_name,
-                                       reason=f"no reporting period has comparable segment values "
-                                              f"for {qname}")
+                                       reason=f"no reporting period has comparable values by "
+                                              f"{alias} for {qname}")
     rows = _merge_rows(per_period)
     columns = tuple(p.column for p, _ in per_period)
     return Breakdown(
@@ -115,7 +144,77 @@ def breakdown(xbrl, concept: str = "Revenue", by="segment", period: Optional[str
         warnings=_group_warnings(warnings, [p.label for p, _ in per_period]),
         entity_name=doc.entity_name,
         document=filing_name,
+        classification=classification,
     )
+
+
+def _classified_run(xbrl, axis, qname, cf, seg_col, selected, used_dims, labels, note,
+                    targets) -> Tuple["_Run", Optional[str]]:
+    """Run every period on the members of one classification; (run, its table's title).
+
+    The segment axis holds one classification, the reportable segments, with the hierarchy
+    from the segment role. Other axes often hold several: MSFT's ProductOrServiceAxis carries
+    product versus service on the income statement and ten product lines in a disclosure, each
+    adding up to revenue, so summing every member double counts (section 5.3). Choosing
+    members by value would classify by coincidence, so each presentation role that shows the
+    axis and the concept is taken as one classification, made of the members it presents.
+    The first whose members reconcile in the latest period, preferring the finest, is used,
+    and the others that reconcile are named in a warning. When no table reconciles, every
+    member tagged is used, as for the segment axis.
+    """
+    def run_on(tree, facts, role=None):
+        members = dict.fromkeys(facts[seg_col].dropna())
+        order = list(tree) + [m for m in members if m not in tree]
+        shown = labels.in_table(role) if role is not None else labels
+        return _consistent_run(selected, facts, used_dims, order, tree, shown, note, targets, axis=axis)
+
+    if axis == SEGMENT_AXIS:
+        return run_on(member_tree(segment_role(xbrl, axis, qname), axis), cf), None
+    cid = element_id(qname)
+    tried = []          # (title, member set, run)
+    for role in segment_roles(xbrl, axis):
+        tree = member_tree(role, axis) if cid in role.all_nodes else {}
+        facts = cf[cf[seg_col].isna() | cf[seg_col].isin(list(tree))]
+        if tree and facts[seg_col].notna().any():
+            tried.append((_table_title(role), frozenset(tree), run_on(tree, facts, role)))
+    tried.append((None, None, run_on({}, cf)))     # every member tagged on the axis
+
+    # Every candidate is judged on the same column, the latest period asked for: a table
+    # tagged only for earlier years (a classification since replaced) must not win and drop
+    # the latest column. A table is preferred over every member only when it reconciles.
+    latest = selected[0].column if selected else None
+
+    def score(index):
+        title, _members, run = tried[index]
+        rows = next((r for p, r in run.per_period if p.column == latest), None)
+        if rows is None:
+            return (False, False, 0, -index)
+        ok = run.reconciliation[latest].ok
+        # A table when it reconciles; otherwise every member, as for the segment axis.
+        return (ok, (title is not None) == ok, sum(1 for row in rows if row["role"] == "segment"), -index)
+
+    best = max(range(len(tried)), key=score)
+    title, members, run = tried[best]
+    others = [t for i, (t, m, _r) in enumerate(tried)
+              if i != best and t is not None and t != title and m != members and score(i)[0]]
+    if title is not None and others:
+        shown = "; ".join(dict.fromkeys(others[:_MAX_OTHER_TABLES]))
+        run.warnings.append((None, f"other tables also break it down by {_ALIAS_OF_AXIS.get(axis, axis)} "
+                                   f"and add up: {shown}"))
+    return run, title
+
+
+_MAX_OTHER_TABLES = 3
+_ALIAS_OF_AXIS = {axis: alias for alias, axis in AXIS_ALIASES.items()}
+_ROLE_PREFIX = re.compile(r"^\s*\d+\s*-\s*(?:Disclosure|Statement|Schedule|Document)\s*-\s*", re.I)
+_ROLE_SUFFIX = re.compile(r"\s*\((?:Details?|Tables?|Narrative)\)\s*$", re.I)
+
+
+def _table_title(role) -> str:
+    """'9955576 - Disclosure - Segment Information - Disaggregation of Revenue (Details)' ->
+    'Segment Information - Disaggregation of Revenue'."""
+    title = (role.definition or "").strip()
+    return _ROLE_SUFFIX.sub("", _ROLE_PREFIX.sub("", title)) or title
 
 
 class _Run:
@@ -131,25 +230,32 @@ class _Run:
         self.nested: set = set()
 
 
-def _consistent_run(selected, cf, used_dims, order, tree, labels, note) -> _Run:
+def _consistent_run(selected, cf, used_dims, order, tree, labels, note, targets=None,
+                    axis: str = SEGMENT_AXIS) -> _Run:
     """Run every period. A member shown with its parts in one period and flat in another
     would get one role for two shapes, so it is then shown flat in every period."""
-    run = _run_periods(selected, cf, used_dims, order, tree, labels, note, flat=frozenset())
+    run = _run_periods(selected, cf, used_dims, order, tree, labels, note, targets, frozenset(), axis)
     if run.flat & run.nested:
-        run = _run_periods(selected, cf, used_dims, order, tree, labels, note, flat=frozenset(run.flat))
+        run = _run_periods(selected, cf, used_dims, order, tree, labels, note, targets,
+                           frozenset(run.flat), axis)
     return run
 
 
-def _run_periods(selected, cf, used_dims, order, tree, labels, note, flat) -> _Run:
+def _run_periods(selected, cf, used_dims, order, tree, labels, note, targets, flat,
+                 axis: str = SEGMENT_AXIS) -> _Run:
     run = _Run(note)
     for p in selected:
-        pf = PeriodFacts(_period_rows(cf, p), used_dims)
+        pf = PeriodFacts(_period_rows(cf, p), used_dims, axis)
         cons = pf.consolidated()
         total = cons.value if cons is not None else None
+        if total is None and (targets or {}).get(p.key) is not None:
+            total = float(targets[p.key])
+            run.warnings.append((p.label, "no consolidated fact; reconciled to the statement line's value"))
         tol = Tolerance(pf.decimals())
         mv = value_members(pf, order, total, tol)
         if not mv.amounts:
-            run.warnings.append((p.label, "no segment member has a comparable value; period left out"))
+            run.warnings.append((p.label, f"no {_ALIAS_OF_AXIS.get(axis, axis)} member has a comparable value; "
+                                          f"period left out"))
             continue
         rows, rec = _period_rows_and_reconciliation(pf, mv, tree, order, total, tol, p, labels,
                                                     run, flat)
@@ -168,27 +274,67 @@ def _run_periods(selected, cf, used_dims, order, tree, labels, note, flat) -> _R
 # periods
 # ---------------------------------------------------------------------------
 
-def _select_periods(groups, period, filing_name) -> List[ReportingPeriod]:
+def _select_periods(groups, period, filing_name, alias="segment") -> Tuple[List[ReportingPeriod], List[str]]:
+    """The periods to show, and the requested periods that carry no segment facts."""
+    if isinstance(period, (list, tuple)):
+        return _select_listed(groups, period, filing_name, alias)
+    return _select_one(groups, period, filing_name, alias), []
+
+
+def _select_listed(groups, periods, filing_name, alias="segment") -> Tuple[List[ReportingPeriod], List[str]]:
+    """Listed periods in the order given. A 10-Q statement lists its quarter and its year to
+    date, which end on the same day: the second one is named by its key, so columns stay unique."""
+    if not periods:
+        raise ValidationError("The period list is empty.", parameter="period", invalid_value=periods)
+    ordered = groups["default"] + [p for p in groups["all"] if p not in groups["default"]]
+    chosen: List[ReportingPeriod] = []
+    skipped: List[str] = []
+    for one in periods:
+        is_ytd = isinstance(one, str) and one.strip().upper() == "YTD"
+        matches = groups["ytd"] if is_ytd else [m for m in [_match_period(ordered, one)] if m]
+        if not matches:
+            skipped.append(str(one))
+        chosen.extend(m for m in matches if m not in chosen)
+    if not chosen:
+        raise SegmentDataNotFoundError(
+            filing=filing_name,
+            reason=f"none of the periods {', '.join(map(str, periods))} carries {alias} facts")
+    # Where two periods share an end date, the default one (the quarter of a 10-Q) keeps it
+    # as its column whatever the order, and the other is named by its key.
+    default_columns = {p.column for p in chosen if p in groups["default"]}
+    unique = []
+    for p in chosen:
+        if p not in groups["default"] and p.column in default_columns:
+            p = dataclasses.replace(p, column=p.key)
+        unique.append(p)
+    return unique, skipped
+
+
+def _match_period(ordered: List[ReportingPeriod], period) -> Optional[ReportingPeriod]:
+    text = _period_text(period)
+    return next((p for p in ordered if text in (p.key.lower(), p.column, p.label.lower())), None)
+
+
+def _select_one(groups, period, filing_name, alias="segment") -> List[ReportingPeriod]:
     if period is None:
         chosen = groups["default"]
     elif isinstance(period, str) and period.strip().upper() == "YTD":
         chosen = groups["ytd"]
         if not chosen:
             raise SegmentDataNotFoundError(filing=filing_name,
-                                           reason="no year-to-date period carries segment facts")
+                                           reason=f"no year-to-date period carries {alias} facts")
     else:
-        text = _period_text(period)
         ordered = groups["default"] + [p for p in groups["all"] if p not in groups["default"]]
-        chosen = [next((p for p in ordered if text in (p.key.lower(), p.column, p.label.lower())), None)]
+        chosen = [_match_period(ordered, period)]
         if chosen[0] is None:
             available = ", ".join(f"{p.label} ({p.key})" for p in ordered) or "none"
             raise ValidationError(f"Period {period!r} is not a reporting period of this filing with "
-                                  f"segment facts. Available: {available}",
+                                  f"{alias} facts. Available: {available}",
                                   parameter="period", invalid_value=period,
                                   suggestions=[p.label for p in ordered][:5])
     if not chosen:
         raise SegmentDataNotFoundError(filing=filing_name,
-                                       reason="no reporting period carries both segment facts and "
+                                       reason=f"no reporting period carries both {alias} facts and "
                                               "a period on or before the document period end")
     return chosen
 
@@ -221,6 +367,8 @@ def _period_rows(cf: pd.DataFrame, p: ReportingPeriod) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 class _Labels:
+    """Member labels: the filing's label for each member, else the element catalog's."""
+
     def __init__(self, xbrl, frame: pd.DataFrame):
         self.xbrl = xbrl
         self.from_facts: Dict[str, str] = {}
@@ -242,8 +390,27 @@ class _Labels:
     def member(self, qname: str) -> str:
         return self.from_facts.get(qname) or self._catalog(qname) or _humanize(qname)
 
+    def in_table(self, role) -> "_Labels":
+        """These labels, preferring the ones a presentation table shows for its members. A
+        member has one label for the whole filing, whichever table last assigned it: JNJ's
+        country:US reads "U.S. Plans", from its pension note, and WDAY's subscription member
+        "Costs of subscription services", from its cost table."""
+        out = copy.copy(self)
+        out.from_facts = {**self.from_facts, **_table_labels(role)}
+        return out
+
     def concept(self, qname: str) -> str:
         return self._catalog(qname) or _humanize(qname)
+
+
+def _table_labels(role) -> Dict[str, str]:
+    """{member QName: the label the table shows for it}, from each node's preferred label."""
+    out: Dict[str, str] = {}
+    for node_id, node in role.all_nodes.items():
+        text = node.labels.get(node.preferred_label) if node.preferred_label else None
+        if text and _is_member(node_id):
+            out[node_id.replace("_", ":", 1)] = re.sub(r"\s*\[(Member|Domain)\]\s*$", "", text).strip()
+    return out
 
 
 def _humanize(qname: str) -> str:

@@ -12,8 +12,8 @@ T = TypeVar("T", bound="SubscriptionSites")
 @_attrs_define
 class SubscriptionSites:
     """How many sites draw on this plan (every site holding a slot: not failed and not being removed) and the first few of
-    their addresses, ordered by site name (P2-113), so several plans with the same name can be told apart on the plan
-    picker. The list carries at most three; `count` is the full number.
+    their addresses, ordered by site name, so several plans with the same name can be told apart on the plan picker. The
+    list carries at most three; `count` is the full number.
 
         Attributes:
             count (int):

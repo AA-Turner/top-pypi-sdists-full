@@ -238,11 +238,11 @@ ROUTE_WORDS = frozenset("""
     ack activity agent-settings answer applied availability bundles capture capture-repair chat
     check client client-version command-check companion completions curve device-state
     diagnostics directives documents enroll episode-rewards episode-task-coverage episode-task-history episode-task-totals episode-tasks episodes evidence failure feedback find
-    gated-skills gpus head hints import-jobs imports ingest-state key-drops keys links logs owners people
+    gated-skills gpus head hints import-jobs imports ingest-state key-drops keys links logs machine-key owners people
     pings plan points-store profile projects-search publish queue-jobs records replies reports
     repositories settings-request stages stats stints tasks turns uninstall uninstalled
     update-reports updates verdict watch weights queue queue-access idle-alerts idle-action insights
-    agent-session agent-activity job-runs goodbye
+    agent-session agent-activity job-runs goodbye billing checkout
 """.split())
 #: A segment after one of these names one thing (an id, a slug, a digest): never kept, even
 #: when it happens to spell a route word.

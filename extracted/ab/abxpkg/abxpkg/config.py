@@ -550,7 +550,15 @@ def parse_dotenv_values(contents: str) -> dict[str, str]:
                 # Single-quoted JSON must be unwrapped as shell text first:
                 # ast.literal_eval would consume JSON backslashes and corrupt
                 # nested cache keys such as ["provider","bin",...,"{\"...\"}"].
-                values[key] = value[1:-1].replace(_SHELL_SINGLE_QUOTE_ESCAPE, "'")
+                # A provider's JSON can be many MB. Most records contain no
+                # apostrophes, so avoid searching for a multi-byte escape on
+                # every hook launch unless there's a quote to unescape.
+                inner = value[1:-1]
+                values[key] = (
+                    inner.replace(_SHELL_SINGLE_QUOTE_ESCAPE, "'")
+                    if "'" in inner
+                    else inner
+                )
                 continue
             try:
                 import ast
@@ -687,6 +695,18 @@ def _realpath(
     return result
 
 
+def _browser_library_cache(path: str) -> str | None:
+    # A mounted Chrome launcher can outlive the container that installed
+    # its shared libraries. ldconfig rebuilds this file when APT changes them.
+    if (
+        sys.platform == "linux"
+        and path.endswith(("/chromium", "/chrome", "/chrome-headless-shell"))
+        and os.path.isfile("/etc/ld.so.cache")
+    ):
+        return os.path.realpath("/etc/ld.so.cache")
+    return None
+
+
 def _fingerprints_match(
     raw_fingerprints: object,
     current_fingerprints: object = None,
@@ -712,6 +732,15 @@ def _fingerprints_match(
         mtime_ns = fingerprint.get("mtime_ns")
         if not isinstance(raw_path, str) or not isinstance(mtime_ns, int):
             return False
+        # Fast request projections read the stored paths without constructing
+        # a provider. Reject old launcher-only entries on this path too.
+        if current_fingerprints is None and sys.platform == "linux":
+            loader = _browser_library_cache(raw_path)
+            if loader and not any(
+                isinstance(item, dict) and item.get("path") == loader
+                for item in raw_fingerprints
+            ):
+                return False
         if isinstance(current_fingerprints, list):
             current = current_fingerprints[index]
         else:
@@ -1217,9 +1246,10 @@ def save_derived_cache(
 ) -> None:
     values = load_dotenv_values(dotenv_path)
     if cache:
+        # Keep provider lookup order deterministic, but preserve insertion
+        # order inside script_exec_plans for eviction across processes.
         values[DERIVED_CACHE_KEY] = json.dumps(
-            cache,
-            sort_keys=True,
+            dict(sorted(cache.items())),
             separators=(",", ":"),
         )
     else:

@@ -76,22 +76,21 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsAccountChecks | Error]:
-    """The house checks on this account, in figures (za-82, za-83, za-88, za-89).
+    """The house checks on this account, in figures.
 
      Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection,
-    read from the rows it stored — never a network call in the request. `maturity` (za-82): the
-    account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`,
-    updated with the account's own ad-group clicks and conversions over `window_days`) and
-    `clicks_needed`, the clicks a search term or keyword needs before "no conversion" is judged.
-    `shared_budgets` (za-83): campaigns moved off a shared budget in the last `window_days` days
-    (`moved`), shared budgets waiting for one click with automatic changes off (`waiting`, each with its
-    `suggestion_id` on the findings list), and campaigns Google refused to move (`refused`).
-    `recommendations` (za-88): Google's recommendations as our rules reviewed them — `ignored`
-    (dismissed at Google), `part` (our own version is written instead), `owner` (the customer's to
-    decide), `accepted`. `self_audit` (za-89): what the automatic changes of the last 28 days did — the
-    audit's own negatives and what those searches cost before and since, each keyword it added and its
-    figures since, and the changes the collision check refused this week. Money is micros of `currency`;
-    conversions are thousandths.
+    read from the rows it stored — never a network call in the request. `maturity`: the account's
+    conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`, updated
+    with the account's own ad-group clicks and conversions over `window_days`) and `clicks_needed`, the
+    clicks a search term or keyword needs before "no conversion" is judged. `shared_budgets`: campaigns
+    moved off a shared budget in the last `window_days` days (`moved`), shared budgets waiting for one
+    click with automatic changes off (`waiting`, each with its `suggestion_id` on the findings list),
+    and campaigns Google refused to move (`refused`). `recommendations`: Google's recommendations as our
+    rules reviewed them — `ignored` (dismissed at Google), `part` (our own version is written instead),
+    `owner` (the customer's to decide), `accepted`. `self_audit`: what the automatic changes of the last
+    28 days did — the audit's own negatives and what those searches cost before and since, each keyword
+    it added and its figures since, and the changes the collision check refused this week. Money is
+    micros of `currency`; conversions are thousandths.
 
     Args:
         connection_id (UUID):
@@ -120,22 +119,21 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsAccountChecks | Error | None:
-    """The house checks on this account, in figures (za-82, za-83, za-88, za-89).
+    """The house checks on this account, in figures.
 
      Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection,
-    read from the rows it stored — never a network call in the request. `maturity` (za-82): the
-    account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`,
-    updated with the account's own ad-group clicks and conversions over `window_days`) and
-    `clicks_needed`, the clicks a search term or keyword needs before "no conversion" is judged.
-    `shared_budgets` (za-83): campaigns moved off a shared budget in the last `window_days` days
-    (`moved`), shared budgets waiting for one click with automatic changes off (`waiting`, each with its
-    `suggestion_id` on the findings list), and campaigns Google refused to move (`refused`).
-    `recommendations` (za-88): Google's recommendations as our rules reviewed them — `ignored`
-    (dismissed at Google), `part` (our own version is written instead), `owner` (the customer's to
-    decide), `accepted`. `self_audit` (za-89): what the automatic changes of the last 28 days did — the
-    audit's own negatives and what those searches cost before and since, each keyword it added and its
-    figures since, and the changes the collision check refused this week. Money is micros of `currency`;
-    conversions are thousandths.
+    read from the rows it stored — never a network call in the request. `maturity`: the account's
+    conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`, updated
+    with the account's own ad-group clicks and conversions over `window_days`) and `clicks_needed`, the
+    clicks a search term or keyword needs before "no conversion" is judged. `shared_budgets`: campaigns
+    moved off a shared budget in the last `window_days` days (`moved`), shared budgets waiting for one
+    click with automatic changes off (`waiting`, each with its `suggestion_id` on the findings list),
+    and campaigns Google refused to move (`refused`). `recommendations`: Google's recommendations as our
+    rules reviewed them — `ignored` (dismissed at Google), `part` (our own version is written instead),
+    `owner` (the customer's to decide), `accepted`. `self_audit`: what the automatic changes of the last
+    28 days did — the audit's own negatives and what those searches cost before and since, each keyword
+    it added and its figures since, and the changes the collision check refused this week. Money is
+    micros of `currency`; conversions are thousandths.
 
     Args:
         connection_id (UUID):
@@ -159,22 +157,21 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsAccountChecks | Error]:
-    """The house checks on this account, in figures (za-82, za-83, za-88, za-89).
+    """The house checks on this account, in figures.
 
      Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection,
-    read from the rows it stored — never a network call in the request. `maturity` (za-82): the
-    account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`,
-    updated with the account's own ad-group clicks and conversions over `window_days`) and
-    `clicks_needed`, the clicks a search term or keyword needs before "no conversion" is judged.
-    `shared_budgets` (za-83): campaigns moved off a shared budget in the last `window_days` days
-    (`moved`), shared budgets waiting for one click with automatic changes off (`waiting`, each with its
-    `suggestion_id` on the findings list), and campaigns Google refused to move (`refused`).
-    `recommendations` (za-88): Google's recommendations as our rules reviewed them — `ignored`
-    (dismissed at Google), `part` (our own version is written instead), `owner` (the customer's to
-    decide), `accepted`. `self_audit` (za-89): what the automatic changes of the last 28 days did — the
-    audit's own negatives and what those searches cost before and since, each keyword it added and its
-    figures since, and the changes the collision check refused this week. Money is micros of `currency`;
-    conversions are thousandths.
+    read from the rows it stored — never a network call in the request. `maturity`: the account's
+    conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`, updated
+    with the account's own ad-group clicks and conversions over `window_days`) and `clicks_needed`, the
+    clicks a search term or keyword needs before "no conversion" is judged. `shared_budgets`: campaigns
+    moved off a shared budget in the last `window_days` days (`moved`), shared budgets waiting for one
+    click with automatic changes off (`waiting`, each with its `suggestion_id` on the findings list),
+    and campaigns Google refused to move (`refused`). `recommendations`: Google's recommendations as our
+    rules reviewed them — `ignored` (dismissed at Google), `part` (our own version is written instead),
+    `owner` (the customer's to decide), `accepted`. `self_audit`: what the automatic changes of the last
+    28 days did — the audit's own negatives and what those searches cost before and since, each keyword
+    it added and its figures since, and the changes the collision check refused this week. Money is
+    micros of `currency`; conversions are thousandths.
 
     Args:
         connection_id (UUID):
@@ -201,22 +198,21 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsAccountChecks | Error | None:
-    """The house checks on this account, in figures (za-82, za-83, za-88, za-89).
+    """The house checks on this account, in figures.
 
      Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection,
-    read from the rows it stored — never a network call in the request. `maturity` (za-82): the
-    account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`,
-    updated with the account's own ad-group clicks and conversions over `window_days`) and
-    `clicks_needed`, the clicks a search term or keyword needs before "no conversion" is judged.
-    `shared_budgets` (za-83): campaigns moved off a shared budget in the last `window_days` days
-    (`moved`), shared budgets waiting for one click with automatic changes off (`waiting`, each with its
-    `suggestion_id` on the findings list), and campaigns Google refused to move (`refused`).
-    `recommendations` (za-88): Google's recommendations as our rules reviewed them — `ignored`
-    (dismissed at Google), `part` (our own version is written instead), `owner` (the customer's to
-    decide), `accepted`. `self_audit` (za-89): what the automatic changes of the last 28 days did — the
-    audit's own negatives and what those searches cost before and since, each keyword it added and its
-    figures since, and the changes the collision check refused this week. Money is micros of `currency`;
-    conversions are thousandths.
+    read from the rows it stored — never a network call in the request. `maturity`: the account's
+    conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`, updated
+    with the account's own ad-group clicks and conversions over `window_days`) and `clicks_needed`, the
+    clicks a search term or keyword needs before "no conversion" is judged. `shared_budgets`: campaigns
+    moved off a shared budget in the last `window_days` days (`moved`), shared budgets waiting for one
+    click with automatic changes off (`waiting`, each with its `suggestion_id` on the findings list),
+    and campaigns Google refused to move (`refused`). `recommendations`: Google's recommendations as our
+    rules reviewed them — `ignored` (dismissed at Google), `part` (our own version is written instead),
+    `owner` (the customer's to decide), `accepted`. `self_audit`: what the automatic changes of the last
+    28 days did — the audit's own negatives and what those searches cost before and since, each keyword
+    it added and its figures since, and the changes the collision check refused this week. Money is
+    micros of `currency`; conversions are thousandths.
 
     Args:
         connection_id (UUID):

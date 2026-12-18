@@ -28,6 +28,7 @@ pub const MIRROR_SHA256_HEADER: &str = "x-soldr-sha256";
 const MIRRORED_HOSTS: &[&str] = &[
     "github.com",
     "codeload.github.com",
+    "media.githubusercontent.com",
     "objects.githubusercontent.com",
     "raw.githubusercontent.com",
     "release-assets.githubusercontent.com",
@@ -101,7 +102,11 @@ pub(crate) fn parse_mirror(raw: &str) -> Result<Option<String>, String> {
 /// The configured mirror, validated. An invalid value is an error, never a
 /// silent direct download.
 pub(crate) fn configured_mirror() -> Result<Option<String>, String> {
-    parse_mirror(&std::env::var(MIRROR_ENV_VAR).unwrap_or_default())
+    parse_mirror(
+        &soldr_core::core::EnvKey::SoldrDownloadMirror
+            .var()
+            .unwrap_or_default(),
+    )
 }
 
 pub(crate) fn store_read_through() -> bool {
@@ -287,6 +292,14 @@ mod tests {
             )
             .as_deref(),
             Some("http://m.internal/raw.githubusercontent.com/z/t/sha256/ab/p?x=1")
+        );
+        assert_eq!(
+            mirror_url(
+                "https://media.githubusercontent.com/media/zackees/soldr-toolchain/assets/xwin-cache/1/x.tar.zst",
+                "http://m.internal"
+            )
+            .as_deref(),
+            Some("http://m.internal/media.githubusercontent.com/media/zackees/soldr-toolchain/assets/xwin-cache/1/x.tar.zst")
         );
         assert_eq!(
             mirror_url("https://api.github.com/repos/a/b", "http://m.internal"),

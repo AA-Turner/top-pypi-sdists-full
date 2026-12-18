@@ -24,9 +24,9 @@ from opendp.domains import *
 from opendp.metrics import *
 from opendp.measures import *
 __all__ = [
+    "amplify_without_replacement",
     "make_adaptive_composition",
     "make_approximate",
-    "make_basic_composition",
     "make_chain_mt",
     "make_chain_pm",
     "make_chain_tt",
@@ -34,16 +34,84 @@ __all__ = [
     "make_fix_delta",
     "make_fixed_approxDP_to_approxDP",
     "make_fully_adaptive_composition",
-    "make_population_amplification",
     "make_privacy_filter",
     "make_pureDP_to_zCDP",
     "make_select_private_candidate",
-    "make_sequential_composition",
     "make_zCDP_to_approxDP",
     "then_adaptive_composition",
-    "then_fully_adaptive_composition",
-    "then_sequential_composition"
+    "then_fully_adaptive_composition"
 ]
+
+
+def amplify_without_replacement(
+    input_metric: Metric,
+    output_measure: Measure,
+    privacy_map,
+    population_size: int,
+    sample_size: int
+) -> Function:
+    r"""Compute the privacy map of a complete sample-level analysis after uniform
+    sampling without replacement. This is an accounting utility, not a combinator.
+
+    Both the input (sample) metric and the population metric are ChangeOneDistance.
+    The returned function applies a conservative group-privacy bound
+    at all larger population distances.
+
+
+    Required features: `contrib`, `honest-but-curious`
+
+    [amplify_without_replacement in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.amplify_without_replacement.html)
+
+    **Why honest-but-curious?:**
+
+    The privacy guarantees are only valid if the input dataset is a simple
+    random sample without replacement from a population with `population_size`
+    records, drawn independently of the data. Sample membership must not be
+    disclosed, and the supplied privacy map must account for all releases
+    involving the sample.
+
+    .. end-markdown
+
+    :param input_metric: ChangeOneDistance on the fixed-size sample.
+    :type input_metric: Metric
+    :param output_measure: MaxDivergence or Approximate<MaxDivergence>.
+    :type output_measure: Measure
+    :param privacy_map: Privacy map for the complete analysis of the sample.
+    :param population_size: Number of records in the fixed-size population.
+    :type population_size: int
+    :param sample_size: Number of records sampled without replacement.
+    :type sample_size: int
+    :raises TypeError: if an argument's type differs from the expected type
+    :raises UnknownTypeException: if a type argument fails to parse
+    :raises OpenDPException: packaged error from the core OpenDP library
+    """
+    assert_features("contrib", "honest-but-curious")
+
+    # No type arguments to standardize.
+    # Convert arguments to c types.
+    c_input_metric = py_to_c(input_metric, c_type=Metric, type_name="AnyMetric")
+    c_output_measure = py_to_c(output_measure, c_type=Measure, type_name="AnyMeasure")
+    c_privacy_map = py_to_c(privacy_map, c_type=CallbackFnPtr, type_name=measure_distance_type(output_measure))
+    c_population_size = py_to_c(population_size, c_type=ctypes.c_size_t, type_name="usize")
+    c_sample_size = py_to_c(sample_size, c_type=ctypes.c_size_t, type_name="usize")
+
+    # Call library function.
+    lib_function = lib.opendp_combinators__amplify_without_replacement
+    lib_function.argtypes = [Metric, Measure, CallbackFnPtr, ctypes.c_size_t, ctypes.c_size_t]
+    lib_function.restype = FfiResult
+
+    output = c_to_py(unwrap(lib_function(c_input_metric, c_output_measure, c_privacy_map, c_population_size, c_sample_size), Function))
+    try:
+        output.__opendp_dict__ = {
+            '__function__': 'amplify_without_replacement',
+            '__module__': 'combinators',
+            '__kwargs__': {
+                'input_metric': input_metric, 'output_measure': output_measure, 'privacy_map': privacy_map, 'population_size': population_size, 'sample_size': sample_size
+            },
+        }
+    except AttributeError:  # pragma: no cover
+        pass
+    return output
 
 
 def make_adaptive_composition(
@@ -59,7 +127,7 @@ def make_adaptive_composition(
 
     Required features: `contrib`
 
-    [make_adaptive_composition in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_adaptive_composition.html)
+    [make_adaptive_composition in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_adaptive_composition.html)
 
     **Citations:**
 
@@ -77,6 +145,9 @@ def make_adaptive_composition(
     If the privacy measure supports concurrency,
     this compositor allows you to spawn multiple interactive mechanisms
     and interleave your queries amongst them.
+
+    Once validation accepts a query, its budget entry is consumed before invocation.
+    An invocation or postprocessing error does not refund that entry.
 
     **Supporting Elements:**
 
@@ -133,12 +204,12 @@ def then_adaptive_composition(
     output_measure: Measure,
     d_in,
     d_mids
-):  
+):
     r"""Partial constructor of `make_adaptive_composition`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.combinators.make_adaptive_composition`
 
     :param output_measure: how privacy is measured
@@ -172,7 +243,7 @@ def make_approximate(
 
     Required features: `contrib`
 
-    [make_approximate in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_approximate.html)
+    [make_approximate in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_approximate.html)
 
     .. end-markdown
 
@@ -207,57 +278,6 @@ def make_approximate(
     return output
 
 
-@deprecated(version="0.14.0", reason="This function has been renamed: use :py:func:`~opendp.combinators.make_composition` instead.")
-def make_basic_composition(
-    measurements
-) -> Measurement:
-    r"""Construct the DP composition \[`measurement0`, `measurement1`, ...\].
-    Returns a Measurement that when invoked, computes `[measurement0(x), measurement1(x), ...]`
-
-    All metrics and domains must be equivalent.
-
-    **Composition Properties**
-
-    * sequential: all measurements are applied to the same dataset
-    * basic: the composition is the linear sum of the privacy usage of each query
-    * noninteractive: all mechanisms specified up-front (but each can be interactive)
-    * compositor: all privacy parameters specified up-front (via the map)
-
-
-    Required features: `contrib`
-
-    .. end-markdown
-
-    :param measurements: A vector of Measurements to compose.
-    :raises TypeError: if an argument's type differs from the expected type
-    :raises UnknownTypeException: if a type argument fails to parse
-    :raises OpenDPException: packaged error from the core OpenDP library
-    """
-    assert_features("contrib")
-
-    # No type arguments to standardize.
-    # Convert arguments to c types.
-    c_measurements = py_to_c(measurements, c_type=AnyObjectPtr, type_name=RuntimeType(origin='Vec', args=["AnyMeasurementPtr"]))
-
-    # Call library function.
-    lib_function = lib.opendp_combinators__make_basic_composition
-    lib_function.argtypes = [AnyObjectPtr]
-    lib_function.restype = FfiResult
-
-    output = c_to_py(unwrap(lib_function(c_measurements), Measurement))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'make_basic_composition',
-            '__module__': 'combinators',
-            '__kwargs__': {
-                'measurements': measurements
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
-    return output
-
-
 def make_chain_mt(
     measurement1: Measurement,
     transformation0: Transformation
@@ -268,7 +288,7 @@ def make_chain_mt(
 
     Required features: `contrib`
 
-    [make_chain_mt in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_chain_mt.html)
+    [make_chain_mt in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_chain_mt.html)
 
     .. end-markdown
 
@@ -317,7 +337,7 @@ def make_chain_pm(
 
     Required features: `contrib`
 
-    [make_chain_pm in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_chain_pm.html)
+    [make_chain_pm in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_chain_pm.html)
 
     .. end-markdown
 
@@ -365,7 +385,7 @@ def make_chain_tt(
 
     Required features: `contrib`
 
-    [make_chain_tt in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_chain_tt.html)
+    [make_chain_tt in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_chain_tt.html)
 
     .. end-markdown
 
@@ -462,7 +482,7 @@ def make_fix_delta(
 
     Required features: `contrib`
 
-    [make_fix_delta in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_fix_delta.html)
+    [make_fix_delta in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_fix_delta.html)
 
     .. end-markdown
 
@@ -509,7 +529,7 @@ def make_fixed_approxDP_to_approxDP(
 
     Required features: `contrib`
 
-    [make_fixed_approxDP_to_approxDP in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_fixed_approxDP_to_approxDP.html)
+    [make_fixed_approxDP_to_approxDP in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_fixed_approxDP_to_approxDP.html)
 
     .. end-markdown
 
@@ -547,14 +567,18 @@ def make_fixed_approxDP_to_approxDP(
 def make_fully_adaptive_composition(
     input_domain: Domain,
     input_metric: Metric,
-    output_measure: Measure
+    output_measure: Measure,
+    d_in = None
 ) -> Odometer:
     r"""Construct an odometer that can spawn a compositor queryable.
+
+    Every invocation that passes supporting-element validation is accounted for,
+    including invocations whose postprocessing returns an error.
 
 
     Required features: `contrib`
 
-    [make_fully_adaptive_composition in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_fully_adaptive_composition.html)
+    [make_fully_adaptive_composition in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_fully_adaptive_composition.html)
 
     **Citations:**
 
@@ -572,7 +596,7 @@ def make_fully_adaptive_composition(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/combinators/sequential_composition/fully_adaptive/make_fully_adaptive_composition.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/combinators/sequential_composition/fully_adaptive/make_fully_adaptive_composition.pdf)
 
     .. end-markdown
 
@@ -582,30 +606,34 @@ def make_fully_adaptive_composition(
     :type input_metric: Metric
     :param output_measure: how privacy is measured
     :type output_measure: Measure
+    :param d_in: optional maximum distance between adjacent input datasets
     :raises TypeError: if an argument's type differs from the expected type
     :raises UnknownTypeException: if a type argument fails to parse
     :raises OpenDPException: packaged error from the core OpenDP library
     """
     assert_features("contrib")
 
-    # No type arguments to standardize.
+    # Standardize type arguments.
+    QI = get_distance_type(input_metric) # type: ignore
+
     # Convert arguments to c types.
     c_input_domain = py_to_c(input_domain, c_type=Domain, type_name=None)
     c_input_metric = py_to_c(input_metric, c_type=Metric, type_name=None)
     c_output_measure = py_to_c(output_measure, c_type=Measure, type_name=None)
+    c_d_in = py_to_c(d_in, c_type=AnyObjectPtr, type_name=RuntimeType(origin='Option', args=[QI]))
 
     # Call library function.
     lib_function = lib.opendp_combinators__make_fully_adaptive_composition
-    lib_function.argtypes = [Domain, Metric, Measure]
+    lib_function.argtypes = [Domain, Metric, Measure, AnyObjectPtr]
     lib_function.restype = FfiResult
 
-    output = c_to_py(unwrap(lib_function(c_input_domain, c_input_metric, c_output_measure), Odometer))
+    output = c_to_py(unwrap(lib_function(c_input_domain, c_input_metric, c_output_measure, c_d_in), Odometer))
     try:
         output.__opendp_dict__ = {
             '__function__': 'make_fully_adaptive_composition',
             '__module__': 'combinators',
             '__kwargs__': {
-                'input_domain': input_domain, 'input_metric': input_metric, 'output_measure': output_measure
+                'input_domain': input_domain, 'input_metric': input_metric, 'output_measure': output_measure, 'd_in': d_in
             },
         }
     except AttributeError:  # pragma: no cover
@@ -613,86 +641,34 @@ def make_fully_adaptive_composition(
     return output
 
 def then_fully_adaptive_composition(
-    output_measure: Measure
-):  
+    output_measure: Measure,
+    d_in = None
+):
     r"""Partial constructor of `make_fully_adaptive_composition`.
 
     .. end-markdown
 
-    .. seealso:: 
+    .. seealso::
       Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.combinators.make_fully_adaptive_composition`
 
     :param output_measure: how privacy is measured
     :type output_measure: Measure
+    :param d_in: optional maximum distance between adjacent input datasets
     """
     output = _PartialConstructor(lambda input_domain, input_metric: make_fully_adaptive_composition(
         input_domain=input_domain,
         input_metric=input_metric,
-        output_measure=output_measure))
+        output_measure=output_measure,
+        d_in=d_in))
     output.__opendp_dict__ = {
             '__function__': 'then_fully_adaptive_composition',
             '__module__': 'combinators',
             '__kwargs__': {
-                'output_measure': output_measure
+                'output_measure': output_measure, 'd_in': d_in
             },
         }
     return output
 
-
-
-def make_population_amplification(
-    measurement: Measurement,
-    population_size: int
-) -> Measurement:
-    r"""Construct an amplified measurement from a `measurement` with privacy amplification by subsampling.
-    This measurement does not perform any sampling.
-    It is useful when you have a dataset on-hand that is a simple random sample from a larger population.
-
-    The DIA, DO, MI and MO between the input measurement and amplified output measurement all match.
-
-
-    Required features: `contrib`, `honest-but-curious`
-
-    [make_population_amplification in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_population_amplification.html)
-
-    **Why honest-but-curious?:**
-
-    The privacy guarantees are only valid if the input dataset is a simple sample from a population with `population_size` records.
-
-    .. end-markdown
-
-    :param measurement: the computation to amplify
-    :type measurement: Measurement
-    :param population_size: the size of the population from which the input dataset is a simple sample
-    :type population_size: int
-    :raises TypeError: if an argument's type differs from the expected type
-    :raises UnknownTypeException: if a type argument fails to parse
-    :raises OpenDPException: packaged error from the core OpenDP library
-    """
-    assert_features("contrib", "honest-but-curious")
-
-    # No type arguments to standardize.
-    # Convert arguments to c types.
-    c_measurement = py_to_c(measurement, c_type=Measurement, type_name="AnyMeasurement")
-    c_population_size = py_to_c(population_size, c_type=ctypes.c_size_t, type_name="usize")
-
-    # Call library function.
-    lib_function = lib.opendp_combinators__make_population_amplification
-    lib_function.argtypes = [Measurement, ctypes.c_size_t]
-    lib_function.restype = FfiResult
-
-    output = c_to_py(unwrap(lib_function(c_measurement, c_population_size), Measurement))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'make_population_amplification',
-            '__module__': 'combinators',
-            '__kwargs__': {
-                'measurement': measurement, 'population_size': population_size
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
-    return output
 
 
 def make_privacy_filter(
@@ -706,10 +682,13 @@ def make_privacy_filter(
     to reject any query that would increase the total privacy loss
     above the privacy guarantee of the mechanism.
 
+    An invocation that returns an error may still have consumed privacy budget.
+    Its error is subject to the same budget check as a successful answer.
+
 
     Required features: `contrib`
 
-    [make_privacy_filter in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_privacy_filter.html)
+    [make_privacy_filter in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_privacy_filter.html)
 
     **Citations:**
 
@@ -725,7 +704,7 @@ def make_privacy_filter(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/combinators/privacy_filter/make_privacy_filter.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/combinators/privacy_filter/make_privacy_filter.pdf)
 
     .. end-markdown
 
@@ -773,7 +752,7 @@ def make_pureDP_to_zCDP(
 
     Required features: `contrib`
 
-    [make_pureDP_to_zCDP in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_pureDP_to_zCDP.html)
+    [make_pureDP_to_zCDP in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_pureDP_to_zCDP.html)
 
     **Citations:**
 
@@ -836,7 +815,7 @@ def make_select_private_candidate(
 
     Required features: `contrib`
 
-    [make_select_private_candidate in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_select_private_candidate.html)
+    [make_select_private_candidate in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_select_private_candidate.html)
 
     **Supporting Elements:**
 
@@ -847,7 +826,7 @@ def make_select_private_candidate(
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/combinators/select_private_candidate/make_select_private_candidate.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/combinators/select_private_candidate/make_select_private_candidate.pdf)
 
     .. end-markdown
 
@@ -919,124 +898,6 @@ def make_select_private_candidate(
     return output
 
 
-@deprecated(version="0.14.0", reason="This function has been renamed: use :py:func:`~opendp.combinators.make_adaptive_composition` instead.")
-def make_sequential_composition(
-    input_domain: Domain,
-    input_metric: Metric,
-    output_measure: Measure,
-    d_in,
-    d_mids
-) -> Measurement:
-    r"""Construct a Measurement that when invoked,
-    returns a queryable that interactively composes measurements.
-
-
-    Required features: `contrib`
-
-    [make_sequential_composition in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_sequential_composition.html)
-
-    **Citations:**
-
-    * [LW22 Composition Theorems for Interactive Differential Privacy](https://arxiv.org/abs/2207.09397)
-    * [VW21 Concurrent Composition of Differential Privacy](https://arxiv.org/abs/2105.14427)
-    * [HSTVVXZ23 Concurrent Composition for Interactive Differential Privacy with Adaptive Privacy-Loss Parameters](https://arxiv.org/abs/2309.05901)
-
-    **Composition Properties**
-
-    * sequential: all measurements are applied to the same dataset
-    * basic: the composition is the linear sum of the privacy usage of each query
-    * interactive: mechanisms can be specified based on answers to previous queries
-    * compositor: all privacy parameters specified up-front
-
-    If the privacy measure supports concurrency,
-    this compositor allows you to spawn multiple interactive mechanisms
-    and interleave your queries amongst them.
-
-    **Supporting Elements:**
-
-    * Input Domain:   `DI`
-    * Output Type:    `MI`
-    * Input Metric:   `MO`
-    * Output Measure: `Queryable<Measurement<DI, MI, MO, TO>, TO>`
-
-    .. end-markdown
-
-    :param input_domain: indicates the space of valid input datasets
-    :type input_domain: Domain
-    :param input_metric: how distances are measured between members of the input domain
-    :type input_metric: Metric
-    :param output_measure: how privacy is measured
-    :type output_measure: Measure
-    :param d_in: maximum distance between adjacent input datasets
-    :param d_mids: maximum privacy expenditure of each query
-    :raises TypeError: if an argument's type differs from the expected type
-    :raises UnknownTypeException: if a type argument fails to parse
-    :raises OpenDPException: packaged error from the core OpenDP library
-    """
-    assert_features("contrib")
-
-    # Standardize type arguments.
-    QO = get_distance_type(output_measure) # type: ignore
-
-    # Convert arguments to c types.
-    c_input_domain = py_to_c(input_domain, c_type=Domain, type_name=None)
-    c_input_metric = py_to_c(input_metric, c_type=Metric, type_name=None)
-    c_output_measure = py_to_c(output_measure, c_type=Measure, type_name=None)
-    c_d_in = py_to_c(d_in, c_type=AnyObjectPtr, type_name=get_distance_type(input_metric))
-    c_d_mids = py_to_c(d_mids, c_type=AnyObjectPtr, type_name=RuntimeType(origin='Vec', args=[QO]))
-
-    # Call library function.
-    lib_function = lib.opendp_combinators__make_sequential_composition
-    lib_function.argtypes = [Domain, Metric, Measure, AnyObjectPtr, AnyObjectPtr]
-    lib_function.restype = FfiResult
-
-    output = c_to_py(unwrap(lib_function(c_input_domain, c_input_metric, c_output_measure, c_d_in, c_d_mids), Measurement))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'make_sequential_composition',
-            '__module__': 'combinators',
-            '__kwargs__': {
-                'input_domain': input_domain, 'input_metric': input_metric, 'output_measure': output_measure, 'd_in': d_in, 'd_mids': d_mids
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
-    return output
-
-def then_sequential_composition(
-    output_measure: Measure,
-    d_in,
-    d_mids
-):  
-    r"""Partial constructor of `make_sequential_composition`.
-
-    .. end-markdown
-
-    .. seealso:: 
-      Delays application of ``input_domain`` and ``input_metric`` in :py:func:`~opendp.combinators.make_sequential_composition`
-
-    :param output_measure: how privacy is measured
-    :type output_measure: Measure
-    :param d_in: maximum distance between adjacent input datasets
-    :param d_mids: maximum privacy expenditure of each query
-    """
-    output = _PartialConstructor(lambda input_domain, input_metric: make_sequential_composition(
-        input_domain=input_domain,
-        input_metric=input_metric,
-        output_measure=output_measure,
-        d_in=d_in,
-        d_mids=d_mids))
-    output.__opendp_dict__ = {
-            '__function__': 'then_sequential_composition',
-            '__module__': 'combinators',
-            '__kwargs__': {
-                'output_measure': output_measure, 'd_in': d_in, 'd_mids': d_mids
-            },
-        }
-    return output
-
-
-
 def make_zCDP_to_approxDP(
     measurement: Measurement
 ) -> Measurement:
@@ -1046,7 +907,7 @@ def make_zCDP_to_approxDP(
 
     Required features: `contrib`
 
-    [make_zCDP_to_approxDP in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/combinators/fn.make_zCDP_to_approxDP.html)
+    [make_zCDP_to_approxDP in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/combinators/fn.make_zCDP_to_approxDP.html)
 
     .. end-markdown
 

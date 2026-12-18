@@ -89,15 +89,15 @@ def sync_detailed(
     merely `permitted`.
 
     ⚖️ **On the Footprint-Free / PBN line the ceiling is the plan's `max_sites`, because a subdomain
-    spends one of them** (owner ruling 2026-09-01). `limit` is then the site cap and `used` carries how
-    much of it is already spent — by the customer's **sites as well as their subdomains** — so a client
-    must render the caption from `used` and not from `data.length`.
+    spends one of them**. `limit` is then the site cap and `used` carries how much of it is already
+    spent — by the customer's **sites as well as their subdomains** — so a client must render the
+    caption from `used` and not from `data.length`.
 
     ⚖️ **On every other line (mainstream, app hosting) the ceiling is the plan's `subdomains` allowance
-    plus every live `subdomains_10` pack (10 more each, USD 2.00 a month)** (owner ruling 2026-11-05).
-    `used` counts the org's subdomains on those lines, `limit` is `null` when the plan states no cap,
-    and a create at the cap is refused with `422 ALLOWANCE_EXCEEDED` (`details.limit`, `details.used`),
-    whose message names the pack.
+    plus every live `subdomains_10` pack (10 more each, USD 2.00 a month)**. `used` counts the org's
+    subdomains on those lines, `limit` is `null` when the plan states no cap, and a create at the cap is
+    refused with `422 ALLOWANCE_EXCEEDED` (`details.limit`, `details.used`), whose message names the
+    pack.
 
     Requires `sites.view`. `404` for a site with no managed hosting package and no own-fleet placement.
 
@@ -137,15 +137,15 @@ def sync(
     merely `permitted`.
 
     ⚖️ **On the Footprint-Free / PBN line the ceiling is the plan's `max_sites`, because a subdomain
-    spends one of them** (owner ruling 2026-09-01). `limit` is then the site cap and `used` carries how
-    much of it is already spent — by the customer's **sites as well as their subdomains** — so a client
-    must render the caption from `used` and not from `data.length`.
+    spends one of them**. `limit` is then the site cap and `used` carries how much of it is already
+    spent — by the customer's **sites as well as their subdomains** — so a client must render the
+    caption from `used` and not from `data.length`.
 
     ⚖️ **On every other line (mainstream, app hosting) the ceiling is the plan's `subdomains` allowance
-    plus every live `subdomains_10` pack (10 more each, USD 2.00 a month)** (owner ruling 2026-11-05).
-    `used` counts the org's subdomains on those lines, `limit` is `null` when the plan states no cap,
-    and a create at the cap is refused with `422 ALLOWANCE_EXCEEDED` (`details.limit`, `details.used`),
-    whose message names the pack.
+    plus every live `subdomains_10` pack (10 more each, USD 2.00 a month)**. `used` counts the org's
+    subdomains on those lines, `limit` is `null` when the plan states no cap, and a create at the cap is
+    refused with `422 ALLOWANCE_EXCEEDED` (`details.limit`, `details.used`), whose message names the
+    pack.
 
     Requires `sites.view`. `404` for a site with no managed hosting package and no own-fleet placement.
 
@@ -180,15 +180,15 @@ async def asyncio_detailed(
     merely `permitted`.
 
     ⚖️ **On the Footprint-Free / PBN line the ceiling is the plan's `max_sites`, because a subdomain
-    spends one of them** (owner ruling 2026-09-01). `limit` is then the site cap and `used` carries how
-    much of it is already spent — by the customer's **sites as well as their subdomains** — so a client
-    must render the caption from `used` and not from `data.length`.
+    spends one of them**. `limit` is then the site cap and `used` carries how much of it is already
+    spent — by the customer's **sites as well as their subdomains** — so a client must render the
+    caption from `used` and not from `data.length`.
 
     ⚖️ **On every other line (mainstream, app hosting) the ceiling is the plan's `subdomains` allowance
-    plus every live `subdomains_10` pack (10 more each, USD 2.00 a month)** (owner ruling 2026-11-05).
-    `used` counts the org's subdomains on those lines, `limit` is `null` when the plan states no cap,
-    and a create at the cap is refused with `422 ALLOWANCE_EXCEEDED` (`details.limit`, `details.used`),
-    whose message names the pack.
+    plus every live `subdomains_10` pack (10 more each, USD 2.00 a month)**. `used` counts the org's
+    subdomains on those lines, `limit` is `null` when the plan states no cap, and a create at the cap is
+    refused with `422 ALLOWANCE_EXCEEDED` (`details.limit`, `details.used`), whose message names the
+    pack.
 
     Requires `sites.view`. `404` for a site with no managed hosting package and no own-fleet placement.
 
@@ -226,15 +226,15 @@ async def asyncio(
     merely `permitted`.
 
     ⚖️ **On the Footprint-Free / PBN line the ceiling is the plan's `max_sites`, because a subdomain
-    spends one of them** (owner ruling 2026-09-01). `limit` is then the site cap and `used` carries how
-    much of it is already spent — by the customer's **sites as well as their subdomains** — so a client
-    must render the caption from `used` and not from `data.length`.
+    spends one of them**. `limit` is then the site cap and `used` carries how much of it is already
+    spent — by the customer's **sites as well as their subdomains** — so a client must render the
+    caption from `used` and not from `data.length`.
 
     ⚖️ **On every other line (mainstream, app hosting) the ceiling is the plan's `subdomains` allowance
-    plus every live `subdomains_10` pack (10 more each, USD 2.00 a month)** (owner ruling 2026-11-05).
-    `used` counts the org's subdomains on those lines, `limit` is `null` when the plan states no cap,
-    and a create at the cap is refused with `422 ALLOWANCE_EXCEEDED` (`details.limit`, `details.used`),
-    whose message names the pack.
+    plus every live `subdomains_10` pack (10 more each, USD 2.00 a month)**. `used` counts the org's
+    subdomains on those lines, `limit` is `null` when the plan states no cap, and a create at the cap is
+    refused with `422 ALLOWANCE_EXCEEDED` (`details.limit`, `details.used`), whose message names the
+    pack.
 
     Requires `sites.view`. `404` for a site with no managed hosting package and no own-fleet placement.
 

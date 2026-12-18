@@ -98,12 +98,12 @@ def sync_detailed(
     plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan; `-1` means both
     are uncapped. Requires `mail.view`.
 
-    ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since the
-    owner's ruling of 2026-08-16 a domain registered with us — or transferred in — grants free mailboxes
-    **on itself**, whatever the organization's hosting plan says, and that grant is only reachable when
-    the hostname is supplied. Without `fqdn` this endpoint answers the narrower question "does anything
-    the organization owns include mail at all", and a customer whose only product is a domain gets
-    `included: false` followed by a successful mailbox creation — a screen disagreeing with its own API.
+    ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since our
+    decision a domain registered with us — or transferred in — grants free mailboxes **on itself**,
+    whatever the organization's hosting plan says, and that grant is only reachable when the hostname is
+    supplied. Without `fqdn` this endpoint answers the narrower question "does anything the organization
+    owns include mail at all", and a customer whose only product is a domain gets `included: false`
+    followed by a successful mailbox creation — a screen disagreeing with its own API.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -148,12 +148,12 @@ def sync(
     plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan; `-1` means both
     are uncapped. Requires `mail.view`.
 
-    ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since the
-    owner's ruling of 2026-08-16 a domain registered with us — or transferred in — grants free mailboxes
-    **on itself**, whatever the organization's hosting plan says, and that grant is only reachable when
-    the hostname is supplied. Without `fqdn` this endpoint answers the narrower question "does anything
-    the organization owns include mail at all", and a customer whose only product is a domain gets
-    `included: false` followed by a successful mailbox creation — a screen disagreeing with its own API.
+    ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since our
+    decision a domain registered with us — or transferred in — grants free mailboxes **on itself**,
+    whatever the organization's hosting plan says, and that grant is only reachable when the hostname is
+    supplied. Without `fqdn` this endpoint answers the narrower question "does anything the organization
+    owns include mail at all", and a customer whose only product is a domain gets `included: false`
+    followed by a successful mailbox creation — a screen disagreeing with its own API.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -193,12 +193,12 @@ async def asyncio_detailed(
     plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan; `-1` means both
     are uncapped. Requires `mail.view`.
 
-    ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since the
-    owner's ruling of 2026-08-16 a domain registered with us — or transferred in — grants free mailboxes
-    **on itself**, whatever the organization's hosting plan says, and that grant is only reachable when
-    the hostname is supplied. Without `fqdn` this endpoint answers the narrower question "does anything
-    the organization owns include mail at all", and a customer whose only product is a domain gets
-    `included: false` followed by a successful mailbox creation — a screen disagreeing with its own API.
+    ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since our
+    decision a domain registered with us — or transferred in — grants free mailboxes **on itself**,
+    whatever the organization's hosting plan says, and that grant is only reachable when the hostname is
+    supplied. Without `fqdn` this endpoint answers the narrower question "does anything the organization
+    owns include mail at all", and a customer whose only product is a domain gets `included: false`
+    followed by a successful mailbox creation — a screen disagreeing with its own API.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -241,12 +241,12 @@ async def asyncio(
     plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan; `-1` means both
     are uncapped. Requires `mail.view`.
 
-    ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since the
-    owner's ruling of 2026-08-16 a domain registered with us — or transferred in — grants free mailboxes
-    **on itself**, whatever the organization's hosting plan says, and that grant is only reachable when
-    the hostname is supplied. Without `fqdn` this endpoint answers the narrower question "does anything
-    the organization owns include mail at all", and a customer whose only product is a domain gets
-    `included: false` followed by a successful mailbox creation — a screen disagreeing with its own API.
+    ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since our
+    decision a domain registered with us — or transferred in — grants free mailboxes **on itself**,
+    whatever the organization's hosting plan says, and that grant is only reachable when the hostname is
+    supplied. Without `fqdn` this endpoint answers the narrower question "does anything the organization
+    owns include mail at all", and a customer whose only product is a domain gets `included: false`
+    followed by a successful mailbox creation — a screen disagreeing with its own API.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

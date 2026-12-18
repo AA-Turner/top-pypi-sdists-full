@@ -34,6 +34,7 @@ _LAZY: dict[str, str] = {
     "PaneView": "client",
     "ParallelView": "client",
     "RunPinView": "client",
+    "ExperimentPinView": "client",
     "Pin": "client",
     "SourceRef": "catalog",
     "source": "catalog",
@@ -97,7 +98,7 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
     from .client.client import Authorship, Client
     from .client import Edit
     from .run.commands.commands import CommandKind
-    from .client import FROM_ENV, ChartView, KeyMetricsView, PaneView, ParallelView, Pin, RunPinView
+    from .client import FROM_ENV, ChartView, ExperimentPinView, KeyMetricsView, PaneView, ParallelView, Pin, RunPinView
     from .settings.settings import Settings, resolve
     from .reads.events import EventsReadClient
     from .reads.reads import Reader, Reference
@@ -138,6 +139,7 @@ __all__ = [
     "PaneView",
     "ParallelView",
     "RunPinView",
+    "ExperimentPinView",
     "Pin",
     "Reader",
     "Reference",

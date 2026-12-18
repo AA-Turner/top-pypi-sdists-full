@@ -1,3 +1,4 @@
+import inspect
 import sys
 import warnings
 
@@ -9,12 +10,12 @@ from pandas.api.types import is_numeric_dtype, is_string_dtype
 from formulae.categorical import ENCODINGS, CategoricalBox, Treatment
 from formulae.config import config
 from formulae.environment import Environment
+from formulae.terms.call_resolver import get_function_from_module
 from formulae.transforms import TRANSFORMS, Proportion, Offset
-from formulae.terms.call_utils import CallVarsExtractor
 from formulae.utils import is_categorical_dtype
 
 
-class Call:
+class Call:  # pylint: disable=too-many-instance-attributes
     """Call in a model term.
 
     This class and [Variable](`formulae.terms.Variable`) are the atomic components of a model term.
@@ -45,6 +46,7 @@ class Call:
         self.spans_intercept = None
         self.value = None
         self._intermediate_data = None
+        self._data_names = None
 
     def __hash__(self):
         return hash(self.call)
@@ -68,23 +70,35 @@ class Call:
         return visitor.visitCallTerm(self)
 
     @property
-    def var_names(self):
-        """Returns the names of the variables involved in the call, not including the callee.
+    def callee(self):
+        """Return the resolved function or the fitted transformation instance.
 
-        This is used to determine which variables of the data set being used are actually used in
-        the model. This allows us to subset the original data set and only raise errors regarding
-        missing values when the missingness happens in variables used in the model.
+        Use this object to read function metadata or learned parameters.
+        `call.callee` on the underlying expression holds the function name,
+        while `kind` describes the result of the call.
 
-        Uses a visitor of class `CallVarsExtractor` that walks through the components of the call
-        and returns a list with the name of the variables in the call.
-
-        Returns
-        -------
-        result : list
-            A list of strings with the names of the names of the variables in the call, not
-            including the name of the callee.
+        Examples
+        --------
+        >>> from formulae import design_matrices
+        >>> data = pd.DataFrame({"x": [2, 4]})
+        >>> common = design_matrices("center(x)", data).common
+        >>> component = common.terms["center(x)"].components[0]
+        >>> float(component.callee.mean)
+        3.0
         """
-        return set(CallVarsExtractor(self).get())
+        if self.call.stateful_transform is not None:
+            return self.call.stateful_transform
+        return get_function_from_module(self.call.callee, self.env)
+
+    @property
+    def var_names(self):
+        """Return the set of variable names referenced by the call.
+
+        Each argument also exposes `var_names`. Names are resolved against the data
+        first and then the evaluation environment. Use `argument_data_names()`
+        to identify the columns used when fitting an argument.
+        """
+        return self.call.var_names
 
     def set_type(self, data_mask, env):
         """Evaluates function and determines the type of the result of the call.
@@ -120,6 +134,7 @@ class Call:
         else:
             raise ValueError(f"Call result is of an unrecognized type ({type(x)}).")
         self._intermediate_data = x
+        self._data_names = self.var_names.intersection(data_mask)
 
     def set_data(self, spans_intercept=False):
         """Finishes the evaluation of the call according to its type.
@@ -256,6 +271,125 @@ class Call:
             raise ValueError("offset() cannot be used as a response term.")
         self.value = offset.eval()
 
+    def get_argument(self, argument):
+        """Return the original argument expression without evaluating it.
+
+        Parameters
+        ----------
+        argument : int or str
+            Zero-based index among positional arguments or an explicit keyword.
+            A positional argument can also be selected by parameter name when
+            the fitted callable exposes a Python signature.
+
+        Returns
+        -------
+        expression
+            The expression used by `evaluate_argument()`, including the fitted
+            state of any nested transformations. To enumerate positional expressions
+            in order, including duplicates, iterate over `component.call.args`.
+            Use `variable_name` for a direct name (including a quoted name) and
+            `var_names` for all referenced names. For example, `n + 2` references
+            `n` but has `variable_name=None`. The `is_literal` flag includes
+            `None` and signed numbers like `-5`. Calls and binary expressions
+            such as `5 + 5` are never literals.
+
+        Raises
+        ------
+        IndexError
+            The positional index is out of range.
+        KeyError
+            The name is absent from the bound arguments. Python defaults are
+            omitted, while an explicit `None` has its own expression.
+        ValueError
+            The name selects a group of variadic arguments. Select each by
+            position or keyword instead.
+
+        Examples
+        --------
+        >>> from formulae import design_matrices
+        >>> data = pd.DataFrame({"y": [1, 2], "n": [3, 5]})
+        >>> response = design_matrices("prop(y, n + 2) ~ 1", data).response
+        >>> component = response.component
+        >>> component.get_argument("trials") is component.get_argument(1)
+        True
+        >>> component.get_argument("trials").var_names
+        {'n'}
+        """
+        if isinstance(argument, int):
+            return self.call.args[argument]
+        if argument in self.call.kwargs:
+            return self.call.kwargs[argument]
+
+        bound = inspect.signature(self.callee).bind(*self.call.args, **self.call.kwargs)
+        expression = bound.arguments[argument]
+        if isinstance(expression, (tuple, dict)):
+            raise ValueError("Select a single argument by position or keyword.")
+        return expression
+
+    def argument_data_names(self, argument):
+        """Return the data columns used to fit one argument.
+
+        Parameters
+        ----------
+        argument : int or str
+            Position or name passed to `get_argument()`.
+
+        Returns
+        -------
+        set of str
+            Names supplied by the original data. During evaluation, new columns
+            still take precedence over names in the environment.
+
+        Examples
+        --------
+        >>> from formulae import design_matrices
+        >>> data = pd.DataFrame({"y": [1, 2], "n": [3, 5]})
+        >>> response = design_matrices(
+        ...     "prop(y, n + extra) ~ 1", data, extra_namespace={"extra": 2}
+        ... ).response
+        >>> component = response.component
+        >>> sorted(component.get_argument("trials").var_names)
+        ['extra', 'n']
+        >>> component.argument_data_names("trials")
+        {'n'}
+        """
+        if self._data_names is None:
+            raise ValueError("Fit the call before inspecting its data columns.")
+        return self.get_argument(argument).var_names.intersection(self._data_names)
+
+    def evaluate_argument(self, argument, data):
+        """Evaluate one argument of a fitted call on new data.
+
+        The expression selected by `get_argument()` uses the original environment
+        and any state learned by nested transformations. The other arguments and the outer function
+        are skipped.
+
+        Parameters
+        ----------
+        argument : int or str
+            Zero-based positional index or keyword supplied in the formula.
+            A positional argument can also be selected by parameter name when
+            the callable exposes a Python signature.
+        data : pd.DataFrame
+            New observations for the selected argument.
+
+        Returns
+        -------
+        object
+            The expression's value. A scalar remains a scalar.
+
+        Examples
+        --------
+        >>> from formulae import design_matrices
+        >>> data = pd.DataFrame({"y": [1, 2], "n": [3, 4]})
+        >>> response = design_matrices("prop(y, n + 2) ~ 1", data).response
+        >>> component = response.component
+        >>> component.evaluate_argument("trials", pd.DataFrame({"n": [5, 6]})).tolist()
+        [7, 8]
+        """
+        expression = self.get_argument(argument)
+        return expression.eval(data, self.env)
+
     def eval_new_data(self, data_mask):
         """Evaluates the function call with new data.
 
@@ -316,7 +450,7 @@ class Call:
         difference = new_data_levels - original_levels
 
         if not difference:
-            idxs = pd.Categorical(x, categories=self.levels).codes
+            idxs = pd.Index(self.levels).get_indexer(x)
             return self.contrast_matrix.matrix[idxs]
 
         if config["EVAL_UNSEEN_CATEGORIES"] == "error":
@@ -330,7 +464,7 @@ class Call:
         # in there with all zeros.
 
         # pandas uses '-1' for unseen levels
-        idxs_original = pd.Categorical(x, categories=self.levels).codes
+        idxs_original = pd.Index(self.levels).get_indexer(x)
         idxs_modified = np.copy(idxs_original)
         idxs_modified[idxs_original == -1] = 0
         contribution = self.contrast_matrix.matrix[idxs_modified]
@@ -362,17 +496,8 @@ class Call:
         return result
 
     def eval_new_data_proportion(self, data_mask):
-        if self._intermediate_data.trials_type == "constant":
-            # Return value passed in the second component
-            result = np.ones(len(data_mask.index)) * self.call.args[1].value
-        else:
-            # Extract name of the second component
-            name = self.call.args[1].name
-            values = data_mask[name]
-            if isinstance(values, pd.Series):
-                values = values.values
-            result = values
-        return result
+        values = self.evaluate_argument("trials", data_mask)
+        return Proportion.validate_trials(values, len(data_mask))
 
     @property
     def labels(self):

@@ -26,9 +26,8 @@ class SiteBackupState:
         can_backup (bool): False while a backup is in flight, when this site's hosting platform cannot take one at all,
             or when the site's on-demand allowance for the last 24 hours is spent.
         in_progress (bool):
-        on_demand_backups (bool): Always true. On-demand backups are included on every plan (owner ruling 2026-08-10);
-            what bounds them is `on_demand_limit` per rolling 24 hours, not the plan. Retained for compatibility with
-            clients that read it.
+        on_demand_backups (bool): Always true. On-demand backups are included on every plan; what bounds them is
+            `on_demand_limit` per rolling 24 hours, not the plan. Retained for compatibility with clients that read it.
         on_demand_limit (int): On-demand backups allowed per rolling 24 hours, per site.
         on_demand_used (int): On-demand backups taken in the last 24 hours. Failed attempts are not counted — the
             customer got nothing from them.
@@ -36,9 +35,9 @@ class SiteBackupState:
         on_demand_next_at (datetime.datetime | None): When the next on-demand slot opens, as the oldest counted backup
             ages out of the rolling window. Null whenever `on_demand_remaining` is above zero.
         daily_backups (bool): The plan's `daily_backups` entitlement — whether the nightly sweep selects this site.
-        nightly_starts_when_paid (bool): True while the site's org is on a trial only (TRIALCUT, owner 2026-12-03). We
-            do not run nightly backups for a trial; they start, with an immediate first backup, the moment the org moves to
-            a paid plan. `daily_backups` is false while this is true.
+        nightly_starts_when_paid (bool): True while the site's org is on a trial only. We do not run nightly backups for
+            a trial; they start, with an immediate first backup, the moment the org moves to a paid plan. `daily_backups` is
+            false while this is true.
         retention_days (int): The plan's `backup_retention_days` entitlement, clamped to the platform maximum.
         weekly_copies (int): Weekly copies this site's plan keeps on top of the daily backups (owner D52;
             `backup_weekly_copies`). Each lives one week longer per copy than a daily backup. 0 when the plan keeps none, or
@@ -54,8 +53,8 @@ class SiteBackupState:
             `/features/backups` makes. A client may repeat the immutability promise to a customer exactly when this is true,
             and must not otherwise.
         immutable_days (int): How many days a written backup cannot be altered or deleted by anyone — us, a compromised
-            site, or a stolen token. 30 by owner ruling (2026-08-12), matching sold retention; `0` alongside `immutable:
-            true` would mean an indefinite lock. Meaningless while `immutable` is false.
+            site, or a stolen token. 30 (2026-08-12), matching sold retention; `0` alongside `immutable: true` would mean an
+            indefinite lock. Meaningless while `immutable` is false.
         immutability_verified_at (datetime.datetime | None): When a delete was last actually attempted against the
             protected prefix and refused. ⛔ Not when the configuration was last read, and not when the reconciler last ran:
             a run that could not reach the storage backend deliberately leaves this untouched, so a broken credential can
@@ -64,10 +63,9 @@ class SiteBackupState:
             `never_checked`, `no_rule`, `delete_succeeded`, `credential_missing`, `lock_api_unreachable`,
             `canary_write_failed`, `vendor_unsupported` — and empty when the last answer was clean. `lock_api_unreachable`
             means the storage vendor's lock API did not answer (a timeout or 5xx after retries), which is neither a bad
-            credential nor a missing rule. Never a sentence: the client renders it as localised copy (§2.19). ⛔ The codes
-            are not interchangeable — `delete_succeeded` means we asked and the guarantee does not hold, while
-            `credential_missing` means we could not ask, and collapsing them renders a security incident and a broken
-            credential identically.
+            credential nor a missing rule. Never a sentence: the client renders it as localised copy. ⛔ The codes are not
+            interchangeable — `delete_succeeded` means we asked and the guarantee does not hold, while `credential_missing`
+            means we could not ask, and collapsing them renders a security incident and a broken credential identically.
         restore_drill_passed (bool): Whether the platform's weekly restore drill last **passed**, and recently enough to
             still mean something. The drill restores a real stored backup onto a platform-owned site and passes only when a
             canary planted in that site's live database immediately beforehand is **gone** afterwards — the archive predates
@@ -83,10 +81,10 @@ class SiteBackupState:
             `stale` — and empty when the last drill passed **and** that pass is still inside the SLA. ⛔ `stale` exists so
             that a pass which has aged out reports a cause rather than an empty string: `restore_drill_passed` is the
             *provable* half, so without it an aged pass would send `passed: false` with no reason, matching none of the
-            codes above. Never a sentence: the client renders it as localised copy (§2.19). ⛔ The codes are not
-            interchangeable. `canary_survived` means a restore reported success and changed nothing, which is a product
-            defect; `file_canary_survived` means the database came back but a file planted in the document root before the
-            restore was still there, so the site's files were not restored, also a product defect; `no_drill_site` means the
+            codes above. Never a sentence: the client renders it as localised copy. ⛔ The codes are not interchangeable.
+            `canary_survived` means a restore reported success and changed nothing, which is a product defect;
+            `file_canary_survived` means the database came back but a file planted in the document root before the restore
+            was still there, so the site's files were not restored, also a product defect; `no_drill_site` means the
             platform has nothing it is allowed to drill, which is an operational gap; `unverifiable` means the restore ran
             and could not be checked; and `fence_refused` means the drill was aimed at a site it must not touch, which is
             the most serious of all of them and is a completely different investigation from `restore_failed`. Collapsing

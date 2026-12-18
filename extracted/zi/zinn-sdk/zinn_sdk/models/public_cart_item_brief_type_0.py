@@ -16,10 +16,10 @@ T = TypeVar("T", bound="PublicCartItemBriefType0")
 
 @_attrs_define
 class PublicCartItemBriefType0:
-    """P5-140 (g): a `marketplace_package` line's brief, asked in the basket BEFORE payment. `questions` in the `?locale=`
-    language (the listing type's then the seller's, the document the sale freezes), `answers` stored for this basket,
-    and `missing` = a required question is unanswered (checkout refuses until it is not). Null on every other line and
-    on a package that asks nothing.
+    """A `marketplace_package` line's brief, asked in the basket BEFORE payment. `questions` in the `?locale=` language
+    (the listing type's then the seller's, the document the sale freezes), `answers` stored for this basket, and
+    `missing` = a required question is unanswered (checkout refuses until it is not). Null on every other line and on a
+    package that asks nothing.
 
         Attributes:
             questions (list[PublicCartItemBriefType0QuestionsItem]):

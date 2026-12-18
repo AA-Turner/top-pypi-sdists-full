@@ -20,14 +20,14 @@ T = TypeVar("T", bound="AdsCountryCampaign")
 
 @_attrs_define
 class AdsCountryCampaign:
-    """One campaign whose only location is one country (za-75). Money in micros of the account currency; 7 days.
+    """One campaign whose only location is one country. Money in micros of the account currency; 7 days.
 
     Attributes:
         campaign_id (str):
         campaign (str):
         country (str): ISO 3166-1 alpha-2 code.
         state (AdsCountryCampaignState):
-        why (str): The diagnosis's plain English sentence (za-76).
+        why (str): The diagnosis's plain English sentence.
         budget_micros (int):
         lost_budget (float | None): Share of impressions lost to budget, 0-1.
         cost_micros (int):

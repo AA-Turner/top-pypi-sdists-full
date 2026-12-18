@@ -57,9 +57,9 @@ def sync_detailed(
      For a person whose account already existed: after a sign-in through an org's SAML provider, this
     adds them to that org at `read_only` (an owner promotes them from Members). Three proofs, each from
     its own source: the address is the account's verified one; its domain is VERIFIED by exactly one org
-    (DAY-1022) whose SSO is ENABLED; and Keycloak has linked this person to that org's provider (the
-    sign-in really went through the company IdP). Otherwise `org_id` is null and nothing changes.
-    Idempotent. An API key or an impersonating operator always gets `org_id: null`.
+    whose SSO is ENABLED; and Keycloak has linked this person to that org's provider (the sign-in really
+    went through the company IdP). Otherwise `org_id` is null and nothing changes. Idempotent. An API
+    key or an impersonating operator always gets `org_id: null`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -87,9 +87,9 @@ def sync(
      For a person whose account already existed: after a sign-in through an org's SAML provider, this
     adds them to that org at `read_only` (an owner promotes them from Members). Three proofs, each from
     its own source: the address is the account's verified one; its domain is VERIFIED by exactly one org
-    (DAY-1022) whose SSO is ENABLED; and Keycloak has linked this person to that org's provider (the
-    sign-in really went through the company IdP). Otherwise `org_id` is null and nothing changes.
-    Idempotent. An API key or an impersonating operator always gets `org_id: null`.
+    whose SSO is ENABLED; and Keycloak has linked this person to that org's provider (the sign-in really
+    went through the company IdP). Otherwise `org_id` is null and nothing changes. Idempotent. An API
+    key or an impersonating operator always gets `org_id: null`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -113,9 +113,9 @@ async def asyncio_detailed(
      For a person whose account already existed: after a sign-in through an org's SAML provider, this
     adds them to that org at `read_only` (an owner promotes them from Members). Three proofs, each from
     its own source: the address is the account's verified one; its domain is VERIFIED by exactly one org
-    (DAY-1022) whose SSO is ENABLED; and Keycloak has linked this person to that org's provider (the
-    sign-in really went through the company IdP). Otherwise `org_id` is null and nothing changes.
-    Idempotent. An API key or an impersonating operator always gets `org_id: null`.
+    whose SSO is ENABLED; and Keycloak has linked this person to that org's provider (the sign-in really
+    went through the company IdP). Otherwise `org_id` is null and nothing changes. Idempotent. An API
+    key or an impersonating operator always gets `org_id: null`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -141,9 +141,9 @@ async def asyncio(
      For a person whose account already existed: after a sign-in through an org's SAML provider, this
     adds them to that org at `read_only` (an owner promotes them from Members). Three proofs, each from
     its own source: the address is the account's verified one; its domain is VERIFIED by exactly one org
-    (DAY-1022) whose SSO is ENABLED; and Keycloak has linked this person to that org's provider (the
-    sign-in really went through the company IdP). Otherwise `org_id` is null and nothing changes.
-    Idempotent. An API key or an impersonating operator always gets `org_id: null`.
+    whose SSO is ENABLED; and Keycloak has linked this person to that org's provider (the sign-in really
+    went through the company IdP). Otherwise `org_id` is null and nothing changes. Idempotent. An API
+    key or an impersonating operator always gets `org_id: null`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

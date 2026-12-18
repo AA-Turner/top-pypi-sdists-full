@@ -34,7 +34,7 @@ class SiteCdnUsage:
         last_checked_at (datetime.datetime | None):
         tiers (list[SiteCdnUsageTier]):
         staff_preview (bool | Unset): True when the view is metered only because staff turned on a display preview for
-            this site (P6e-005). Nothing is metered or charged; top-ups are refused.
+            this site. Nothing is metered or charged; top-ups are refused.
     """
 
     metered: bool

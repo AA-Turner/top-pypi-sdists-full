@@ -3,10 +3,7 @@ the D1 roots and the conditions injected at their groups."""
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildWhereClause,
-)
+from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing import plan_trace
 
@@ -37,9 +34,7 @@ from .models import (
     GroupBucket,
 )
 from .placement_base import PlacementReason
-from .region_domains import (
-    detach_final_span_domain_producers,
-)
+from .region_domain_streams import detach_final_span_domain_producers
 
 
 def _inject_conditions(

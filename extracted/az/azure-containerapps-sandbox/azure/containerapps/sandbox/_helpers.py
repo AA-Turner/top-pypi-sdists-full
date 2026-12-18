@@ -118,26 +118,35 @@ def _disk_image_create_body(
     name: str | None,
     registry_credentials: "RegistryCredentials | None",
     managed_identity_client_id: str | None,
+    managed_identity_resource_id: str | None,
     kwargs: dict[str, Any],
 ) -> dict:
     """Validate registry import options before data-plane I/O."""
-    if "managed_identity_resource_id" in kwargs:
-        raise TypeError(
-            "managed_identity_resource_id is no longer supported. "
-            "Pass managed_identity_client_id='system' or the user-assigned identity's UUID client ID instead."
-        )
     for key in ("entrypoint", "cmd"):
         if key in kwargs:
             raise TypeError(
                 f"{key} is no longer supported for disk-image creation. "
                 "Configure command overrides on the sandbox container instead."
             )
-    if registry_credentials is not None and managed_identity_client_id is not None:
-        raise ValueError("registry_credentials and managed_identity_client_id are mutually exclusive.")
+    authentication_options = sum(
+        option is not None
+        for option in (
+            registry_credentials,
+            managed_identity_client_id,
+            managed_identity_resource_id,
+        )
+    )
+    if authentication_options > 1:
+        raise ValueError(
+            "registry_credentials, managed_identity_client_id, and "
+            "managed_identity_resource_id are mutually exclusive."
+        )
+
     source: dict[str, Any] = {
         "kind": "registry",
         "imageUrl": base_image,
     }
+    authentication: dict[str, Any] = {}
     if registry_credentials is not None:
         if (
             not isinstance(registry_credentials.username, str)
@@ -146,24 +155,51 @@ def _disk_image_create_body(
             or not registry_credentials.token.strip()
         ):
             raise ValueError("registry_credentials requires both a nonempty username and token.")
-        source["registryCredentials"] = registry_credentials.as_dict()
+        authentication["registryCredentials"] = registry_credentials.as_dict()
 
     identity = managed_identity_client_id
     if identity is not None:
         if not isinstance(identity, str):
-            raise ValueError("managed_identity_client_id must be 'system' or a canonical UUID client ID.")
+            raise ValueError("managed_identity_client_id must be 'system'.")
         if identity.lower() == "system":
-            identity = "system"
-            source["managedIdentityClientId"] = identity
-        elif not re.fullmatch(
+            authentication["identity"] = {"type": "SystemAssigned"}
+        elif re.fullmatch(
             r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
             identity,
         ):
             raise ValueError(
-                "managed_identity_client_id must be 'system' or a canonical UUID client ID."
+                "The 2026-09-01-preview API does not accept a user-assigned identity client ID. "
+                "Pass its ARM resource ID as managed_identity_resource_id instead."
             )
         else:
-            source["managedIdentityClientId"] = identity.lower()
+            raise ValueError("managed_identity_client_id must be 'system'.")
+
+    identity_resource_id = managed_identity_resource_id
+    if identity_resource_id is not None:
+        segment = r"[^/\\?#%\s\x00-\x1f]+"
+        if (
+            not isinstance(identity_resource_id, str)
+            or not re.fullmatch(
+                rf"/subscriptions/{segment}/resourceGroups/{segment}/providers/"
+                rf"Microsoft\.ManagedIdentity/userAssignedIdentities/{segment}",
+                identity_resource_id,
+                re.IGNORECASE,
+            )
+            or any(part in (".", "..") for part in identity_resource_id.split("/"))
+        ):
+            raise ValueError(
+                "managed_identity_resource_id must be a user-assigned identity resource ID: "
+                "/subscriptions/<sub>/resourceGroups/<rg>/providers/"
+                "Microsoft.ManagedIdentity/userAssignedIdentities/<name>."
+            )
+        authentication["identity"] = {
+            "type": "UserAssigned",
+            "identityResourceId": identity_resource_id,
+        }
+
+    if authentication:
+        source["authentication"] = authentication
+
     body: dict[str, Any] = {"source": source}
     if name:
         body["labels"] = {"name": name}

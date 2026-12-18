@@ -15,7 +15,7 @@ T = TypeVar("T", bound="AdsClientApprovalLink")
 
 @_attrs_define
 class AdsClientApprovalLink:
-    """one expiring link that lets an agency's client approve or reject the changes waiting on THEIR org's ad accounts,
+    """One expiring link that lets an agency's client approve or reject the changes waiting on THEIR org's ad accounts,
     under the agency's brand.
 
         Attributes:

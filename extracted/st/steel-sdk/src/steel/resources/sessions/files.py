@@ -206,7 +206,7 @@ class FilesResource(SyncAPIResource):
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
     ) -> BinaryAPIResponse:
         """
-        Download all files from the session as a zip archive.
+        Download session files as a ZIP archive.
 
         Args:
           extra_headers: Send extra headers
@@ -460,7 +460,7 @@ class AsyncFilesResource(AsyncAPIResource):
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
     ) -> AsyncBinaryAPIResponse:
         """
-        Download all files from the session as a zip archive.
+        Download session files as a ZIP archive.
 
         Args:
           extra_headers: Send extra headers

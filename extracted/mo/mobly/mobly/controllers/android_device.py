@@ -17,6 +17,7 @@ import enum
 import functools
 import logging
 import os
+import posixpath
 import re
 import shutil
 import time
@@ -166,13 +167,16 @@ def _validate_device_existence(serials):
     serials: list of strings, the serials of all the devices that are expected
       to exist.
   """
-  valid_ad_identifiers = (
-      list_adb_devices()
-      + list_adb_devices_by_usb_id()
-      + list_fastboot_devices()
-  )
+  # Check the cheapest source first and only spawn the additional
+  # `adb devices -l` / `fastboot devices` subprocesses if some serial is still
+  # unresolved. In the common case this costs a single subprocess.
+  missing = set(serials) - set(list_adb_devices())
+  if missing:
+    missing -= set(list_adb_devices_by_usb_id())
+  if missing:
+    missing -= set(list_fastboot_devices())
   for serial in serials:
-    if serial not in valid_ad_identifiers:
+    if serial in missing:
       raise Error(
           f'Android device serial "{serial}" is specified in '
           'config but is not reachable.'
@@ -224,7 +228,7 @@ def parse_device_list(device_list_str, key=None):
     A list of android device serial numbers.
   """
   try:
-    clean_lines = str(device_list_str, 'utf-8').strip().split('\n')
+    clean_lines = device_list_str.decode('utf-8').strip().split('\n')
   except UnicodeDecodeError:
     logging.warning('unicode decode error, origin str: %s', device_list_str)
     raise
@@ -256,7 +260,7 @@ def list_adb_devices_by_usb_id():
     none.
   """
   out = adb.AdbProxy().devices(['-l'])
-  clean_lines = str(out, 'utf-8').strip().split('\n')
+  clean_lines = out.decode('utf-8').strip().split('\n')
   results = []
   for line in clean_lines:
     tokens = line.strip().split()
@@ -329,7 +333,7 @@ def get_instances_with_configs(configs):
     except Exception:
       if is_required:
         raise
-      ad.log.exception('Skipping this optional device due to error.')
+      logging.exception('Skipping optional device %s due to error.', serial)
       continue
     results.append(ad)
   return results
@@ -534,6 +538,7 @@ class AndroidDevice:
         logging.getLogger(), {'tag': self.debug_tag}
     )
     self._build_info = None
+    self._is_rootable = None
     self._is_rebooting = False
     self.adb = adb.AdbProxy(serial)
     self.fastboot = fastboot.FastbootProxy(serial)
@@ -705,7 +710,9 @@ class AndroidDevice:
     self.fastboot.serial = new_serial
 
   @contextlib.contextmanager
-  def handle_reboot(self):
+  def handle_reboot(
+      self, boot_completion_timeout=DEFAULT_TIMEOUT_BOOT_COMPLETION_SECOND
+  ):
     """Properly manage the service life cycle when the device needs to
     temporarily disconnect.
 
@@ -714,6 +721,11 @@ class AndroidDevice:
     started by Mobly are properly stopped and restored afterwards.
 
     For sample usage, see self.reboot().
+
+    Args:
+      boot_completion_timeout: float, the number of seconds to wait for the
+        device to finish booting after the context exits. This only bounds the
+        boot completion wait, not the code executed inside the context.
     """
     live_service_names = self.services.list_live_services()
     self.services.stop_all()
@@ -728,7 +740,7 @@ class AndroidDevice:
     try:
       yield
     finally:
-      self.wait_for_boot_completion()
+      self.wait_for_boot_completion(timeout=boot_completion_timeout)
       # On boot completion, invalidate the `build_info` cache since any
       # value it had from before boot completion is potentially invalid.
       # If the value gets set after the final invalidation and before
@@ -740,6 +752,7 @@ class AndroidDevice:
       # until the next reboot. This is relatively okay because the
       # `build_info` cache is only minimizes adb commands.
       self._build_info = None
+      self._is_rootable = None
       self._is_rebooting = False
       if self.is_rootable:
         self.root_adb()
@@ -809,19 +822,19 @@ class AndroidDevice:
       A dict with the build info of this Android device, or None if the
       device is in bootloader mode.
     """
+    if self._build_info is not None and not self._is_rebooting:
+      return self._build_info
     if self.is_bootloader:
       self.log.error('Device is in fastboot mode, could not get build info.')
       return
-    if self._build_info is None or self._is_rebooting:
-      info = {}
-      build_info = self.adb.getprops(CACHED_SYSTEM_PROPS)
-      for build_info_constant in BuildInfoConstants:
-        info[build_info_constant.build_info_key] = build_info.get(
-            build_info_constant.system_prop_key, ''
-        )
-      self._build_info = info
-      return info
-    return self._build_info
+    info = {}
+    build_info = self.adb.getprops(CACHED_SYSTEM_PROPS)
+    for build_info_constant in BuildInfoConstants:
+      info[build_info_constant.build_info_key] = build_info.get(
+          build_info_constant.system_prop_key, ''
+      )
+    self._build_info = info
+    return info
 
   @property
   def is_bootloader(self):
@@ -840,7 +853,16 @@ class AndroidDevice:
 
   @property
   def is_rootable(self):
-    return self.is_adb_detectable() and self.build_info['debuggable'] == '1'
+    """True if the device build is debuggable, i.e. `adb root` can succeed.
+
+    The result is cached alongside `build_info` and refreshed after a reboot
+    handled via `handle_reboot`.
+    """
+    if (
+        self._is_rootable is None or self._is_rebooting
+    ) and self.is_adb_detectable():
+      self._is_rootable = self.build_info['debuggable'] == '1'
+    return bool(self._is_rootable)
 
   @functools.cached_property
   def model(self):
@@ -1021,15 +1043,15 @@ class AndroidDevice:
     if begin_time is None:
       begin_time = mobly_logger.get_log_file_timestamp()
 
-    new_br = True
+    # In case device restarted, wait for boot completion before querying
+    # device properties or taking the bug report.
+    self.wait_for_boot_completion()
+
+    # bugreportz was introduced in Android 7.0 (API 24).
     try:
-      stdout = self.adb.shell('bugreportz -v').decode('utf-8')
-      # This check is necessary for builds before N, where adb shell's ret
-      # code and stderr are not propagated properly.
-      if 'not found' in stdout:
-        new_br = False
-    except adb.AdbError:
-      new_br = False
+      new_br = int(self.build_info['build_version_sdk']) >= 24
+    except (KeyError, TypeError, ValueError):
+      new_br = True
 
     if destination is None:
       destination = os.path.join(self.log_path, 'BugReports')
@@ -1039,8 +1061,6 @@ class AndroidDevice:
     if new_br:
       filename = filename.replace('.txt', '.zip')
     full_out_path = os.path.join(br_path, filename)
-    # in case device restarted, wait for adb interface to return
-    self.wait_for_boot_completion()
     self.log.debug('Start taking bugreport.')
     if new_br:
       out = self.adb.shell('bugreportz', timeout=timeout).decode('utf-8')
@@ -1057,7 +1077,11 @@ class AndroidDevice:
     return full_out_path
 
   def take_screenshot(
-      self, destination, prefix='screenshot', all_displays=False
+      self,
+      destination,
+      prefix='screenshot',
+      all_displays=False,
+      device_dir='/storage/emulated/0/',
   ):
     """Takes a screenshot of the device.
 
@@ -1066,6 +1090,12 @@ class AndroidDevice:
       prefix: string, prefix file name of the screenshot.
       all_displays: bool, if true will take a screenshot on all connnected
         displays, if false will take a screenshot on the default display.
+      device_dir: string, the directory on the device in which the screenshot
+        is kept until it is pulled to the host. Must already exist and be
+        writable on the device (it is not created automatically). The default is
+        in shared storage, where the media provider indexes the file while it
+        exists. Tests that observe media on the device can pass a directory
+        outside shared storage, such as `/data/local/tmp`.
 
     Returns:
       string, full path to the screenshot file on the host, or
@@ -1074,7 +1104,7 @@ class AndroidDevice:
     """
     filename = self.generate_filename(prefix, extension_name='png')
     filename_no_extension, _ = os.path.splitext(filename)
-    device_path = os.path.join('/storage/emulated/0/', filename)
+    device_path = posixpath.join(device_dir, filename)
     self.adb.shell(
         ['screencap', '-p', '-a' if all_displays else '', device_path],
         timeout=TAKE_SCREENSHOT_TIMEOUT_SECOND,
@@ -1087,7 +1117,7 @@ class AndroidDevice:
       # then filename will get a suffix of display number eg filenmame.png ->
       # filename_0.png, filename_1.png
       png_files = (
-          self.adb.shell('ls /storage/emulated/0/*.png')
+          self.adb.shell('ls %s' % posixpath.join(device_dir, '*.png'))
           .decode('utf-8')
           .split('\n')
       )
@@ -1124,7 +1154,7 @@ class AndroidDevice:
       results: results have data flow information
     """
     out = self.adb.shell('iperf3 -c %s %s' % (server_host, extra_args))
-    clean_out = str(out, 'utf-8').strip().split('\n')
+    clean_out = out.decode('utf-8').strip().split('\n')
     if 'error' in clean_out[0].lower():
       return False, clean_out
     return True, clean_out
@@ -1170,7 +1200,9 @@ class AndroidDevice:
       return True
     return False
 
-  def reboot(self):
+  def reboot(
+      self, boot_completion_timeout=DEFAULT_TIMEOUT_BOOT_COMPLETION_SECOND
+  ):
     """Reboots the device.
 
     Generally one should use this method to reboot the device instead of
@@ -1180,13 +1212,19 @@ class AndroidDevice:
     This method is blocking and only returns when the reboot has completed
     and the services restored.
 
+    Args:
+      boot_completion_timeout: float, the number of seconds to wait for the
+        device to finish booting. This has no effect when the device is in
+        bootloader mode, since this method does not wait for boot completion
+        in that case.
+
     Raises:
       Error: Waiting for completion timed out.
     """
     if self.is_bootloader:
       self.fastboot.reboot()
       return
-    with self.handle_reboot():
+    with self.handle_reboot(boot_completion_timeout=boot_completion_timeout):
       self.adb.reboot()
 
   def __getattr__(self, name):
@@ -1194,7 +1232,12 @@ class AndroidDevice:
 
     This is for backward compatibility of direct accessing snippet clients.
     """
-    client = self.services.snippets.get_snippet_client(name)
+    try:
+      services = self.__getattribute__('services')
+      snippets = services.snippets
+    except AttributeError:
+      return self.__getattribute__(name)
+    client = snippets.get_snippet_client(name)
     if client:
       return client
     return self.__getattribute__(name)

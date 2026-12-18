@@ -98,8 +98,8 @@ def sync_detailed(
 ) -> Response[DnsPresetPreview | Error]:
     """Preview a DNS preset or saved template against a domain's zone.
 
-     P4-063. Plans a built-in preset (`preset` with its `params`, see `listDnsPresets`) or one of your
-    saved templates (`template_id`) against the zone as it stands, without writing anything. Each row is
+     Plans a built-in preset (`preset` with its `params`, see `listDnsPresets`) or one of your saved
+    templates (`template_id`) against the zone as it stands, without writing anything. Each row is
     `add`, `unchanged` (already present), `conflict` (a different A/AAAA/CNAME already answers at that
     name; apply skips it and never deletes anything) or `blocked` (the DNS provider cannot hold that
     type). `fingerprint` binds `applyDnsPreset` to exactly this plan. Requires `domains.dns.manage`,
@@ -139,8 +139,8 @@ def sync(
 ) -> DnsPresetPreview | Error | None:
     """Preview a DNS preset or saved template against a domain's zone.
 
-     P4-063. Plans a built-in preset (`preset` with its `params`, see `listDnsPresets`) or one of your
-    saved templates (`template_id`) against the zone as it stands, without writing anything. Each row is
+     Plans a built-in preset (`preset` with its `params`, see `listDnsPresets`) or one of your saved
+    templates (`template_id`) against the zone as it stands, without writing anything. Each row is
     `add`, `unchanged` (already present), `conflict` (a different A/AAAA/CNAME already answers at that
     name; apply skips it and never deletes anything) or `blocked` (the DNS provider cannot hold that
     type). `fingerprint` binds `applyDnsPreset` to exactly this plan. Requires `domains.dns.manage`,
@@ -175,8 +175,8 @@ async def asyncio_detailed(
 ) -> Response[DnsPresetPreview | Error]:
     """Preview a DNS preset or saved template against a domain's zone.
 
-     P4-063. Plans a built-in preset (`preset` with its `params`, see `listDnsPresets`) or one of your
-    saved templates (`template_id`) against the zone as it stands, without writing anything. Each row is
+     Plans a built-in preset (`preset` with its `params`, see `listDnsPresets`) or one of your saved
+    templates (`template_id`) against the zone as it stands, without writing anything. Each row is
     `add`, `unchanged` (already present), `conflict` (a different A/AAAA/CNAME already answers at that
     name; apply skips it and never deletes anything) or `blocked` (the DNS provider cannot hold that
     type). `fingerprint` binds `applyDnsPreset` to exactly this plan. Requires `domains.dns.manage`,
@@ -214,8 +214,8 @@ async def asyncio(
 ) -> DnsPresetPreview | Error | None:
     """Preview a DNS preset or saved template against a domain's zone.
 
-     P4-063. Plans a built-in preset (`preset` with its `params`, see `listDnsPresets`) or one of your
-    saved templates (`template_id`) against the zone as it stands, without writing anything. Each row is
+     Plans a built-in preset (`preset` with its `params`, see `listDnsPresets`) or one of your saved
+    templates (`template_id`) against the zone as it stands, without writing anything. Each row is
     `add`, `unchanged` (already present), `conflict` (a different A/AAAA/CNAME already answers at that
     name; apply skips it and never deletes anything) or `blocked` (the DNS provider cannot hold that
     type). `fingerprint` binds `applyDnsPreset` to exactly this plan. Requires `domains.dns.manage`,

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cuequivariance-torch
-Version: 0.14.0
+Version: 0.14.1
 Summary: CUDA accelerated equivariant operations
 Author: NVIDIA Corporation
 License: 

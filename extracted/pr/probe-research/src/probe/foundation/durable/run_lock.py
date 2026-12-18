@@ -191,6 +191,19 @@ class RunLock:
         except OSError:
             pass
 
+    def __del__(self) -> None:
+        """Dropped while held (a run never finished, collected later): close the entry as a process's death
+        does, so the flock is free and its file is a dead run's leftover. Closed here, not by the file
+        object's own finalizer, which warns `unclosed file` into whatever code the collection lands in.
+        Never `release`: a forked child's copy must not remove the parent's entry, and closing its
+        inherited fd leaves the parent's flock held."""
+        handle, self._handle = getattr(self, "_handle", None), None
+        if handle is not None:
+            try:
+                handle.close()
+            except Exception:  # noqa: BLE001,S110 -- a finalizer never raises
+                pass
+
     def __enter__(self) -> RunLock:
         self.acquire()
         return self

@@ -1,13 +1,10 @@
 //! EDATE and EOMONTH functions for date arithmetic
 
+use super::excel_day::ExcelDay;
 use crate::args::ArgSchema;
 use crate::function::Function;
 use crate::traits::{ArgumentHandle, FunctionContext};
-use chrono::{Datelike, NaiveDate};
-use formualizer_common::{
-    DateSystem, ExcelError, LiteralValue, date_to_serial_for, try_serial_to_date_for,
-    validate_excel_serial,
-};
+use formualizer_common::{DateSystem, ExcelError, LiteralValue};
 use formualizer_macros::func_caps;
 
 fn coerce_to_serial(arg: &ArgumentHandle, system: DateSystem) -> Result<f64, ExcelError> {
@@ -112,24 +109,8 @@ impl Function for EdateFn {
         let start_serial = coerce_to_serial(&args[0], system)?;
         let months = coerce_to_int(&args[1])?;
 
-        let start_date = try_serial_to_date_for(system, start_serial)?;
-
-        // Calculate target year and month using Euclidean division
-        let total_months =
-            start_date.year() as i64 * 12 + start_date.month() as i64 + months as i64;
-        let tm = total_months - 1;
-        let target_year = tm.div_euclid(12) as i32;
-        let target_month = (tm.rem_euclid(12) + 1) as u32;
-
-        // Keep the same day, but handle month-end overflow
-        let max_day = last_day_of_month(target_year, target_month);
-        let target_day = start_date.day().min(max_day);
-
-        let target_date = NaiveDate::from_ymd_opt(target_year, target_month, target_day)
-            .ok_or_else(ExcelError::new_num)?;
-
-        let serial = date_to_serial_for(system, &target_date);
-        validate_excel_serial(system, serial)?;
+        let start_date = ExcelDay::from_serial(system, start_serial)?;
+        let serial = start_date.shift_months(months, false).to_serial(system)?;
         Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
             serial,
         )))
@@ -144,7 +125,8 @@ impl Function for EdateFn {
 /// - `months` is truncated to an integer before offset calculation.
 /// - The returned date is always the month-end date for the target month.
 /// - Serials are interpreted and returned using the workbook's date system (Excel 1900 or Excel 1904).
-/// - A result before serial 0 or after 9999-12-31 returns `#NUM!`.
+/// - In the 1900 system, serial 0 starts in January 1900. A month ending before January 1900 returns `#NUM!`.
+/// - A month ending before the start of the 1904 system in a 1904 workbook, or after 9999-12-31 in either system, returns `#NUM!`.
 ///
 /// # Examples
 /// ```yaml,sandbox
@@ -212,38 +194,34 @@ impl Function for EomonthFn {
         let start_serial = coerce_to_serial(&args[0], system)?;
         let months = coerce_to_int(&args[1])?;
 
-        let start_date = try_serial_to_date_for(system, start_serial)?;
-
-        // Calculate target year and month using Euclidean division
-        let total_months =
-            start_date.year() as i64 * 12 + start_date.month() as i64 + months as i64;
-        let tm = total_months - 1;
-        let target_year = tm.div_euclid(12) as i32;
-        let target_month = (tm.rem_euclid(12) + 1) as u32;
-
-        // Get the last day of the target month
-        let last_day = last_day_of_month(target_year, target_month);
-
-        let target_date = NaiveDate::from_ymd_opt(target_year, target_month, last_day)
-            .ok_or_else(ExcelError::new_num)?;
-
-        let serial = date_to_serial_for(system, &target_date);
-        validate_excel_serial(system, serial)?;
+        // Excel's 1900 system calls serial 0 "January 0, 1900": EOMONTH counts
+        // its months from January 1900 (EOMONTH(0,0) is Jan 31, 1900), not
+        // from the 1899-12-31 that calendar arithmetic gives serial 0.
+        let start_date = if system == DateSystem::Excel1900 && (0.0..1.0).contains(&start_serial) {
+            ExcelDay {
+                year: 1900,
+                month: 1,
+                day: 1,
+            }
+        } else {
+            ExcelDay::from_serial(system, start_serial)?
+        };
+        let mut end = start_date.shift_months(months, true);
+        // Excel's EOMONTH ends February 1900 on the 28th (serial 59), not on
+        // the phantom 1900-02-29 (serial 60): EOMONTH(60,0) is 59 in Excel.
+        if system == DateSystem::Excel1900 && end.year == 1900 && end.month == 2 {
+            end.day = 28;
+        }
+        let serial = end.to_serial(system)?;
+        // A month end is never "January 0": a month end before January 1900
+        // (serial 0, 1899-12-31) is outside the calendar, as in Excel.
+        if system == DateSystem::Excel1900 && serial < 1.0 {
+            return Err(ExcelError::new_num());
+        }
         Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
             serial,
         )))
     }
-}
-
-/// Helper to get the last day of a month
-fn last_day_of_month(year: i32, month: u32) -> u32 {
-    // Try day 31, then 30, 29, 28
-    for day in (28..=31).rev() {
-        if NaiveDate::from_ymd_opt(year, month, day).is_some() {
-            return day;
-        }
-    }
-    28 // Fallback (should never reach here for valid months)
 }
 
 pub fn register_builtins() {
@@ -416,6 +394,42 @@ mod tests {
                 eval_month_offset_formula(system, &format!("=EOMONTH({start_serial},0)")),
                 LiteralValue::Number(date_to_serial_for(system, &expected_date)),
                 "EOMONTH under {system:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn month_offsets_use_excels_1900_calendar() {
+        use crate::engine::DateSystem::{Excel1900, Excel1904};
+
+        for (system, formula, expected) in [
+            // serial 0 is "January 0, 1900"
+            (Excel1900, "=EOMONTH(0,0)", 31.0),
+            // EOMONTH ends February 1900 on the 28th (serial 59), even from the
+            // phantom 1900-02-29 (serial 60): Excel's EOMONTH(60,0) is 59.
+            (Excel1900, "=EOMONTH(0,1)", 59.0),
+            (Excel1900, "=EOMONTH(0,2)", 91.0),
+            (Excel1900, "=EOMONTH(0.5,2)", 91.0),
+            (Excel1900, "=EOMONTH(15,1)", 59.0),
+            (Excel1900, "=EOMONTH(32,0)", 59.0),
+            (Excel1900, "=EOMONTH(59,0)", 59.0),
+            (Excel1900, "=EOMONTH(60,0)", 59.0),
+            (Excel1900, "=EOMONTH(60,1)", 91.0),
+            (Excel1900, "=EDATE(29,1)", 60.0),
+            (Excel1900, "=EDATE(31,1)", 60.0),
+            (Excel1900, "=EDATE(60,1)", 89.0),
+            (Excel1900, "=EDATE(60,12)", 425.0),
+            (Excel1900, "=EDATE(61,-1)", 32.0),
+            (Excel1900, "=EDATE(0,1)", 31.0),
+            // the 1904 system has no phantom day
+            (Excel1904, "=EOMONTH(0,0)", 30.0),
+            (Excel1904, "=EOMONTH(0,1)", 59.0),
+            (Excel1904, "=EDATE(0,1)", 31.0),
+        ] {
+            assert_eq!(
+                eval_month_offset_formula(system, formula),
+                LiteralValue::Number(expected),
+                "{formula} under {system:?}"
             );
         }
     }

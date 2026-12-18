@@ -12,8 +12,8 @@ T = TypeVar("T", bound="ComputeTierSetupFeeByZoneItem")
 class ComputeTierSetupFeeByZoneItem:
     """
     Attributes:
-        zone (str): The data centre
-        amount_minor (int): The fee
+        zone (str): The data centre, as in `zone_prices`.
+        amount_minor (int): The fee, minor units.
         currency (str): ISO 4217 code of `amount_minor`.
     """
 

@@ -7,7 +7,7 @@ const GRAPH_UI_ZH = {
   "Skills · decisions": "技能 · 决定", "Sessions": "会话", "All": "全部", "People and orgs": "人和组织",
   "Tags": "标签", "Tag": "标签", "1 tag": "1 个标签", "{n} tags": "{n} 个标签",
 
-  "Search people, organisations, knowledge": "搜索人、组织、知识，看它连着谁", "Clear focus": "清除聚焦",
+  "Search people, organisations, knowledge": "搜索人、组织、知识，看它连着谁", "Search knowledge graph": "搜索知识图谱", "Clear focus": "清除聚焦",
   "A bigger mark has more links": "记号越大，连接越多", "{n} sessions folded into their projects": "{n} 个会话折进了项目",
   "{n} records link to nothing yet": "{n} 条还没连上任何记录", "Show the {n} unlinked records": "查看这 {n} 条", "Not linked yet": "还没连上的记录",
 
@@ -100,7 +100,7 @@ function graphModel() {
 function graphDegree(n) { return GRAPH.adj.get(n.id)?.size || 0; }
 // A labelled-private record keeps its name only on this Mac and only while passages are shown.
 // A private page's name on the knowledge graph shows only at "Show all": a label cannot be curtained (#2840).
-function graphHidden(n) { return n.private && (!n.r || privacyLevel !== "all") || publicClosedRecord(n.r); }
+function graphHidden(n) { return (n.r?.privacy_tags ? pageCovered(n.r) : n.private && (!n.r || privacyLevel !== "all")) || publicClosedRecord(n.r); }
 // The name in the reading language when the page has a current translation: its translated heading.
 function graphTitle(n) {
   // Masking wins for a private page (#3385); a course or team code reads as one after that (#3389).
@@ -250,7 +250,7 @@ function knowledgeHead(mode) {
   const ways = [["graph", "Knowledge graph", "#view=graph"], ["entries", "Tag pages", "#c=knowledge&view=entries"]];
   return el("div", { class: "knowledge-head" }, [el("h1", { text: label("knowledge") }),
     el("nav", { class: "knowledge-switch theme-switch", "aria-label": label("knowledge") }, ways.map(([key, name, link]) =>
-      el("a", { href: link, class: "theme-btn" + (mode === key ? " active" : ""), ...(mode === key ? { "aria-current": "page" } : {}), "data-text": graphT(name), text: graphT(name) })))]);
+      el("a", { href: link, class: "theme-btn control-tab" + (mode === key ? " active" : ""), ...(mode === key ? { "aria-current": "page" } : {}), "data-text": graphT(name), text: graphT(name) })))]);
 }
 function graphView() {
   const main = document.getElementById("main");
@@ -280,7 +280,7 @@ function graphView() {
   const box = el("div", { class: "gx gx-map" }, [graphHead(model), el("div", { class: "gx-stage" }, [el("canvas", { class: "gx-canvas", "aria-label": graphT("Knowledge graph"), role: "img", tabindex: "0" }),
     el("div", { class: "gx-tip", hidden: "" })]), el("div", { class: "gx-foot" }, [graphLegend(model), graphZoom()]), el("aside", { class: "gx-panel", "aria-live": "polite" })]);
   main.appendChild(box);
-  if (!model.linked.length) { box.querySelector(".gx-stage").replaceWith(el("p", { class: "gx-empty", text: graphT("Nothing links here yet") })); return; }
+  if (!model.linked.length) { box.querySelector(".gx-stage").replaceWith(el("p", { class: "gx-empty reader-empty", text: graphT("Nothing links here yet") })); return; }
   graphListen();
   // WebGL that will not start (no GPU, blocked, a lost context) leaves the 2D map, never a blank stage.
   if (graphState.dim === "3d" && !graph3dStart(box)) { graphState.dim = "2d"; graphState.no3d = true; }
@@ -294,9 +294,9 @@ function graphView() {
   if (graphState.dim === "2d") graphLive();
 }
 function graphHead(model) {
-  const search = el("input", { type: "search", class: "gx-search", placeholder: graphT("Search people, organisations, knowledge"), "aria-label": graphT("Search people, organisations, knowledge"), autocomplete: "off" });
+  const search = el("input", { type: "search", class: "gx-search control-field", placeholder: graphT("Search knowledge graph"), "aria-label": graphT("Search knowledge graph"), autocomplete: "off" });
   const tabs = el("div", { class: "gx-tabs", role: "tablist" }, GRAPH_TABS.map(([key, name]) =>
-    el("button", { type: "button", role: "tab", "data-tab": key, "aria-selected": String(key === "all"), text: graphT(name) })));
+    el("button", { type: "button", role: "tab", class: "control-tab", "data-tab": key, "aria-selected": String(key === "all"), text: graphT(name) })));
   return el("header", { class: "gx-head" }, [el("div", { class: "gx-top" }, [knowledgeHead("graph"),
     el("div", { class: "gx-bar" }, [el("div", { class: "gx-find" }, [search, el("button", { type: "button", class: "gx-clear", "aria-label": graphT("Clear focus"), text: "✕", hidden: "" }),
       el("ul", { class: "gx-results", role: "listbox", hidden: "" })]), tabs])]), graphSays(model), graph3dKey(model)]);
@@ -1209,15 +1209,15 @@ function topicList() {
   const rows = items.map(r => ({ r, linked: topicRows(r).map(row => row.n), last: r.topic?.last || "" }))
     .sort((a, b) => b.linked.length - a.linked.length || b.last.localeCompare(a.last));
   main.appendChild(el("div", { class: "gx gx-topics" }, [knowledgeHead("entries"),
-    items.length ? el("ul", { class: "gx-rows" }, rows.map(topicEntry))
-      : el("p", { class: "gx-quiet-line gx-filed", text: graphT("REM files knowledge from your records on its night run.") }),
+    items.length ? el("ul", { class: "gx-rows reader-sheet" }, rows.map(topicEntry))
+      : el("p", { class: "gx-quiet-line gx-filed reader-empty", text: graphT("REM files knowledge from your records on its night run.") }),
     items.length > 0 && items.length < 3 && graphModel().linked.length
       ? el("p", { class: "gx-quiet-line" }, [el("a", { href: "#view=graph", text: graphT("Explore linked records →") })]) : null]));
 }
 function topicEntry({ r, linked, last }) {
   const shown = linked.slice(0, 4);
-  const masked = r.private && privacyLevel !== "all";
-  return el("li", {}, [el("a", { class: "gx-entry", href: href(r) }, [graphGlyph("knowledge", 16, r.private),
+  const masked = r.privacy_tags ? pageCovered(r) : r.private && privacyLevel !== "all";
+  return el("li", { class: "reader-row" }, [el("a", { class: "gx-entry", href: href(r) }, [graphGlyph("knowledge", 16, r.private),
       el("span", { class: "gx-row-body" }, [el("b", { text: topicName(pageName(r)) }), el("small", { text: masked ? "" : topicAliases(r).slice(1, 5).join(" · ") })])]),
     el("span", { class: "gx-entry-links" }, [...shown.map(n => el("a", { href: href(n.r), title: graphT(GRAPH_ONE[n.k]) }, [graphGlyph(n.k, 12, n.private), graphShort(graphTitle(n), 18)])),
       linked.length > shown.length ? el("span", { class: "gx-row-meta", text: "+" + (linked.length - shown.length) }) : null]),
@@ -1280,7 +1280,7 @@ function topicTimeline(r) {
     parts.push(svg, el("div", { class: "gx-time-ends" }, [el("span", { text: fmtDate(dates[0]) }),
       el("span", { text: graphT("{n} mentions, from {first} to {last}", { n: dates.length, first: fmtDate(dates[0]), last: fmtDate(dates.at(-1)) }) }), el("span", { text: fmtDate(dates.at(-1)) })]));
   }
-  if (written) parts.push(el("div", { class: "gx-prose", html: markdown(written, r.path) }));
+  if (written) parts.push(el("div", { class: "gx-prose reader-prose", html: markdown(written, r.path) }));
   return el("section", { class: "gx-sec" }, parts);
 }
 function topicDoubtful(r) {
@@ -1341,11 +1341,12 @@ function entryParse(body) {
     const head = /^(#{2,3})\s+(.*?)\s*$/.exec(line), name = (head ? head[2] : line).trim().toLowerCase();
     const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
     const alias = !head && sections.length === 1 && /^\s*-?\s*(?:also known as|aka|别名)[:：]\s*(.*)$/i.exec(line);
-    const next = head && /^(?:sources?|来源)$/.test(name) ? "sources" : (head ? drawnLabel.test(name) : drawnLabel.test(name.replace(/\*/g, "").replace(/[:：]$/, "")) && /[:：]\**$/.test(name)) ? "drawn"
+    const next = head && /^(?:sources?|来源)$/.test(name) ? "sources" : (drawnLabel.test(name.replace(/\*/g, "").replace(/[:：]$/, "")) && (head || /[:：]\**$/.test(name))) ? "drawn"
       : head?.[1].length === 2 ? "section" : alias ? "alias" : !line.trim() && mode !== "text" ? mode
       : mode === "sources" && !head ? "source" : mode === "drawn" && item ? "link" : "text";
     // Text after a Sources block starts a new stretch: its marks belong to the next block.
     if (mode === "sources" && !["sources", "source"].includes(next) && scopes.at(-1).length) scopes.push([]);
+    if (next === "drawn") sections.at(-1).drawnAt ??= sections.at(-1).lines.length;
     if (next === "section") sections.push({ title: head[2], lines: [], drawn: [] });
     else if (next === "alias") aka.push(...alias[1].split(/\s*[;；]\s*/).filter(Boolean));
     else if (next === "source") scopes.at(-1).push(line.trim());
@@ -1385,7 +1386,11 @@ function entryModel(body) {
     // A line that is wholly the owner's quoted words (and its marks) is set as a quote.
     return /^\s*[“「][^\n]*[”」]\s*(?:\[[^\]]+\]\s*)*$/.test(marked) ? "\n> " + marked.trim() + "\n" : marked;
   };
-  const read = sections.map(s => ({ title: s.title, text: s.lines.map(line).join("\n").trim(), drawn: s.drawn }));
+  const read = sections.map(s => {
+    const lines = s.lines.map(line);
+    return { title: s.title, text: lines.join("\n").trim(), drawn: s.drawn,
+      reach: s.drawnAt == null ? "" : lines.slice(s.drawnAt).join("\n").trim() };
+  });
   return { aka, sections: read.filter(s => s.text || s.drawn.length), sources, notes };
 }
 // What the reader shows of a page: unknown lines, the stamp and tool markers are already out (known()).
@@ -1398,6 +1403,13 @@ function entryOf(r) {
   const held = ENTRY.get(r);
   if (held?.text === r.text) return held.model;
   const model = entryModel(entryBody(r));
+  if (r.category === "principles") {
+    // Early writers saved sibling decision links as ./name.md. Resolve those in
+    // the parsed evidence so the directory, dates and record share the target.
+    for (const section of model.sections) section.drawn = section.drawn.map(item => item.replace(
+      /\]\(\.\/([^/)#\s]+\.md)(?=[)#])/g, (original, file) =>
+        !byPath(resolve(r.path, "./" + file)) && byPath("decisions/" + file) ? "](../decisions/" + file : original));
+  }
   ENTRY.set(r, { text: r.text, model });
   return model;
 }
@@ -1415,17 +1427,20 @@ function entryDays(r) {
 // Inferred means it names decisions (rem-abstract's lift); one with none was said by the owner (rem-maintain) and is
 // dated by its own source. A decision that is named and no longer in the notebook still counts as named.
 function principleFacts(r) {
-  const drawn = entryOf(r).sections.flatMap(s => s.drawn);
-  const cited = drawn.map(item => /\]\(([^)\s]+\.md)/.exec(item)?.[1]).filter(Boolean).map(link => byPath(resolve(r.path, link))).filter(Boolean);
-  const days = (drawn.length ? cited : [r]).flatMap(entryDays).sort();
-  return { inferred: drawn.length > 0, count: drawn.length, first: days[0] || "", last: days.at(-1) || "" };
+  const decisions = principleDecisions(r);
+  const cited = decisions.map(d => d.r).filter(Boolean);
+  const days = (decisions.length ? cited : [r]).flatMap(entryDays).sort();
+  return { inferred: decisions.length > 0, count: decisions.length, first: days[0] || "", last: days.at(-1) || "" };
 }
-function principleStanding(r) {
+function principleStandingParts(r) {
   const facts = principleFacts(r);
-  if (!facts.inferred) return [entryT("You said this yourself"), fmtDate(facts.last)].filter(Boolean).join(" · ");
+  if (!facts.inferred) return [entryT("You said this yourself"), fmtDate(facts.last)].filter(Boolean);
   const seen = !facts.first ? [] : facts.first === facts.last ? [entryT("seen {date}", { date: fmtDate(facts.first) })]
     : [entryT("first seen {date}", { date: fmtDate(facts.first) }), entryT("last seen {date}", { date: fmtDate(facts.last) })];
-  return [entryT(facts.count === 1 ? "From 1 decision" : "From {n} decisions", { n: facts.count }), ...seen].join(" · ");
+  return [entryT(facts.count === 1 ? "From 1 decision" : "From {n} decisions", { n: facts.count }), ...seen];
+}
+function principleStanding(r) {
+  return principleStandingParts(r).join(" · ");
 }
 // The reason reads as a sentence: a label in front of it ("Pattern:") is the writer's scaffolding, not the owner's words.
 function principleLead(text) {
@@ -1486,7 +1501,7 @@ function entryMarks(r, box) {
 }
 // The notebook pages a section rests on: where the learning came from, apart from the evidence under Sources.
 function entryDrawn(r, items, label = "Drawn from your notebook") {
-  return el("aside", { class: "entry-drawn" }, [el("span", { class: "entry-label", text: entryT(label) }),
+  return el("aside", { class: "entry-drawn reader-inset" }, [el("span", { class: "entry-label", text: entryT(label) }),
     el("ul", {}, items.map(item => el("li", { html: inline(item, r.path) })))]);
 }
 // A date in a sentence reads as a date ("27 Aug"), in the sentence's own language. The owner's quoted words and
@@ -1521,12 +1536,12 @@ function entryCounts(r) {
   return el("p", { class: "entry-counts", text: capFirst(parts.join(" · ")) });
 }
 function entryHead(r, model, written) {
-  const topic = r.category === "knowledge", masked = r.private && privacyLevel !== "all", title = topic ? topicName(pageName(r)) : pageName(r), same = text => text.toLowerCase().replace(/\s+/g, "");
+  const topic = r.category === "knowledge", masked = r.privacy_tags ? pageCovered(r) : r.private && privacyLevel !== "all", title = topic ? topicName(pageName(r)) : pageName(r), same = text => text.toLowerCase().replace(/\s+/g, "");
   const aka = masked ? [] : [...new Map([...model.aka, ...(r.topic?.aliases || [])].map(name => [same(name), name])).values()].filter(name => same(name) !== same(title) && same(name) !== same(r.title));
   const first = topic ? topicRows(r).map(row => row.date).filter(Boolean).sort()[0] : "";
   const unwritten = written ? "" : first ? graphT("REM has not written this page yet · named in {n} records since {date}", { n: topicRows(r).length, date: fmtDate(first) }) : graphT("REM has not written this page yet");
   const sources = model.sources.length;
-  return el("header", { class: "gx-topic-head" }, [el("a", { class: "gx-crumb", href: categoryHref(r.category), text: categoryName(r.category) }),
+  return el("header", { class: "gx-topic-head" }, [el("a", { class: "gx-crumb", "data-list-back": "", href: categoryHref(r.category), text: categoryName(r.category) }),
     el("div", { class: "gx-topic-name" }, [topic ? graphGlyph("knowledge", 32, r.private) : null, el("h1", { class: "gx-statement", text: title })]),
     aka.length ? el("p", { class: "entry-aka", text: entryT("Also known as {names}", { names: aka.join(" · ") }) }) : null,
     unwritten ? el("p", { class: "gx-lede", text: unwritten }) : null,
@@ -1615,9 +1630,9 @@ function entryRail(r) {
   return parts.length ? el("div", { class: "gx gx-rail", "aria-label": graphT("About") }, parts) : null;
 }
 function entryFoot(r) {
-  const path = el("button", { class: "btn-action copy-path", type: "button", text: t("Copy the file path"), title: r.path });
+  const path = el("button", { class: "btn-action copy-path", "data-action": "", type: "button", text: t("Copy the file path"), title: r.path });
   path.onclick = () => copyToClipboard(REM.root + "/" + r.path, path, t("Path copied"));
-  const copy = el("button", { class: "btn-action", type: "button", text: t("Copy Markdown"), title: t("Copy the page as written, unknowns included") });
+  const copy = el("button", { class: "btn-action", "data-action": "", type: "button", text: t("Copy Markdown"), title: t("Copy the page as written, unknowns included") });
   copy.onclick = () => copyToClipboard(r.text, copy, t("Markdown copied"));
   return el("div", { class: "page-foot" }, [path, copy, languageBar(r)]);
 }
@@ -1635,7 +1650,7 @@ function entryPage(r) {
   const drawnTimeline = r.category === "knowledge" && !!topicTimeline(r);
   const sections = model.sections.filter(s => !(drawnTimeline && s.title.toLowerCase() === "timeline"))
     .map((s, i) => r.category === "principles" && !i ? { ...s, text: principleLead(s.text) } : s);
-  const text = el("div", { class: "entry-text note" }, sections.map(s => entrySection(r, s, ids)));
+  const text = el("div", { class: "entry-text note reader-prose" }, sections.map(s => entrySection(r, s, ids)));
   if (related) text.appendChild(entryDrawn(r, [related], "Related"));
   const refs = entryMarks(r, text), written = model.sections.length > 0;
   const missing = k.missing.length ? el("p", { class: "entry-missing", text: entryT("Still unknown: {names}", { names: k.missing.map(name => t(name)).join(uiLanguage === "zh" ? "、" : ", ") }) }) : null;

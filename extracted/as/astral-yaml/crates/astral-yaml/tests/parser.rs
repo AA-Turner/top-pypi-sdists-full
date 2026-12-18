@@ -344,10 +344,11 @@ fn prefix_boms_and_multiple_restricted_quoted_characters() {
     assert_eq!(stream.documents(), []);
     assert_eq!(stream.byte_order_marks().len(), 1);
 
-    let stream = parse("[\"\u{7f}\", '\u{80}']").unwrap();
-    assert_eq!(stream.nodes().len(), 3);
+    let stream =
+        parse("\u{feff}['\u{80}': \"\u{feff}\", '\u{7f}']\n\u{feff}--- '\u{ffff}'").unwrap();
+    assert_eq!(stream.byte_order_marks().len(), 2);
 
-    let source = "[\"\u{7f}\", \u{80}]";
+    let source = "[\"\u{7f}\", \u{80}, 'next']";
     let error = parse(source).unwrap_err();
     assert_eq!(error.location.span.slice(source), Some("\u{80}"));
 }
@@ -474,10 +475,7 @@ fn spans_comments_and_locations() {
 
     let value = stream.node(entries[0].value).unwrap();
     assert_eq!(value.span.slice(source), Some("&a \"v\\n\""));
-    assert_eq!(
-        value.anchor.as_ref().unwrap().span.slice(source),
-        Some("&a")
-    );
+    assert_eq!(value.anchor().unwrap().span().slice(source), Some("&a"));
 
     let NodeKind::Scalar(scalar) = &value.kind else {
         panic!("expected scalar")
@@ -639,6 +637,32 @@ fn node_depth_is_independent_of_properties_and_omitted_content(source: &str, req
     }
 }
 
+// https://yaml.org/spec/1.2.2/#823-block-nodes
+#[test]
+fn multiline_properties_at_the_maximum_block_depth() {
+    use std::fmt::Write;
+
+    let options = ParseOptions {
+        max_depth: 128,
+        ..ParseOptions::default()
+    };
+    let mut source = String::new();
+    for depth in 1..options.max_depth {
+        let indent = " ".repeat(depth - 1);
+        writeln!(source, "{indent}key: &item\n{indent} !local").unwrap();
+    }
+
+    // The final tagged empty scalar is at the depth limit.
+    parse_with_options(&source, options).unwrap();
+
+    // Giving that node a child would exceed the limit.
+    writeln!(source, "{}key: value", " ".repeat(options.max_depth - 1)).unwrap();
+    assert_eq!(
+        parse_with_options(&source, options).unwrap_err().message,
+        "nesting limit exceeded"
+    );
+}
+
 #[test]
 fn budgets_and_adversarial_nesting() {
     let mut options = ParseOptions::default();
@@ -748,6 +772,33 @@ fn implicit_key_limits_include_separation_before_the_colon(key: &str) {
             );
         }
     }
+}
+
+// https://yaml.org/spec/1.2.2/#822-block-mappings
+#[test_case("[", "]")]
+#[test_case("'", "'")]
+fn implicit_block_key_lookahead_allows_four_byte_characters(open: &str, close: &str) {
+    let text = "🌍".repeat(1022);
+    parse(&format!("{open}{text}{close}: value")).unwrap();
+
+    let long = format!("{open}{text}🌍🌍🌍{close}");
+    parse(&long).unwrap();
+    assert!(parse(&format!("{long}: value")).is_err());
+}
+
+// https://yaml.org/spec/1.2.2/#822-block-mappings
+#[test_case(1019, false; "at the limit")]
+#[test_case(1020, true; "over the limit")]
+#[test_case(1023, true; "properties and padding alone exceed the limit")]
+fn emitted_key_length_includes_properties_and_padding(padding: usize, too_long: bool) {
+    let key = "'é'";
+    let tag = "! ";
+    let source = format!("{tag}{key}{}: value", "\t".repeat(padding));
+    assert_eq!(
+        astral_yaml::emit::__private::exceeds_implicit_key_limit(key, tag.len() + padding),
+        too_long
+    );
+    assert_eq!(parse(&source).is_err(), too_long);
 }
 
 // https://yaml.org/spec/1.2.2/#742-flow-mappings
@@ -868,6 +919,22 @@ fn document_byte_order_marks() {
 
     assert!(parse("- x\n\u{feff}- y\n").is_err());
     assert!(parse("[x,\u{feff}y]").is_err());
+}
+
+#[test]
+fn growing_a_dense_sequence_respects_the_element_budget() {
+    let options = ParseOptions {
+        max_nodes: 601,
+        ..ParseOptions::default()
+    };
+    let items = "- x\n".repeat(options.max_nodes - 2);
+    let mut source = format!("{items}- {}\n", "y".repeat(8192));
+    let stream = parse_with_options(&source, options).unwrap();
+    assert_eq!(stream.nodes().len(), options.max_nodes);
+
+    source.push_str("- z\n");
+    let error = parse_with_options(&source, options).unwrap_err();
+    assert_eq!(error.message, "syntax element limit exceeded");
 }
 
 #[test]
@@ -1088,7 +1155,7 @@ fn a_verbatim_tag_still_needs_separation_before_scalar_content(source: &str) {
 #[test_case("!<tag:example.com,2000:%c3%a9> value", "tag:example.com,2000:%c3%a9")]
 fn unchanged_tags_borrow_their_spelling(source: &str, spelling: &str) {
     let stream = parse(source).unwrap();
-    let tag = stream.nodes()[0].tag.as_ref().unwrap();
+    let tag = stream.nodes()[0].tag().unwrap();
     let Cow::Borrowed(value) = tag.value else {
         panic!("expected a borrowed tag");
     };
@@ -1096,10 +1163,20 @@ fn unchanged_tags_borrow_their_spelling(source: &str, spelling: &str) {
 }
 
 // https://yaml.org/spec/1.2.2/#682-tag-directives
+#[test_case("!!str x", "tag:yaml.org,2002:str"; "default handle")]
+#[test_case("%TAG !! tag:example.org,2000:\n--- !!str x", "tag:example.org,2000:str"; "overridden handle")]
+#[test_case("%TAG !y! tag:yaml.org,2002:\n--- !y!str x", "tag:yaml.org,2002:str"; "named handle")]
+fn expand_core_tag_suffix_using_the_active_handle(source: &str, expanded: &str) {
+    let stream = parse(source).unwrap();
+    let tag = stream.nodes()[0].tag().unwrap();
+    assert_eq!(tag.value, expanded);
+}
+
+// https://yaml.org/spec/1.2.2/#682-tag-directives
 #[test]
 fn tag_expansion_preserves_percent_escapes() {
     let stream = parse("%TAG !e! tag:example:%FF\n--- !e!suffix value").unwrap();
-    let tag = stream.nodes()[0].tag.as_ref().unwrap();
+    let tag = stream.nodes()[0].tag().unwrap();
     assert_eq!(tag.value, "tag:example:%FFsuffix");
 }
 
@@ -1168,6 +1245,20 @@ fn multiline_properties_preserve_anchor_identity(source: &str) {
     );
 }
 
+// https://yaml.org/spec/1.2.2/#69-node-properties
+#[test_case("!!str &café value"; "tag first")]
+#[test_case("&café\n!!str value"; "anchor first")]
+fn property_spans_include_the_indicators(source: &str) {
+    let stream = parse(source).unwrap();
+    let root = stream.node(stream.documents()[0].root).unwrap();
+    assert_eq!(root.anchor().unwrap().name(), "café");
+    let properties = root
+        .property_spans()
+        .map(|span| span.slice(source).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(properties, ["&café", "!!str"]);
+}
+
 // https://yaml.org/spec/1.2.2/#72-empty-nodes
 // https://yaml.org/spec/1.2.2/#75-flow-nodes
 #[test_case("- &a\n- x\n", "&a", ""; "block sequence item")]
@@ -1184,7 +1275,7 @@ fn scalar_spans_after_properties(source: &str, node_text: &str, scalar_text: &st
     let node = stream
         .nodes()
         .iter()
-        .find(|node| node.anchor.is_some() || node.tag.is_some())
+        .find(|node| node.anchor().is_some() || node.tag().is_some())
         .unwrap();
     let NodeKind::Scalar(scalar) = &node.kind else {
         panic!("scalar")
@@ -1362,6 +1453,10 @@ fn collection_keys_allow_quotes_inside_plain_scalars() {
 
 // https://yaml.org/spec/1.2.2/#61-indentation-spaces
 // https://yaml.org/spec/1.2.2/#822-block-mappings
+#[test_case("a: [b, c]: d")]
+#[test_case("a: {b: c} : d")]
+#[test_case("a: 'b': c")]
+#[test_case(r#"a: "b" : c"#)]
 #[test_case("a: ?")]
 #[test_case("a: ? # comment\n")]
 #[test_case("- a: ?\n")]
@@ -1422,7 +1517,7 @@ fn tag_handle_lookup_in_a_large_directive_list() {
     let source = format!("{directives}--- !h12345!suffix value");
     let stream = parse(&source).unwrap();
     assert_eq!(
-        stream.nodes()[0].tag.as_ref().unwrap().value,
+        stream.nodes()[0].tag().unwrap().value,
         "!prefix12345/suffix"
     );
 
@@ -1512,7 +1607,7 @@ fn shorthand_tags_can_complete_a_scheme_or_authority(prefix: &str, suffix: &str)
     let source = format!("%TAG !e! {prefix}\n--- !e!{suffix} value");
     let stream = parse(&source).unwrap();
     assert_eq!(
-        stream.nodes()[0].tag.as_ref().unwrap().value,
+        stream.nodes()[0].tag().unwrap().value,
         format!("{prefix}{suffix}")
     );
 }
@@ -1758,7 +1853,7 @@ fn large_block_scalars_with_leading_empty_lines(style: &str, separator: &str) {
 // https://yaml.org/spec/1.2.2/#733-plain-style
 #[test]
 fn generated_plain_block_keys_agree_with_the_parser() {
-    use astral_yaml::emit::plain_block_string_key;
+    use astral_yaml::emit::__private::plain_block_string_key;
     use astral_yaml::schema::{ScalarType, classify};
 
     fn parses_as_string_key(key: &str) -> bool {

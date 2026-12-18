@@ -30,13 +30,12 @@ class AdsInsightReadingType0Figures:
     days, cost_micros, truth, recommend (bidOnDeeper/recordDeeper), actions} | null}]; share: `window_days`,
     `window_start`, `window_end`, `currency`, `splits` [{campaign_id, campaign, dominant, dominant_share, starved
     [{country, share, impressions}], impressions, lost_budget, lost_rank, fix (splitCountry)}], `new_lost`
-    [{campaign_id, campaign, age_days, lost_budget, lost_rank, fix (raiseBudget/improveRank)}], `cheap` (ZWASTE5,
-    za-216: Maximize clicks buying the cheapest countries; state `cheap` when no split) [{campaign_id, campaign,
-    countries [{country, click_share, cpc_micros, cost_micros}], click_share, cost_micros, other_cpc_micros, clicks, fix
-    (excludeOrBidOnConversions)}]; campaign feed (za-40, za-54): `currency`, `since`, `until`, `spend_micros`,
-    `campaigns`, and (za-331) `placements` — the placement review read with the same reading, shaped as
-    `AdsAuditRun.summary.placements` (LinkedIn Audience Network, Meta placements; every finding a person's call, nothing
-    sent).
+    [{campaign_id, campaign, age_days, lost_budget, lost_rank, fix (raiseBudget/improveRank)}], `cheap` (ZWASTE5,:
+    Maximize clicks buying the cheapest countries, state `cheap` when no split) [{campaign_id, campaign, countries
+    [{country, click_share, cpc_micros, cost_micros}], click_share, cost_micros, other_cpc_micros, clicks, fix
+    (excludeOrBidOnConversions)}]; campaign feed: `currency`, `since`, `until`, `spend_micros`, `campaigns`, and
+    `placements` — the placement review read with the same reading, shaped as `AdsAuditRun.summary.placements` (LinkedIn
+    Audience Network, Meta placements; every finding a person's call, nothing sent).
 
     """
 

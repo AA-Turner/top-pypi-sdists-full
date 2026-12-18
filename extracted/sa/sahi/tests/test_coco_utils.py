@@ -1,5 +1,6 @@
 """Tests for COCO utility functions and classes."""
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -291,7 +292,7 @@ class TestCocoUtils:
 
         assert cocovid_image.annotations[1].category_id == category_id2
         assert cocovid_image.annotations[1].category_name == category_name2
-        assert cocovid_image.annotations[1].instance_id == instance_id2  # type: ignore[attr-defined]
+        assert cocovid_image.annotations[1].instance_id == instance_id2
         assert cocovid_image.annotations[1].bbox == bbox2
 
     def test_coco_video(self) -> None:
@@ -354,7 +355,7 @@ class TestCocoUtils:
         category_mapping = {1: "human", 2: "car"}
         # init coco
         coco_path = "tests/data/coco_utils/terrain_all_coco.json"
-        coco_dict: dict[Any, Any] = load_json(coco_path)  # type: ignore[assignment]
+        coco_dict: dict[Any, Any] = load_json(coco_path)
         coco1 = Coco.from_coco_dict_or_path(coco_dict)
         coco2 = Coco.from_coco_dict_or_path(coco_path)
 
@@ -382,6 +383,43 @@ class TestCocoUtils:
 
         assert len(threaded_coco.images) == 3
         assert threaded_coco.stats == coco.stats
+
+    @pytest.mark.parametrize("image_count", [0, 1])
+    def test_stats_without_annotations(self, image_count: int) -> None:
+        """Empty and negative-only datasets should report zero minima and counts."""
+        from sahi.utils.coco import Coco, CocoCategory, CocoImage
+
+        coco = Coco()
+        coco.add_category(CocoCategory(id=1, name="car"))
+        if image_count:
+            coco.add_image(CocoImage(file_name="empty.jpg", height=20, width=20))
+
+        stats = coco.stats
+        assert stats["num_negative_images"] == image_count
+        assert stats["num_images_per_category"] == {"car": 0}
+        assert stats["min_num_annotations_in_image"] == 0
+        assert stats["min_annotation_area"] == 0
+        assert stats["min_annotation_area_per_category"] == {"car": 0}
+        json.dumps(stats, allow_nan=False)
+
+    def test_stats_with_unused_category(self) -> None:
+        """Count each class once per image and keep classes missing from a split."""
+        from sahi.utils.coco import Coco, CocoAnnotation, CocoCategory, CocoImage
+
+        coco = Coco()
+        coco.add_category(CocoCategory(id=1, name="car"))
+        coco.add_category(CocoCategory(id=2, name="bus"))
+        image = CocoImage(file_name="cars.jpg", height=20, width=20)
+        for x in (0, 10):
+            image.add_annotation(CocoAnnotation(bbox=[x, 0, 5, 6], category_id=1, category_name="car"))
+        coco.add_image(image)
+
+        stats = coco.stats
+        assert stats["num_images_per_category"] == {"car": 1, "bus": 0}
+        assert stats["num_annotations_per_category"] == {"car": 2, "bus": 0}
+        assert stats["min_annotation_area_per_category"] == {"car": 30, "bus": 0}
+        assert stats["min_annotation_area"] == 30
+        json.dumps(stats, allow_nan=False)
 
     def test_split_coco_as_train_val(self) -> None:
         """Test splitting COCO dataset into train and validation sets."""
@@ -411,6 +449,25 @@ class TestCocoUtils:
         assert result["val_coco"].stats
         assert result["val_coco"].stats["num_images"] == len(result["val_coco"].images)
         assert result["val_coco"].stats["num_annotations"] == len(result["val_coco"].json["annotations"])
+
+    def test_split_and_subsample_keep_export_settings(self) -> None:
+        """Test that derived Coco objects keep ignore_negative_samples and manual image ids."""
+        from sahi.utils.coco import Coco, CocoAnnotation, CocoCategory, CocoImage
+
+        coco = Coco(name="dataset", ignore_negative_samples=True, image_id_setting="manual")
+        coco.add_category(CocoCategory(id=1, name="a"))
+        for i in range(4):
+            coco_image = CocoImage(file_name=f"{i}.jpg", height=10, width=10, id=100 + i)
+            if i % 2 == 0:
+                coco_image.add_annotation(CocoAnnotation(bbox=[1, 1, 3, 3], category_id=1, category_name="a"))
+            coco.add_image(coco_image)
+
+        derived = [*coco.split_coco_as_train_val(train_split_rate=0.5).values(), coco.get_subsampled_coco(1)]
+        for derived_coco in derived:
+            assert derived_coco.ignore_negative_samples
+            assert derived_coco.image_id_setting == "manual"
+            assert all(image["id"] >= 100 for image in derived_coco.json["images"])
+            assert len(derived_coco.json["images"]) == sum(len(image.annotations) > 0 for image in derived_coco.images)
 
     def test_coco2yolo(self) -> None:
         """Test exporting COCO format to YOLO format."""
@@ -458,6 +515,27 @@ class TestCocoUtils:
             assert [float(value) for value in values[1:]] == pytest.approx([0.25, 0.4, 0.3, 0.4])
             assert (output / image_name).read_bytes() == source.read_bytes()
 
+    def test_yolo_images_with_the_same_stem_keep_their_own_labels(self, tmp_path: Path) -> None:
+        """Give images that differ only in their suffix a label file each."""
+        from PIL import Image
+
+        from sahi.utils.coco import Coco
+
+        coco_dict: dict[str, Any] = {"images": [], "annotations": [], "categories": [{"id": 0, "name": "car"}]}
+        for ind, (file_name, left) in enumerate([("photo.jpg", 10), ("photo.png", 50)]):
+            Image.new("RGB", (100, 100)).save(tmp_path / file_name)
+            coco_dict["images"].append({"id": ind, "file_name": file_name, "height": 100, "width": 100})
+            coco_dict["annotations"].append({"id": ind, "image_id": ind, "category_id": 0, "bbox": [left, 20, 30, 40]})
+        output = tmp_path / "export"
+        coco = Coco.from_coco_dict_or_path(coco_dict, image_dir=str(tmp_path))
+
+        coco.export_as_yolo(output_dir=str(output), disable_symlink=True)
+
+        train = output / "train"
+        assert sorted(path.name for path in train.iterdir()) == ["photo.jpg", "photo.txt", "photo_2.png", "photo_2.txt"]
+        assert float((train / "photo.txt").read_text().split()[1]) == pytest.approx(0.25)
+        assert float((train / "photo_2.txt").read_text().split()[1]) == pytest.approx(0.65)
+
     def test_yolo_class_ids_are_positions_in_names(self, tmp_path: Path) -> None:
         """Write each label with the position of its category in the data yaml names list."""
         import yaml
@@ -486,7 +564,7 @@ class TestCocoUtils:
     def test_update_categories(self) -> None:
         """Test updating categories in COCO dataset."""
         coco_path = "tests/data/coco_utils/terrain2_coco.json"
-        source_coco_dict: dict[Any, Any] = load_json(coco_path)  # type: ignore[assignment]
+        source_coco_dict: dict[Any, Any] = load_json(coco_path)
 
         assert len(source_coco_dict["annotations"]) == 5
         assert len(source_coco_dict["images"]) == 1
@@ -548,7 +626,7 @@ class TestCocoUtils:
         from sahi.utils.coco import get_imageid2annotationlist_mapping
 
         coco_path = "tests/data/coco_utils/combined_coco.json"
-        coco_dict: dict[Any, Any] = load_json(coco_path)  # type: ignore[assignment]
+        coco_dict: dict[Any, Any] = load_json(coco_path)
         imageid2annotationlist_mapping = get_imageid2annotationlist_mapping(coco_dict)
         assert len(imageid2annotationlist_mapping) == 2
 
@@ -569,12 +647,12 @@ class TestCocoUtils:
         # load coco files to be combined
         coco_path1 = "tests/data/coco_utils/terrain1_coco.json"
         coco_path2 = "tests/data/coco_utils/terrain2_coco.json"
-        coco_dict1: dict[Any, Any] = load_json(coco_path1)  # type: ignore[assignment]
+        coco_dict1: dict[Any, Any] = load_json(coco_path1)
         assert len(coco_dict1["images"]) == 1
         assert len(coco_dict1["annotations"]) == 7
         assert len(coco_dict1["categories"]) == 1
 
-        coco_dict2: dict[Any, Any] = load_json(coco_path2)  # type: ignore[assignment]
+        coco_dict2: dict[Any, Any] = load_json(coco_path2)
         assert len(coco_dict2["images"]) == 1
         assert len(coco_dict2["annotations"]) == 5
         assert len(coco_dict2["categories"]) == 1
@@ -598,6 +676,43 @@ class TestCocoUtils:
         assert merged_coco_dict["annotations"][7]["image_id"] == 3
         assert merged_coco_dict["annotations"][7]["id"] == 9
 
+    def test_merge_first_coco_without_annotations(self) -> None:
+        """A first COCO dict with no annotations, or no images, still merges."""
+        coco_dict2: dict[Any, Any] = load_json("tests/data/coco_utils/terrain2_coco.json")
+        negative_coco_dict = {
+            "images": [{"id": 1, "file_name": "negative.png", "height": 682, "width": 1024}],
+            "annotations": [],
+            "categories": coco_dict2["categories"],
+        }
+        empty_coco_dict = {"images": [], "annotations": [], "categories": coco_dict2["categories"]}
+
+        merged_coco_dict = merge(negative_coco_dict, coco_dict2)
+        assert [image["id"] for image in merged_coco_dict["images"]] == [1, 3]
+        assert len(merged_coco_dict["annotations"]) == 5
+        assert {annotation["image_id"] for annotation in merged_coco_dict["annotations"]} == {3}
+        assert len({annotation["id"] for annotation in merged_coco_dict["annotations"]}) == 5
+
+        merged_coco_dict = merge(empty_coco_dict, coco_dict2)
+        assert len(merged_coco_dict["images"]) == 1
+        assert len(merged_coco_dict["annotations"]) == 5
+        assert {annotation["image_id"] for annotation in merged_coco_dict["annotations"]} == {
+            merged_coco_dict["images"][0]["id"]
+        }
+
+    def test_merge_keeps_ids_as_python_ints(self) -> None:
+        """Merged ids stay plain ints, so the merged dict can be dumped with the json module."""
+        import json
+
+        coco_dict1: dict[Any, Any] = load_json("tests/data/coco_utils/terrain1_coco.json")
+        coco_dict2: dict[Any, Any] = load_json("tests/data/coco_utils/terrain2_coco.json")
+
+        merged_coco_dict = merge(coco_dict1, coco_dict2, {"human": 1, "car": 2, "big_vehicle": 3})
+
+        assert all(type(image["id"]) is int for image in merged_coco_dict["images"])
+        assert all(type(annotation["id"]) is int for annotation in merged_coco_dict["annotations"])
+        assert all(type(annotation["image_id"]) is int for annotation in merged_coco_dict["annotations"])
+        assert len(json.loads(json.dumps(merged_coco_dict))["annotations"]) == 12
+
     def test_merge_from_list(self) -> None:
         """Test merging multiple COCO dictionaries from a list."""
         from sahi.utils.coco import merge_from_list
@@ -606,17 +721,17 @@ class TestCocoUtils:
         coco_path1 = "tests/data/coco_utils/terrain1_coco.json"
         coco_path2 = "tests/data/coco_utils/terrain2_coco.json"
         coco_path3 = "tests/data/coco_utils/terrain3_coco.json"
-        coco_dict1: dict[Any, Any] = load_json(coco_path1)  # type: ignore[assignment]
+        coco_dict1: dict[Any, Any] = load_json(coco_path1)
         assert len(coco_dict1["images"]) == 1
         assert len(coco_dict1["annotations"]) == 7
         assert len(coco_dict1["categories"]) == 1
 
-        coco_dict2: dict[Any, Any] = load_json(coco_path2)  # type: ignore[assignment]
+        coco_dict2: dict[Any, Any] = load_json(coco_path2)
         assert len(coco_dict2["images"]) == 1
         assert len(coco_dict2["annotations"]) == 5
         assert len(coco_dict2["categories"]) == 1
 
-        coco_dict3: dict[Any, Any] = load_json(coco_path3)  # type: ignore[assignment]
+        coco_dict3: dict[Any, Any] = load_json(coco_path3)
         assert len(coco_dict3["images"]) == 1
         assert len(coco_dict3["annotations"]) == 10
         assert len(coco_dict3["categories"]) == 1
@@ -877,11 +992,78 @@ class TestCocoUtils:
         coco = Coco.from_coco_dict_or_path(coco_dict_path, image_dir=image_dir)
         export_coco_as_yolo(output_dir=output_dir, train_coco=coco, val_coco=coco, numpy_seed=0)
 
+    @pytest.mark.parametrize(
+        ("val_categories", "expected_names"),
+        [
+            ({0: "human", 1: "car"}, ["human", "car"]),
+            ({1: "car"}, ["human", "car"]),
+            ({1: "car", 0: "human"}, ["human", "car"]),
+            ({5: "car", 2: "dog"}, ["human", "car", "dog"]),
+        ],
+    )
+    def test_export_coco_as_yolo_shares_names_between_splits(
+        self, tmp_path: Path, val_categories: dict[int, str], expected_names: list[str]
+    ) -> None:
+        """Write the labels of both splits with positions in the one names list of the data yaml."""
+        import yaml
+        from PIL import Image
+
+        from sahi.utils.coco import Coco, export_coco_as_yolo
+
+        def make_coco(file_name: str, categories: dict[int, str]) -> Coco:
+            Image.new("RGB", (100, 100)).save(tmp_path / file_name)
+            coco_dict = {
+                "images": [{"id": 1, "file_name": file_name, "height": 100, "width": 100}],
+                "categories": [{"id": category_id, "name": name} for category_id, name in categories.items()],
+                "annotations": [
+                    {"id": ind, "image_id": 1, "category_id": category_id, "bbox": [10, 20, 30, 40]}
+                    for ind, category_id in enumerate(categories)
+                ],
+            }
+            return Coco.from_coco_dict_or_path(coco_dict, image_dir=str(tmp_path))
+
+        output = tmp_path / "export"
+        yaml_path = export_coco_as_yolo(
+            output_dir=str(output),
+            train_coco=make_coco("train.jpg", {0: "human", 1: "car"}),
+            val_coco=make_coco("val.jpg", val_categories),
+            disable_symlink=True,
+        )
+
+        data = yaml.safe_load(Path(yaml_path).read_text())
+        assert data["names"] == expected_names
+        assert data["nc"] == len(expected_names)
+        for label, written in (("train/train.txt", ["human", "car"]), ("val/val.txt", list(val_categories.values()))):
+            class_ids = [int(line.split()[0]) for line in (output / label).read_text().splitlines()]
+            assert [data["names"][class_id] for class_id in class_ids] == written
+
     def test_cocovid(self) -> None:
-        """Test CocoVid class (placeholder)."""
-        # from sahi.utils.coco import CocoVid
-        # TODO
-        pass
+        """Number instances over all videos, the same way every time the json is read."""
+        from sahi.utils.coco import CocoCategory, CocoVid, CocoVidAnnotation, CocoVideo, CocoVidImage
+
+        cocovid = CocoVid()
+        cocovid.add_category(CocoCategory(id=0, name="car"))
+        # the tracks of each frame, per video
+        for name, frames in {"a": [[5, 9], [9, None]], "b": [[7], [5, 7]]}.items():
+            video = CocoVideo(name=name, height=100, width=100)
+            for frame_id, instance_ids in enumerate(frames):
+                image = CocoVidImage(file_name=f"{name}{frame_id}.jpg", height=100, width=100)
+                for instance_id in instance_ids:
+                    image.add_annotation(
+                        CocoVidAnnotation(
+                            category_id=0, category_name="car", bbox=[1, 2, 30, 40], instance_id=instance_id
+                        )
+                    )
+                video.add_cocovidimage(image)
+            cocovid.add_video(video)
+
+        coco_dict = cocovid.json
+
+        assert [annotation["instance_id"] for annotation in coco_dict["annotations"]] == [1, 2, 2, None, 4, 3, 4]
+        assert [image["video_id"] for image in coco_dict["images"]] == [1, 1, 2, 2]
+        assert [image["frame_id"] for image in coco_dict["images"]] == [0, 1, 0, 1]
+        assert cocovid.json == coco_dict
+        assert cocovid.videos[0].images[0].annotations[0].instance_id == 5
 
     def test_bbox_clipping(self) -> None:
         """Test bounding box clipping to image boundaries."""
@@ -931,6 +1113,29 @@ class TestCocoUtils:
         assert coco_with_clipped_bboxes.images[0].annotations[5].bbox == [0, 0, 100, 100]
         assert coco_with_clipped_bboxes.images[1] is not None
         assert len(coco_with_clipped_bboxes.images[1].annotations) == 0
+
+    def test_bbox_clipping_keeps_subpixel_coordinates(self) -> None:
+        """Test that clipping keeps float box coordinates instead of truncating them to ints."""
+        from sahi.utils.coco import Coco
+
+        coco_dict = {
+            "images": [{"id": 1, "file_name": "a.jpg", "height": 100, "width": 100}],
+            "categories": [{"id": 1, "name": "person"}],
+            "annotations": [
+                {"id": 1, "image_id": 1, "category_id": 1, "bbox": [10.6, 20.4, 30.9, 40.8], "segmentation": []},
+                {"id": 2, "image_id": 1, "category_id": 1, "bbox": [70.5, 50.5, 40.0, 0.8], "segmentation": []},
+            ],
+        }
+
+        coco = Coco.from_coco_dict_or_path(coco_dict)
+        clipped_coco = Coco.from_coco_dict_or_path(coco_dict, clip_bboxes_to_img_dims=True)
+        inside, overflowing = clipped_coco.images[0].annotations
+
+        assert inside.bbox == pytest.approx([10.6, 20.4, 30.9, 40.8])
+        assert inside.area == coco.images[0].annotations[0].area
+        # a thin box cut at the image border keeps its sub-pixel height instead of collapsing to zero area
+        assert overflowing.bbox == pytest.approx([70.5, 50.5, 29.5, 0.8])
+        assert overflowing.area == int(29.5 * 0.8)
 
     def test_derived_coco_keeps_remapped_categories(self) -> None:
         """Test that derived Coco objects do not apply remapping_dict to already remapped categories."""

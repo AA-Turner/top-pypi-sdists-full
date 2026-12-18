@@ -1,5 +1,9 @@
 """Tests for HuggingFace detection model integration."""
 
+from typing import Any, cast
+
+import pytest
+
 from sahi.logger import logger
 from sahi.models.huggingface import HuggingfaceDetectionModel
 from sahi.predict import get_prediction, get_sliced_prediction
@@ -11,12 +15,13 @@ from tests.utils.huggingface import HuggingfaceConstants
 try:
     from transformers import AutoModelForObjectDetection, AutoProcessor
 except ImportError:
-    AutoModelForObjectDetection = None
-    AutoProcessor = None
+    AutoModelForObjectDetection = AutoProcessor = cast(Any, None)
 
 MODEL_DEVICE = "cpu"
 CONFIDENCE_THRESHOLD = 0.5
 IMAGE_SIZE = 320
+
+pytestmark = pytest.mark.huggingface
 
 
 def test_load_model() -> None:
@@ -74,6 +79,7 @@ def test_perform_inference() -> None:
     )
 
     # find box of first car detection with conf greater than 0.5
+    assert huggingface_detection_model.category_mapping is not None
     for i, box in enumerate(boxes):
         if huggingface_detection_model.category_mapping[cat_ids[i].item()] == "car":  # if category car
             break
@@ -282,3 +288,19 @@ def test_get_sliced_prediction_huggingface() -> None:
     assert num_person == 0
     assert num_truck == 1
     assert num_car == 20
+
+
+@pytest.mark.parametrize("family", ["DFine", "RfDetr", "DabDetr", "LwDetr", "Deimv2", "PPDocLayoutV3"])
+def test_sigmoid_classification_families(family: str) -> None:
+    detection_model = HuggingfaceDetectionModel(load_at_init=False)
+    detection_model.model = type(f"{family}ForObjectDetection", (), {})()
+
+    assert detection_model._uses_sigmoid_cls
+
+
+@pytest.mark.parametrize("family", ["Detr", "Yolos", "TableTransformer"])
+def test_softmax_classification_families(family: str) -> None:
+    detection_model = HuggingfaceDetectionModel(load_at_init=False)
+    detection_model.model = type(f"{family}ForObjectDetection", (), {})()
+
+    assert not detection_model._uses_sigmoid_cls

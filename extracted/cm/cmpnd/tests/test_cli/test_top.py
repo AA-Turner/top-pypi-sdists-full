@@ -696,6 +696,45 @@ def _prepared(program_bundle=b"zip"):
 
 
 class TestOptimize:
+    def test_decision_optimizers(self, monkeypatch):
+        assert _parse_optimize(["optimize", "reanchor", "task.py"]).optimizer == "reanchor"
+        monkeypatch.setattr("sys.stdin", _stdin(_OPTIMIZE_FILE))
+        args = _parse_optimize(
+            [
+                "optimize",
+                "side_questions",
+                "-",
+                PROGRAM_NAME,
+                "--reflection-model",
+                "openai/gpt-4o",
+                "--max-questions",
+                "7",
+                "--C",
+                "0.3",
+                "--class-weight",
+                "balanced",
+                "--check-fraction",
+                "0",
+                "--n-folds",
+                "3",
+                "--reflection-minibatch-size",
+                "12",
+            ]
+        )
+        with (
+            mock.patch("cmpnd.authored.prepare_optimize_stdin", autospec=True, return_value=_prepared()),
+            mock.patch("cmpnd.optimization.optimize_authored", autospec=True, return_value=_FakeResult()) as run,
+        ):
+            top.cmd_optimize(_fake_client(), args)
+        assert run.call_args.kwargs["config"] == {
+            "max_questions": 7,
+            "C": 0.3,
+            "class_weight": "balanced",
+            "check_fraction": 0,
+            "n_folds": 3,
+            "reflection_minibatch_size": 12,
+        }
+
     def test_optimizer_is_first_class_positional(self):
         args = _parse_optimize(["optimize", "gepa", "task.py"])
         assert args.optimizer == "gepa"

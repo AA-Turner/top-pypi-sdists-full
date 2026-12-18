@@ -31,7 +31,7 @@ class MultiAttachGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.7.0"
+    ] = "2.8.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -243,8 +243,7 @@ class MultiAttachPriceTierTypedDict(TypedDict):
     flat_amount: NotRequired[float]
     additional_currencies: NotRequired[List[MultiAttachTierAdditionalCurrencyTypedDict]]
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
-    feature_amounts: NotRequired[Dict[str, float]]
-    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+    feature_amounts: NotRequired[Any]
 
 
 class MultiAttachPriceTier(BaseModel):
@@ -257,8 +256,7 @@ class MultiAttachPriceTier(BaseModel):
     additional_currencies: Optional[List[MultiAttachTierAdditionalCurrency]] = None
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
 
-    feature_amounts: Optional[Dict[str, float]] = None
-    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+    feature_amounts: Optional[Any] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -333,6 +331,94 @@ class MultiAttachVolumeDiscount(BaseModel):
     tiers: List[MultiAttachVolumeDiscountTier]
 
 
+MultiAttachMeasure = Literal[
+    "spend",
+    "units",
+]
+
+
+class MultiAttachBasedOnTypedDict(TypedDict):
+    feature_ids: NotRequired[List[str]]
+    measure: NotRequired[MultiAttachMeasure]
+
+
+class MultiAttachBasedOn(BaseModel):
+    feature_ids: Optional[List[str]] = None
+
+    measure: Optional[MultiAttachMeasure] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids", "measure"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+MultiAttachDiscountsToTypedDict = TypeAliasType(
+    "MultiAttachDiscountsToTypedDict", Union[float, str]
+)
+
+
+MultiAttachDiscountsTo = TypeAliasType("MultiAttachDiscountsTo", Union[float, str])
+
+
+class MultiAttachDiscountsTierTypedDict(TypedDict):
+    to: MultiAttachDiscountsToTypedDict
+    percent_off: float
+
+
+class MultiAttachDiscountsTier(BaseModel):
+    to: MultiAttachDiscountsTo
+
+    percent_off: float
+
+
+class MultiAttachDiscountsTypedDict(TypedDict):
+    id: str
+    tiers: List[MultiAttachDiscountsTierTypedDict]
+    name: NotRequired[str]
+    applies_to: NotRequired[List[str]]
+    based_on: NotRequired[MultiAttachBasedOnTypedDict]
+
+
+class MultiAttachDiscounts(BaseModel):
+    id: str
+
+    tiers: List[MultiAttachDiscountsTier]
+
+    name: Optional[str] = None
+
+    applies_to: Optional[List[str]] = None
+
+    based_on: Optional[MultiAttachBasedOn] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["name", "applies_to", "based_on"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 class MultiAttachPriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -358,6 +444,8 @@ class MultiAttachPriceTypedDict(TypedDict):
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
     volume_discount: NotRequired[Nullable[MultiAttachVolumeDiscountTypedDict]]
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+    discounts: NotRequired[Nullable[List[MultiAttachDiscountsTypedDict]]]
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
 
 
 class MultiAttachPrice(BaseModel):
@@ -401,6 +489,9 @@ class MultiAttachPrice(BaseModel):
     ] = UNSET
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
+    discounts: OptionalNullable[List[MultiAttachDiscounts]] = UNSET
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -414,9 +505,12 @@ class MultiAttachPrice(BaseModel):
                 "max_purchase",
                 "group_by",
                 "volume_discount",
+                "discounts",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
+        nullable_fields = set(
+            ["max_purchase", "group_by", "volume_discount", "discounts"]
+        )
         serialized = handler(self)
         m = {}
 

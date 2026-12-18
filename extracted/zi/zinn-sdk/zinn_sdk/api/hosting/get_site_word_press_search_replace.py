@@ -78,11 +78,10 @@ def sync_detailed(
 ) -> Response[Error | GetSiteWordPressSearchReplaceResponse200]:
     """Whether a search and replace is running, and how the last one ended.
 
-     P3-094. `running` is true while this site's rewrite is queued or running (its stored terms still
-    exist). `last` is the newest finished rewrite in the past 7 days, from the activity row the workflow
-    wrote: `outcome` `replaced` or `failed`, when, and the number of replacements wp-cli reported
-    (`null` when it printed none or the run failed). Neither term is ever returned. Requires
-    `sites.view`.
+     `Running` is true while this site's rewrite is queued or running (its stored terms still exist).
+    `last` is the newest finished rewrite in the past 7 days, from the activity row the workflow wrote:
+    `outcome` `replaced` or `failed`, when, and the number of replacements wp-cli reported (`null` when
+    it printed none or the run failed). Neither term is ever returned. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -114,11 +113,10 @@ def sync(
 ) -> Error | GetSiteWordPressSearchReplaceResponse200 | None:
     """Whether a search and replace is running, and how the last one ended.
 
-     P3-094. `running` is true while this site's rewrite is queued or running (its stored terms still
-    exist). `last` is the newest finished rewrite in the past 7 days, from the activity row the workflow
-    wrote: `outcome` `replaced` or `failed`, when, and the number of replacements wp-cli reported
-    (`null` when it printed none or the run failed). Neither term is ever returned. Requires
-    `sites.view`.
+     `Running` is true while this site's rewrite is queued or running (its stored terms still exist).
+    `last` is the newest finished rewrite in the past 7 days, from the activity row the workflow wrote:
+    `outcome` `replaced` or `failed`, when, and the number of replacements wp-cli reported (`null` when
+    it printed none or the run failed). Neither term is ever returned. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -145,11 +143,10 @@ async def asyncio_detailed(
 ) -> Response[Error | GetSiteWordPressSearchReplaceResponse200]:
     """Whether a search and replace is running, and how the last one ended.
 
-     P3-094. `running` is true while this site's rewrite is queued or running (its stored terms still
-    exist). `last` is the newest finished rewrite in the past 7 days, from the activity row the workflow
-    wrote: `outcome` `replaced` or `failed`, when, and the number of replacements wp-cli reported
-    (`null` when it printed none or the run failed). Neither term is ever returned. Requires
-    `sites.view`.
+     `Running` is true while this site's rewrite is queued or running (its stored terms still exist).
+    `last` is the newest finished rewrite in the past 7 days, from the activity row the workflow wrote:
+    `outcome` `replaced` or `failed`, when, and the number of replacements wp-cli reported (`null` when
+    it printed none or the run failed). Neither term is ever returned. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -179,11 +176,10 @@ async def asyncio(
 ) -> Error | GetSiteWordPressSearchReplaceResponse200 | None:
     """Whether a search and replace is running, and how the last one ended.
 
-     P3-094. `running` is true while this site's rewrite is queued or running (its stored terms still
-    exist). `last` is the newest finished rewrite in the past 7 days, from the activity row the workflow
-    wrote: `outcome` `replaced` or `failed`, when, and the number of replacements wp-cli reported
-    (`null` when it printed none or the run failed). Neither term is ever returned. Requires
-    `sites.view`.
+     `Running` is true while this site's rewrite is queued or running (its stored terms still exist).
+    `last` is the newest finished rewrite in the past 7 days, from the activity row the workflow wrote:
+    `outcome` `replaced` or `failed`, when, and the number of replacements wp-cli reported (`null` when
+    it printed none or the run failed). Neither term is ever returned. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

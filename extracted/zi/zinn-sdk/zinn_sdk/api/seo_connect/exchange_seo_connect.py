@@ -77,12 +77,11 @@ def sync_detailed(
 ) -> Response[Error | SeoConnectToken]:
     """Exchange an approved device code for the site's connection token.
 
-     The plugin polls this every `interval` seconds (RFC 8628 §3.4). Until the request is approved it
-    answers `400` with `error.code` `authorization_pending`; polling faster is `slow_down`; a refused
-    request is `access_denied`; an unknown, expired or already used code is `expired_token`. Once
-    approved it answers `200` with the `zsc_` token — exactly once (`Cache-Control: no-store`); the
-    engine stores only its SHA-256. A site that connects again to the same organization retires its
-    previous token.
+     The plugin polls this every `interval` seconds (RFC 8628). Until the request is approved it answers
+    `400` with `error.code` `authorization_pending`; polling faster is `slow_down`; a refused request is
+    `access_denied`; an unknown, expired or already used code is `expired_token`. Once approved it
+    answers `200` with the `zsc_` token — exactly once (`Cache-Control: no-store`); the engine stores
+    only its SHA-256. A site that connects again to the same organization retires its previous token.
 
     Args:
         body (ExchangeSeoConnectBody):
@@ -113,12 +112,11 @@ def sync(
 ) -> Error | SeoConnectToken | None:
     """Exchange an approved device code for the site's connection token.
 
-     The plugin polls this every `interval` seconds (RFC 8628 §3.4). Until the request is approved it
-    answers `400` with `error.code` `authorization_pending`; polling faster is `slow_down`; a refused
-    request is `access_denied`; an unknown, expired or already used code is `expired_token`. Once
-    approved it answers `200` with the `zsc_` token — exactly once (`Cache-Control: no-store`); the
-    engine stores only its SHA-256. A site that connects again to the same organization retires its
-    previous token.
+     The plugin polls this every `interval` seconds (RFC 8628). Until the request is approved it answers
+    `400` with `error.code` `authorization_pending`; polling faster is `slow_down`; a refused request is
+    `access_denied`; an unknown, expired or already used code is `expired_token`. Once approved it
+    answers `200` with the `zsc_` token — exactly once (`Cache-Control: no-store`); the engine stores
+    only its SHA-256. A site that connects again to the same organization retires its previous token.
 
     Args:
         body (ExchangeSeoConnectBody):
@@ -144,12 +142,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoConnectToken]:
     """Exchange an approved device code for the site's connection token.
 
-     The plugin polls this every `interval` seconds (RFC 8628 §3.4). Until the request is approved it
-    answers `400` with `error.code` `authorization_pending`; polling faster is `slow_down`; a refused
-    request is `access_denied`; an unknown, expired or already used code is `expired_token`. Once
-    approved it answers `200` with the `zsc_` token — exactly once (`Cache-Control: no-store`); the
-    engine stores only its SHA-256. A site that connects again to the same organization retires its
-    previous token.
+     The plugin polls this every `interval` seconds (RFC 8628). Until the request is approved it answers
+    `400` with `error.code` `authorization_pending`; polling faster is `slow_down`; a refused request is
+    `access_denied`; an unknown, expired or already used code is `expired_token`. Once approved it
+    answers `200` with the `zsc_` token — exactly once (`Cache-Control: no-store`); the engine stores
+    only its SHA-256. A site that connects again to the same organization retires its previous token.
 
     Args:
         body (ExchangeSeoConnectBody):
@@ -178,12 +175,11 @@ async def asyncio(
 ) -> Error | SeoConnectToken | None:
     """Exchange an approved device code for the site's connection token.
 
-     The plugin polls this every `interval` seconds (RFC 8628 §3.4). Until the request is approved it
-    answers `400` with `error.code` `authorization_pending`; polling faster is `slow_down`; a refused
-    request is `access_denied`; an unknown, expired or already used code is `expired_token`. Once
-    approved it answers `200` with the `zsc_` token — exactly once (`Cache-Control: no-store`); the
-    engine stores only its SHA-256. A site that connects again to the same organization retires its
-    previous token.
+     The plugin polls this every `interval` seconds (RFC 8628). Until the request is approved it answers
+    `400` with `error.code` `authorization_pending`; polling faster is `slow_down`; a refused request is
+    `access_denied`; an unknown, expired or already used code is `expired_token`. Once approved it
+    answers `200` with the `zsc_` token — exactly once (`Cache-Control: no-store`); the engine stores
+    only its SHA-256. A site that connects again to the same organization retires its previous token.
 
     Args:
         body (ExchangeSeoConnectBody):

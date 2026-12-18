@@ -1,7 +1,10 @@
 [project]
 name = "cognite_toolkit"
-version = "0.9.150"
+version = "0.9.154"
 description = "Official Cognite Data Fusion tool for project templates and configuration deployment"
+authors = [
+    {name ="Cognite AS", email="support@cognite.com"}
+]
 license = "Apache-2.0"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -35,14 +38,11 @@ dependencies = [
     "pydantic >=2.12.0",
     "pydantic_core >=2.41.0",
     "python-dateutil>= 2.9.0",
+    # Pip is used in the cognite run function local
     "pip>=25.0.1",
     "filelock>=3.18.0",
     "keyring>=25.0.0",
 ]
-
-[[project.authors]]
-name = "Cognite AS"
-email = "support@cognite.com"
 
 [project.urls]
 Homepage = "https://docs.cognite.com/cdf/deploy/cdf_toolkit/"
@@ -50,48 +50,57 @@ Changelog = "https://github.com/cognitedata/toolkit/releases"
 GitHub = "https://github.com/cognitedata/toolkit"
 Documentation = "https://docs.cognite.com/cdf/deploy/cdf_toolkit/references/resource_library"
 
-[project.optional-dependencies]
-table = ["pyarrow>=26.0.0"]
-sql = ["sqlparse >=0.5.3"]
-neat = ["openpyxl>=3.1.0"]
-run-function-app = ["cognite-function-apps[cli]>=0.15.0"]
-
-[project.scripts]
-cdf-tk = "cognite_toolkit._cdf:app"
-cdf = "cognite_toolkit._cdf:app"
-
 [dependency-groups]
 dev = [
     "pre-commit >=4.0.0",
     "pytest >=8.0.0",
-    "pytest-icdiff",
+    "pytest-icdiff", # Used for better diffs in pytest
     "pytest-regressions >=2.4.2",
     "pytest-xdist >=3.6.1",
     "pytest-rerunfailures >=14.0",
     "pytest-cov >=6.0.0",
-    "pytest-json-report>=1.5.0",
+    "pytest-json-report>=1.5.0", # For generating JSON reports from tests, this is used in the smoke tests
     "types-PyYAML >=6",
     "types-toml >=0.10.8.20240310",
     "types-python-dateutil>=2.9.0.20250708",
     "twine >=6.0.0",
     "marko >=2.1.2",
     "respx>=0.22.0",
+    "openpyxl>=3.1.0", # temporary added to run tests, will be a neat dependency in the future
+]
+
+[project.optional-dependencies]
+table = [
+    "pyarrow>=26.0.0",
+]
+sql = [
+    "sqlparse >=0.5.3",
+]
+neat = [
     "openpyxl>=3.1.0",
 ]
 
-[tool.uv]
-exclude-newer = "7 days"
-required-version = ">=0.9.17"
-package = true
+run-function-app = [
+    "cognite-function-apps[cli]>=0.15.0",
+]
 
-[tool.uv.build-backend]
-module-name = "cognite_toolkit"
-module-root = ""
+[project.scripts]
+cdf-tk = "cognite_toolkit._cdf:app"
+cdf = "cognite_toolkit._cdf:app"
+
+[tool.uv]
+# Security measure to avoid zero day attacks. uv will not resolve package versions released in the last 7 days.
+# To allow specific recent packages, see https://docs.astral.sh/uv/reference/settings/#exclude-newer-package
+exclude-newer = "7 days"
+required-version = ">=0.9.17"  # needed to parse the relative exclude-newer value above
+package = true
 
 [tool.coverage.run]
 source = ["cognite_toolkit"]
 omit = [
+    # The apps module only holds CLI entrypoints, so we skip it in coverage reports'
     "cognite_toolkit/_cdf_tk/apps/*",
+    # Exclude CLI entrypoints
     "cognite_toolkit/_cdf.py",
 ]
 
@@ -112,32 +121,38 @@ exclude_lines = [
 minversion = "8.0"
 testpaths = [
     "tests",
+    # In the case of doctests.
     "cognite_toolkit",
 ]
-addopts = ["-p tests.httpx2_alias_plugin"]
-markers = ["toolkit: big smoke tests"]
+
+addopts = [
+    # Must load before the respx plugin so import httpx resolves to httpx2.
+    "-p tests.httpx2_alias_plugin",
+]
+
+markers = [
+    "toolkit: big smoke tests",
+]
 
 [tool.ty.src]
-include = [
-    "cognite_toolkit",
-    "tests_smoke",
-    "tests",
-]
+include = ["cognite_toolkit", "tests_smoke", "tests"]
 exclude = []
 
 [tool.ty.environment]
 python-version = "3.14"
 python = ".venv"
+# Stubs that alias httpx -> httpx2 and httpcore -> httpcore2 (mirrors httpx2.alias_httpx() at runtime),
+# so libraries typed against httpx (e.g. respx) accept httpx2 objects.
 extra-paths = ["typings"]
 
 [tool.ty.rules]
+# This we do a lot intentionally when using the Discriminator pattern in pydantic.
 invalid-mutable-override = "ignore"
 
+# Test data contains user code for CDF Functions and Streamlit apps. Their dependencies
+# (e.g. streamlit, inflect, function-local packages) are not installed in the dev environment.
 [[tool.ty.overrides]]
-include = [
-    "tests/data/**/functions/**",
-    "tests/data/**/streamlit/**",
-]
+include = ["tests/data/**/functions/**", "tests/data/**/streamlit/**"]
 
 [tool.ty.overrides.rules]
 unresolved-import = "ignore"
@@ -147,13 +162,13 @@ unresolved-attribute = "ignore"
 line-length = 120
 
 [tool.ruff.format]
-exclude = ["cognite_toolkit/_cdf_tk/commands/_changes.py"]
+exclude = [
+    # Ruff messes up the docstrings which are expected to be in Markdown format
+    "cognite_toolkit/_cdf_tk/commands/_changes.py",
+]
 
 [tool.ruff.lint]
 exclude = []
-
-[tool.deptry]
-known_first_party = ["cognite_toolkit"]
 
 [tool.deptry.package_module_name_map]
 cognite-sdk = "cognite"
@@ -161,13 +176,21 @@ pyyaml = "yaml"
 python-dotenv = "dotenv"
 python-dateutil = "dateutil"
 
+[tool.deptry]
+known_first_party = ["cognite_toolkit"]
+
 [tool.deptry.per_rule_ignores]
-DEP001 = [
-    "pyodide",
-    "uvicorn",
-]
+# Pyodide is used to check if it runs inside a browser, and pip is used in the cognite run function local.
+# Both are not imported directly in the code.
+# Uvicorn is an extra dependency.
+DEP001 = ["pyodide", "uvicorn"]
 DEP002 = ["pip"]
+
 
 [build-system]
 requires = ["uv_build>=0.11.0,<0.12.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "cognite_toolkit"
+module-root = ""

@@ -17,7 +17,7 @@ T = TypeVar("T", bound="RejectAdsCampaignObjectiveResponse200")
 class RejectAdsCampaignObjectiveResponse200:
     """
     Attributes:
-        data (AdsCampaignObjectiveRow): One campaign's objective, its proposal and the judgement against it (za-184).
+        data (AdsCampaignObjectiveRow): One campaign's objective, its proposal and the judgement against it.
     """
 
     data: AdsCampaignObjectiveRow

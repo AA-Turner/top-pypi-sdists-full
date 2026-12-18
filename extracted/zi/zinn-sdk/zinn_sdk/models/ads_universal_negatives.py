@@ -17,14 +17,14 @@ T = TypeVar("T", bound="AdsUniversalNegatives")
 
 @_attrs_define
 class AdsUniversalNegatives:
-    """za-333 — the account's one list of universal negatives.
+    """The account's one list of universal negatives.
 
     Attributes:
         connection_id (UUID):
         platform (str):
         supported (bool): Google and Microsoft keep the list.
         list_name (str): The name the list is made with.
-        terms (list[str]): The za-217 junk set, each added as a PHRASE negative.
+        terms (list[str]): The junk set, each added as a PHRASE negative.
         cap (int): The most entries the network allows on the list.
         sync (AdsUniversalNegativesSync | None):
         checked_at (datetime.datetime | None):

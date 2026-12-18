@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from probe.foundation.server_messages import ServerMessage
+    from probe.sdk.settings.sign_in_here import OtherMachineKey
 
 
 def _import_server_messages():
@@ -56,6 +57,9 @@ class RosError(Exception):
     #: The `Idempotency-Key` the refused request went under, when it had one (the transport's
     #: `_add_refusal_cause`; `reads.report_error` names it for a reused one under a daemon).
     idempotency_key: str | None = None
+    #: Set by the transport when the server refused the key as another computer's (401
+    #: `credential_wrong_machine`, F1 D19): that computer as it named it. None otherwise.
+    other_machine_key: OtherMachineKey | None = None
 
     def __init__(self, message: str, *, status: int | None = None, detail: Any = None):
         super().__init__(message)

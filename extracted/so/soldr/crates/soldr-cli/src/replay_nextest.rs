@@ -20,24 +20,21 @@ pub(crate) struct InheritedProvenance {
 impl InheritedProvenance {
     pub(crate) fn capture() -> Self {
         Self {
-            pid: std::env::var_os(crate::reentrancy_guard::IN_SOLDR_PID_ENV),
-            role: std::env::var_os(crate::reentrancy_guard::IN_SOLDR_ROLE_ENV),
+            pid: crate::core::EnvKey::InSoldrPid.get_os(),
+            role: crate::core::EnvKey::InSoldrRole.get_os(),
         }
     }
 
     fn restore_to(&self, command: &mut Command) {
-        for (name, value) in [
-            (crate::reentrancy_guard::IN_SOLDR_PID_ENV, &self.pid),
-            (crate::reentrancy_guard::IN_SOLDR_ROLE_ENV, &self.role),
+        use crate::core::{CommandEnvExt as _, EnvKey};
+        for (key, value) in [
+            (EnvKey::InSoldrPid, &self.pid),
+            (EnvKey::InSoldrRole, &self.role),
         ] {
             match value {
-                Some(value) => {
-                    command.env(name, value);
-                }
-                None => {
-                    command.env_remove(name);
-                }
-            }
+                Some(value) => command.env_key(key, value),
+                None => command.env_remove_key(key),
+            };
         }
     }
 }

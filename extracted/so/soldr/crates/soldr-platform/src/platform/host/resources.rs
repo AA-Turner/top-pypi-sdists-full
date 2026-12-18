@@ -2,6 +2,32 @@
 
 use std::path::Path;
 
+/// Per-process memory usage breakdown returned by [`process_memory_usage`].
+///
+/// The daemon/broker RSS ceiling watchdog (`SOLDR_DAEMON_RSS_CEILING_BYTES`,
+/// soldr#5009) enforces against [`Self::private_bytes`] so clean read-only
+/// file mappings (such as large unstripped binaries or SQLite
+/// `PRAGMA mmap_size` regions) do not trigger false memory-ceiling breaches,
+/// while preserving [`Self::vm_rss_bytes`] and Linux's `Rss*` breakdown for
+/// status reporting and breach forensics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessMemoryUsage {
+    /// Total resident set size (`VmRSS` on Linux, `WorkingSetSize` on Windows,
+    /// `ps -o rss=` on macOS), in bytes.
+    pub vm_rss_bytes: u64,
+    /// Private non-file memory enforced by the RSS ceiling watchdog:
+    /// `RssAnon + RssShmem` on Linux (falling back to `vm_rss_bytes` when
+    /// `/proc/<pid>/status` omits `RssAnon`), `PrivateUsage` on Windows, and
+    /// `vm_rss_bytes` on macOS.
+    pub private_bytes: u64,
+    /// Linux `RssAnon` (resident anonymous memory) in bytes, when available.
+    pub rss_anon_bytes: Option<u64>,
+    /// Linux `RssFile` (resident file-backed mappings) in bytes, when available.
+    pub rss_file_bytes: Option<u64>,
+    /// Linux `RssShmem` (resident shared memory) in bytes, when available.
+    pub rss_shmem_bytes: Option<u64>,
+}
+
 /// `process_rss_bytes(pid)` reads one process's resident set size in bytes.
 /// It is the per-process counterpart to [`HostResourceSnapshot`]'s
 /// cgroup-wide fields — added for the daemon RSS ceiling (`SOLDR_DAEMON_RSS_
@@ -11,24 +37,55 @@ use std::path::Path;
 /// daemon actually hold". `None` on a platform/host combination that cannot
 /// answer (process gone, unreadable procfs, `ps`/API call failed).
 ///
+/// `process_memory_usage(pid)` extends that probe with the private non-file
+/// memory breakdown ([`ProcessMemoryUsage`], soldr#5009) so the ceiling
+/// watchdog enforces private memory rather than file-backed page cache.
+///
 /// `available_physical_memory_bytes()` is the OS-API counterpart of
 /// `/proc/meminfo`'s `MemAvailable` on hosts that have no procfs: Windows
 /// `ullAvailPhys`, macOS reclaimable pages (`host_statistics64`), and `None` on Linux,
 /// whose answer is [`HostResourceSnapshot::system_available_bytes`].
 pub use crate::platform_imp::host::resources::{
     available_physical_memory_bytes, cgroup_v2_dir, commit_charge_mb, physical_cores,
-    process_rss_bytes, process_table,
+    process_memory_usage, process_rss_bytes, process_table,
 };
 
 const PROC_MEMINFO: &str = "/proc/meminfo";
+const LINUX_THP_ENABLED_PATH: &str = "/sys/kernel/mm/transparent_hugepage/enabled";
 pub(crate) const CGROUP_V2_ROOT: &str = "/sys/fs/cgroup";
 
+/// Parse `/sys/kernel/mm/transparent_hugepage/enabled` (e.g. `always [madvise] never`)
+/// and return `Some(true)` when Transparent Huge Pages are enabled (`[always]` or
+/// `[madvise]`), `Some(false)` when `[never]`, or `None` when unparseable (soldr#4780).
+pub fn parse_linux_thp_enabled(text: &str) -> Option<bool> {
+    let active = text.split_whitespace().find_map(|tok| {
+        tok.strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+    })?;
+    match active {
+        "always" | "madvise" => Some(true),
+        "never" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether the running Linux kernel allows Transparent Huge Pages (`always` or
+/// `madvise`), or `None` on non-Linux hosts or when sysfs is unreadable (soldr#4780).
+pub fn linux_thp_enabled() -> Option<bool> {
+    if super::facts::os() != super::facts::HostOs::Linux {
+        return None;
+    }
+    let text = read_text(LINUX_THP_ENABLED_PATH)?;
+    parse_linux_thp_enabled(&text)
+}
+
 /// Optional memory ceiling for Soldr's admission estimates, in MiB.
-pub const MEMORY_BUDGET_MIB_ENV: &str = "SOLDR_MEMORY_BUDGET_MIB";
+pub const MEMORY_BUDGET_MIB_ENV: &str = crate::bootstrap_env::EnvKey::SoldrMemoryBudgetMib.name();
 
 /// Return the configured positive memory budget in bytes, if present.
 pub fn configured_memory_budget_bytes() -> Option<u64> {
-    let mib: u64 = std::env::var(MEMORY_BUDGET_MIB_ENV)
+    let mib: u64 = crate::bootstrap_env::EnvKey::SoldrMemoryBudgetMib
+        .var()
         .ok()?
         .trim()
         .parse()
@@ -307,12 +364,25 @@ pub(crate) fn meminfo_bytes(raw: &str, field: &str) -> Option<u64> {
     })
 }
 
+/// Clean reclaimable file cache from a cgroup `memory.stat` (soldr#4740):
+/// `file - file_dirty - file_writeback`, so clean `active_file` counts as
+/// headroom too while `anon`, dirty and writeback pages stay charged as used.
+/// Falls back to `inactive_file` when the kernel reports no `file` total.
 fn inactive_file(raw: &str) -> Option<u64> {
-    raw.lines().find_map(|line| {
-        let mut fields = line.split_whitespace();
-        (fields.next()? == "inactive_file").then_some(())?;
-        fields.next()?.parse().ok()
-    })
+    let field = |name: &str| -> Option<u64> {
+        raw.lines().find_map(|line| {
+            let mut fields = line.split_whitespace();
+            (fields.next()? == name).then_some(())?;
+            fields.next()?.parse().ok()
+        })
+    };
+    match field("file") {
+        Some(file) => Some(
+            file.saturating_sub(field("file_dirty").unwrap_or(0))
+                .saturating_sub(field("file_writeback").unwrap_or(0)),
+        ),
+        None => field("inactive_file"),
+    }
 }
 
 fn total_oom_kills(raw: &str) -> Option<u64> {
@@ -388,10 +458,11 @@ mod snapshot_tests {
         )
         .unwrap();
         let snapshot = HostResourceSnapshot::read_at(dir.path(), &dir.path().join("meminfo"));
-        assert_eq!(snapshot.cgroup_inactive_file_bytes, Some(11_589_472_256));
+        // soldr#4740: clean active_file counts too (file total, no dirty).
+        assert_eq!(snapshot.cgroup_inactive_file_bytes, Some(12_390_547_456));
         assert_eq!(
             snapshot.cgroup_headroom(),
-            Some(17_179_869_184 - (15_580_610_560 - 11_589_472_256))
+            Some(17_179_869_184 - (15_580_610_560 - 12_390_547_456))
         );
     }
 
@@ -414,5 +485,54 @@ mod snapshot_tests {
         let headroom = HostResourceSnapshot::ancestor_headroom_at(&leaf, root.path());
         // 12 GiB - (9 GiB - 1 GiB) = 4 GiB.
         assert_eq!(headroom, Some(4 * 1024 * 1024 * 1024));
+    }
+
+    #[test]
+    fn clean_active_file_is_headroom_but_anon_dirty_and_writeback_stay_used() {
+        // soldr#4740: 10 GiB charged = 4 GiB anon + 6 GiB file, of which
+        // 1 GiB dirty and 0.5 GiB under writeback; 3 GiB of the file is active.
+        const GIB: u64 = 1 << 30;
+        let stat = format!(
+            "anon {}\nfile {}\nactive_file {}\ninactive_file {}\nfile_dirty {}\nfile_writeback {}\n",
+            4 * GIB,
+            6 * GIB,
+            3 * GIB,
+            3 * GIB,
+            GIB,
+            GIB / 2
+        );
+        // 6 - 1 - 0.5 = 4.5 GiB reclaimable (more than inactive_file alone).
+        assert_eq!(inactive_file(&stat), Some(4 * GIB + GIB / 2));
+        let dir = kernal_api::fs::TemporaryDirectory::new().expect("cgroup fixture");
+        std::fs::write(dir.path().join("memory.max"), (16 * GIB).to_string()).unwrap();
+        std::fs::write(dir.path().join("memory.current"), (10 * GIB).to_string()).unwrap();
+        std::fs::write(dir.path().join("memory.stat"), &stat).unwrap();
+        let snapshot = HostResourceSnapshot::read_at(dir.path(), &dir.path().join("meminfo"));
+        // used = 10 - 4.5 = 5.5 GiB (anon 4 + dirty 1 + writeback 0.5).
+        assert_eq!(
+            snapshot.cgroup_headroom(),
+            Some(16 * GIB - (5 * GIB + GIB / 2))
+        );
+        // No `file` total: fall back to inactive_file; all-dirty cache is not headroom.
+        assert_eq!(inactive_file("inactive_file 123\n"), Some(123));
+        assert_eq!(inactive_file("file 100\nfile_dirty 100\n"), Some(0));
+        assert_eq!(inactive_file("file 100\nfile_dirty 300\n"), Some(0));
+    }
+
+    #[test]
+    fn parse_linux_thp_enabled_classifies_kernel_modes() {
+        assert_eq!(
+            parse_linux_thp_enabled("always [madvise] never\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_linux_thp_enabled("[always] madvise never\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_linux_thp_enabled("always madvise [never]\n"),
+            Some(false)
+        );
+        assert_eq!(parse_linux_thp_enabled("unknown"), None);
     }
 }

@@ -7,7 +7,9 @@
 //!
 //! The store lives in `~/.soldr/state.sqlite3` alongside other soldr state.
 
-use crate::cache_lib::state_store::{open_state_db, open_state_db_best_effort, StateDbHandle};
+use crate::cache_lib::state_store::{
+    open_targets_db, open_targets_db_best_effort, open_targets_db_in_memory, StateDbHandle,
+};
 use rusqlite::{params, OptionalExtension};
 use std::{
     path::{Path, PathBuf},
@@ -15,8 +17,8 @@ use std::{
 };
 use thiserror::Error;
 
-/// Default file name for the soldr state database under `~/.soldr/`.
-pub const DATA_DB_FILE: &str = super::state_db::STATE_DB_FILE;
+/// Default file name for the target-tracking database under `~/.soldr/`.
+pub const DATA_DB_FILE: &str = super::TARGETS_DB_FILE;
 
 /// Default staleness threshold (10 days) for `soldr gc` and the startup warning.
 pub const DEFAULT_STALE_AGE_SECONDS: u64 = 10 * 24 * 60 * 60;
@@ -63,9 +65,10 @@ pub struct TargetRow {
     pub last_used: i64,
 }
 
-/// SQLite registry backed by `~/.soldr/state.sqlite3` (or a caller path).
+/// SQLite registry backed by `~/.soldr/targets.sqlite3` (or a caller path).
 pub struct TargetRegistry {
     db: StateDbHandle,
+    busy_budget: std::time::Duration,
 }
 
 impl TargetRegistry {
@@ -76,7 +79,8 @@ impl TargetRegistry {
     /// are gone.
     pub fn open(path: &Path) -> Result<Self, RegistryError> {
         Ok(Self {
-            db: open_state_db(path)?,
+            db: open_targets_db(path)?,
+            busy_budget: super::state_store::REQUIRED_BUSY_TIMEOUT,
         })
     }
 
@@ -89,30 +93,31 @@ impl TargetRegistry {
     /// strictly worse than skipping it.
     pub fn open_best_effort(path: &Path) -> Result<Self, RegistryError> {
         Ok(Self {
-            db: open_state_db_best_effort(path)?,
+            db: open_targets_db_best_effort(path)?,
+            busy_budget: std::time::Duration::from_millis(50),
         })
     }
 
     /// Open an in-memory database (tests, or callers that avoid disk).
     pub fn open_in_memory() -> Result<Self, RegistryError> {
         Ok(Self {
-            db: crate::cache_lib::state_store::open_state_db_in_memory()?,
+            db: open_targets_db_in_memory()?,
+            busy_budget: super::state_store::REQUIRED_BUSY_TIMEOUT,
         })
-    }
-
-    /// True when backed by a leased daemon-exclusive connection (soldr#4704).
-    pub fn is_daemon_exclusive(&self) -> bool {
-        self.db.is_daemon_exclusive()
     }
 
     /// Insert or update the row for `path` with the supplied unix timestamp.
     pub fn upsert_with_time(&self, path: &Path, unix_seconds: i64) -> Result<(), RegistryError> {
         let path_str = path_to_string(path);
-        self.db.execute(
-            "INSERT INTO target_registry_targets(key, value) VALUES(?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![path_str, unix_seconds],
-        )?;
+        super::sqlite_open::retry_write_txn(&self.db, self.busy_budget, |tx| {
+            tx.execute(
+                "INSERT INTO target_registry_targets(key, value) VALUES(?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![path_str, unix_seconds],
+            )?;
+            super::target_inventory::upsert_build_in_conn(tx, path, unix_seconds)?;
+            Ok(())
+        })?;
         Ok(())
     }
 
@@ -122,22 +127,23 @@ impl TargetRegistry {
     }
 
     /// Insert or update multiple `(path, unix_seconds)` rows in a single
-    /// `BEGIN IMMEDIATE` transaction (soldr#4534).
+    /// `BEGIN IMMEDIATE` transaction (soldr#4534, soldr#5083).
     pub fn upsert_many(&self, entries: &[(PathBuf, i64)]) -> Result<usize, RegistryError> {
         if entries.is_empty() {
             return Ok(0);
         }
-        let tx = self.db.unchecked_transaction()?;
-        let mut stmt = tx.prepare_cached(
-            "INSERT INTO target_registry_targets(key, value) VALUES(?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        )?;
-        let mut written = 0usize;
-        for (path, unix_seconds) in entries {
-            written += stmt.execute(params![path_to_string(path), unix_seconds])?;
-        }
-        drop(stmt);
-        tx.commit()?;
+        let written = super::sqlite_open::retry_write_txn(&self.db, self.busy_budget, |tx| {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO target_registry_targets(key, value) VALUES(?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            )?;
+            let mut written = 0usize;
+            for (path, unix_seconds) in entries {
+                written += stmt.execute(params![path_to_string(path), unix_seconds])?;
+                super::target_inventory::upsert_build_in_conn(tx, path, *unix_seconds)?;
+            }
+            Ok(written)
+        })?;
         Ok(written)
     }
 
@@ -177,10 +183,14 @@ impl TargetRegistry {
     /// Remove the row for `path`. No-op if it doesn't exist.
     pub fn remove(&self, path: &Path) -> Result<bool, RegistryError> {
         let path_str = path_to_string(path);
-        let removed = self.db.execute(
-            "DELETE FROM target_registry_targets WHERE key = ?1",
-            params![path_str],
-        )?;
+        let removed = super::sqlite_open::retry_write_txn(&self.db, self.busy_budget, |tx| {
+            let removed = tx.execute(
+                "DELETE FROM target_registry_targets WHERE key = ?1",
+                params![path_str],
+            )?;
+            super::target_inventory::remove_in_conn(tx, path)?;
+            Ok(removed)
+        })?;
         Ok(removed > 0)
     }
 
@@ -190,16 +200,18 @@ impl TargetRegistry {
         if paths.is_empty() {
             return Ok(0);
         }
-        let tx = self.db.unchecked_transaction()?;
-        let mut removed = 0usize;
-        for path in paths {
-            let key = path_to_string(path);
-            removed += tx.execute(
-                "DELETE FROM target_registry_targets WHERE key = ?1",
-                params![key],
-            )?;
-        }
-        tx.commit()?;
+        let removed = super::sqlite_open::retry_write_txn(&self.db, self.busy_budget, |tx| {
+            let mut removed = 0usize;
+            for path in paths {
+                let key = path_to_string(path);
+                removed += tx.execute(
+                    "DELETE FROM target_registry_targets WHERE key = ?1",
+                    params![key],
+                )?;
+                super::target_inventory::remove_in_conn(tx, path)?;
+            }
+            Ok(removed)
+        })?;
         Ok(removed)
     }
 
@@ -335,7 +347,7 @@ pub fn resolve_workspace_target_dir(rustc_args: &[String]) -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok();
     resolve_workspace_target_dir_with(
         rustc_args,
-        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+        soldr_core::core::EnvKey::CargoTargetDir.get_os().as_deref(),
         cwd.as_deref(),
     )
 }
@@ -466,6 +478,61 @@ pub enum GuardOutcome {
     Skipped(String),
 }
 
+/// Marker file protecting a `target/` directory from GC reclamation
+/// (soldr#3978). Placing `.soldr-gc-pin` in either the `target/` directory or
+/// its owning workspace root skips the target with reason `pinned`.
+pub const GC_PIN_MARKER: &str = ".soldr-gc-pin";
+
+/// Whether `target_dir` or its owning `workspace_root` carries a
+/// [`GC_PIN_MARKER`] file.
+pub fn is_target_pinned(target_dir: &Path, workspace_root: &Path) -> bool {
+    target_dir.join(GC_PIN_MARKER).exists() || workspace_root.join(GC_PIN_MARKER).exists()
+}
+
+/// Apply the proposal's safety guards to a candidate `target/` directory and
+/// return a typed [`super::gc_skip::GcSkipReason`] plus detail message on skip.
+pub fn evaluate_safety_guards_typed(
+    target_dir: &Path,
+    workspace_root: &Path,
+    dev_roots: &[PathBuf],
+    stale_age_seconds: u64,
+    now_unix_seconds: i64,
+) -> Result<(), (super::gc_skip::GcSkipReason, String)> {
+    super::gc::evaluate_target_metadata_guards_typed(
+        target_dir,
+        workspace_root,
+        dev_roots,
+        stale_age_seconds,
+        now_unix_seconds,
+    )?;
+
+    // A registry row can outlive a target directory and be replaced by a
+    // non-directory entry. Let the purge phase report that malformed row as a
+    // deletion failure instead of silently hiding it behind a lock-probe I/O
+    // error.
+    if !target_dir.is_dir() {
+        return Ok(());
+    }
+
+    match super::cargo_lock::probe(target_dir) {
+        Ok(super::cargo_lock::CargoLockProbe::Idle(_guard)) => {}
+        Ok(super::cargo_lock::CargoLockProbe::Active(lock)) => {
+            return Err((
+                super::gc_skip::GcSkipReason::ActiveLease,
+                format!("active cargo build lock present at {}", lock.display()),
+            ));
+        }
+        Err(error) => {
+            return Err((
+                super::gc_skip::GcSkipReason::ActiveLease,
+                format!("cargo build lock probe failed closed: {error}"),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 /// Apply the proposal's three safety guards to a candidate `target/`
 /// directory:
 ///
@@ -482,39 +549,16 @@ pub fn evaluate_safety_guards(
     stale_age_seconds: u64,
     now_unix_seconds: i64,
 ) -> GuardOutcome {
-    let metadata = super::gc::evaluate_target_metadata_guards(
+    match evaluate_safety_guards_typed(
         target_dir,
         workspace_root,
         dev_roots,
         stale_age_seconds,
         now_unix_seconds,
-    );
-    if !matches!(metadata, GuardOutcome::Eligible) {
-        return metadata;
+    ) {
+        Ok(()) => GuardOutcome::Eligible,
+        Err((_reason, detail)) => GuardOutcome::Skipped(detail),
     }
-
-    // A registry row can outlive a target directory and be replaced by a
-    // non-directory entry. Let the purge phase report that malformed row as a
-    // deletion failure instead of silently hiding it behind a lock-probe I/O
-    // error.
-    if !target_dir.is_dir() {
-        return GuardOutcome::Eligible;
-    }
-
-    match super::cargo_lock::probe(target_dir) {
-        Ok(super::cargo_lock::CargoLockProbe::Idle(_guard)) => {}
-        Ok(super::cargo_lock::CargoLockProbe::Active(lock)) => {
-            return GuardOutcome::Skipped(format!(
-                "active cargo build lock present at {}",
-                lock.display()
-            ));
-        }
-        Err(error) => {
-            return GuardOutcome::Skipped(format!("cargo build lock probe failed closed: {error}"));
-        }
-    }
-
-    GuardOutcome::Eligible
 }
 
 /// Whether `path` lies under any of the supplied `dev_roots` after

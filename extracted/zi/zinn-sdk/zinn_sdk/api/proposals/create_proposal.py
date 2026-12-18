@@ -87,7 +87,7 @@ def sync_detailed(
     """Draft a proposal. Nothing is sent until `send`.
 
      Requires `agency.invoicing.manage`. The recipient may be ANY e-mail address — they need no account.
-    Every price is integer minor units (§2.8); a decimal is a `422`.
+    Every price is integer minor units; a decimal is a `422`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -123,7 +123,7 @@ def sync(
     """Draft a proposal. Nothing is sent until `send`.
 
      Requires `agency.invoicing.manage`. The recipient may be ANY e-mail address — they need no account.
-    Every price is integer minor units (§2.8); a decimal is a `422`.
+    Every price is integer minor units; a decimal is a `422`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -154,7 +154,7 @@ async def asyncio_detailed(
     """Draft a proposal. Nothing is sent until `send`.
 
      Requires `agency.invoicing.manage`. The recipient may be ANY e-mail address — they need no account.
-    Every price is integer minor units (§2.8); a decimal is a `422`.
+    Every price is integer minor units; a decimal is a `422`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -188,7 +188,7 @@ async def asyncio(
     """Draft a proposal. Nothing is sent until `send`.
 
      Requires `agency.invoicing.manage`. The recipient may be ANY e-mail address — they need no account.
-    Every price is integer minor units (§2.8); a decimal is a `422`.
+    Every price is integer minor units; a decimal is a `422`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

@@ -20,8 +20,8 @@ class ComputeServerBilling:
         Attributes:
             mode (ComputeServerBillingMode):
             hourly_rate_minor (None | str): The hourly rate in minor units as a DECIMAL STRING with six places
-                (`"0.683562"`). An hour costs a fraction of a cent, which an integer cannot carry and a float would round
-                (§2.8). `null` on a term machine — never a zero that reads as free.
+                (`"0.683562"`). An hour costs a fraction of a cent, which an integer cannot carry and a float would round.
+                `null` on a term machine — never a zero that reads as free.
             monthly_cap_minor (int | None): The pinned monthly price, which one calendar month of hours never exceeds.
             currency (str): ISO 4217 — the balance the hours are drawn from. Blank on a term machine.
             hold (ComputeServerBillingHold): Why the meter stopped the machine, or blank. `funds` lifts within the hour of a

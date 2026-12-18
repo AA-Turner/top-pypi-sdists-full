@@ -1143,7 +1143,12 @@ def create(
     ``"acme/towels"`` or ``"hf://…"``; ``max_usd`` is the most it may cost, and the call refuses a
     quote above it. Length is Auto unless ``steps`` is given. ``inputs``: what the base's family
     takes beside the dataset, by name (a JSON object each); ``mapping``: the columns to train on
-    (``parse_mapping``'s); each sent only when given."""
+    (``parse_mapping``'s); each sent only when given.
+
+    By default, if auto-clean removes too much from the dataset or an individual task
+    (each checked from at least five episodes), the run ends before training charges.
+    ``allow_high_drop_rate=True`` bypasses only that high-removal check. Structural
+    checks still apply, and a run with no usable episodes still fails."""
     if not base:
         raise errors.catalog("base_required")
     if isinstance(dataset, list | tuple):

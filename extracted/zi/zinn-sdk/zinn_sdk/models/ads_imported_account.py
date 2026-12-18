@@ -18,8 +18,8 @@ T = TypeVar("T", bound="AdsImportedAccount")
 
 @_attrs_define
 class AdsImportedAccount:
-    """za-262: a connected Google Ads account's structure as read (read only). Money is integer micros of `currency`, never
-    a float; a shared budget is counted once in `enabled_daily_budget_micros`.
+    """A connected Google Ads account's structure as read (read only). Money is integer micros of `currency`, never a
+    float; a shared budget is counted once in `enabled_daily_budget_micros`.
 
         Attributes:
             account_name (str):

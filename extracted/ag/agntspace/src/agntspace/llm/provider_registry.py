@@ -198,6 +198,7 @@ class ProviderRegistry:
             # renames/removes a helper degrades to a stub instead of crashing
             # the first service that triggers a build.
             from agntspace.llm.factory import (
+                _load_ollama_context_policy,
                 _load_ollama_keep_alive,
                 _load_structured_outputs_config,
                 _load_thinking_config,
@@ -209,6 +210,7 @@ class ProviderRegistry:
             keep_alive = _load_ollama_keep_alive(skills_dir)
             thinking = _load_thinking_config(skills_dir)
             structured = _load_structured_outputs_config(skills_dir)
+            ollama_context = _load_ollama_context_policy(skills_dir)
             llm_cfg = getattr(self._settings, "llm", None)
             fallback = (getattr(llm_cfg, "fallback_model", "") or None) if llm_cfg else None
 
@@ -226,6 +228,7 @@ class ProviderRegistry:
                     vision_unavailable_reason=vision_reason,
                     thinking_config=thinking,
                     structured_outputs_config=structured,
+                    ollama_context=ollama_context,
                 )
 
             # Cloud provider — key from the encrypted store.
@@ -245,6 +248,7 @@ class ProviderRegistry:
                 keep_alive=keep_alive,
                 thinking_config=thinking,
                 structured_outputs_config=structured,
+                ollama_context=ollama_context,
             )
         except Exception:
             log.exception("ProviderRegistry: failed to build provider %r; using stub", key)

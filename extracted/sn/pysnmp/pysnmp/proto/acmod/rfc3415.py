@@ -178,6 +178,106 @@ class Vacm:
         Raises:
             StatusInformation: If access is denied.
         """
+        self.__check_access(
+            snmpEngine,
+            securityModel,
+            securityName,
+            securityLevel,
+            viewType,
+            contextName,
+            variableName,
+        )
+
+    def is_subtree_visible(
+        self,
+        snmpEngine: "SnmpEngine",
+        securityModel,
+        securityName,
+        securityLevel,
+        viewType,
+        contextName,
+        variableName,
+    ):
+        """Check if access may be allowed to anything at or below a name.
+
+        Lets a search skip whole subtrees. The instances found still have to
+        be checked with :meth:`is_access_allowed`. Takes the same arguments.
+
+        Raises:
+            StatusInformation: If access is denied to the whole subtree.
+        """
+        self.__check_access(
+            snmpEngine,
+            securityModel,
+            securityName,
+            securityLevel,
+            viewType,
+            contextName,
+            variableName,
+            orBelow=True,
+        )
+
+    def get_next_visible(
+        self,
+        snmpEngine: "SnmpEngine",
+        securityModel,
+        securityName,
+        securityLevel,
+        viewType,
+        contextName,
+        variableName,
+    ):
+        """Tell where a search may go on from a name access is denied to.
+
+        Takes the same arguments as :meth:`is_access_allowed`.
+
+        Returns:
+            The name itself if nothing can be skipped, or the first name after
+            it that may be accessible, or None if there is no such name.
+        """
+        entries = self.__get_view(
+            snmpEngine,
+            securityModel,
+            securityName,
+            securityLevel,
+            viewType,
+            contextName,
+        )
+        variableName = tuple(variableName)
+        accessAllowed, nextName = False, None
+
+        # Access only changes where one of the subtrees begins or ends
+        for subtree, _, ignoredSubOids, included in entries:
+            if ignoredSubOids:
+                return variableName  # may match anywhere
+
+            subtree = tuple(subtree)
+            if subtree > variableName:
+                boundary = subtree
+            elif variableName[: len(subtree)] == subtree:
+                accessAllowed = included
+                if not subtree:
+                    continue  # everything, so it does not end
+                boundary = subtree[:-1] + (subtree[-1] + 1,)
+            else:
+                continue
+
+            if nextName is None or boundary < nextName:
+                nextName = boundary
+
+        return variableName if accessAllowed else nextName
+
+    def __check_access(
+        self,
+        snmpEngine: "SnmpEngine",
+        securityModel,
+        securityName,
+        securityLevel,
+        viewType,
+        contextName,
+        variableName,
+        orBelow=False,
+    ):
         debug.logger & debug.FLAG_ACL and debug.logger(
             "isAccessAllowed: securityModel %s, securityName %s, "
             "securityLevel %s, viewType %s, contextName %s for "
@@ -192,6 +292,61 @@ class Vacm:
             )
         )
 
+        entries = self.__get_view(
+            snmpEngine,
+            securityModel,
+            securityName,
+            securityLevel,
+            viewType,
+            contextName,
+        )
+
+        accessAllowed = False
+
+        for entry in entries:
+            subtree, pattern, ignoredSubOids, included = entry
+
+            # a shorter name never matches, whatever the mask
+            if len(variableName) < len(subtree):
+                if (
+                    orBelow
+                    and included
+                    and all(
+                        idx in ignoredSubOids or subOid == pattern[idx]
+                        for idx, subOid in enumerate(variableName)
+                    )
+                ):
+                    return  # the subtree is below the name
+                continue
+
+            if ignoredSubOids:
+                subOids = list(variableName)
+
+                for ignoredSubOid in ignoredSubOids:
+                    subOids[ignoredSubOid] = 0
+
+                normalizedVariableName = subtree.clone(subOids)
+
+            else:
+                normalizedVariableName = variableName
+
+            if pattern.isPrefixOf(normalizedVariableName):
+                accessAllowed = included
+
+        # 3.2.5c
+        if not accessAllowed:
+            raise error.StatusInformation(errorIndication=errind.notInView)
+
+    def __get_view(
+        self,
+        snmpEngine: "SnmpEngine",
+        securityModel,
+        securityName,
+        securityLevel,
+        viewType,
+        contextName,
+    ):
+        """Return the entries of the view that applies, the last match wins."""
         # Rebuild contextName map if changed
 
         (vacmContextName,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
@@ -253,11 +408,13 @@ class Vacm:
                 instId = nextMibNode.name[len(vacmGroupName.name) :]
 
                 # only active rows take part in access control
+                status = vacmSecurityToGroupStatus.getNode(
+                    vacmSecurityToGroupStatus.name + instId
+                ).syntax
                 if (
-                    vacmSecurityToGroupStatus.getNode(
-                        vacmSecurityToGroupStatus.name + instId
-                    ).syntax
-                    != 1
+                    not status.hasValue()
+                    or status != 1
+                    or not nextMibNode.syntax.hasValue()
                 ):
                     continue
 
@@ -315,7 +472,8 @@ class Vacm:
                 except NoSuchInstanceError:
                     break
 
-                if nextMibNode.syntax != 1:  # active row
+                # only active rows take part in access control
+                if not nextMibNode.syntax.hasValue() or nextMibNode.syntax != 1:
                     continue
 
                 instId = nextMibNode.name[len(vacmAccessStatus.name) :]
@@ -401,12 +559,10 @@ class Vacm:
                 instId = nextMibNode.name[len(vacmViewTreeFamilyViewName.name) :]
 
                 # only active rows take part in access control
-                if (
-                    vacmViewTreeFamilyStatus.getNode(
-                        vacmViewTreeFamilyStatus.name + instId
-                    ).syntax
-                    != 1
-                ):
+                status = vacmViewTreeFamilyStatus.getNode(
+                    vacmViewTreeFamilyStatus.name + instId
+                ).syntax
+                if not status.hasValue() or status != 1:
                     continue
 
                 if nextMibNode.syntax not in self._viewTreeMap:
@@ -434,19 +590,23 @@ class Vacm:
                     if not (bit & octet) and i * 8 + j < maskLength
                 ]
 
+                pattern = subtree
+
                 if ignoredSubOids:
-                    pattern = list(subtree)
+                    subOids = list(subtree)
 
                     for ignoredSubOid in ignoredSubOids:
-                        pattern[ignoredSubOid] = 0
+                        subOids[ignoredSubOid] = 0
 
-                    subtree = subtree.clone(pattern)
+                    pattern = subtree.clone(subOids)
 
-                entry = subtree, ignoredSubOids, mode == 1
+                entry = subtree, pattern, ignoredSubOids, mode == 1
 
                 self._viewTreeMap[nextMibNode.syntax].append(entry)
 
             for entries in self._viewTreeMap.values():
+                # the last match wins: the longest subtree, then the greatest
+                # one as configured, i.e. regardless of the mask
                 entries.sort(key=lambda x: (len(x[0]), x[0]))
 
             self._viewTreeBranchId = viewTreeBranchId
@@ -455,30 +615,7 @@ class Vacm:
         indices = viewName
 
         try:
-            entries = self._viewTreeMap[indices]
+            return self._viewTreeMap[indices]
 
         except KeyError:
-            raise error.StatusInformation(errorIndication=errind.notInView)
-
-        accessAllowed = False
-
-        for entry in entries:
-            subtree, ignoredSubOids, included = entry
-
-            if ignoredSubOids:
-                subOids = list(variableName)
-
-                for ignoredSubOid in ignoredSubOids:
-                    subOids[ignoredSubOid] = 0
-
-                normalizedVariableName = subtree.clone(subOids)
-
-            else:
-                normalizedVariableName = variableName
-
-            if subtree.isPrefixOf(normalizedVariableName):
-                accessAllowed = included
-
-        # 3.2.5c
-        if not accessAllowed:
             raise error.StatusInformation(errorIndication=errind.notInView)

@@ -29,15 +29,15 @@ class PaymentMethod:
         Attributes:
             id (UUID):
             gateway (PaymentMethodGateway): The rail holding the mandate. Crypto (NOWPayments) is absent by design — it has
-                no mandate primitive, so those customers are invoiced ahead rather than rebilled (ADR 0011 §6). Example: stripe.
+                no mandate primitive, so those customers are invoiced ahead rather than rebilled (ADR 0011). Example: stripe.
             status (PaymentMethodStatus): Only `active` is chargeable; `pending` means the gateway has not confirmed it yet.
                 Example: active.
             role (PaymentMethodRole): Which job this mandate does for the **organisation**. `primary` is charged first;
                 `backup` is charged immediately if the primary declines; `""` is simply stored.
 
-                ⛔ Replaced `is_default` on 2026-08-22 (owner ruling). That flag was unique per `(org, gateway)`, so an account
-                could hold three simultaneous "defaults" — one per rail — and there was no expressible answer to *"which card
-                pays my invoice?"*. Exactly one `primary` and at most one `backup` exist per organisation. Example: primary.
+                ⛔ Replaced `is_default` on 2026-08-22. That flag was unique per `(org, gateway)`, so an account could hold three
+                simultaneous "defaults" — one per rail — and there was no expressible answer to *"which card pays my invoice?"*.
+                Exactly one `primary` and at most one `backup` exist per organisation. Example: primary.
             removal_blocked_by (PaymentMethodRemovalBlockedBy): Empty when this method may be removed. Otherwise the
                 obligation that keeps the **floor** binding: this is the account's last operational way to pay and the named
                 thing is still going to charge it, so `DELETE` will answer `409`.
@@ -46,17 +46,17 @@ class PaymentMethod:
                 schedule, the reseller programme **and** the crypto election — a client guessing from list length would disable
                 the button for a customer who has cancelled everything and is entitled to remove their card.
             removal_ends_auto_renew (list[PaymentMethodRemovalEndsAutoRenewItem]): The subscriptions that stop renewing
-                **automatically** if this method is removed (P6c-010). Non-empty only when removal is allowed (the crypto
-                election or a stored method that cannot be charged off-session survives) and this is the account's only
-                chargeable mandate: those renewals move to invoice-ahead, so the customer is e-mailed an invoice before each one
-                and pays it by hand. The confirm dialog lists them with their renewal dates.
+                **automatically** if this method is removed. Non-empty only when removal is allowed (the crypto election or a
+                stored method that cannot be charged off-session survives) and this is the account's only chargeable mandate:
+                those renewals move to invoice-ahead, so the customer is e-mailed an invoice before each one and pays it by
+                hand. The confirm dialog lists them with their renewal dates.
             method_type (str): The gateway's own name for what kind of mandate this is — Stripe's `PaymentMethod.type`
                 (`card`, `sepa_debit`, `klarna`, `kakao_pay`, …). Empty on a rail that does not type its mandates (PayPal
                 billing agreements). Example: card.
             can_auto_renew (bool): Whether this mandate can be charged **off-session**, i.e. whether a renewal can be taken
                 without the customer present. `false` means the subscription renews **manually**: the customer is invoiced
                 ahead, reminded on the dunning ladder, and the service is suspended if the invoice goes unpaid — exactly as for
-                a crypto-only customer who holds no mandate at all (ADR 0011 §6).
+                a crypto-only customer who holds no mandate at all (ADR 0011).
 
                 ⛔ Read this rather than inferring it from `method_type`. The capability table is the engine's, it is
                 deliberately conservative, and it is corrected by the gateway when a real charge is refused for reuse — a

@@ -73,13 +73,13 @@ def sync_detailed(
 ) -> Response[Error | ListManagedDatabaseReadCopiesResponse200]:
     """List the database's read copies, where to connect to them and how far behind they are.
 
-     Gated on `databases.view`. P5-211. A read copy is a read-only replica of a PostgreSQL database on
-    its own port of the same host, streamed asynchronously so it never slows a write. It is BOUGHT, not
-    created here: add a `managed_database` basket line with `metadata.read_copy_of` set to this
-    database's id, and it is priced at the plan of the database it copies. `can_add` is false (with the
-    customer-facing `refusal`) for MySQL (read copies need a 3-member cluster), a database that is not
-    available yet, or one at the `limit`. `lag_seconds` is the worst replay lag across the copies;
-    `null` means it could not be read yet, never zero.
+     Gated on `databases.view`.. A read copy is a read-only replica of a PostgreSQL database on its own
+    port of the same host, streamed asynchronously so it never slows a write. It is BOUGHT, not created
+    here: add a `managed_database` basket line with `metadata.read_copy_of` set to this database's id,
+    and it is priced at the plan of the database it copies. `can_add` is false (with the customer-facing
+    `refusal`) for MySQL (read copies need a 3-member cluster), a database that is not available yet, or
+    one at the `limit`. `lag_seconds` is the worst replay lag across the copies; `null` means it could
+    not be read yet, never zero.
 
     Args:
         database_id (UUID):
@@ -110,13 +110,13 @@ def sync(
 ) -> Error | ListManagedDatabaseReadCopiesResponse200 | None:
     """List the database's read copies, where to connect to them and how far behind they are.
 
-     Gated on `databases.view`. P5-211. A read copy is a read-only replica of a PostgreSQL database on
-    its own port of the same host, streamed asynchronously so it never slows a write. It is BOUGHT, not
-    created here: add a `managed_database` basket line with `metadata.read_copy_of` set to this
-    database's id, and it is priced at the plan of the database it copies. `can_add` is false (with the
-    customer-facing `refusal`) for MySQL (read copies need a 3-member cluster), a database that is not
-    available yet, or one at the `limit`. `lag_seconds` is the worst replay lag across the copies;
-    `null` means it could not be read yet, never zero.
+     Gated on `databases.view`.. A read copy is a read-only replica of a PostgreSQL database on its own
+    port of the same host, streamed asynchronously so it never slows a write. It is BOUGHT, not created
+    here: add a `managed_database` basket line with `metadata.read_copy_of` set to this database's id,
+    and it is priced at the plan of the database it copies. `can_add` is false (with the customer-facing
+    `refusal`) for MySQL (read copies need a 3-member cluster), a database that is not available yet, or
+    one at the `limit`. `lag_seconds` is the worst replay lag across the copies; `null` means it could
+    not be read yet, never zero.
 
     Args:
         database_id (UUID):
@@ -142,13 +142,13 @@ async def asyncio_detailed(
 ) -> Response[Error | ListManagedDatabaseReadCopiesResponse200]:
     """List the database's read copies, where to connect to them and how far behind they are.
 
-     Gated on `databases.view`. P5-211. A read copy is a read-only replica of a PostgreSQL database on
-    its own port of the same host, streamed asynchronously so it never slows a write. It is BOUGHT, not
-    created here: add a `managed_database` basket line with `metadata.read_copy_of` set to this
-    database's id, and it is priced at the plan of the database it copies. `can_add` is false (with the
-    customer-facing `refusal`) for MySQL (read copies need a 3-member cluster), a database that is not
-    available yet, or one at the `limit`. `lag_seconds` is the worst replay lag across the copies;
-    `null` means it could not be read yet, never zero.
+     Gated on `databases.view`.. A read copy is a read-only replica of a PostgreSQL database on its own
+    port of the same host, streamed asynchronously so it never slows a write. It is BOUGHT, not created
+    here: add a `managed_database` basket line with `metadata.read_copy_of` set to this database's id,
+    and it is priced at the plan of the database it copies. `can_add` is false (with the customer-facing
+    `refusal`) for MySQL (read copies need a 3-member cluster), a database that is not available yet, or
+    one at the `limit`. `lag_seconds` is the worst replay lag across the copies; `null` means it could
+    not be read yet, never zero.
 
     Args:
         database_id (UUID):
@@ -177,13 +177,13 @@ async def asyncio(
 ) -> Error | ListManagedDatabaseReadCopiesResponse200 | None:
     """List the database's read copies, where to connect to them and how far behind they are.
 
-     Gated on `databases.view`. P5-211. A read copy is a read-only replica of a PostgreSQL database on
-    its own port of the same host, streamed asynchronously so it never slows a write. It is BOUGHT, not
-    created here: add a `managed_database` basket line with `metadata.read_copy_of` set to this
-    database's id, and it is priced at the plan of the database it copies. `can_add` is false (with the
-    customer-facing `refusal`) for MySQL (read copies need a 3-member cluster), a database that is not
-    available yet, or one at the `limit`. `lag_seconds` is the worst replay lag across the copies;
-    `null` means it could not be read yet, never zero.
+     Gated on `databases.view`.. A read copy is a read-only replica of a PostgreSQL database on its own
+    port of the same host, streamed asynchronously so it never slows a write. It is BOUGHT, not created
+    here: add a `managed_database` basket line with `metadata.read_copy_of` set to this database's id,
+    and it is priced at the plan of the database it copies. `can_add` is false (with the customer-facing
+    `refusal`) for MySQL (read copies need a 3-member cluster), a database that is not available yet, or
+    one at the `limit`. `lag_seconds` is the worst replay lag across the copies; `null` means it could
+    not be read yet, never zero.
 
     Args:
         database_id (UUID):

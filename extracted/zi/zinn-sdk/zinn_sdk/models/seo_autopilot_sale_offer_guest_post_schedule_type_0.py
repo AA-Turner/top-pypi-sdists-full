@@ -22,7 +22,7 @@ class SeoAutopilotSaleOfferGuestPostScheduleType0:
         Attributes:
             months (int): The first months that are front-loaded.
             total (int): Guest posts on real sites over those months.
-            then (int): Guest posts every month (after the intro boost
+            then (int): Guest posts every month (after the intro boost, and the steady count the card leads with).
             extra (int): The intro boost: guest posts over those months on top of `then` a month (`total - months * then`).
     """
 

@@ -90,11 +90,11 @@ def sync_detailed(
 ) -> Response[Error | SeoContentRun]:
     """Draw one image from a description on Zinn® credits. Spends credits.
 
-     Needs the `seo.spend` scope (stage X1C, zs-720). The image is drawn in the background by the
-    cheapest image model Zinn® has measured and is metered on the one meter only when it arrived; read
-    it with `getSeoImage`. Refused before anything is spent: no description (`422`), not enough credit
-    for one image, the site's monthly limit or an account not in good standing (`403`). A run that could
-    not be started costs nothing (`503`).
+     Needs the `seo.spend` scope (stage X1C). The image is drawn in the background by the cheapest image
+    model Zinn® has measured and is metered on the one meter only when it arrived; read it with
+    `getSeoImage`. Refused before anything is spent: no description (`422`), not enough credit for one
+    image, the site's monthly limit or an account not in good standing (`403`). A run that could not be
+    started costs nothing (`503`).
 
     Args:
         body (SeoImageInput):
@@ -125,11 +125,11 @@ def sync(
 ) -> Error | SeoContentRun | None:
     """Draw one image from a description on Zinn® credits. Spends credits.
 
-     Needs the `seo.spend` scope (stage X1C, zs-720). The image is drawn in the background by the
-    cheapest image model Zinn® has measured and is metered on the one meter only when it arrived; read
-    it with `getSeoImage`. Refused before anything is spent: no description (`422`), not enough credit
-    for one image, the site's monthly limit or an account not in good standing (`403`). A run that could
-    not be started costs nothing (`503`).
+     Needs the `seo.spend` scope (stage X1C). The image is drawn in the background by the cheapest image
+    model Zinn® has measured and is metered on the one meter only when it arrived; read it with
+    `getSeoImage`. Refused before anything is spent: no description (`422`), not enough credit for one
+    image, the site's monthly limit or an account not in good standing (`403`). A run that could not be
+    started costs nothing (`503`).
 
     Args:
         body (SeoImageInput):
@@ -155,11 +155,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoContentRun]:
     """Draw one image from a description on Zinn® credits. Spends credits.
 
-     Needs the `seo.spend` scope (stage X1C, zs-720). The image is drawn in the background by the
-    cheapest image model Zinn® has measured and is metered on the one meter only when it arrived; read
-    it with `getSeoImage`. Refused before anything is spent: no description (`422`), not enough credit
-    for one image, the site's monthly limit or an account not in good standing (`403`). A run that could
-    not be started costs nothing (`503`).
+     Needs the `seo.spend` scope (stage X1C). The image is drawn in the background by the cheapest image
+    model Zinn® has measured and is metered on the one meter only when it arrived; read it with
+    `getSeoImage`. Refused before anything is spent: no description (`422`), not enough credit for one
+    image, the site's monthly limit or an account not in good standing (`403`). A run that could not be
+    started costs nothing (`503`).
 
     Args:
         body (SeoImageInput):
@@ -188,11 +188,11 @@ async def asyncio(
 ) -> Error | SeoContentRun | None:
     """Draw one image from a description on Zinn® credits. Spends credits.
 
-     Needs the `seo.spend` scope (stage X1C, zs-720). The image is drawn in the background by the
-    cheapest image model Zinn® has measured and is metered on the one meter only when it arrived; read
-    it with `getSeoImage`. Refused before anything is spent: no description (`422`), not enough credit
-    for one image, the site's monthly limit or an account not in good standing (`403`). A run that could
-    not be started costs nothing (`503`).
+     Needs the `seo.spend` scope (stage X1C). The image is drawn in the background by the cheapest image
+    model Zinn® has measured and is metered on the one meter only when it arrived; read it with
+    `getSeoImage`. Refused before anything is spent: no description (`422`), not enough credit for one
+    image, the site's monthly limit or an account not in good standing (`403`). A run that could not be
+    started costs nothing (`503`).
 
     Args:
         body (SeoImageInput):

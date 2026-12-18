@@ -23,7 +23,7 @@ class SeoAutopilotAccessPlatform:
         platform (SeoAutopilotAccessPlatformPlatform):
         role (SeoAutopilotAccessPlatformRole):
         identity_kind (SeoAutopilotAccessPlatformIdentityKind):
-        identity (str): The address
+        identity (str): The address, Business portfolio ID or profile the customer adds.
         invite_url (str):
         state (SeoAutopilotAccessPlatformState):
         item_id (None | UUID):

@@ -471,6 +471,61 @@ class TestOptimizationsShowOverHTTP:
         assert re.search(r"Reflection · claude-opus-5-5\s+5 calls\s+\$4\.82", out)
         assert re.search(r"Rollout · judge · typesafe/jev-latest\s+26,303 calls, 5 unpriced\s+at least <\$0\.0001", out)
 
+    # One setting set apart, as a hosted run's effective config and a local run's
+    # recorded config each state it. Serve answers the config as JSON text.
+    _HOSTED_CONFIG = {
+        "max_metric_calls": 120,
+        "reflection_model": "openai/gpt-4o",
+        "reflection_sampling": {"temperature": 1.0},
+        "candidate_selection_strategy": "pareto",
+        "reflection_minibatch_size": 6,
+        "seed": 0,
+        "component_selector": "round_robin",
+        "perfect_score": 1.0,
+        "skip_perfect_score": True,
+        "use_merge": True,
+        "max_merge_invocations": 5,
+        "add_format_failure_as_feedback": False,
+    }
+    _LOCAL_CONFIG = {
+        **_HOSTED_CONFIG,
+        "reflection_minibatch_size": None,
+        "batch_sampler": "FailureWeightedSampler",
+        "failure_score": 0.0,
+        "log_dir": "runs/mb6",
+        "components": [{"name": "predict", "inputs": ["question"], "outputs": ["answer"]}],
+    }
+
+    def _settings_text(self, mock_client, capsys, config: dict) -> list[str]:
+        mock_client.get.return_value = {"run_id": "op_abc", "status": "completed", "config": json.dumps(config)}
+        handle_show(mock_client, _build_parser().parse_args(["optimizations", "show", "op_abc", "--text"]))
+        out = capsys.readouterr().out
+        assert "Settings:" in out
+        return out.split("Settings:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+
+    def test_text_prints_hosted_and_local_settings_in_one_shape(self, mock_client, capsys):
+        hosted = self._settings_text(mock_client, capsys, self._HOSTED_CONFIG)
+        local = self._settings_text(mock_client, capsys, self._LOCAL_CONFIG)
+
+        def keys(lines: list[str]) -> list[str]:
+            return [line.split()[0] for line in lines]
+
+        # The settings both runs hold print in one order, so the two read side by side.
+        shared = [key for key in keys(local) if key in keys(hosted)]
+        assert shared == keys(hosted)
+        assert keys(hosted)[:3] == ["max_metric_calls", "reflection_model", "reflection_sampling"]
+        assert re.search(r"^  reflection_minibatch_size\s+6$", "\n".join(hosted), re.M)
+        assert re.search(r"^  reflection_minibatch_size\s+none$", "\n".join(local), re.M)
+        assert re.search(r"^  batch_sampler\s+FailureWeightedSampler$", "\n".join(local), re.M)
+        assert re.search(r'^  reflection_sampling\s+\{"temperature": 1\.0\}$', "\n".join(local), re.M)
+        assert re.search(r"^  log_dir\s+runs/mb6$", "\n".join(local), re.M)
+        assert "components" not in keys(local), "the program's components are not a setting"
+
+    def test_text_says_when_a_run_recorded_no_settings(self, mock_client, capsys):
+        mock_client.get.return_value = {"run_id": "op_abc", "status": "completed", "config": "{}"}
+        handle_show(mock_client, _build_parser().parse_args(["optimizations", "show", "op_abc", "--text"]))
+        assert "Settings: none recorded" in capsys.readouterr().out
+
     @pytest.mark.parametrize(
         ("cost", "shown"),
         [

@@ -11,9 +11,9 @@ T = TypeVar("T", bound="AdsBuildPrefill")
 
 @_attrs_define
 class AdsBuildPrefill:
-    """The AI's pre-fill (offer, brand, products, sitelinks, callouts). Full reads only. za-328: `offer_seeded` is true
-    when the pre-fill's `offer` seeded an empty brief; a clause of it the customer leaves unchanged backs no offer line
-    unless the page states it.
+    """The AI's pre-fill (offer, brand, products, sitelinks, callouts). Full reads only.: `offer_seeded` is true when the
+    pre-fill's `offer` seeded an empty brief; a clause of it the customer leaves unchanged backs no offer line unless
+    the page states it.
 
     """
 

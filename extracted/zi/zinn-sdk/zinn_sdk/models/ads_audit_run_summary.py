@@ -34,9 +34,9 @@ class AdsAuditRunSummary:
         failed (int | Unset):
         found (AdsAuditRunSummaryFound | Unset):
         read (AdsAuditRunSummaryRead | Unset):
-        failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️, owner ruling
-            2026-09-03: when an AI call fails, tell the customer whether the **provider** is down or whether **their own**
-            account with that provider needs attention, and link that provider's own status board in a new tab.
+        failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️, when an AI call
+            fails, tell the customer whether the **provider** is down or whether **their own** account with that provider
+            needs attention, and link that provider's own status board in a new tab.
 
             ⛔⛔ The vendor is named only when the CUSTOMER chose it — an AI provider they may hold the key for, their Stripe,
             their Xero, their own mail server. The suppliers *we* chose (hosting, compute, CDN, network) are never named:
@@ -44,32 +44,31 @@ class AdsAuditRunSummary:
             to blame, and gives them nothing they can act on. The registry behind this is default-deny, so an unregistered
             vendor is silent rather than exposed.
         skipped_learning (int | Unset): Proposals a learning rule held (nothing sent or queued).
-        learning_held (AdsAuditRunSummaryLearningHeld | Unset): za-326: the proposals a learning rule held, per rule
-            code — `bid_strategy` (our 14-day freeze after a bid-strategy switch), `meta_learning_phase` (Meta reports the
-            ad set as learning), `tiktok_learning_phase` (TikTok's first 7 days / 25 results). Each network's rule comes
-            from the network registry; a Google negative or exclusion is never held (Google: targeting changes never trigger
+        learning_held (AdsAuditRunSummaryLearningHeld | Unset): The proposals a learning rule held, per rule code —
+            `bid_strategy` (our 14-day freeze after a bid-strategy switch), `meta_learning_phase` (Meta reports the ad set
+            as learning), `tiktok_learning_phase` (TikTok's first 7 days / 25 results). Each network's rule comes from the
+            network registry; a Google negative or exclusion is never held (Google: targeting changes never trigger
             Learning). Absent when none.
         sanity_unchecked (AdsAuditRunSummarySanityUnchecked | Unset): ZA323-r2: the keyword sweep and the shield check
-            (za-323) did not run on this network because it reports no keyword-targeting rows or search terms
-            (`x_no_targeting_read` on X). ZA323-FU: `held_<reason>` (`held` for another reason) when the za-116 tracking
-            hold stopped the whole audit; never on Meta or LinkedIn, which have no keywords. ZA323-GAPS: `names_unread` when
-            the sweep ran only PARTLY — the account's rival names could not be read, so at least one one-word or rival
-            keyword was not judged (fragments still were). Absent where they ran in full. Every keyword WRITE is still
-            judged by the gate.
-        waste (AdsAuditRunSummaryWaste | Unset): za-331: the waste check on this network — every search judged by the
-            za-325 judge (`guards.classify` with the OFFERFIT verdict and the account's maturity), the same one the Google
-            audit uses; a search sharing a word with a converting search is no longer exempt. Zero counts are omitted.
-            `unavailable` (with `unavailable_source`) means the network reports no search terms at all
-            (`noSearchTermReport`: Pinterest, X, ChatGPT Ads, LinkedIn, Meta) — "could not see", never a 0 — and then
-            `read.search_terms` is absent. `basis: keyword` with `keywords` means keyword-level figures (Pinterest's KEYWORD
-            targeting breakdown, the only network whose rows are keywords) were judged instead, never called search terms;
-            on the others `basis` stays `search_term` and `keywords` is absent. `pending`: the network builds the report
-            asynchronously (Amazon) and the next audit reads it (`read.search_terms` is absent meanwhile). `read_only`:
-            waste found on a network Zinn® Ads does not change yet, so nothing was sent. `offer`: `checked`, `skipped` (not
-            in good standing: nothing spent, data-proven waste only) or `blind`.
-        search_term_report (AdsAuditRunSummarySearchTermReport | Unset): za-331: Amazon's search-term report handle
-            while Amazon builds it; the next audit polls that same report (never a second request).
-        placements (AdsAuditRunSummaryPlacements | Unset): za-331: the placement review on a network that serves ads on
+            did not run on this network because it reports no keyword-targeting rows or search terms (`x_no_targeting_read`
+            on X). ZA323-FU: `held_<reason>` (`held` for another reason) when the tracking hold stopped the whole audit;
+            never on Meta or LinkedIn, which have no keywords. ZA323-GAPS: `names_unread` when the sweep ran only PARTLY —
+            the account's rival names could not be read, so at least one one-word or rival keyword was not judged (fragments
+            still were). Absent where they ran in full. Every keyword WRITE is still judged by the gate.
+        waste (AdsAuditRunSummaryWaste | Unset): The waste check on this network — every search judged by the judge
+            (`guards.classify` with the OFFERFIT verdict and the account's maturity), the same one the Google audit uses; a
+            search sharing a word with a converting search is no longer exempt. Zero counts are omitted. `unavailable` (with
+            `unavailable_source`) means the network reports no search terms at all (`noSearchTermReport`: Pinterest, X,
+            ChatGPT Ads, LinkedIn, Meta) — "could not see", never a 0 — and then `read.search_terms` is absent. `basis:
+            keyword` with `keywords` means keyword-level figures (Pinterest's KEYWORD targeting breakdown, the only network
+            whose rows are keywords) were judged instead, never called search terms; on the others `basis` stays
+            `search_term` and `keywords` is absent. `pending`: the network builds the report asynchronously (Amazon) and the
+            next audit reads it (`read.search_terms` is absent meanwhile). `read_only`: waste found on a network Zinn® Ads
+            does not change yet, so nothing was sent. `offer`: `checked`, `skipped` (not in good standing: nothing spent,
+            data-proven waste only) or `blind`.
+        search_term_report (AdsAuditRunSummarySearchTermReport | Unset): Amazon's search-term report handle while Amazon
+            builds it; the next audit polls that same report (never a second request).
+        placements (AdsAuditRunSummaryPlacements | Unset): The placement review on a network that serves ads on
             placements outside its own surface — the LinkedIn Audience Network per campaign, X Audience Platform per line
             item, every Meta placement per ad set. A placement that spent, recorded no conversion and has had the clicks or
             the spend the account's maturity says should have bought one is a finding; below that it is `learning`; one

@@ -64,14 +64,14 @@ def sync_detailed(
 ) -> Response[Error | SeoDataSources]:
     """The SEO data sources this site can connect, its keys, what it tracks and the latest values.
 
-     Zinn® SEO stage C2 (zs-500…zs-509). Every source the site owner can bring their OWN account for —
-    Ahrefs (the free Domain Rating key, or a Site Explorer API key), Majestic, Moz, Semrush, SE Ranking,
-    Open PageRank — plus Zinn® Authority (our DataForSEO backlink data on Zinn® credits): their metrics,
-    attribution, where to get a key and the unit each vendor counts in. Then the organization's
-    connected keys (never the key itself — its last four characters, status and the allowance the vendor
-    last reported, with the time it was read), this site's feeds (shown and tracked metrics, alert
-    rules, cadence, state), its domains (itself and competitors) and the two most recent values of every
-    metric. Free. Needs `seo.read`.
+     Zinn® SEO. Every source the site owner can bring their OWN account for — Ahrefs (the free Domain
+    Rating key, or a Site Explorer API key), Majestic, Moz, Semrush, SE Ranking, Open PageRank — plus
+    Zinn® Authority (our DataForSEO backlink data on Zinn® credits): their metrics, attribution, where
+    to get a key and the unit each vendor counts in. Then the organization's connected keys (never the
+    key itself — its last four characters, status and the allowance the vendor last reported, with the
+    time it was read), this site's feeds (shown and tracked metrics, alert rules, cadence, state), its
+    domains (itself and competitors) and the two most recent values of every metric. Free. Needs
+    `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -96,14 +96,14 @@ def sync(
 ) -> Error | SeoDataSources | None:
     """The SEO data sources this site can connect, its keys, what it tracks and the latest values.
 
-     Zinn® SEO stage C2 (zs-500…zs-509). Every source the site owner can bring their OWN account for —
-    Ahrefs (the free Domain Rating key, or a Site Explorer API key), Majestic, Moz, Semrush, SE Ranking,
-    Open PageRank — plus Zinn® Authority (our DataForSEO backlink data on Zinn® credits): their metrics,
-    attribution, where to get a key and the unit each vendor counts in. Then the organization's
-    connected keys (never the key itself — its last four characters, status and the allowance the vendor
-    last reported, with the time it was read), this site's feeds (shown and tracked metrics, alert
-    rules, cadence, state), its domains (itself and competitors) and the two most recent values of every
-    metric. Free. Needs `seo.read`.
+     Zinn® SEO. Every source the site owner can bring their OWN account for — Ahrefs (the free Domain
+    Rating key, or a Site Explorer API key), Majestic, Moz, Semrush, SE Ranking, Open PageRank — plus
+    Zinn® Authority (our DataForSEO backlink data on Zinn® credits): their metrics, attribution, where
+    to get a key and the unit each vendor counts in. Then the organization's connected keys (never the
+    key itself — its last four characters, status and the allowance the vendor last reported, with the
+    time it was read), this site's feeds (shown and tracked metrics, alert rules, cadence, state), its
+    domains (itself and competitors) and the two most recent values of every metric. Free. Needs
+    `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -124,14 +124,14 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoDataSources]:
     """The SEO data sources this site can connect, its keys, what it tracks and the latest values.
 
-     Zinn® SEO stage C2 (zs-500…zs-509). Every source the site owner can bring their OWN account for —
-    Ahrefs (the free Domain Rating key, or a Site Explorer API key), Majestic, Moz, Semrush, SE Ranking,
-    Open PageRank — plus Zinn® Authority (our DataForSEO backlink data on Zinn® credits): their metrics,
-    attribution, where to get a key and the unit each vendor counts in. Then the organization's
-    connected keys (never the key itself — its last four characters, status and the allowance the vendor
-    last reported, with the time it was read), this site's feeds (shown and tracked metrics, alert
-    rules, cadence, state), its domains (itself and competitors) and the two most recent values of every
-    metric. Free. Needs `seo.read`.
+     Zinn® SEO. Every source the site owner can bring their OWN account for — Ahrefs (the free Domain
+    Rating key, or a Site Explorer API key), Majestic, Moz, Semrush, SE Ranking, Open PageRank — plus
+    Zinn® Authority (our DataForSEO backlink data on Zinn® credits): their metrics, attribution, where
+    to get a key and the unit each vendor counts in. Then the organization's connected keys (never the
+    key itself — its last four characters, status and the allowance the vendor last reported, with the
+    time it was read), this site's feeds (shown and tracked metrics, alert rules, cadence, state), its
+    domains (itself and competitors) and the two most recent values of every metric. Free. Needs
+    `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -154,14 +154,14 @@ async def asyncio(
 ) -> Error | SeoDataSources | None:
     """The SEO data sources this site can connect, its keys, what it tracks and the latest values.
 
-     Zinn® SEO stage C2 (zs-500…zs-509). Every source the site owner can bring their OWN account for —
-    Ahrefs (the free Domain Rating key, or a Site Explorer API key), Majestic, Moz, Semrush, SE Ranking,
-    Open PageRank — plus Zinn® Authority (our DataForSEO backlink data on Zinn® credits): their metrics,
-    attribution, where to get a key and the unit each vendor counts in. Then the organization's
-    connected keys (never the key itself — its last four characters, status and the allowance the vendor
-    last reported, with the time it was read), this site's feeds (shown and tracked metrics, alert
-    rules, cadence, state), its domains (itself and competitors) and the two most recent values of every
-    metric. Free. Needs `seo.read`.
+     Zinn® SEO. Every source the site owner can bring their OWN account for — Ahrefs (the free Domain
+    Rating key, or a Site Explorer API key), Majestic, Moz, Semrush, SE Ranking, Open PageRank — plus
+    Zinn® Authority (our DataForSEO backlink data on Zinn® credits): their metrics, attribution, where
+    to get a key and the unit each vendor counts in. Then the organization's connected keys (never the
+    key itself — its last four characters, status and the allowance the vendor last reported, with the
+    time it was read), this site's feeds (shown and tracked metrics, alert rules, cadence, state), its
+    domains (itself and competitors) and the two most recent values of every metric. Free. Needs
+    `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

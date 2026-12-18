@@ -770,33 +770,38 @@ def _say_own_exit(argv: list[str] | None, status: int, message: str) -> int:
 
 #: Copies of `json_errors.ROOT_VALUE_OPTIONS` and `json_errors.PASS_THROUGH_COMMANDS` (stdlib only).
 ROOT_VALUE_OPTIONS = frozenset({"--base-url", "--spool-dir"})
-PASS_THROUGH_COMMANDS: dict[tuple[str, ...], frozenset[str]] = {
-    ("exec",): frozenset({
+PASS_THROUGH_COMMANDS: dict[tuple[str, ...], tuple[int, frozenset[str]]] = {
+    ("exec",): (0, frozenset({
         "--authored-by", "--config", "--config-file", "--config-input", "--cwd", "--description", "--experiment",
         "--external-id", "--input", "--intent", "--launcher", "--name", "--output", "--outputs", "--parent",
         "--project", "--relation", "--slug", "--stage", "--tag", "--token-ttl", "--venv",
-    }),
-    ("run", "resume"): frozenset({"--checkpoint", "--config", "--download-to", "--rewind-to", "--token-ttl"}),
+    })),
+    ("run", "resume"): (1, frozenset({"--checkpoint", "--config", "--download-to", "--rewind-to", "--token-ttl"})),
 }
 
 
 def _has_own_json(argv: list[str] | None) -> bool:
     """Does `probe <argv>` ask for `--json` in its own words: before `--`, and for a pass-through command
-    before its first argument, option values skipped (`json_errors.get_own_args`; stdlib only, so copied)?"""
+    before the first bare word past its leading arguments, option values skipped (`json_errors.get_own_args`; stdlib only, so copied)?"""
     own = list(argv or ())
     own = own[: own.index("--")] if "--" in own else own
     words: list[str] = []
-    is_value = False
+    is_value, leading = False, 0
     for index, token in enumerate(own):
         if is_value:
             is_value = False
             continue
         if token.startswith("-"):
-            is_value = token in PASS_THROUGH_COMMANDS.get(tuple(words), () if words else ROOT_VALUE_OPTIONS)
+            command = PASS_THROUGH_COMMANDS.get(tuple(words))
+            is_value = token in (command[1] if command else () if words else ROOT_VALUE_OPTIONS)
             continue
-        if tuple(words) in PASS_THROUGH_COMMANDS:
+        command = PASS_THROUGH_COMMANDS.get(tuple(words))
+        if command is not None and leading == command[0]:
             own = own[:index]
             break
+        if command is not None:  # one of its own arguments (`run resume RUN`)
+            leading += 1
+            continue
         words.append(token)
     return "--json" in own
 

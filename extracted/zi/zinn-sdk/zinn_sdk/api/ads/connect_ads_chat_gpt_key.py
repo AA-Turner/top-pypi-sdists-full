@@ -85,7 +85,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ConnectAdsChatGptKeyBody,
 ) -> Response[ConnectAdsChatGptKeyResponse201 | Error]:
-    """Connect ChatGPT Ads with an Advertiser API key (za-318).
+    """Connect ChatGPT Ads with an Advertiser API key.
 
      Gated on `ads.manage`. ChatGPT Ads (OpenAI) has no OAuth app open to us (OpenAI publishes no client
     registration for its `AdsOAuth` scheme; it is the API-partner path), so the customer pastes an
@@ -93,13 +93,13 @@ def sync_detailed(
     is read against OpenAI's `GET /v1/ad_account` at once and kept in Vault as the grant (never in the
     database, never echoed); the answer is the grant id the ordinary account picker reads
     (`listAdsConnectChatGPTAccounts`). A value that cannot be a key is a `422` `netBadKey` before any
-    call. A key OpenAI refuses still answers a grant whose picker carries the §2.57 `failure` (a
-    rejected key links the keys page). Not gated on "Coming soon" (that gates the dashboard's offer).
-    ChatGPT Ads writes (an ad group paused or resumed, a campaign's daily spend limit) are ON for a
-    customer's own connection (owner 2026-11-09): an approved change goes through the approve-first
-    queue, ceilings and Undo. The emergency switch `ZINN_ADS_CHATGPT_WRITES` set to anything but `on`
-    (or unset) refuses every write `chatgptWritesOff`, and a house connection (the platform org or a
-    staff org) is always refused the same way; nothing reaches OpenAI when refused.
+    call. A key OpenAI refuses still answers a grant whose picker carries the `failure` (a rejected key
+    links the keys page). Not gated on "Coming soon" (that gates the dashboard's offer). ChatGPT Ads
+    writes (an ad group paused or resumed, a campaign's daily spend limit) are ON for a customer's own
+    connection: an approved change goes through the approve-first queue, ceilings and Undo. The
+    emergency switch `ZINN_ADS_CHATGPT_WRITES` set to anything but `on` (or unset) refuses every write
+    `chatgptWritesOff`, and a house connection (the platform org or a staff org) is always refused the
+    same way; nothing reaches OpenAI when refused.
 
     Args:
         body (ConnectAdsChatGptKeyBody):
@@ -128,7 +128,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ConnectAdsChatGptKeyBody,
 ) -> ConnectAdsChatGptKeyResponse201 | Error | None:
-    """Connect ChatGPT Ads with an Advertiser API key (za-318).
+    """Connect ChatGPT Ads with an Advertiser API key.
 
      Gated on `ads.manage`. ChatGPT Ads (OpenAI) has no OAuth app open to us (OpenAI publishes no client
     registration for its `AdsOAuth` scheme; it is the API-partner path), so the customer pastes an
@@ -136,13 +136,13 @@ def sync(
     is read against OpenAI's `GET /v1/ad_account` at once and kept in Vault as the grant (never in the
     database, never echoed); the answer is the grant id the ordinary account picker reads
     (`listAdsConnectChatGPTAccounts`). A value that cannot be a key is a `422` `netBadKey` before any
-    call. A key OpenAI refuses still answers a grant whose picker carries the §2.57 `failure` (a
-    rejected key links the keys page). Not gated on "Coming soon" (that gates the dashboard's offer).
-    ChatGPT Ads writes (an ad group paused or resumed, a campaign's daily spend limit) are ON for a
-    customer's own connection (owner 2026-11-09): an approved change goes through the approve-first
-    queue, ceilings and Undo. The emergency switch `ZINN_ADS_CHATGPT_WRITES` set to anything but `on`
-    (or unset) refuses every write `chatgptWritesOff`, and a house connection (the platform org or a
-    staff org) is always refused the same way; nothing reaches OpenAI when refused.
+    call. A key OpenAI refuses still answers a grant whose picker carries the `failure` (a rejected key
+    links the keys page). Not gated on "Coming soon" (that gates the dashboard's offer). ChatGPT Ads
+    writes (an ad group paused or resumed, a campaign's daily spend limit) are ON for a customer's own
+    connection: an approved change goes through the approve-first queue, ceilings and Undo. The
+    emergency switch `ZINN_ADS_CHATGPT_WRITES` set to anything but `on` (or unset) refuses every write
+    `chatgptWritesOff`, and a house connection (the platform org or a staff org) is always refused the
+    same way; nothing reaches OpenAI when refused.
 
     Args:
         body (ConnectAdsChatGptKeyBody):
@@ -166,7 +166,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ConnectAdsChatGptKeyBody,
 ) -> Response[ConnectAdsChatGptKeyResponse201 | Error]:
-    """Connect ChatGPT Ads with an Advertiser API key (za-318).
+    """Connect ChatGPT Ads with an Advertiser API key.
 
      Gated on `ads.manage`. ChatGPT Ads (OpenAI) has no OAuth app open to us (OpenAI publishes no client
     registration for its `AdsOAuth` scheme; it is the API-partner path), so the customer pastes an
@@ -174,13 +174,13 @@ async def asyncio_detailed(
     is read against OpenAI's `GET /v1/ad_account` at once and kept in Vault as the grant (never in the
     database, never echoed); the answer is the grant id the ordinary account picker reads
     (`listAdsConnectChatGPTAccounts`). A value that cannot be a key is a `422` `netBadKey` before any
-    call. A key OpenAI refuses still answers a grant whose picker carries the §2.57 `failure` (a
-    rejected key links the keys page). Not gated on "Coming soon" (that gates the dashboard's offer).
-    ChatGPT Ads writes (an ad group paused or resumed, a campaign's daily spend limit) are ON for a
-    customer's own connection (owner 2026-11-09): an approved change goes through the approve-first
-    queue, ceilings and Undo. The emergency switch `ZINN_ADS_CHATGPT_WRITES` set to anything but `on`
-    (or unset) refuses every write `chatgptWritesOff`, and a house connection (the platform org or a
-    staff org) is always refused the same way; nothing reaches OpenAI when refused.
+    call. A key OpenAI refuses still answers a grant whose picker carries the `failure` (a rejected key
+    links the keys page). Not gated on "Coming soon" (that gates the dashboard's offer). ChatGPT Ads
+    writes (an ad group paused or resumed, a campaign's daily spend limit) are ON for a customer's own
+    connection: an approved change goes through the approve-first queue, ceilings and Undo. The
+    emergency switch `ZINN_ADS_CHATGPT_WRITES` set to anything but `on` (or unset) refuses every write
+    `chatgptWritesOff`, and a house connection (the platform org or a staff org) is always refused the
+    same way; nothing reaches OpenAI when refused.
 
     Args:
         body (ConnectAdsChatGptKeyBody):
@@ -207,7 +207,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ConnectAdsChatGptKeyBody,
 ) -> ConnectAdsChatGptKeyResponse201 | Error | None:
-    """Connect ChatGPT Ads with an Advertiser API key (za-318).
+    """Connect ChatGPT Ads with an Advertiser API key.
 
      Gated on `ads.manage`. ChatGPT Ads (OpenAI) has no OAuth app open to us (OpenAI publishes no client
     registration for its `AdsOAuth` scheme; it is the API-partner path), so the customer pastes an
@@ -215,13 +215,13 @@ async def asyncio(
     is read against OpenAI's `GET /v1/ad_account` at once and kept in Vault as the grant (never in the
     database, never echoed); the answer is the grant id the ordinary account picker reads
     (`listAdsConnectChatGPTAccounts`). A value that cannot be a key is a `422` `netBadKey` before any
-    call. A key OpenAI refuses still answers a grant whose picker carries the §2.57 `failure` (a
-    rejected key links the keys page). Not gated on "Coming soon" (that gates the dashboard's offer).
-    ChatGPT Ads writes (an ad group paused or resumed, a campaign's daily spend limit) are ON for a
-    customer's own connection (owner 2026-11-09): an approved change goes through the approve-first
-    queue, ceilings and Undo. The emergency switch `ZINN_ADS_CHATGPT_WRITES` set to anything but `on`
-    (or unset) refuses every write `chatgptWritesOff`, and a house connection (the platform org or a
-    staff org) is always refused the same way; nothing reaches OpenAI when refused.
+    call. A key OpenAI refuses still answers a grant whose picker carries the `failure` (a rejected key
+    links the keys page). Not gated on "Coming soon" (that gates the dashboard's offer). ChatGPT Ads
+    writes (an ad group paused or resumed, a campaign's daily spend limit) are ON for a customer's own
+    connection: an approved change goes through the approve-first queue, ceilings and Undo. The
+    emergency switch `ZINN_ADS_CHATGPT_WRITES` set to anything but `on` (or unset) refuses every write
+    `chatgptWritesOff`, and a house connection (the platform org or a staff org) is always refused the
+    same way; nothing reaches OpenAI when refused.
 
     Args:
         body (ConnectAdsChatGptKeyBody):

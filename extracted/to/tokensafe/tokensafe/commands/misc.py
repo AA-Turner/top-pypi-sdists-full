@@ -266,6 +266,32 @@ def handle_doctor(command: str, args: List[str], cli: Any) -> None:
             print("\n" + _prompt_audit.render(_report))
         return
 
+    # `doctor --hook-budget` measures model-visible hook injections against
+    # token budgets. Read-only: report first, exit 1 only with --strict.
+    if "--hook-budget" in args or "hook-budget" in args:
+        from tokensafe import hook_budget as _hook_budget
+        _baseline = None
+        for _i, _arg in enumerate(args):
+            if _arg == "--baseline" and _i + 1 < len(args):
+                _baseline = args[_i + 1]
+            elif _arg.startswith("--baseline="):
+                _baseline = _arg.split("=", 1)[1]
+            elif _arg == "--budgets" and _i + 1 < len(args):
+                _hook_budget.DEFAULT_BUDGETS.update(_hook_budget.load_budgets(args[_i + 1]))
+            elif _arg.startswith("--budgets="):
+                _hook_budget.DEFAULT_BUDGETS.update(_hook_budget.load_budgets(_arg.split("=", 1)[1]))
+        _payload = _hook_budget.report_payload(
+            _hook_budget.measure_hook_payloads(),
+            baseline=_hook_budget.load_baseline(_baseline),
+        )
+        if "--json" in args:
+            print(json.dumps(_payload, indent=2, ensure_ascii=False))
+        else:
+            print(_hook_budget.render_report(_payload))
+        if "--strict" in args and not _payload.get("gate_ok"):
+            sys.exit(1)
+        return
+
     if "--fix" in args:
         print("\n\033[1m\033[36m🔧 TOKENSAFE ENVIRONMENT AUTO-FIX 🔧\033[0m\n")
         if os.name == "nt":
@@ -280,7 +306,7 @@ def handle_doctor(command: str, args: List[str], cli: Any) -> None:
                     print(f"  \033[32m✔\033[0m removed duplicate {item['channel']} copy: {where}")
             except Exception as exc:
                 print(f"  \033[33m⚠\033[0m duplicate cleanup failed: {exc}")
-        fix_res = EnvironmentAuditor.auto_fix()
+        fix_res = EnvironmentAuditor.auto_fix(dry_run="--dry-run" in args)
         for item in fix_res.get("fixed", []):
             print(f"  \033[32m✔\033[0m {item}")
         for item in fix_res.get("skipped", []):
@@ -309,6 +335,48 @@ def handle_doctor(command: str, args: List[str], cli: Any) -> None:
         print()
 
     print(EnvironmentAuditor.format_cli_report())
+    # Guard coverage: scanned vs blocked, so "nothing to block" is distinguishable
+    # from "the guard never ran".
+    try:
+        from tokensafe.guard_telemetry import format_line as _guard_scan_line
+        print("\n\033[1m\033[36m\U0001f6e1\ufe0f GUARD SCANS \U0001f6e1\ufe0f\033[0m")
+        print("  " + _guard_scan_line())
+        print()
+    except Exception:
+        pass
+    # MCP registration: which tool prefix the host actually exposes, and how
+    # many calls the server answered with `unknown tool` in the last 7 days.
+    try:
+        _reg = EnvironmentAuditor.antigravity_registration()
+        _prefixes = ", ".join(p + "*" for p in _reg.get("prefixes") or []) or "not registered"
+        _unknown = 0
+        try:
+            from tokensafe.metrics import MetricsTracker as _MT
+            from tokensafe.timeutil import utc_cutoff_iso as _cutoff
+            _unknown = _MT().count_all_events("UNKNOWN_TOOL", _cutoff(days=7))
+        except Exception:
+            pass
+        print("\n\033[1m\033[36m\U0001f50c MCP REGISTRATION \U0001f50c\033[0m")
+        print(f"  Antigravity tool prefix: {_prefixes}")
+        print(f"  unknown tool calls (7d): {_unknown}")
+        if _reg.get("double"):
+            print("  \033[33m\u26a0\033[0m TokenSafe MCP is registered twice (plugin + user-level): run `tokensafe doctor --fix`")
+        elif not _reg.get("prefixes") and not _reg.get("plugin_disabled"):
+            print("  \033[33m\u26a0\033[0m TokenSafe MCP server is not registered for Antigravity: run `tokensafe repair`")
+        if _unknown:
+            print("  \033[33m\u26a0\033[0m The host advertised a tool name the server does not know \u2014 check the prefix above")
+        print()
+    except Exception:
+        pass
+    # Duplicate MCP registrations for one host: hygiene, not token savings.
+    try:
+        from tokensafe import mcp_duplicates as _mcp_dups
+        _dups = EnvironmentAuditor.duplicate_mcp_servers()
+        print("\n\033[1m\033[36m\U0001f9f9 DUPLICATE MCP SERVERS \U0001f9f9\033[0m")
+        print(_mcp_dups.format_duplicates(_dups))
+        print()
+    except Exception:
+        pass
     if "--prod" in args:
         if "--fix" in args:
             fixed_perms = EnvironmentAuditor.fix_prod_permissions()

@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | UndoAdsPageFixResponse202]:
-    """Put the snapshot back (za-210, one click, 30 days).
+    """Put the snapshot back (one click, 30 days).
 
      Gated on `ads.manage`, audit-logged. Writes the whole original page back, byte-exact, only over the
     file exactly as the fix wrote it — a later edit is kept (`pageFixChangedSince`). 422
@@ -120,7 +120,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | UndoAdsPageFixResponse202 | None:
-    """Put the snapshot back (za-210, one click, 30 days).
+    """Put the snapshot back (one click, 30 days).
 
      Gated on `ads.manage`, audit-logged. Writes the whole original page back, byte-exact, only over the
     file exactly as the fix wrote it — a later edit is kept (`pageFixChangedSince`). 422
@@ -151,7 +151,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | UndoAdsPageFixResponse202]:
-    """Put the snapshot back (za-210, one click, 30 days).
+    """Put the snapshot back (one click, 30 days).
 
      Gated on `ads.manage`, audit-logged. Writes the whole original page back, byte-exact, only over the
     file exactly as the fix wrote it — a later edit is kept (`pageFixChangedSince`). 422
@@ -185,7 +185,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | UndoAdsPageFixResponse202 | None:
-    """Put the snapshot back (za-210, one click, 30 days).
+    """Put the snapshot back (one click, 30 days).
 
      Gated on `ads.manage`, audit-logged. Writes the whole original page back, byte-exact, only over the
     file exactly as the fix wrote it — a later edit is kept (`pageFixChangedSince`). 422

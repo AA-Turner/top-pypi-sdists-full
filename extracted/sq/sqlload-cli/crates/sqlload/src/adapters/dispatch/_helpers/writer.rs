@@ -6,6 +6,7 @@ use crate::adapters::contract::models::WriteTarget;
 use crate::adapters::contract::types::TableWriter;
 use crate::adapters::dispatch::models::Writer;
 use crate::loader::errors::LoaderError;
+use crate::memory_budget::models::MergeRoute;
 
 impl TableWriter for Writer {
     fn writes_directly(&self) -> bool {
@@ -143,6 +144,17 @@ impl TableWriter for Writer {
         match self {
             Writer::DuckDb(writer) => writer.own_memory_limit(),
             _ => None,
+        }
+    }
+
+    async fn merge_route(
+        &mut self,
+        query: Option<String>,
+        table: (&str, bool),
+    ) -> Result<MergeRoute, LoaderError> {
+        match self {
+            Writer::DuckDb(writer) => writer.merge_route(query, table).await,
+            _ => Ok(MergeRoute::InPlace),
         }
     }
 

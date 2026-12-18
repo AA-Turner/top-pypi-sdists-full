@@ -64,10 +64,9 @@ def sync_detailed(
      Identical to `listProductLines`, plus every line marked **in-app-only** — sold, but never promoted
     on the public site.
 
-    ⚖️ **Owner ruling, 2026-08-16:** email is not a product we sell. It is free with every domain
-    registered with us or transferred in. Email for a domain registered *somewhere else* stays
-    purchasable *"only form inside the app"* and is not promoted on the frontend, so the `mail` line is
-    served here and **not** by `listProductLines`.
+    Email is not a product we sell. It is free with every domain registered with us or transferred in.
+    Email for a domain registered *somewhere else* stays purchasable *"only form inside the app"* and is
+    not promoted on the frontend, so the `mail` line is served here and **not** by `listProductLines`.
 
     The `seo_services` line is omitted while the staff launch switch `seo_services_sale` ("SEO services
     open for sale") is off for the caller's organisation. It ships off.
@@ -103,10 +102,9 @@ def sync(
      Identical to `listProductLines`, plus every line marked **in-app-only** — sold, but never promoted
     on the public site.
 
-    ⚖️ **Owner ruling, 2026-08-16:** email is not a product we sell. It is free with every domain
-    registered with us or transferred in. Email for a domain registered *somewhere else* stays
-    purchasable *"only form inside the app"* and is not promoted on the frontend, so the `mail` line is
-    served here and **not** by `listProductLines`.
+    Email is not a product we sell. It is free with every domain registered with us or transferred in.
+    Email for a domain registered *somewhere else* stays purchasable *"only form inside the app"* and is
+    not promoted on the frontend, so the `mail` line is served here and **not** by `listProductLines`.
 
     The `seo_services` line is omitted while the staff launch switch `seo_services_sale` ("SEO services
     open for sale") is off for the caller's organisation. It ships off.
@@ -138,10 +136,9 @@ async def asyncio_detailed(
      Identical to `listProductLines`, plus every line marked **in-app-only** — sold, but never promoted
     on the public site.
 
-    ⚖️ **Owner ruling, 2026-08-16:** email is not a product we sell. It is free with every domain
-    registered with us or transferred in. Email for a domain registered *somewhere else* stays
-    purchasable *"only form inside the app"* and is not promoted on the frontend, so the `mail` line is
-    served here and **not** by `listProductLines`.
+    Email is not a product we sell. It is free with every domain registered with us or transferred in.
+    Email for a domain registered *somewhere else* stays purchasable *"only form inside the app"* and is
+    not promoted on the frontend, so the `mail` line is served here and **not** by `listProductLines`.
 
     The `seo_services` line is omitted while the staff launch switch `seo_services_sale` ("SEO services
     open for sale") is off for the caller's organisation. It ships off.
@@ -175,10 +172,9 @@ async def asyncio(
      Identical to `listProductLines`, plus every line marked **in-app-only** — sold, but never promoted
     on the public site.
 
-    ⚖️ **Owner ruling, 2026-08-16:** email is not a product we sell. It is free with every domain
-    registered with us or transferred in. Email for a domain registered *somewhere else* stays
-    purchasable *"only form inside the app"* and is not promoted on the frontend, so the `mail` line is
-    served here and **not** by `listProductLines`.
+    Email is not a product we sell. It is free with every domain registered with us or transferred in.
+    Email for a domain registered *somewhere else* stays purchasable *"only form inside the app"* and is
+    not promoted on the frontend, so the `mail` line is served here and **not** by `listProductLines`.
 
     The `seo_services` line is omitted while the staff launch switch `seo_services_sale` ("SEO services
     open for sale") is off for the caller's organisation. It ships off.

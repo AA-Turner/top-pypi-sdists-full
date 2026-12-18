@@ -11,14 +11,13 @@ T = TypeVar("T", bound="AdsAmazonCampaign")
 
 @_attrs_define
 class AdsAmazonCampaign:
-    """One Amazon Ads Sponsored Products campaign and its daily budget (AMZBIDS). Money is micros of the profile currency
-    (§2.8).
+    """One Amazon Ads Sponsored Products campaign and its daily budget (AMZBIDS). Money is micros of the profile currency.
 
-        Attributes:
-            id (str):
-            name (str):
-            state (str): Amazon's state (ENABLED, PAUSED).
-            daily_budget_micros (int | None):
+    Attributes:
+        id (str):
+        name (str):
+        state (str): Amazon's state (ENABLED, PAUSED).
+        daily_budget_micros (int | None):
     """
 
     id: str

@@ -92,7 +92,7 @@ def sync_detailed(
     Signature` so a site can prove the answer came from us before installing anything.
 
     ⛔ A version staff HALTED is never offered here: the answer is the newest offered release that is not
-    halted, or `204` when none is (PF-445).
+    halted, or `204` when none is.
     ⛔ A site already on the current version gets `204`, not a `200` describing the version it has: the
     updater re-fetches and re-verifies a package whenever it is offered one. Anything unauthenticated,
     stale or unknown is a `404` — never a `401`, so this cannot become an oracle for which site ids
@@ -142,7 +142,7 @@ def sync(
     Signature` so a site can prove the answer came from us before installing anything.
 
     ⛔ A version staff HALTED is never offered here: the answer is the newest offered release that is not
-    halted, or `204` when none is (PF-445).
+    halted, or `204` when none is.
     ⛔ A site already on the current version gets `204`, not a `200` describing the version it has: the
     updater re-fetches and re-verifies a package whenever it is offered one. Anything unauthenticated,
     stale or unknown is a `404` — never a `401`, so this cannot become an oracle for which site ids
@@ -187,7 +187,7 @@ async def asyncio_detailed(
     Signature` so a site can prove the answer came from us before installing anything.
 
     ⛔ A version staff HALTED is never offered here: the answer is the newest offered release that is not
-    halted, or `204` when none is (PF-445).
+    halted, or `204` when none is.
     ⛔ A site already on the current version gets `204`, not a `200` describing the version it has: the
     updater re-fetches and re-verifies a package whenever it is offered one. Anything unauthenticated,
     stale or unknown is a `404` — never a `401`, so this cannot become an oracle for which site ids
@@ -235,7 +235,7 @@ async def asyncio(
     Signature` so a site can prove the answer came from us before installing anything.
 
     ⛔ A version staff HALTED is never offered here: the answer is the newest offered release that is not
-    halted, or `204` when none is (PF-445).
+    halted, or `204` when none is.
     ⛔ A site already on the current version gets `204`, not a `200` describing the version it has: the
     updater re-fetches and re-verifies a package whenever it is offered one. Anything unauthenticated,
     stale or unknown is a `404` — never a `401`, so this cannot become an oracle for which site ids

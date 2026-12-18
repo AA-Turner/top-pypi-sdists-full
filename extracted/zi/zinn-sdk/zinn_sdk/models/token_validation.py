@@ -33,9 +33,9 @@ class TokenValidation:
             message (None | str): Human-readable explanation in English, or null when valid. A client shows it only when
                 `reason` is null; otherwise it translates `reason`.
             reason (None | TokenValidationReasonType1 | TokenValidationReasonType2Type1 | TokenValidationReasonType3Type1 |
-                Unset): Stable code for why the token is not usable. Every provider names one (P6e-075): `credential_rejected` =
-                the provider refused the credential (revoked or mistyped; `missing_scopes` is then empty, a refused credential
-                is not a missing permission); `credential_lacks_permissions` = it works but lacks the permissions in
+                Unset): Stable code for why the token is not usable. Every provider names one: `credential_rejected` = the
+                provider refused the credential (revoked or mistyped; `missing_scopes` is then empty, a refused credential is
+                not a missing permission); `credential_lacks_permissions` = it works but lacks the permissions in
                 `missing_scopes`; `credential_unconfirmed` = we could not prove it works. Cloudflare's own codes: `not_a_token`
                 = the pasted string is not an API token at all (often the Global API Key or an account ID); `token_rejected` =
                 the provider refused the token; `token_inactive` = the token exists but is not active; `missing_permissions` =

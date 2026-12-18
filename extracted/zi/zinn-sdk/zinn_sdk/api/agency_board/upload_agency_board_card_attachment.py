@@ -91,8 +91,8 @@ def sync_detailed(
 ) -> Response[AgencyBoardAttachment | Error]:
     """Attach a file to a card.
 
-     ⚖️ 25 MB per file and 2 GB per organisation, owner-ruled 2026-09-03. The organisation quota is
-    counted across every board it owns, because a per-board cap is escaped by making another board.
+     ⚖️ 25 MB per file and 2 GB per organisation. The organisation quota is counted across every board it
+    owns, because a per-board cap is escaped by making another board.
 
     ⛔⛔ A stored file is `pending` and **not downloadable by anybody, including the agency's own staff**,
     until a malware scan has passed it. A client's upload is the best phishing route into an agency
@@ -140,8 +140,8 @@ def sync(
 ) -> AgencyBoardAttachment | Error | None:
     """Attach a file to a card.
 
-     ⚖️ 25 MB per file and 2 GB per organisation, owner-ruled 2026-09-03. The organisation quota is
-    counted across every board it owns, because a per-board cap is escaped by making another board.
+     ⚖️ 25 MB per file and 2 GB per organisation. The organisation quota is counted across every board it
+    owns, because a per-board cap is escaped by making another board.
 
     ⛔⛔ A stored file is `pending` and **not downloadable by anybody, including the agency's own staff**,
     until a malware scan has passed it. A client's upload is the best phishing route into an agency
@@ -184,8 +184,8 @@ async def asyncio_detailed(
 ) -> Response[AgencyBoardAttachment | Error]:
     """Attach a file to a card.
 
-     ⚖️ 25 MB per file and 2 GB per organisation, owner-ruled 2026-09-03. The organisation quota is
-    counted across every board it owns, because a per-board cap is escaped by making another board.
+     ⚖️ 25 MB per file and 2 GB per organisation. The organisation quota is counted across every board it
+    owns, because a per-board cap is escaped by making another board.
 
     ⛔⛔ A stored file is `pending` and **not downloadable by anybody, including the agency's own staff**,
     until a malware scan has passed it. A client's upload is the best phishing route into an agency
@@ -231,8 +231,8 @@ async def asyncio(
 ) -> AgencyBoardAttachment | Error | None:
     """Attach a file to a card.
 
-     ⚖️ 25 MB per file and 2 GB per organisation, owner-ruled 2026-09-03. The organisation quota is
-    counted across every board it owns, because a per-board cap is escaped by making another board.
+     ⚖️ 25 MB per file and 2 GB per organisation. The organisation quota is counted across every board it
+    owns, because a per-board cap is escaped by making another board.
 
     ⛔⛔ A stored file is `pending` and **not downloadable by anybody, including the agency's own staff**,
     until a malware scan has passed it. A client's upload is the best phishing route into an agency

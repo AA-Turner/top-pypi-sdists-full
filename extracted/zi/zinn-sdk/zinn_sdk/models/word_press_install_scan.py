@@ -14,7 +14,7 @@ T = TypeVar("T", bound="WordPressInstallScan")
 
 @_attrs_define
 class WordPressInstallScan:
-    """The WordPress copies found in a site's sub-folders (P3-062).
+    """The WordPress copies found in a site's sub-folders.
 
     Attributes:
         items (list[FoundWordPressInstall]):

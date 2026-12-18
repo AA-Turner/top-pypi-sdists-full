@@ -102,7 +102,7 @@ def sync_detailed(
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site, `connection_id` to one external database. §14b.
+    one site, `connection_id` to one external database..
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -147,7 +147,7 @@ def sync(
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site, `connection_id` to one external database. §14b.
+    one site, `connection_id` to one external database..
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -187,7 +187,7 @@ async def asyncio_detailed(
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site, `connection_id` to one external database. §14b.
+    one site, `connection_id` to one external database..
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -230,7 +230,7 @@ async def asyncio(
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site, `connection_id` to one external database. §14b.
+    one site, `connection_id` to one external database..
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

@@ -650,6 +650,132 @@ def test_remove_bad_revision():
     )
 
 
+def test_secret_with_newer_latest_content_has_two_revisions():
+    secret = Secret({'foo': '1'}, latest_content={'foo': '2'}, owner='unit', label='mylabel')
+    same = Secret({'foo': '1'}, latest_content={'foo': '1'}, owner='unit', label='same')
+    ctx = Context(Charm, meta={'name': 'local'})
+    with ctx(ctx.on.update_status(), State(secrets={secret, same})) as mgr:
+        assert mgr.charm.model.get_secret(label='mylabel').get_info().revision == 2
+        assert mgr.charm.model.get_secret(label='same').get_info().revision == 1
+
+
+def test_set_info_does_not_create_a_revision():
+    secret = Secret({'foo': 'b'}, owner='unit', label='mylabel')
+    ctx = Context(Charm, meta={'name': 'local'})
+    with ctx(ctx.on.update_status(), State(secrets={secret})) as mgr:
+        secret_obj = mgr.charm.model.get_secret(label='mylabel')
+        secret_obj.set_info(description='only metadata')
+        assert secret_obj.get_info().revision == 1
+        secret_obj.set_content({'foo': 'c'})
+        assert secret_obj.get_info().revision == 2
+        state_out = mgr.run()
+    assert state_out.get_secret(label='mylabel')._latest_revision == 2
+
+
+@pytest.mark.parametrize('juju_version,expected', [('3.5.0', 3), ('3.6.0', 2)])
+def test_set_same_content_revision(juju_version: str, expected: int):
+    # Juju 3.6 does not create a new revision for identical content.
+    secret = Secret({'foo': 'b'}, owner='unit', label='mylabel')
+    ctx = Context(Charm, meta={'name': 'local'}, juju_version=juju_version)
+    with ctx(ctx.on.update_status(), State(secrets={secret})) as mgr:
+        secret_obj = mgr.charm.model.get_secret(label='mylabel')
+        secret_obj.set_content({'foo': 'c'})
+        secret_obj.set_content({'foo': 'c'})
+        assert secret_obj.get_info().revision == expected
+
+
+def test_revoke_without_grant():
+    ctx = Context(Charm, meta={'name': 'local', 'requires': {'foo': {'interface': 'bar'}}})
+    secret = Secret({'a': 'b'}, owner='unit', label='mylabel')
+    with ctx(
+        ctx.on.update_status(), State(relations=[Relation('foo', 'remote')], secrets={secret})
+    ) as mgr:
+        foo = mgr.charm.model.get_relation('foo')
+        assert foo is not None
+        # Revoking something that was never granted is accepted, as in Juju.
+        mgr.charm.model.get_secret(label='mylabel').revoke(relation=foo)
+        output = mgr.run()
+    assert output.get_secret(label='mylabel').remote_grants == {}
+
+
+@pytest.mark.parametrize('method', ['grant', 'revoke'])
+@pytest.mark.parametrize(
+    'leader,owner,unit,removed',
+    [
+        (True, 'app', None, False),
+        (True, 'app', 'remote/0', False),
+        (False, 'app', None, False),
+        (False, None, None, False),
+        (True, 'app', None, True),
+    ],
+)
+def test_grant_revoke_gone_relation(
+    method: str,
+    leader: bool,
+    owner: Literal['app'] | None,
+    unit: str | None,
+    removed: bool,
+):
+    # Juju checks the relation before it looks at the secret, so a relation
+    # that's gone is the error, whatever the secret and the unit.
+    ctx = Context(Charm, meta={'name': 'local', 'provides': {'foo': {'interface': 'bar'}}})
+    secret = Secret({'a': 'b'}, owner=owner)
+    with ctx(ctx.on.update_status(), State(leader=leader, secrets={secret})) as mgr:
+        secret_obj = mgr.charm.model.get_secret(id=secret.id)
+        if removed:
+            secret_obj.remove_all_revisions()
+        relation = mgr.charm.model.get_relation('foo', 7)
+        assert relation is not None
+        unit_obj = mgr.charm.model.get_unit(unit) if unit else None
+        with pytest.raises(ops.RelationNotFoundError):
+            getattr(secret_obj, method)(relation, unit=unit_obj)
+        mgr.run()
+
+
+@pytest.mark.parametrize(
+    'method,error',
+    [
+        # Juju's secret-grant only finds the secrets that the unit can manage.
+        ('grant', ops.SecretNotFoundError),
+        # Juju's secret-revoke accepts the call and fails the hook when it
+        # commits the change. ops.testing raises from revoke() instead.
+        ('revoke', ops.ModelError),
+    ],
+)
+def test_grant_revoke_follower_app_secret(method: str, error: type[ops.ModelError]):
+    ctx = Context(Charm, meta={'name': 'local', 'provides': {'foo': {'interface': 'bar'}}})
+    relation = Relation('foo', remote_app_name='remote')
+    secret = Secret({'a': 'b'}, owner='app')
+    state = State(leader=False, relations={relation}, secrets={secret})
+    with ctx(ctx.on.update_status(), state) as mgr:
+        foo = mgr.charm.model.get_relation('foo')
+        assert foo is not None
+        secret_obj = mgr.charm.model.get_secret(id=secret.id)
+        with pytest.raises(ops.ModelError) as excinfo:
+            getattr(secret_obj, method)(foo)
+        assert type(excinfo.value) is error
+        mgr.run()
+
+
+@pytest.mark.parametrize('leader', [True, False])
+def test_grant_unit_not_in_relation(leader: bool):
+    ctx = Context(Charm, meta={'name': 'local', 'provides': {'foo': {'interface': 'bar'}}})
+    relation = Relation('foo', remote_app_name='remote')
+    secret = Secret({'a': 'b'}, owner='app')
+    state = State(leader=leader, relations={relation}, secrets={secret})
+    with ctx(ctx.on.update_status(), state) as mgr:
+        foo = mgr.charm.model.get_relation('foo')
+        assert foo is not None
+        secret_obj = mgr.charm.model.get_secret(id=secret.id)
+        with pytest.raises(ops.ModelError) as excinfo:
+            secret_obj.grant(foo, unit=mgr.charm.model.get_unit('other/0'))
+        assert type(excinfo.value) is ops.ModelError
+        assert 'cannot specify unit "other/0" in relation to application "remote"' in str(
+            excinfo.value
+        )
+        mgr.run()
+
+
 def test_set_label_on_get():
     class SecretCharm(ops.CharmBase):
         def __init__(self, framework: ops.Framework):

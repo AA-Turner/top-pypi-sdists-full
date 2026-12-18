@@ -77,9 +77,9 @@ def sync_detailed(
 ) -> Response[Error | GitHubProjectLink]:
     """Connect a GitHub Project to this organisation.
 
-     Two-way from the moment it is connected (owner ruling, 2026-09-03). The first sync runs inside this
-    request, so the 201 already carries the project's fields — a connect that returned an empty board
-    and left the customer waiting for the sweep would read as a broken connection.
+     Two-way from the moment it is connected. The first sync runs inside this request, so the 201 already
+    carries the project's fields — a connect that returned an empty board and left the customer waiting
+    for the sweep would read as a broken connection.
 
     `auth_kind: app` stores only the **installation id**, which is public and appears in the customer's
     own install URL; nothing long-lived is at rest and an hour-long token is minted per use. `auth_kind:
@@ -114,9 +114,9 @@ def sync(
 ) -> Error | GitHubProjectLink | None:
     """Connect a GitHub Project to this organisation.
 
-     Two-way from the moment it is connected (owner ruling, 2026-09-03). The first sync runs inside this
-    request, so the 201 already carries the project's fields — a connect that returned an empty board
-    and left the customer waiting for the sweep would read as a broken connection.
+     Two-way from the moment it is connected. The first sync runs inside this request, so the 201 already
+    carries the project's fields — a connect that returned an empty board and left the customer waiting
+    for the sweep would read as a broken connection.
 
     `auth_kind: app` stores only the **installation id**, which is public and appears in the customer's
     own install URL; nothing long-lived is at rest and an hour-long token is minted per use. `auth_kind:
@@ -146,9 +146,9 @@ async def asyncio_detailed(
 ) -> Response[Error | GitHubProjectLink]:
     """Connect a GitHub Project to this organisation.
 
-     Two-way from the moment it is connected (owner ruling, 2026-09-03). The first sync runs inside this
-    request, so the 201 already carries the project's fields — a connect that returned an empty board
-    and left the customer waiting for the sweep would read as a broken connection.
+     Two-way from the moment it is connected. The first sync runs inside this request, so the 201 already
+    carries the project's fields — a connect that returned an empty board and left the customer waiting
+    for the sweep would read as a broken connection.
 
     `auth_kind: app` stores only the **installation id**, which is public and appears in the customer's
     own install URL; nothing long-lived is at rest and an hour-long token is minted per use. `auth_kind:
@@ -181,9 +181,9 @@ async def asyncio(
 ) -> Error | GitHubProjectLink | None:
     """Connect a GitHub Project to this organisation.
 
-     Two-way from the moment it is connected (owner ruling, 2026-09-03). The first sync runs inside this
-    request, so the 201 already carries the project's fields — a connect that returned an empty board
-    and left the customer waiting for the sweep would read as a broken connection.
+     Two-way from the moment it is connected. The first sync runs inside this request, so the 201 already
+    carries the project's fields — a connect that returned an empty board and left the customer waiting
+    for the sweep would read as a broken connection.
 
     `auth_kind: app` stores only the **installation id**, which is public and appears in the customer's
     own install URL; nothing long-lived is at rest and an hour-long token is minted per use. `auth_kind:

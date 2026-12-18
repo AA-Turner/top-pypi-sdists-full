@@ -75,11 +75,11 @@ def sync_detailed(
 ) -> Response[Error | GuestPayment]:
     """What a guest checkout's pay step shows. Unauthenticated.
 
-     P1-040 (pay first, then signed in). The guest checkout's own pay step reads the order it just
-    placed: the same shape as `GET /v1/pay/partner/{token}`, plus whether the "save this card for
-    renewals" tick is shown and how it starts. Authorised by the order's `status_token` from `POST
-    /v1/public/checkout`, sent in the BODY and never in a URL (our page tags read URLs). An unknown
-    token, or one for an order that is not a guest checkout, is one 404 sentence.
+     The guest checkout's own pay step reads the order it just placed: the same shape as `GET
+    /v1/pay/partner/{token}`, plus whether the "save this card for renewals" tick is shown and how it
+    starts. Authorised by the order's `status_token` from `POST /v1/public/checkout`, sent in the BODY
+    and never in a URL (our page tags read URLs). An unknown token, or one for an order that is not a
+    guest checkout, is one 404 sentence.
 
     Args:
         body (PublicCheckoutPaySummaryBody):
@@ -110,11 +110,11 @@ def sync(
 ) -> Error | GuestPayment | None:
     """What a guest checkout's pay step shows. Unauthenticated.
 
-     P1-040 (pay first, then signed in). The guest checkout's own pay step reads the order it just
-    placed: the same shape as `GET /v1/pay/partner/{token}`, plus whether the "save this card for
-    renewals" tick is shown and how it starts. Authorised by the order's `status_token` from `POST
-    /v1/public/checkout`, sent in the BODY and never in a URL (our page tags read URLs). An unknown
-    token, or one for an order that is not a guest checkout, is one 404 sentence.
+     The guest checkout's own pay step reads the order it just placed: the same shape as `GET
+    /v1/pay/partner/{token}`, plus whether the "save this card for renewals" tick is shown and how it
+    starts. Authorised by the order's `status_token` from `POST /v1/public/checkout`, sent in the BODY
+    and never in a URL (our page tags read URLs). An unknown token, or one for an order that is not a
+    guest checkout, is one 404 sentence.
 
     Args:
         body (PublicCheckoutPaySummaryBody):
@@ -140,11 +140,11 @@ async def asyncio_detailed(
 ) -> Response[Error | GuestPayment]:
     """What a guest checkout's pay step shows. Unauthenticated.
 
-     P1-040 (pay first, then signed in). The guest checkout's own pay step reads the order it just
-    placed: the same shape as `GET /v1/pay/partner/{token}`, plus whether the "save this card for
-    renewals" tick is shown and how it starts. Authorised by the order's `status_token` from `POST
-    /v1/public/checkout`, sent in the BODY and never in a URL (our page tags read URLs). An unknown
-    token, or one for an order that is not a guest checkout, is one 404 sentence.
+     The guest checkout's own pay step reads the order it just placed: the same shape as `GET
+    /v1/pay/partner/{token}`, plus whether the "save this card for renewals" tick is shown and how it
+    starts. Authorised by the order's `status_token` from `POST /v1/public/checkout`, sent in the BODY
+    and never in a URL (our page tags read URLs). An unknown token, or one for an order that is not a
+    guest checkout, is one 404 sentence.
 
     Args:
         body (PublicCheckoutPaySummaryBody):
@@ -173,11 +173,11 @@ async def asyncio(
 ) -> Error | GuestPayment | None:
     """What a guest checkout's pay step shows. Unauthenticated.
 
-     P1-040 (pay first, then signed in). The guest checkout's own pay step reads the order it just
-    placed: the same shape as `GET /v1/pay/partner/{token}`, plus whether the "save this card for
-    renewals" tick is shown and how it starts. Authorised by the order's `status_token` from `POST
-    /v1/public/checkout`, sent in the BODY and never in a URL (our page tags read URLs). An unknown
-    token, or one for an order that is not a guest checkout, is one 404 sentence.
+     The guest checkout's own pay step reads the order it just placed: the same shape as `GET
+    /v1/pay/partner/{token}`, plus whether the "save this card for renewals" tick is shown and how it
+    starts. Authorised by the order's `status_token` from `POST /v1/public/checkout`, sent in the BODY
+    and never in a URL (our page tags read URLs). An unknown token, or one for an order that is not a
+    guest checkout, is one 404 sentence.
 
     Args:
         body (PublicCheckoutPaySummaryBody):

@@ -25,10 +25,10 @@ class AffiliateCommission:
         id (UUID):
         referral_id (UUID):
         state (AffiliateCommissionState):
-        amount (AffiliateMoney): An amount in integer minor units plus its ISO currency (§2.8 — money is never a float,
-            and never a pre-formatted string the caller cannot sum or re-localise).
-        basis (AffiliateMoney): An amount in integer minor units plus its ISO currency (§2.8 — money is never a float,
-            and never a pre-formatted string the caller cannot sum or re-localise).
+        amount (AffiliateMoney): An amount in integer minor units plus its ISO currency (— money is never a float, and
+            never a pre-formatted string the caller cannot sum or re-localise).
+        basis (AffiliateMoney): An amount in integer minor units plus its ISO currency (— money is never a float, and
+            never a pre-formatted string the caller cannot sum or re-localise).
         rate_bps (int):
         earned_at (datetime.datetime):
         available_at (datetime.datetime): When the holdback elapses and the entry can be paid.

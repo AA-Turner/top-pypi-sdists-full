@@ -17,8 +17,8 @@ T = TypeVar("T", bound="ConnectedServerExisting")
 
 @_attrs_define
 class ConnectedServerExisting:
-    """ANS-049. What the agent READ on the machine (nothing is changed): the web sites its own web server serves and any
-    control panel installed. Bounded and cleaned by the engine; unknown panels, bad domains and bad paths are dropped.
+    """What the agent READ on the machine (nothing is changed): the web sites its own web server serves and any control
+    panel installed. Bounded and cleaned by the engine; unknown panels, bad domains and bad paths are dropped.
 
         Attributes:
             panels (list[str] | Unset):

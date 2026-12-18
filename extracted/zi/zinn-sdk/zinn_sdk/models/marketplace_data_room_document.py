@@ -17,7 +17,7 @@ T = TypeVar("T", bound="MarketplaceDataRoomDocument")
 
 @_attrs_define
 class MarketplaceDataRoomDocument:
-    """one data-room document. `title` is the seller's words (Class B), `filename` Class A. `state`, `review_reason` and
+    """One data-room document. `title` is the seller's words (Class B), `filename` Class A. `state`, `review_reason` and
     `reviewed_at` are shown to the seller and staff only.
 
         Attributes:

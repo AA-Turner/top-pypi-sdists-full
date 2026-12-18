@@ -83,42 +83,42 @@ def sync_detailed(
     `phpbb_auto_updates`, `matomo_auto_updates`, `typo3_auto_updates`, `concretecms_auto_updates`,
     `strapi_auto_updates`, `payload_auto_updates`, `dolibarr_auto_updates`, `silverstripe_auto_updates`,
     `craft_auto_updates`, `osticket_auto_updates`, `piwigo_auto_updates`, `modx_auto_updates`,
-    `suitecrm_auto_updates`, `zenphoto_auto_updates` or `mautic_auto_updates`, USD 29 a year per site;
+    `suitecrm_auto_updates`, `zenphoto_auto_updates` or `mautic_auto_updates`, USD 29 a year per site,
     `nextcloud_auto_updates`, `owncloud_auto_updates`, `prestashop_auto_updates`,
     `magento_auto_updates`, `oscommerce_auto_updates`, `opencart_auto_updates` or
-    `abantecart_auto_updates`, USD 50 a year per site; s1014 row 41): whether it is on sale and on, its
-    price in the caller's currency, the renewal, the quiet window and the last run. Each run takes a
-    safety backup first and rolls back to it when the homepage breaks. WordPress: core, plugins and
-    themes (a held plugin version is never applied). Joomla!: the core only, through Joomla's own
-    console; extensions and templates are not updated. Nextcloud: the server through its own updater,
-    then every app with an update. Drupal: the core only (the newest release of the installed major
-    version, then its database updates); contributed modules and themes are not updated. MediaWiki: the
-    newest stable release with its bundled extensions and skins, then its own update script; extensions
-    the customer added are not updated. phpBB: the newest release of the installed branch with its
-    bundled style, language and extension, then its own `db:migrate`; styles, language packs and
-    extensions the customer added are not updated. ownCloud: the newest release of the installed major
-    version (the complete build, with its bundled apps), then its own `occ upgrade`; apps from the
-    ownCloud marketplace are not updated. PrestaShop: the newest stable release of the installed major
-    version through PrestaShop's own Update Assistant (files, database and native modules); modules the
-    customer added are kept, never uninstalled, and are not updated. Magento: the newest security patch
-    of the installed 2.x.y line (the source release's code, its Composer lock and `setup:upgrade`);
-    modules and themes the customer added are kept and not updated, and a store that added Composer
-    packages is refused with nothing changed. Strapi and Payload: the newest release of the installed
-    major from npm (every package of the app's own family on the core's version moves together), then
-    the app's own build (`strapi build`; for Payload a schema migration when the release needs one,
-    `payload migrate` and `next build`) and a process restart; other npm packages the customer added are
-    kept and not updated. osCommerce: the vendor's newest osCommerce 4 build (its code over the store's,
-    then its own database migrations and cache rebuild); the store's configuration, images and uploads
-    are kept, and extensions and themes the customer added are kept and not updated. Dolibarr: the
-    newest release of the installed major version (the tag's `htdocs`), then its own CLI upgrade
-    (`install/upgrade.php`, `upgrade2.php`, `step5.php`) until the database records the new version;
-    modules the customer added in `custom/` are kept and not updated. Buy it through `purchaseExtra`
-    with `site_id`. Requires Silverstripe CMS: Composer moves the site to the newest release of the
-    installed major (the newest `silverstripe/installer` constraints for the packages the site already
-    requires), then its own `sake db:build --flush`; packages the customer added move only within their
-    own constraints. Craft CMS: Composer moves `craftcms/cms` and every plugin to the newest release the
-    project's own `composer.json` allows (the installed major), then its own `craft up` (migrations and
-    project config) and `clear-caches/all`; done only when both the code and the database report the new
+    `abantecart_auto_updates`, USD 50 a year per site): whether it is on sale and on, its price in the
+    caller's currency, the renewal, the quiet window and the last run. Each run takes a safety backup
+    first and rolls back to it when the homepage breaks. WordPress: core, plugins and themes (a held
+    plugin version is never applied). Joomla!: the core only, through Joomla's own console; extensions
+    and templates are not updated. Nextcloud: the server through its own updater, then every app with an
+    update. Drupal: the core only (the newest release of the installed major version, then its database
+    updates); contributed modules and themes are not updated. MediaWiki: the newest stable release with
+    its bundled extensions and skins, then its own update script; extensions the customer added are not
+    updated. phpBB: the newest release of the installed branch with its bundled style, language and
+    extension, then its own `db:migrate`; styles, language packs and extensions the customer added are
+    not updated. ownCloud: the newest release of the installed major version (the complete build, with
+    its bundled apps), then its own `occ upgrade`; apps from the ownCloud marketplace are not updated.
+    PrestaShop: the newest stable release of the installed major version through PrestaShop's own Update
+    Assistant (files, database and native modules); modules the customer added are kept, never
+    uninstalled, and are not updated. Magento: the newest security patch of the installed 2.x.y line
+    (the source release's code, its Composer lock and `setup:upgrade`); modules and themes the customer
+    added are kept and not updated, and a store that added Composer packages is refused with nothing
+    changed. Strapi and Payload: the newest release of the installed major from npm (every package of
+    the app's own family on the core's version moves together), then the app's own build (`strapi
+    build`; for Payload a schema migration when the release needs one, `payload migrate` and `next
+    build`) and a process restart; other npm packages the customer added are kept and not updated.
+    osCommerce: the vendor's newest osCommerce 4 build (its code over the store's, then its own database
+    migrations and cache rebuild); the store's configuration, images and uploads are kept, and
+    extensions and themes the customer added are kept and not updated. Dolibarr: the newest release of
+    the installed major version (the tag's `htdocs`), then its own CLI upgrade (`install/upgrade.php`,
+    `upgrade2.php`, `step5.php`) until the database records the new version; modules the customer added
+    in `custom/` are kept and not updated. Buy it through `purchaseExtra` with `site_id`. Requires
+    Silverstripe CMS: Composer moves the site to the newest release of the installed major (the newest
+    `silverstripe/installer` constraints for the packages the site already requires), then its own `sake
+    db:build --flush`; packages the customer added move only within their own constraints. Craft CMS:
+    Composer moves `craftcms/cms` and every plugin to the newest release the project's own
+    `composer.json` allows (the installed major), then its own `craft up` (migrations and project
+    config) and `clear-caches/all`; done only when both the code and the database report the new
     version. osTicket: the newest release of the installed version line (1.17 or 1.18; its `upload/`
     folder, the desk's `include/ost-config.php` kept), then its own `manage.php upgrade` until no
     upgrade is pending; plugins and language packs the customer added are kept and not updated. Piwigo:
@@ -186,42 +186,42 @@ def sync(
     `phpbb_auto_updates`, `matomo_auto_updates`, `typo3_auto_updates`, `concretecms_auto_updates`,
     `strapi_auto_updates`, `payload_auto_updates`, `dolibarr_auto_updates`, `silverstripe_auto_updates`,
     `craft_auto_updates`, `osticket_auto_updates`, `piwigo_auto_updates`, `modx_auto_updates`,
-    `suitecrm_auto_updates`, `zenphoto_auto_updates` or `mautic_auto_updates`, USD 29 a year per site;
+    `suitecrm_auto_updates`, `zenphoto_auto_updates` or `mautic_auto_updates`, USD 29 a year per site,
     `nextcloud_auto_updates`, `owncloud_auto_updates`, `prestashop_auto_updates`,
     `magento_auto_updates`, `oscommerce_auto_updates`, `opencart_auto_updates` or
-    `abantecart_auto_updates`, USD 50 a year per site; s1014 row 41): whether it is on sale and on, its
-    price in the caller's currency, the renewal, the quiet window and the last run. Each run takes a
-    safety backup first and rolls back to it when the homepage breaks. WordPress: core, plugins and
-    themes (a held plugin version is never applied). Joomla!: the core only, through Joomla's own
-    console; extensions and templates are not updated. Nextcloud: the server through its own updater,
-    then every app with an update. Drupal: the core only (the newest release of the installed major
-    version, then its database updates); contributed modules and themes are not updated. MediaWiki: the
-    newest stable release with its bundled extensions and skins, then its own update script; extensions
-    the customer added are not updated. phpBB: the newest release of the installed branch with its
-    bundled style, language and extension, then its own `db:migrate`; styles, language packs and
-    extensions the customer added are not updated. ownCloud: the newest release of the installed major
-    version (the complete build, with its bundled apps), then its own `occ upgrade`; apps from the
-    ownCloud marketplace are not updated. PrestaShop: the newest stable release of the installed major
-    version through PrestaShop's own Update Assistant (files, database and native modules); modules the
-    customer added are kept, never uninstalled, and are not updated. Magento: the newest security patch
-    of the installed 2.x.y line (the source release's code, its Composer lock and `setup:upgrade`);
-    modules and themes the customer added are kept and not updated, and a store that added Composer
-    packages is refused with nothing changed. Strapi and Payload: the newest release of the installed
-    major from npm (every package of the app's own family on the core's version moves together), then
-    the app's own build (`strapi build`; for Payload a schema migration when the release needs one,
-    `payload migrate` and `next build`) and a process restart; other npm packages the customer added are
-    kept and not updated. osCommerce: the vendor's newest osCommerce 4 build (its code over the store's,
-    then its own database migrations and cache rebuild); the store's configuration, images and uploads
-    are kept, and extensions and themes the customer added are kept and not updated. Dolibarr: the
-    newest release of the installed major version (the tag's `htdocs`), then its own CLI upgrade
-    (`install/upgrade.php`, `upgrade2.php`, `step5.php`) until the database records the new version;
-    modules the customer added in `custom/` are kept and not updated. Buy it through `purchaseExtra`
-    with `site_id`. Requires Silverstripe CMS: Composer moves the site to the newest release of the
-    installed major (the newest `silverstripe/installer` constraints for the packages the site already
-    requires), then its own `sake db:build --flush`; packages the customer added move only within their
-    own constraints. Craft CMS: Composer moves `craftcms/cms` and every plugin to the newest release the
-    project's own `composer.json` allows (the installed major), then its own `craft up` (migrations and
-    project config) and `clear-caches/all`; done only when both the code and the database report the new
+    `abantecart_auto_updates`, USD 50 a year per site): whether it is on sale and on, its price in the
+    caller's currency, the renewal, the quiet window and the last run. Each run takes a safety backup
+    first and rolls back to it when the homepage breaks. WordPress: core, plugins and themes (a held
+    plugin version is never applied). Joomla!: the core only, through Joomla's own console; extensions
+    and templates are not updated. Nextcloud: the server through its own updater, then every app with an
+    update. Drupal: the core only (the newest release of the installed major version, then its database
+    updates); contributed modules and themes are not updated. MediaWiki: the newest stable release with
+    its bundled extensions and skins, then its own update script; extensions the customer added are not
+    updated. phpBB: the newest release of the installed branch with its bundled style, language and
+    extension, then its own `db:migrate`; styles, language packs and extensions the customer added are
+    not updated. ownCloud: the newest release of the installed major version (the complete build, with
+    its bundled apps), then its own `occ upgrade`; apps from the ownCloud marketplace are not updated.
+    PrestaShop: the newest stable release of the installed major version through PrestaShop's own Update
+    Assistant (files, database and native modules); modules the customer added are kept, never
+    uninstalled, and are not updated. Magento: the newest security patch of the installed 2.x.y line
+    (the source release's code, its Composer lock and `setup:upgrade`); modules and themes the customer
+    added are kept and not updated, and a store that added Composer packages is refused with nothing
+    changed. Strapi and Payload: the newest release of the installed major from npm (every package of
+    the app's own family on the core's version moves together), then the app's own build (`strapi
+    build`; for Payload a schema migration when the release needs one, `payload migrate` and `next
+    build`) and a process restart; other npm packages the customer added are kept and not updated.
+    osCommerce: the vendor's newest osCommerce 4 build (its code over the store's, then its own database
+    migrations and cache rebuild); the store's configuration, images and uploads are kept, and
+    extensions and themes the customer added are kept and not updated. Dolibarr: the newest release of
+    the installed major version (the tag's `htdocs`), then its own CLI upgrade (`install/upgrade.php`,
+    `upgrade2.php`, `step5.php`) until the database records the new version; modules the customer added
+    in `custom/` are kept and not updated. Buy it through `purchaseExtra` with `site_id`. Requires
+    Silverstripe CMS: Composer moves the site to the newest release of the installed major (the newest
+    `silverstripe/installer` constraints for the packages the site already requires), then its own `sake
+    db:build --flush`; packages the customer added move only within their own constraints. Craft CMS:
+    Composer moves `craftcms/cms` and every plugin to the newest release the project's own
+    `composer.json` allows (the installed major), then its own `craft up` (migrations and project
+    config) and `clear-caches/all`; done only when both the code and the database report the new
     version. osTicket: the newest release of the installed version line (1.17 or 1.18; its `upload/`
     folder, the desk's `include/ost-config.php` kept), then its own `manage.php upgrade` until no
     upgrade is pending; plugins and language packs the customer added are kept and not updated. Piwigo:
@@ -284,42 +284,42 @@ async def asyncio_detailed(
     `phpbb_auto_updates`, `matomo_auto_updates`, `typo3_auto_updates`, `concretecms_auto_updates`,
     `strapi_auto_updates`, `payload_auto_updates`, `dolibarr_auto_updates`, `silverstripe_auto_updates`,
     `craft_auto_updates`, `osticket_auto_updates`, `piwigo_auto_updates`, `modx_auto_updates`,
-    `suitecrm_auto_updates`, `zenphoto_auto_updates` or `mautic_auto_updates`, USD 29 a year per site;
+    `suitecrm_auto_updates`, `zenphoto_auto_updates` or `mautic_auto_updates`, USD 29 a year per site,
     `nextcloud_auto_updates`, `owncloud_auto_updates`, `prestashop_auto_updates`,
     `magento_auto_updates`, `oscommerce_auto_updates`, `opencart_auto_updates` or
-    `abantecart_auto_updates`, USD 50 a year per site; s1014 row 41): whether it is on sale and on, its
-    price in the caller's currency, the renewal, the quiet window and the last run. Each run takes a
-    safety backup first and rolls back to it when the homepage breaks. WordPress: core, plugins and
-    themes (a held plugin version is never applied). Joomla!: the core only, through Joomla's own
-    console; extensions and templates are not updated. Nextcloud: the server through its own updater,
-    then every app with an update. Drupal: the core only (the newest release of the installed major
-    version, then its database updates); contributed modules and themes are not updated. MediaWiki: the
-    newest stable release with its bundled extensions and skins, then its own update script; extensions
-    the customer added are not updated. phpBB: the newest release of the installed branch with its
-    bundled style, language and extension, then its own `db:migrate`; styles, language packs and
-    extensions the customer added are not updated. ownCloud: the newest release of the installed major
-    version (the complete build, with its bundled apps), then its own `occ upgrade`; apps from the
-    ownCloud marketplace are not updated. PrestaShop: the newest stable release of the installed major
-    version through PrestaShop's own Update Assistant (files, database and native modules); modules the
-    customer added are kept, never uninstalled, and are not updated. Magento: the newest security patch
-    of the installed 2.x.y line (the source release's code, its Composer lock and `setup:upgrade`);
-    modules and themes the customer added are kept and not updated, and a store that added Composer
-    packages is refused with nothing changed. Strapi and Payload: the newest release of the installed
-    major from npm (every package of the app's own family on the core's version moves together), then
-    the app's own build (`strapi build`; for Payload a schema migration when the release needs one,
-    `payload migrate` and `next build`) and a process restart; other npm packages the customer added are
-    kept and not updated. osCommerce: the vendor's newest osCommerce 4 build (its code over the store's,
-    then its own database migrations and cache rebuild); the store's configuration, images and uploads
-    are kept, and extensions and themes the customer added are kept and not updated. Dolibarr: the
-    newest release of the installed major version (the tag's `htdocs`), then its own CLI upgrade
-    (`install/upgrade.php`, `upgrade2.php`, `step5.php`) until the database records the new version;
-    modules the customer added in `custom/` are kept and not updated. Buy it through `purchaseExtra`
-    with `site_id`. Requires Silverstripe CMS: Composer moves the site to the newest release of the
-    installed major (the newest `silverstripe/installer` constraints for the packages the site already
-    requires), then its own `sake db:build --flush`; packages the customer added move only within their
-    own constraints. Craft CMS: Composer moves `craftcms/cms` and every plugin to the newest release the
-    project's own `composer.json` allows (the installed major), then its own `craft up` (migrations and
-    project config) and `clear-caches/all`; done only when both the code and the database report the new
+    `abantecart_auto_updates`, USD 50 a year per site): whether it is on sale and on, its price in the
+    caller's currency, the renewal, the quiet window and the last run. Each run takes a safety backup
+    first and rolls back to it when the homepage breaks. WordPress: core, plugins and themes (a held
+    plugin version is never applied). Joomla!: the core only, through Joomla's own console; extensions
+    and templates are not updated. Nextcloud: the server through its own updater, then every app with an
+    update. Drupal: the core only (the newest release of the installed major version, then its database
+    updates); contributed modules and themes are not updated. MediaWiki: the newest stable release with
+    its bundled extensions and skins, then its own update script; extensions the customer added are not
+    updated. phpBB: the newest release of the installed branch with its bundled style, language and
+    extension, then its own `db:migrate`; styles, language packs and extensions the customer added are
+    not updated. ownCloud: the newest release of the installed major version (the complete build, with
+    its bundled apps), then its own `occ upgrade`; apps from the ownCloud marketplace are not updated.
+    PrestaShop: the newest stable release of the installed major version through PrestaShop's own Update
+    Assistant (files, database and native modules); modules the customer added are kept, never
+    uninstalled, and are not updated. Magento: the newest security patch of the installed 2.x.y line
+    (the source release's code, its Composer lock and `setup:upgrade`); modules and themes the customer
+    added are kept and not updated, and a store that added Composer packages is refused with nothing
+    changed. Strapi and Payload: the newest release of the installed major from npm (every package of
+    the app's own family on the core's version moves together), then the app's own build (`strapi
+    build`; for Payload a schema migration when the release needs one, `payload migrate` and `next
+    build`) and a process restart; other npm packages the customer added are kept and not updated.
+    osCommerce: the vendor's newest osCommerce 4 build (its code over the store's, then its own database
+    migrations and cache rebuild); the store's configuration, images and uploads are kept, and
+    extensions and themes the customer added are kept and not updated. Dolibarr: the newest release of
+    the installed major version (the tag's `htdocs`), then its own CLI upgrade (`install/upgrade.php`,
+    `upgrade2.php`, `step5.php`) until the database records the new version; modules the customer added
+    in `custom/` are kept and not updated. Buy it through `purchaseExtra` with `site_id`. Requires
+    Silverstripe CMS: Composer moves the site to the newest release of the installed major (the newest
+    `silverstripe/installer` constraints for the packages the site already requires), then its own `sake
+    db:build --flush`; packages the customer added move only within their own constraints. Craft CMS:
+    Composer moves `craftcms/cms` and every plugin to the newest release the project's own
+    `composer.json` allows (the installed major), then its own `craft up` (migrations and project
+    config) and `clear-caches/all`; done only when both the code and the database report the new
     version. osTicket: the newest release of the installed version line (1.17 or 1.18; its `upload/`
     folder, the desk's `include/ost-config.php` kept), then its own `manage.php upgrade` until no
     upgrade is pending; plugins and language packs the customer added are kept and not updated. Piwigo:
@@ -385,42 +385,42 @@ async def asyncio(
     `phpbb_auto_updates`, `matomo_auto_updates`, `typo3_auto_updates`, `concretecms_auto_updates`,
     `strapi_auto_updates`, `payload_auto_updates`, `dolibarr_auto_updates`, `silverstripe_auto_updates`,
     `craft_auto_updates`, `osticket_auto_updates`, `piwigo_auto_updates`, `modx_auto_updates`,
-    `suitecrm_auto_updates`, `zenphoto_auto_updates` or `mautic_auto_updates`, USD 29 a year per site;
+    `suitecrm_auto_updates`, `zenphoto_auto_updates` or `mautic_auto_updates`, USD 29 a year per site,
     `nextcloud_auto_updates`, `owncloud_auto_updates`, `prestashop_auto_updates`,
     `magento_auto_updates`, `oscommerce_auto_updates`, `opencart_auto_updates` or
-    `abantecart_auto_updates`, USD 50 a year per site; s1014 row 41): whether it is on sale and on, its
-    price in the caller's currency, the renewal, the quiet window and the last run. Each run takes a
-    safety backup first and rolls back to it when the homepage breaks. WordPress: core, plugins and
-    themes (a held plugin version is never applied). Joomla!: the core only, through Joomla's own
-    console; extensions and templates are not updated. Nextcloud: the server through its own updater,
-    then every app with an update. Drupal: the core only (the newest release of the installed major
-    version, then its database updates); contributed modules and themes are not updated. MediaWiki: the
-    newest stable release with its bundled extensions and skins, then its own update script; extensions
-    the customer added are not updated. phpBB: the newest release of the installed branch with its
-    bundled style, language and extension, then its own `db:migrate`; styles, language packs and
-    extensions the customer added are not updated. ownCloud: the newest release of the installed major
-    version (the complete build, with its bundled apps), then its own `occ upgrade`; apps from the
-    ownCloud marketplace are not updated. PrestaShop: the newest stable release of the installed major
-    version through PrestaShop's own Update Assistant (files, database and native modules); modules the
-    customer added are kept, never uninstalled, and are not updated. Magento: the newest security patch
-    of the installed 2.x.y line (the source release's code, its Composer lock and `setup:upgrade`);
-    modules and themes the customer added are kept and not updated, and a store that added Composer
-    packages is refused with nothing changed. Strapi and Payload: the newest release of the installed
-    major from npm (every package of the app's own family on the core's version moves together), then
-    the app's own build (`strapi build`; for Payload a schema migration when the release needs one,
-    `payload migrate` and `next build`) and a process restart; other npm packages the customer added are
-    kept and not updated. osCommerce: the vendor's newest osCommerce 4 build (its code over the store's,
-    then its own database migrations and cache rebuild); the store's configuration, images and uploads
-    are kept, and extensions and themes the customer added are kept and not updated. Dolibarr: the
-    newest release of the installed major version (the tag's `htdocs`), then its own CLI upgrade
-    (`install/upgrade.php`, `upgrade2.php`, `step5.php`) until the database records the new version;
-    modules the customer added in `custom/` are kept and not updated. Buy it through `purchaseExtra`
-    with `site_id`. Requires Silverstripe CMS: Composer moves the site to the newest release of the
-    installed major (the newest `silverstripe/installer` constraints for the packages the site already
-    requires), then its own `sake db:build --flush`; packages the customer added move only within their
-    own constraints. Craft CMS: Composer moves `craftcms/cms` and every plugin to the newest release the
-    project's own `composer.json` allows (the installed major), then its own `craft up` (migrations and
-    project config) and `clear-caches/all`; done only when both the code and the database report the new
+    `abantecart_auto_updates`, USD 50 a year per site): whether it is on sale and on, its price in the
+    caller's currency, the renewal, the quiet window and the last run. Each run takes a safety backup
+    first and rolls back to it when the homepage breaks. WordPress: core, plugins and themes (a held
+    plugin version is never applied). Joomla!: the core only, through Joomla's own console; extensions
+    and templates are not updated. Nextcloud: the server through its own updater, then every app with an
+    update. Drupal: the core only (the newest release of the installed major version, then its database
+    updates); contributed modules and themes are not updated. MediaWiki: the newest stable release with
+    its bundled extensions and skins, then its own update script; extensions the customer added are not
+    updated. phpBB: the newest release of the installed branch with its bundled style, language and
+    extension, then its own `db:migrate`; styles, language packs and extensions the customer added are
+    not updated. ownCloud: the newest release of the installed major version (the complete build, with
+    its bundled apps), then its own `occ upgrade`; apps from the ownCloud marketplace are not updated.
+    PrestaShop: the newest stable release of the installed major version through PrestaShop's own Update
+    Assistant (files, database and native modules); modules the customer added are kept, never
+    uninstalled, and are not updated. Magento: the newest security patch of the installed 2.x.y line
+    (the source release's code, its Composer lock and `setup:upgrade`); modules and themes the customer
+    added are kept and not updated, and a store that added Composer packages is refused with nothing
+    changed. Strapi and Payload: the newest release of the installed major from npm (every package of
+    the app's own family on the core's version moves together), then the app's own build (`strapi
+    build`; for Payload a schema migration when the release needs one, `payload migrate` and `next
+    build`) and a process restart; other npm packages the customer added are kept and not updated.
+    osCommerce: the vendor's newest osCommerce 4 build (its code over the store's, then its own database
+    migrations and cache rebuild); the store's configuration, images and uploads are kept, and
+    extensions and themes the customer added are kept and not updated. Dolibarr: the newest release of
+    the installed major version (the tag's `htdocs`), then its own CLI upgrade (`install/upgrade.php`,
+    `upgrade2.php`, `step5.php`) until the database records the new version; modules the customer added
+    in `custom/` are kept and not updated. Buy it through `purchaseExtra` with `site_id`. Requires
+    Silverstripe CMS: Composer moves the site to the newest release of the installed major (the newest
+    `silverstripe/installer` constraints for the packages the site already requires), then its own `sake
+    db:build --flush`; packages the customer added move only within their own constraints. Craft CMS:
+    Composer moves `craftcms/cms` and every plugin to the newest release the project's own
+    `composer.json` allows (the installed major), then its own `craft up` (migrations and project
+    config) and `clear-caches/all`; done only when both the code and the database report the new
     version. osTicket: the newest release of the installed version line (1.17 or 1.18; its `upload/`
     folder, the desk's `include/ost-config.php` kept), then its own `manage.php upgrade` until no
     upgrade is pending; plugins and language packs the customer added are kept and not updated. Piwigo:

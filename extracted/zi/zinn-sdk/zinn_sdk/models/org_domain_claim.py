@@ -19,7 +19,7 @@ T = TypeVar("T", bound="OrgDomainClaim")
 
 @_attrs_define
 class OrgDomainClaim:
-    """One org domain claim and the record that proves it (DAY-1022).
+    """One org domain claim and the record that proves it.
 
     Attributes:
         id (UUID):

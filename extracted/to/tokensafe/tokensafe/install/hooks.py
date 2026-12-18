@@ -288,6 +288,10 @@ class _HooksMixin:
 
             changed = any([
                 cls._sync_claude_event(hooks, "SessionStart", [session_entry], claude_cmd),
+                # Subagents are a fresh context window too: same orientation
+                # (resume card, dead ends, provenance) as a SessionStart, with
+                # no project banner so the subagent budget stays free.
+                cls._sync_claude_event(hooks, "SubagentStart", [session_entry], claude_cmd),
                 cls._sync_claude_event(hooks, "UserPromptSubmit", [prompt_entry], claude_cmd),
                 cls._sync_claude_event(hooks, "PreToolUse", [bash_entry, write_entry, read_entry, stale_edit_entry, search_entry, mcp_entry], claude_cmd),
                 cls._sync_claude_event(hooks, "PostToolUse", [post_bash_entry, post_track_entry], claude_cmd),
@@ -829,27 +833,6 @@ class _HooksMixin:
             old = fget("os", os).path.join(parent, legacy)
             if fget("os", os).path.lexists(old) and cls._skill_owned_by_tokensafe(old, legacy):
                 cls._remove_path_safely(old)
-
-    @classmethod
-    def _global_rule_installed(cls) -> bool:
-        """True if any agent-global rules file already carries the tokensafe block,
-        meaning project-level files can reference it instead of duplicating it."""
-        candidates = [
-            info.get(key)
-            for info in fget("AGENTS_REGISTRY", AGENTS_REGISTRY).values()
-            for key in ("agents_md_path", "rules_path")
-        ]
-        candidates.append(fget("os", os).path.join(fget("HOME", HOME), ".gemini", "GEMINI.md"))
-        for path in candidates:
-            if not path or not fget("os", os).path.isfile(path):
-                continue
-            try:
-                with open(path, "r", encoding="utf-8", errors="replace") as f:
-                    if "<!-- tokensafe -->" in f.read():
-                        return True
-            except Exception:
-                continue
-        return False
 
     _LEGACY_RULE_PATHS = (
         ".gemini/GEMINI.md",

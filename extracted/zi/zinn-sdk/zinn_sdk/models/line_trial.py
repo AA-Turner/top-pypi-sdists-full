@@ -30,11 +30,11 @@ class LineTrial:
             trial_id (None | UUID):
             ends_at (datetime.datetime | None):
             requires_card (bool | Unset): True when this trial starts only with a verified card on file (the card is NOT
-                charged; the dashboard then shows its card step, `POST /v1/payment-methods`, first). ⚖️ 2026-11-20 (NOCARD,
-                DAY-0508): NO hosting trial sets it any more. Developer Hosting (`dev_14day`) and the Zeabur app trial
-                (`zeabur_apps_30day`) are `false` since migration `billing/0131`: the trial starts with no card, the customer
-                pays before it ends by any method, and a card is optional (automatic renewal only). The abuse limits of those
-                trials are unchanged. The field stays for a future template. Default: False.
+                charged; the dashboard then shows its card step, `POST /v1/payment-methods`, first). ⚖️ 2026-11-20: NO hosting
+                trial sets it any more. Developer Hosting (`dev_14day`) and the Zeabur app trial (`zeabur_apps_30day`) are
+                `false` since migration `billing/0131`: the trial starts with no card, the customer pays before it ends by any
+                method, and a card is optional (automatic renewal only). The abuse limits of those trials are unchanged. The
+                field stays for a future template. Default: False.
             ended_unpaid (bool | Unset): TRIALUPGRADE (2026-12-03). True when `state` is `used` because this account's trial
                 on the line ENDED UNPAID (it expired and was never converted) and the account has no plan on the line. The
                 customer's next step is choosing a plan for the line (or the one-time extension, `GET /v1/trials/winback`):

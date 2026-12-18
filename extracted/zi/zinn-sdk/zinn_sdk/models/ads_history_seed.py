@@ -23,7 +23,7 @@ T = TypeVar("T", bound="AdsHistorySeed")
 
 @_attrs_define
 class AdsHistorySeed:
-    """One seeded starting value with its evidence (za-159).
+    """One seeded starting value with its evidence.
 
     Attributes:
         key (AdsHistorySeedKey):

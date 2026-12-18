@@ -91,13 +91,13 @@ def sync_detailed(
 ) -> Response[Error | Subscription]:
     """Turn a subscription's renewal on or off.
 
-     **The customer's auto-renew switch** (owner answer A022, ANS-022: *off means invoice me each
-    period*). With `auto_renew` **false** the plan is KEPT: it is still invoiced ahead every period and
-    the customer pays the invoice (account credit settles it first), but no stored card, PayPal
-    agreement or crypto plan is charged. Any PayPal agreement and NOWPayments plan is cancelled at the
-    provider FIRST; a refused PayPal cancel refuses the switch with nothing changed (`422`/`503`). The
-    response then carries `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is
-    `POST /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
+     **The customer's auto-renew switch** (*off means invoice me each period*). With `auto_renew`
+    **false** the plan is KEPT: it is still invoiced ahead every period and the customer pays the
+    invoice (account credit settles it first), but no stored card, PayPal agreement or crypto plan is
+    charged. Any PayPal agreement and NOWPayments plan is cancelled at the provider FIRST; a refused
+    PayPal cancel refuses the switch with nothing changed (`422`/`503`). The response then carries
+    `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is `POST
+    /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
     /v1/subscriptions/{subscriptionId}/close`.
 
     With it **true** the plan renews automatically: at `current_period_end` an order is minted and the
@@ -155,13 +155,13 @@ def sync(
 ) -> Error | Subscription | None:
     """Turn a subscription's renewal on or off.
 
-     **The customer's auto-renew switch** (owner answer A022, ANS-022: *off means invoice me each
-    period*). With `auto_renew` **false** the plan is KEPT: it is still invoiced ahead every period and
-    the customer pays the invoice (account credit settles it first), but no stored card, PayPal
-    agreement or crypto plan is charged. Any PayPal agreement and NOWPayments plan is cancelled at the
-    provider FIRST; a refused PayPal cancel refuses the switch with nothing changed (`422`/`503`). The
-    response then carries `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is
-    `POST /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
+     **The customer's auto-renew switch** (*off means invoice me each period*). With `auto_renew`
+    **false** the plan is KEPT: it is still invoiced ahead every period and the customer pays the
+    invoice (account credit settles it first), but no stored card, PayPal agreement or crypto plan is
+    charged. Any PayPal agreement and NOWPayments plan is cancelled at the provider FIRST; a refused
+    PayPal cancel refuses the switch with nothing changed (`422`/`503`). The response then carries
+    `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is `POST
+    /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
     /v1/subscriptions/{subscriptionId}/close`.
 
     With it **true** the plan renews automatically: at `current_period_end` an order is minted and the
@@ -214,13 +214,13 @@ async def asyncio_detailed(
 ) -> Response[Error | Subscription]:
     """Turn a subscription's renewal on or off.
 
-     **The customer's auto-renew switch** (owner answer A022, ANS-022: *off means invoice me each
-    period*). With `auto_renew` **false** the plan is KEPT: it is still invoiced ahead every period and
-    the customer pays the invoice (account credit settles it first), but no stored card, PayPal
-    agreement or crypto plan is charged. Any PayPal agreement and NOWPayments plan is cancelled at the
-    provider FIRST; a refused PayPal cancel refuses the switch with nothing changed (`422`/`503`). The
-    response then carries `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is
-    `POST /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
+     **The customer's auto-renew switch** (*off means invoice me each period*). With `auto_renew`
+    **false** the plan is KEPT: it is still invoiced ahead every period and the customer pays the
+    invoice (account credit settles it first), but no stored card, PayPal agreement or crypto plan is
+    charged. Any PayPal agreement and NOWPayments plan is cancelled at the provider FIRST; a refused
+    PayPal cancel refuses the switch with nothing changed (`422`/`503`). The response then carries
+    `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is `POST
+    /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
     /v1/subscriptions/{subscriptionId}/close`.
 
     With it **true** the plan renews automatically: at `current_period_end` an order is minted and the
@@ -276,13 +276,13 @@ async def asyncio(
 ) -> Error | Subscription | None:
     """Turn a subscription's renewal on or off.
 
-     **The customer's auto-renew switch** (owner answer A022, ANS-022: *off means invoice me each
-    period*). With `auto_renew` **false** the plan is KEPT: it is still invoiced ahead every period and
-    the customer pays the invoice (account credit settles it first), but no stored card, PayPal
-    agreement or crypto plan is charged. Any PayPal agreement and NOWPayments plan is cancelled at the
-    provider FIRST; a refused PayPal cancel refuses the switch with nothing changed (`422`/`503`). The
-    response then carries `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is
-    `POST /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
+     **The customer's auto-renew switch** (*off means invoice me each period*). With `auto_renew`
+    **false** the plan is KEPT: it is still invoiced ahead every period and the customer pays the
+    invoice (account credit settles it first), but no stored card, PayPal agreement or crypto plan is
+    charged. Any PayPal agreement and NOWPayments plan is cancelled at the provider FIRST; a refused
+    PayPal cancel refuses the switch with nothing changed (`422`/`503`). The response then carries
+    `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is `POST
+    /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
     /v1/subscriptions/{subscriptionId}/close`.
 
     With it **true** the plan renews automatically: at `current_period_end` an order is minted and the

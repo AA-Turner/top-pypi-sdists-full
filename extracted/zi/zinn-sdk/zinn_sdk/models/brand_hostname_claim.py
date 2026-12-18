@@ -16,7 +16,7 @@ T = TypeVar("T", bound="BrandHostnameClaim")
 
 @_attrs_define
 class BrandHostnameClaim:
-    """A hostname you asked for and have not yet proven you control (za-24). Publish the TXT record in `records` (purpose
+    """A hostname you asked for and have not yet proven you control. Publish the TXT record in `records` (purpose
     `ownership`) in the hostname's own DNS zone.
 
         Attributes:

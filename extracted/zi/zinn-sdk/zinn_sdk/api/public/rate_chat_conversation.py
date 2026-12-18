@@ -79,7 +79,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: RateChatConversationBody,
 ) -> Response[Error | RateChatConversationResponse200]:
-    """The visitor rates the chat, good or bad, with an optional comment (ANS-126).
+    """The visitor rates the chat, good or bad, with an optional comment.
 
      **Anonymous**, authorised by `X-Zinn-Chat-Token`. The latest rating wins. Anything but `good` or
     `bad` stores nothing and answers `rated: false`.
@@ -117,7 +117,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: RateChatConversationBody,
 ) -> Error | RateChatConversationResponse200 | None:
-    """The visitor rates the chat, good or bad, with an optional comment (ANS-126).
+    """The visitor rates the chat, good or bad, with an optional comment.
 
      **Anonymous**, authorised by `X-Zinn-Chat-Token`. The latest rating wins. Anything but `good` or
     `bad` stores nothing and answers `rated: false`.
@@ -150,7 +150,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: RateChatConversationBody,
 ) -> Response[Error | RateChatConversationResponse200]:
-    """The visitor rates the chat, good or bad, with an optional comment (ANS-126).
+    """The visitor rates the chat, good or bad, with an optional comment.
 
      **Anonymous**, authorised by `X-Zinn-Chat-Token`. The latest rating wins. Anything but `good` or
     `bad` stores nothing and answers `rated: false`.
@@ -186,7 +186,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: RateChatConversationBody,
 ) -> Error | RateChatConversationResponse200 | None:
-    """The visitor rates the chat, good or bad, with an optional comment (ANS-126).
+    """The visitor rates the chat, good or bad, with an optional comment.
 
      **Anonymous**, authorised by `X-Zinn-Chat-Token`. The latest rating wins. Anything but `good` or
     `bad` stores nothing and answers `rated: false`.

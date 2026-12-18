@@ -276,6 +276,11 @@ class ProposalSemanticsCatalog:
             else:
                 action = ""
             href, href_label = _parse_href(item, rkind, kind)
+            otherwise = item.get("otherwise")
+            if href and isinstance(otherwise, dict):
+                other, other_label = _parse_href(otherwise, rkind, kind)
+            else:
+                other, other_label = "", ""
             out.append(
                 Remedy(
                     kind=rkind,
@@ -284,6 +289,8 @@ class ProposalSemanticsCatalog:
                     action=action,
                     href=href,
                     href_label=href_label,
+                    href_otherwise=other,
+                    href_otherwise_label=other_label,
                 )
             )
         return tuple(out)
@@ -406,15 +413,27 @@ def _resolve_href(template: str, values: dict[str, str]) -> str:
 
 
 def _resolve_remedy_links(remedies: list[dict[str, Any]], row: dict[str, Any]) -> None:
-    """Resolve every remedy link of one row in place; drop the unresolvable."""
+    """Resolve every remedy link of one row in place; drop the unresolvable.
+
+    A remedy may carry a second link (``otherwise``) for a row that lacks a
+    value the first one names: a repository that keeps no lessons file yet is
+    sent to the form that starts one, not to a file that is not there. The
+    card only ever sees the one link that resolved.
+    """
     values: dict[str, str] | None = None
     for remedy in remedies:
+        other = remedy.pop("href_otherwise", "")
+        other_label = remedy.pop("href_otherwise_label", "")
         template = remedy.get("href")
         if not template or not _PLACEHOLDER.search(template):
             continue
         if values is None:
             values = _row_values(row)
         resolved = _resolve_href(template, values)
+        if not resolved and other:
+            resolved = _resolve_href(other, values)
+            if resolved:
+                remedy["href_label"] = other_label
         if resolved:
             remedy["href"] = resolved
         else:

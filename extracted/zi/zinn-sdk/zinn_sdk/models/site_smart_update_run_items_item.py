@@ -14,11 +14,11 @@ T = TypeVar("T", bound="SiteSmartUpdateRunItemsItem")
 class SiteSmartUpdateRunItemsItem:
     """
     Attributes:
-        kind (SiteSmartUpdateRunItemsItemKind): `php` = a smart PHP update (P3-068): the copy ran `to_version` before
-            live switched.
+        kind (SiteSmartUpdateRunItemsItemKind): `php` = a smart PHP update: the copy ran `to_version` before live
+            switched.
         name (str):
-        from_version (str): Installed version
-        to_version (str): Version updated to
+        from_version (str): Installed version, or empty when unknown.
+        to_version (str): Version updated to, or empty when unknown.
     """
 
     kind: SiteSmartUpdateRunItemsItemKind

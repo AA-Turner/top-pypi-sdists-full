@@ -84,8 +84,8 @@ def sync_detailed(
     """The latest reinstall of the live WordPress core files, and how it ended.
 
      Answers the latest run of `reinstallSiteWordPress` so the card can say by itself that the reinstall
-    is running, finished, or failed and why (P3-095), instead of "it has started, check later". `run` is
-    `null` when this site was never reinstalled.
+    is running, finished, or failed and why, instead of "it has started, check later". `run` is `null`
+    when this site was never reinstalled.
 
     `state` is `running`, `succeeded` or `failed`. Only a run the workflow engine reports as completed
     is `succeeded`: a timeout, a cancellation, a termination or a status we do not know are all
@@ -126,8 +126,8 @@ def sync(
     """The latest reinstall of the live WordPress core files, and how it ended.
 
      Answers the latest run of `reinstallSiteWordPress` so the card can say by itself that the reinstall
-    is running, finished, or failed and why (P3-095), instead of "it has started, check later". `run` is
-    `null` when this site was never reinstalled.
+    is running, finished, or failed and why, instead of "it has started, check later". `run` is `null`
+    when this site was never reinstalled.
 
     `state` is `running`, `succeeded` or `failed`. Only a run the workflow engine reports as completed
     is `succeeded`: a timeout, a cancellation, a termination or a status we do not know are all
@@ -163,8 +163,8 @@ async def asyncio_detailed(
     """The latest reinstall of the live WordPress core files, and how it ended.
 
      Answers the latest run of `reinstallSiteWordPress` so the card can say by itself that the reinstall
-    is running, finished, or failed and why (P3-095), instead of "it has started, check later". `run` is
-    `null` when this site was never reinstalled.
+    is running, finished, or failed and why, instead of "it has started, check later". `run` is `null`
+    when this site was never reinstalled.
 
     `state` is `running`, `succeeded` or `failed`. Only a run the workflow engine reports as completed
     is `succeeded`: a timeout, a cancellation, a termination or a status we do not know are all
@@ -203,8 +203,8 @@ async def asyncio(
     """The latest reinstall of the live WordPress core files, and how it ended.
 
      Answers the latest run of `reinstallSiteWordPress` so the card can say by itself that the reinstall
-    is running, finished, or failed and why (P3-095), instead of "it has started, check later". `run` is
-    `null` when this site was never reinstalled.
+    is running, finished, or failed and why, instead of "it has started, check later". `run` is `null`
+    when this site was never reinstalled.
 
     `state` is `running`, `succeeded` or `failed`. Only a run the workflow engine reports as completed
     is `succeeded`: a timeout, a cancellation, a termination or a status we do not know are all

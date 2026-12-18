@@ -20,7 +20,7 @@ T = TypeVar("T", bound="DomainBulkActionRequest")
 
 @_attrs_define
 class DomainBulkActionRequest:
-    """One bulk domain action over an explicit selection (P4-061).
+    """One bulk domain action over an explicit selection.
 
     Attributes:
         action (DomainBulkActionRequestAction):

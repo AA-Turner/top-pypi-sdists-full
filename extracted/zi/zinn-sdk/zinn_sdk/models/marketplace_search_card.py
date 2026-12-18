@@ -28,7 +28,7 @@ class MarketplaceSearchCard:
         title (str):
         summary (str):
         vendor_display_name (str): Always "Zinn Digital®" (merchant of record). The vendor's own name is never sent on a
-            public or buyer-facing marketplace payload (owner, s1014 MKTPLACE-r1, 2026-10-31).
+            public or buyer-facing marketplace payload.
         domain_masked (str): `site****.com`, or empty. The full value is not in the table this reads — it lives in a
             separate table one authenticated endpoint touches — so this is a column that has never held anything else, not a
             serializer remembering to mask.
@@ -40,27 +40,26 @@ class MarketplaceSearchCard:
         rating_score (int): Wilson lower bound × 10000 — not the raw average.
         review_count (int):
         sales_count (int):
-        images (list[MarketplaceImage] | Unset): The listing's cover picture (s1014 J39), as a one-item list, or `[]`
-            when it has none. Cover only: a card shows one image.
+        images (list[MarketplaceImage] | Unset): The listing's cover picture, as a one-item list, or `[]` when it has
+            none. Cover only: a card shows one image.
         source_locale (str | Unset): The language the **seller** wrote this listing in (slice E), or `""` when nothing
-            has been translated and the question does not arise. ⭐ The owner's ruling was *"translate it, show the original
-            language"* — a machine translation of a third party's sales copy presented as their own words is a
-            misattribution, on the page where a buyer is judging that vendor. Render it as *"translated from X"* whenever
-            `copy_locale` is set and differs from it.
+            has been translated and the question does not arise. ⭐ The was *"translate it, show the original language"* — a
+            machine translation of a third party's sales copy presented as their own words is a misattribution, on the page
+            where a buyer is judging that vendor. Render it as *"translated from X"* whenever `copy_locale` is set and
+            differs from it.
         copy_locale (str | Unset): The language `title` and `summary` are actually IN — the requested locale when a
             translation was served, `""` when they are the seller's own words. ⛔ Not the locale that was asked for: a
             payload that echoed the request would make a fallback indistinguishable from a translation.
         first_party (bool | Unset): Always true: Zinn Digital® is merchant of record on every marketplace sale, so a
-            storefront shows no "by …" byline on any listing (owner, s1014 MKTPLACE-r1, 2026-10-31; supersedes the
-            2026-10-29 third-party carve-out).
+            storefront shows no "by …" byline on any listing (supersedes the 2026-10-29 third-party carve-out).
         published_at (datetime.datetime | None | Unset):
-        fields (MarketplaceSearchCardFields | Unset): s1006 (Q59). The listing's value for each FACET of the named
-            `type` — Domain Rating, Trust Flow, link type, site language — unwrapped, keyed by field key (the `facets[].key`
-            of the same response, whose labels translate them). Empty when no `type` is named. ⛔ Facet keys only: a facet is
-            public by construction and a domain is never facetable, so this cannot widen what the endpoint publishes.
+        fields (MarketplaceSearchCardFields | Unset): The listing's value for each FACET of the named `type` — Domain
+            Rating, Trust Flow, link type, site language — unwrapped, keyed by field key (the `facets[].key` of the same
+            response, whose labels translate them). Empty when no `type` is named. ⛔ Facet keys only: a facet is public by
+            construction and a domain is never facetable, so this cannot widen what the endpoint publishes.
         measured_fields (list[str] | Unset): The keys in `fields` whose value Zinn® measured (it carries our
             verification stamp) rather than the seller typing it.
-        verified_badge (MarketplaceVerifiedBadgeType0 | None | Unset): the listing-level Verified badge. Earned only by
+        verified_badge (MarketplaceVerifiedBadgeType0 | None | Unset): The listing-level Verified badge. Earned only by
             a reading Zinn® took itself from the source — Stripe payouts (`revenue`, read with the seller's read-only key)
             or Google Analytics 4 sessions (`traffic`, read over the seller's grant) — younger than the staff-set maximum
             age. Never a figure the seller typed or a file the seller uploaded. It says what we read and when, not that the

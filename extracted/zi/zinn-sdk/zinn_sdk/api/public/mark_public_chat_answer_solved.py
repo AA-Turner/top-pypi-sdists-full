@@ -75,9 +75,9 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """ "That solved it" on the chat's ticket form (our own websites only).
 
-     **Anonymous**, authorised by `X-Zinn-Chat-Token` (s1014 L39). Counts the answer from
-    `answerPublicChatTicket` as a ticket the AI prevented. Moves only a PUBLIC answer from the last 24
-    hours; `204` whether or not anything moved.
+     **Anonymous**, authorised by `X-Zinn-Chat-Token`. Counts the answer from `answerPublicChatTicket` as
+    a ticket the AI prevented. Moves only a PUBLIC answer from the last 24 hours; `204` whether or not
+    anything moved.
 
     Args:
         public_key (str):
@@ -114,9 +114,9 @@ def sync(
 ) -> Any | Error | None:
     """ "That solved it" on the chat's ticket form (our own websites only).
 
-     **Anonymous**, authorised by `X-Zinn-Chat-Token` (s1014 L39). Counts the answer from
-    `answerPublicChatTicket` as a ticket the AI prevented. Moves only a PUBLIC answer from the last 24
-    hours; `204` whether or not anything moved.
+     **Anonymous**, authorised by `X-Zinn-Chat-Token`. Counts the answer from `answerPublicChatTicket` as
+    a ticket the AI prevented. Moves only a PUBLIC answer from the last 24 hours; `204` whether or not
+    anything moved.
 
     Args:
         public_key (str):
@@ -148,9 +148,9 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """ "That solved it" on the chat's ticket form (our own websites only).
 
-     **Anonymous**, authorised by `X-Zinn-Chat-Token` (s1014 L39). Counts the answer from
-    `answerPublicChatTicket` as a ticket the AI prevented. Moves only a PUBLIC answer from the last 24
-    hours; `204` whether or not anything moved.
+     **Anonymous**, authorised by `X-Zinn-Chat-Token`. Counts the answer from `answerPublicChatTicket` as
+    a ticket the AI prevented. Moves only a PUBLIC answer from the last 24 hours; `204` whether or not
+    anything moved.
 
     Args:
         public_key (str):
@@ -185,9 +185,9 @@ async def asyncio(
 ) -> Any | Error | None:
     """ "That solved it" on the chat's ticket form (our own websites only).
 
-     **Anonymous**, authorised by `X-Zinn-Chat-Token` (s1014 L39). Counts the answer from
-    `answerPublicChatTicket` as a ticket the AI prevented. Moves only a PUBLIC answer from the last 24
-    hours; `204` whether or not anything moved.
+     **Anonymous**, authorised by `X-Zinn-Chat-Token`. Counts the answer from `answerPublicChatTicket` as
+    a ticket the AI prevented. Moves only a PUBLIC answer from the last 24 hours; `204` whether or not
+    anything moved.
 
     Args:
         public_key (str):

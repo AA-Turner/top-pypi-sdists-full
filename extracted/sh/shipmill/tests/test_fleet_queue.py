@@ -2,7 +2,6 @@
 
 import datetime as dt
 import importlib.util
-import inspect
 import json
 import re
 import subprocess
@@ -18,6 +17,8 @@ import pytest
 
 from shipmill.scripts import chains
 from shipmill.scripts import fleet as package_fleet
+
+from . import items, plans, questions, threads
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "github-ship-watch" / "scripts"
 NOW = dt.datetime(2026, 11, 19, 12, 0, tzinfo=dt.timezone.utc)  # noqa: UP017 (runs under 3.10 too)
@@ -92,8 +93,10 @@ def item(
     state: str = "OPEN",
     closed: str | None = None,
 ) -> dict[str, Any]:
+    """An open item as GitHub's GraphQL gives it, each person's typed comment read by the App as a
+    session reads it (threads.read_typed, spec 160 section 3)"""
     bot = author.endswith("[bot]")
-    return {
+    node = {
         "__typename": "PullRequest" if pr else "Issue",
         "number": number,
         "title": title,
@@ -108,6 +111,7 @@ def item(
         "comments": {"nodes": list(comments)},
         "timelineItems": {"nodes": [{"createdAt": at, "label": {"name": n}} for n, at in labelled]},
     }
+    return threads.read_typed(node, BOT, repo="o/r")
 
 
 def watch_row(state: str, subject: str, detail: str) -> dict[str, Any]:
@@ -116,7 +120,7 @@ def watch_row(state: str, subject: str, detail: str) -> dict[str, Any]:
 
 def asked(number: int, title: str, at: str, **kw: Any) -> dict[str, Any]:
     """An item whose bot question has no reply"""
-    question = comment(f"{MARKER}\nWhich one?", BOT, "NONE", at)
+    question = comment(questions.question("Which one?"), BOT, "NONE", at)
     return item(number, title, labels=["needs-decision"], comments=[question], **kw)
 
 
@@ -222,8 +226,9 @@ def run_queue(
 def test_s069_1_an_unanswered_question_is_a_row_and_an_answered_one_is_none(
     fl: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    answered = asked(6, "Answered", ago(days=3))
-    answered["comments"]["nodes"].append(comment("Take option 1", "amy", "OWNER", ago(days=1)))
+    question = comment(questions.question("Which one?"), BOT, "NONE", ago(days=3))
+    reply = comment("Take option 1", "amy", "OWNER", ago(days=1))
+    answered = item(6, "Answered", labels=["needs-decision"], comments=[question, reply])  # its reply read
     fake = FakeGh(
         watch={"o/r": [watch_row("NEEDS_DECISION", "o/r", "#5 #6")]},  # #6 answered since the watch read it
         github={"o/r": {5: asked(5, "Pick a name", ago(days=2, hours=3)), 6: answered}},
@@ -317,8 +322,8 @@ def test_s069_3_open_opportunities_plans_and_unreasoned_declines_are_rows_and_no
     fl: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     revisions = [
-        comment("<!-- shipmill:plan-revised rev=1 -->\nnew plan", BOT, "NONE", ago(days=6)),
-        comment("<!-- shipmill:plan-revised rev=2 -->\nnot the App's", "stranger", "NONE", ago(days=1)),
+        comment(plans.revised(1, "new plan"), BOT, "NONE", ago(days=6)),
+        comment(plans.revised(2, "not the App's"), "stranger", "NONE", ago(days=1)),
     ]
     fake = FakeGh(
         intake={
@@ -421,17 +426,10 @@ def test_s096_13_a_partially_accepted_plan_is_no_row_and_an_asked_unclear_accept
     assert re.findall(r"\bi(\d+): issueOrPullRequest", graphql[4]) == ["32"]  # the accepted plans are never read
 
 
-def test_the_plan_revision_marker_is_intake_states() -> None:
-    intake = Path(__file__).resolve().parents[1] / "src" / "shipmill" / "state" / "intake.py"  # S-148-6
-    found = re.search(r'^REVISED = re\.compile\(r"(.+)"\)$', intake.read_text(encoding="utf-8"), re.MULTILINE)
-    fleet = Path(inspect.getfile(package_fleet)).read_text(encoding="utf-8")  # S-148-9
-    assert found is not None and f'REVISED = re.compile(r"{found.group(1)}")' in fleet
-
-
-SPEC_QUESTION = (
-    f"{MARKER}\n@maint Decision needed: approve this spec?\n"
-    "1. Take every recommendation (recommended): merge it as it stands\n"
-    "2. Change some: say which\n"
+SPEC_QUESTION = questions.question(
+    "approve this spec?",
+    ("Take every recommendation: merge it as it stands", "Change some: say which"),
+    to="maint",
 )
 
 
@@ -439,7 +437,7 @@ def pull(
     number: int,
     title: str,
     *,
-    body: str = "Spec for #3\n\n## Decisions for you\n",
+    body: str = items.spec_pull("#3", "## Decisions for you\n"),  # as spec open writes it
     draft: bool = False,
     comments: Sequence[dict[str, Any]] = (),
     files: Sequence[str] = ("docs/specs/090-a-spec.md",),
@@ -465,7 +463,7 @@ def spec_question(at: str, *answers: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def decided_comment(zone: str, author: str = BOT, association: str = "NONE") -> dict[str, Any]:
-    body = f"<!-- shipmill:decided zone={zone} until=2026-11-20T00:00:00Z -->\n<!-- shipmill:head {'a' * 40} -->"
+    body = questions.decided(zone, dt.datetime(2026, 11, 20, tzinfo=dt.UTC), "approved the spec", head="a" * 40)
     return comment(body, author, association, ago(days=1))
 
 
@@ -476,7 +474,7 @@ def test_s069_4_an_open_spec_pull_request_nothing_lands_is_a_row(
     pulls = [
         pull(40, "Spec 090: export", ready=ago(days=4)),  # waiting since it was marked ready
         pull(41, "Draft spec", draft=True),
-        pull(42, "Not a spec", body="Fixes #3\n\nSpec for #3"),  # `Spec for` isn't its first line
+        pull(42, "Not a spec", body="Fixes #3\n\nSpec for #3"),  # no `item spec_for=` pair: prose names nothing
         pull(43, "Asked, unanswered", comments=spec_question(ago(days=3))),  # a question holds it
         pull(44, "Approved by an answer", comments=spec_question(ago(days=3), takes)),
         pull(45, "Approved at notify", comments=[decided_comment("accepted-spec")]),
@@ -490,7 +488,11 @@ def test_s069_4_an_open_spec_pull_request_nothing_lands_is_a_row(
             files=("docs/product/u.md",),
         ),
         pull(
-            48, "Relayed approval", comments=spec_question(ago(days=3), comment("Decision by @maint\n1", BOT, "NONE"))
+            48,
+            "Relayed approval",
+            comments=spec_question(
+                ago(days=3), comment(questions.relay(1, by="maint", asked_body=SPEC_QUESTION), BOT, "NONE")
+            ),
         ),
         pull(49, "Too many files to rule out", comments=[decided_comment("accepted-spec")], more_files=True),
         pull(50, "A stranger's spec", author="stranger", association="NONE"),
@@ -525,7 +527,9 @@ def test_s069_4_an_untrusted_answer_or_decided_comment_never_lands_a_spec(
         pull(
             63,
             "A relay naming no maintainer",
-            comments=spec_question(ago(days=3), changes, comment("Decision by @bob\n1", BOT, "NONE")),
+            comments=spec_question(
+                ago(days=3), changes, comment(questions.relay(1, by="bob", asked_body=SPEC_QUESTION), BOT, "NONE")
+            ),
         ),
     ]
     fake = FakeGh(pulls={"o/r": pulls})

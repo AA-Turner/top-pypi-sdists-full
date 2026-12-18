@@ -83,14 +83,14 @@ def sync_detailed(
 ) -> Response[CdnSwapMoveBack | Error]:
     """Move the site back to its old CDN while the old zone still exists.
 
-     P6e-031. After a move's nameservers have changed, a cancel is refused, but for the two-day drain the
-    old zone still exists on the old account, so the site can go back to it: the pending removal of the
-    old zone is cancelled, the site points at the old account and zone again, and the domain's
-    nameservers are switched back where the registrar is ours (`registrar_switched: true`); otherwise
-    `nameservers` is the exact pair to set at the registrar. The new zone is kept two more days
-    (resolvers that saw the new nameservers still reach it) and then removed. Offered when the move's
-    `move_back_available` is true; refused with `422` otherwise (the old zone is gone, or the move can
-    still simply be cancelled). Requires `hosting.cdn.manage`.
+     After a move's nameservers have changed, a cancel is refused, but for the two-day drain the old zone
+    still exists on the old account, so the site can go back to it: the pending removal of the old zone
+    is cancelled, the site points at the old account and zone again, and the domain's nameservers are
+    switched back where the registrar is ours (`registrar_switched: true`); otherwise `nameservers` is
+    the exact pair to set at the registrar. The new zone is kept two more days (resolvers that saw the
+    new nameservers still reach it) and then removed. Offered when the move's `move_back_available` is
+    true; refused with `422` otherwise (the old zone is gone, or the move can still simply be
+    cancelled). Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -122,14 +122,14 @@ def sync(
 ) -> CdnSwapMoveBack | Error | None:
     """Move the site back to its old CDN while the old zone still exists.
 
-     P6e-031. After a move's nameservers have changed, a cancel is refused, but for the two-day drain the
-    old zone still exists on the old account, so the site can go back to it: the pending removal of the
-    old zone is cancelled, the site points at the old account and zone again, and the domain's
-    nameservers are switched back where the registrar is ours (`registrar_switched: true`); otherwise
-    `nameservers` is the exact pair to set at the registrar. The new zone is kept two more days
-    (resolvers that saw the new nameservers still reach it) and then removed. Offered when the move's
-    `move_back_available` is true; refused with `422` otherwise (the old zone is gone, or the move can
-    still simply be cancelled). Requires `hosting.cdn.manage`.
+     After a move's nameservers have changed, a cancel is refused, but for the two-day drain the old zone
+    still exists on the old account, so the site can go back to it: the pending removal of the old zone
+    is cancelled, the site points at the old account and zone again, and the domain's nameservers are
+    switched back where the registrar is ours (`registrar_switched: true`); otherwise `nameservers` is
+    the exact pair to set at the registrar. The new zone is kept two more days (resolvers that saw the
+    new nameservers still reach it) and then removed. Offered when the move's `move_back_available` is
+    true; refused with `422` otherwise (the old zone is gone, or the move can still simply be
+    cancelled). Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -156,14 +156,14 @@ async def asyncio_detailed(
 ) -> Response[CdnSwapMoveBack | Error]:
     """Move the site back to its old CDN while the old zone still exists.
 
-     P6e-031. After a move's nameservers have changed, a cancel is refused, but for the two-day drain the
-    old zone still exists on the old account, so the site can go back to it: the pending removal of the
-    old zone is cancelled, the site points at the old account and zone again, and the domain's
-    nameservers are switched back where the registrar is ours (`registrar_switched: true`); otherwise
-    `nameservers` is the exact pair to set at the registrar. The new zone is kept two more days
-    (resolvers that saw the new nameservers still reach it) and then removed. Offered when the move's
-    `move_back_available` is true; refused with `422` otherwise (the old zone is gone, or the move can
-    still simply be cancelled). Requires `hosting.cdn.manage`.
+     After a move's nameservers have changed, a cancel is refused, but for the two-day drain the old zone
+    still exists on the old account, so the site can go back to it: the pending removal of the old zone
+    is cancelled, the site points at the old account and zone again, and the domain's nameservers are
+    switched back where the registrar is ours (`registrar_switched: true`); otherwise `nameservers` is
+    the exact pair to set at the registrar. The new zone is kept two more days (resolvers that saw the
+    new nameservers still reach it) and then removed. Offered when the move's `move_back_available` is
+    true; refused with `422` otherwise (the old zone is gone, or the move can still simply be
+    cancelled). Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -193,14 +193,14 @@ async def asyncio(
 ) -> CdnSwapMoveBack | Error | None:
     """Move the site back to its old CDN while the old zone still exists.
 
-     P6e-031. After a move's nameservers have changed, a cancel is refused, but for the two-day drain the
-    old zone still exists on the old account, so the site can go back to it: the pending removal of the
-    old zone is cancelled, the site points at the old account and zone again, and the domain's
-    nameservers are switched back where the registrar is ours (`registrar_switched: true`); otherwise
-    `nameservers` is the exact pair to set at the registrar. The new zone is kept two more days
-    (resolvers that saw the new nameservers still reach it) and then removed. Offered when the move's
-    `move_back_available` is true; refused with `422` otherwise (the old zone is gone, or the move can
-    still simply be cancelled). Requires `hosting.cdn.manage`.
+     After a move's nameservers have changed, a cancel is refused, but for the two-day drain the old zone
+    still exists on the old account, so the site can go back to it: the pending removal of the old zone
+    is cancelled, the site points at the old account and zone again, and the domain's nameservers are
+    switched back where the registrar is ours (`registrar_switched: true`); otherwise `nameservers` is
+    the exact pair to set at the registrar. The new zone is kept two more days (resolvers that saw the
+    new nameservers still reach it) and then removed. Offered when the move's `move_back_available` is
+    true; refused with `422` otherwise (the old zone is gone, or the move can still simply be
+    cancelled). Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

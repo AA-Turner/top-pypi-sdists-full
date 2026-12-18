@@ -611,21 +611,34 @@ class JobQueue:
                     )
                 )
             except Exception:
-                # Failures here are non-fatal — the stream still
-                # works for the old subject; just the new wildcard
-                # routing won't activate until manual intervention.
-                pass
+                logger.exception(
+                    "queue: could not update stream %r to subjects %s",
+                    self._cfg.stream,
+                    stream_subjects,
+                )
+                # Every enqueue publishes on the wildcard subject: without it
+                # each publish fails with no cause in sight. Carry on only if
+                # the stream already has it.
+                await self._require_stream_subject(f"{self._cfg.subject}.>")
 
         # Remove the legacy un-filtered durable consumer if a
         # previous deploy created it. The new per-pool design uses
         # ``<durable>-<capability>`` consumers; leaving the legacy
         # ``<durable>`` consumer alive would just be dead weight on
         # the stream (no one subscribes to it after this deploy).
-        # Idempotent: ignore NotFound.
+        # Idempotent: not-found is the usual answer. Anything else is
+        # left behind, but logged: it is dead weight, not an outage.
         try:
             await self._js.delete_consumer(self._cfg.stream, self._cfg.durable)
-        except Exception:
+        except NotFoundError:
             pass
+        except Exception:
+            logger.warning(
+                "queue: could not delete the legacy consumer %r on stream %r",
+                self._cfg.durable,
+                self._cfg.stream,
+                exc_info=True,
+            )
 
         # KV bucket — idempotent.
         try:
@@ -642,6 +655,24 @@ class JobQueue:
             except BadRequestError:
                 self._registry_kv = await self._js.key_value(self._cfg.registry_kv_bucket)
         self._up = True
+
+    async def _require_stream_subject(self, subject: str) -> None:
+        """Raise unless the queue's stream lists ``subject``. Leaves the queue
+        not connected, so readiness reports it and the caller's retry runs again."""
+        try:
+            info = await self._js.stream_info(self._cfg.stream)
+        except Exception as exc:
+            raise RuntimeError(
+                f"queue: stream {self._cfg.stream!r} could not be updated and could not be read back: {exc}"
+            ) from exc
+        subjects = list(info.config.subjects or [])
+        if subject not in subjects:
+            raise RuntimeError(
+                f"queue: stream {self._cfg.stream!r} has subjects {subjects}, not {subject!r}, and could not be "
+                f"updated (see the error logged above); jobs published on {subject!r} would all be rejected. "
+                "Update the stream's subjects by hand, or give this API's NATS credential stream-admin rights."
+            )
+        logger.info("queue: stream %r already has subject %r; carrying on", self._cfg.stream, subject)
 
     async def _bind_existing(self) -> None:
         """Bind to the API-created KV bucket without creating anything.
@@ -1099,6 +1130,8 @@ class JobQueue:
     #: jittered pause between tries, before it writes unconditionally.
     _UPDATE_BUDGET_S = 10.0
     _UPDATE_BACKOFF_S = (0.005, 0.05)
+    #: Rounds of compare-and-set tries after the budget, before the write is forced.
+    _UPDATE_FINAL_ROUNDS = 20
 
     async def update(self, job_id: str, **fields) -> Job | None:
         """Merge ``fields`` into the job, as a compare-and-set (:meth:`update_if`) so a write racing
@@ -1109,7 +1142,8 @@ class JobQueue:
         return value and many write a final state (``done`` / ``error`` with the result); a dropped
         one leaves the job running for ever. So a lost race is retried with a short jittered
         backoff for up to ``_UPDATE_BUDGET_S``, and if the record is still contended by then the
-        fields are written unconditionally (a WARNING says so): a stale ``lease_at`` is a lesser
+        fields are retried as a compare-and-set for further rounds (so a cancel cannot be overwritten) and
+        only then written unconditionally (a WARNING says so): a stale ``lease_at`` is a lesser
         harm than a lost outcome. An exception was not chosen because the worker's own error path
         records its failure through this same method, so raising here would only lose that write
         one level up."""
@@ -1135,10 +1169,19 @@ class JobQueue:
                     break
                 await asyncio.sleep(random.uniform(*self._UPDATE_BACKOFF_S))
         logger.warning(
-            "queue: update of job %s still conflicting after %.0fs; writing it unconditionally",
+            "queue: update of job %s still conflicting after %.0fs; retrying it as a compare-and-set",
             job_id,
             self._UPDATE_BUDGET_S,
         )
+        # The write stays conditional on the revision: a cancel landing between our read and our put
+        # would otherwise be overwritten by the stale record. Only when even this bounded final loop
+        # keeps losing is the write forced, so a final state is never silently lost.
+        for _ in range(self._UPDATE_FINAL_ROUNDS):
+            try:
+                return await self._cas(job_id, lambda j: True, apply, {}, self._CAS_ATTEMPTS)
+            except _CasExhausted:
+                await asyncio.sleep(random.uniform(*self._UPDATE_BACKOFF_S))
+        logger.warning("queue: update of job %s still conflicting; writing it unconditionally", job_id)
         job = await self.get(job_id)
         if job is None:
             return None

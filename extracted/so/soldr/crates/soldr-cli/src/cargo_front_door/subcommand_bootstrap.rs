@@ -1,3 +1,4 @@
+use crate::core::CommandEnvExt as _;
 fn suggest_cargo_subcommand_typo(sub: &str) -> Option<String> {
     if crate::cli_args::is_cargo_builtin_verb(sub) {
         return None;
@@ -13,7 +14,7 @@ pub(crate) const FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR: &str =
     "SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS";
 
 fn force_managed_cargo_subcommands() -> bool {
-    match std::env::var(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR) {
+    match crate::core::EnvKey::SoldrForceManagedCargoSubcommands.var() {
         Ok(value) => crate::core::flag_value(&value),
         Err(_) => false,
     }
@@ -52,7 +53,7 @@ pub(crate) fn managed_subcommand_version(
 /// `PATHEXT` suffix sweep matches what the toolchain resolver does so
 /// `cargo-zigbuild.exe` is found even when the caller typed `cargo-zigbuild`.
 fn find_on_path(tool: &str) -> Option<std::path::PathBuf> {
-    let path = std::env::var_os("PATH")?;
+    let path = crate::core::EnvKey::Path.get_os()?;
     for dir in std::env::split_paths(&path) {
         let candidate = dir.join(tool);
         if candidate.is_file() {
@@ -62,7 +63,7 @@ fn find_on_path(tool: &str) -> Option<std::path::PathBuf> {
             if std::path::Path::new(tool).extension().is_some() {
                 continue;
             }
-            let pathext = std::env::var_os("PATHEXT")
+            let pathext = crate::core::EnvKey::Pathext.get_os()
                 .and_then(|value| value.into_string().ok())
                 .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".to_string());
             for suffix in pathext.split(';').map(str::trim).filter(|s| !s.is_empty()) {
@@ -147,7 +148,9 @@ pub(crate) async fn ensure_known_subcommand_tool(
         let exe_name = format!("cargo-{sub}");
         if sub == "dylint" {
             let version = spec.pinned_version.unwrap_or("unknown");
-            validate_dylint_path_binary(&path, "cargo-dylint", version)?;
+            // soldr#5012: `path_dylint_matches_pin` already executed `cargo-dylint`
+            // and verified its version matches the pin; only validate `dylint-link`
+            // if present on PATH.
             if let Some(link) = find_on_path("dylint-link") {
                 validate_dylint_path_binary(&link, "dylint-link", version)?;
             }
@@ -429,24 +432,39 @@ fn dylint_unavailable_error(component: &str, version: &str, error: &SoldrError) 
 }
 
 /// A PATH `cargo-dylint` of another release than the pin builds lint
-/// libraries its paired driver cannot load (6.0.3 against a 6.2.0 driver
+/// libraries its paired driver cannot load (6.0.3 against a 6.6.0 driver
 /// reports "Could not find `lib<lint>@<toolchain>.so` despite successful
 /// build"). Such a binary is skipped in favour of the managed pin.
 fn path_dylint_matches_pin(binary: &Path, pinned: &str) -> bool {
-    // Invoked directly, cargo-dylint only answers `dylint --version`; a bare
-    // `--version` is tried first because it is the cheaper, side-effect-free
-    // spelling wrappers and test doubles answer.
-    let reported = [&["--version"][..], &["dylint", "--version"][..]]
-        .into_iter()
-        .find_map(|args| {
-            let mut command = std::process::Command::new(binary);
-            command.args(args);
-            suppress_windows_console_window(&mut command);
-            crate::core::tool_output::capture_small_tool(
-                &mut command,
-                &format!("cargo-dylint {}", args.join(" ")),
-                Some(Duration::from_secs(2)),
-            )
+    let mut stderr = std::io::stderr();
+    path_dylint_matches_pin_with_stderr(binary, pinned, &mut stderr)
+}
+
+fn path_dylint_matches_pin_with_stderr(
+    binary: &Path,
+    pinned: &str,
+    stderr: &mut dyn Write,
+) -> bool {
+    // soldr#5012: real `cargo-dylint` is a clap cargo-subcommand binary that
+    // only accepts `dylint --version` and rejects bare `--version`. Try the
+    // canonical spelling first so real installs succeed in one subprocess with
+    // zero stderr; keep `--version` as a fallback for test doubles and wrappers,
+    // buffering stderr across fallback spellings and forwarding it only if
+    // every spelling fails.
+    let mut reported = None;
+    let mut buffered_stderr = Vec::new();
+    for args in [&["dylint", "--version"][..], &["--version"][..]] {
+        let mut command = std::process::Command::new(binary);
+        command.args(args);
+        suppress_windows_console_window(&mut command);
+        let mut attempt_stderr = Vec::new();
+        let outcome = crate::core::tool_output::capture_small_tool_with_sinks(
+            &mut command,
+            &format!("cargo-dylint {}", args.join(" ")),
+            Some(Duration::from_secs(2)),
+            crate::core::tool_output::ToolSinks::process(&mut attempt_stderr),
+        );
+        if let Some(version) = outcome
             .ok()
             .filter(|output| output.status.success())
             .and_then(|output| {
@@ -455,11 +473,20 @@ fn path_dylint_matches_pin(binary: &Path, pinned: &str) -> bool {
                 ))
                 .map(str::to_owned)
             })
-        });
+        {
+            reported = Some(version);
+            break;
+        }
+        buffered_stderr.extend_from_slice(&attempt_stderr);
+    }
+    if reported.is_none() {
+        let _ = stderr.write_all(&buffered_stderr);
+    }
     if reported.as_deref() == Some(pinned) {
         return true;
     }
-    eprintln!(
+    let _ = writeln!(
+        stderr,
         "soldr: WARNING: ignoring cargo-dylint {} on PATH at {}; Soldr pins Dylint v{pinned} \
          and uses its managed copy. Remove the stale install with \
          `soldr cargo uninstall cargo-dylint dylint-link`.",
@@ -474,32 +501,59 @@ fn validate_dylint_path_binary(
     component: &str,
     version: &str,
 ) -> Result<(), SoldrError> {
+    let mut stderr = std::io::stderr();
+    validate_dylint_path_binary_with_stderr(binary, component, version, &mut stderr)
+}
+
+fn validate_dylint_path_binary_with_stderr(
+    binary: &Path,
+    component: &str,
+    version: &str,
+    stderr: &mut dyn Write,
+) -> Result<(), SoldrError> {
     let host = crate::core::TargetTriple::host()?;
     if component == "dylint-link" {
-        return validate_dylint_link_path_binary(binary, version, &host);
+        return validate_dylint_link_path_binary_with_stderr(binary, version, &host, stderr);
     }
+    let probes: &[&[&str]] = if component == "cargo-dylint" {
+        &[&["dylint", "--version"], &["--version"], &["--help"]]
+    } else {
+        &[&["--version"], &["--help"]]
+    };
     let mut failures = Vec::new();
-    for argument in ["--version", "--help"] {
+    let mut buffered_stderr = Vec::new();
+    for args in probes {
         let mut command = std::process::Command::new(binary);
-        command.arg(argument);
+        command.args(*args);
         suppress_windows_console_window(&mut command);
-        // soldr#3382: bounded, output-capturing probe (same 2 s wall-clock
-        // bound as before). Output is forwarded + logged by the shared
-        // small-tool helper and the failure names the component's stderr.
-        match crate::core::tool_output::capture_small_tool(
+        let label = args.join(" ");
+        let mut attempt_stderr = Vec::new();
+        // soldr#3382 / soldr#5012: bounded, output-capturing probe (same 2 s
+        // wall-clock bound as before). Every attempt is logged to
+        // small-tools.jsonl; stderr is buffered across fallback spellings and
+        // forwarded only if every spelling fails.
+        match crate::core::tool_output::capture_small_tool_with_sinks(
             &mut command,
-            &format!("{component} {argument}"),
+            &format!("{component} {label}"),
             Some(Duration::from_secs(2)),
+            crate::core::tool_output::ToolSinks::process(&mut attempt_stderr),
         ) {
             Ok(output) if output.status.success() => return Ok(()),
-            Ok(output) => failures.push(format!(
-                "{argument} exited with {} (stderr: {})",
-                output.status,
-                crate::core::tool_output::stderr_excerpt(&output)
-            )),
-            Err(error) => failures.push(format!("{argument} probe failed: {error}")),
+            Ok(output) => {
+                buffered_stderr.extend_from_slice(&attempt_stderr);
+                failures.push(format!(
+                    "{label} exited with {} (stderr: {})",
+                    output.status,
+                    crate::core::tool_output::stderr_excerpt(&output)
+                ));
+            }
+            Err(error) => {
+                buffered_stderr.extend_from_slice(&attempt_stderr);
+                failures.push(format!("{label} probe failed: {error}"));
+            }
         }
     }
+    let _ = stderr.write_all(&buffered_stderr);
     Err(dylint_unavailable_error(
         component,
         version,
@@ -525,12 +579,14 @@ fn validate_dylint_path_binary(
 /// The #2432 binary-or-exit-1 invariant is preserved: a pair that neither
 /// exits 0 nor produces the MSVC banner + usage still fails with the
 /// actionable `dylint_unavailable_error` diagnostic.
-fn validate_dylint_link_path_binary(
+fn validate_dylint_link_path_binary_with_stderr(
     binary: &Path,
     version: &str,
     host: &crate::core::TargetTriple,
+    stderr: &mut dyn Write,
 ) -> Result<(), SoldrError> {
     let mut failures = Vec::new();
+    let mut buffered_stderr = Vec::new();
     for argument in [
         "--version",
         crate::fetch::smoke_help_argument("dylint-link"),
@@ -541,17 +597,19 @@ fn validate_dylint_link_path_binary(
             // Identical to the string this branch set inline before
             // soldr#3274 (`nightly-<host triple>`), now sourced from the one
             // function that defines it.
-            command.env("RUSTUP_TOOLCHAIN", toolchain);
+            command.env_key(crate::core::EnvKey::RustupToolchain, toolchain);
         }
         suppress_windows_console_window(&mut command);
+        let mut attempt_stderr = Vec::new();
         // Bounded, output-capturing probe. `command_output_with_timeout_duration`
         // is soldr's sanctioned wall-clock containment for small host probes:
         // it pipes and drains both streams on reader threads (no pipe-buffer
         // deadlock) and kills + reaps the child at the deadline.
-        match crate::core::tool_output::capture_small_tool(
+        match crate::core::tool_output::capture_small_tool_with_sinks(
             &mut command,
             &format!("dylint-link {argument}"),
             Some(Duration::from_secs(2)),
+            crate::core::tool_output::ToolSinks::process(&mut attempt_stderr),
         ) {
             Ok(output) if output.status.success() => return Ok(()),
             Ok(output)
@@ -563,14 +621,21 @@ fn validate_dylint_link_path_binary(
             {
                 return Ok(());
             }
-            Ok(output) => failures.push(format!(
-                "{argument} exited with {} without a linker banner (output: {})",
-                output.status,
-                dylint_link_probe_excerpt(&output.stdout, &output.stderr)
-            )),
-            Err(error) => failures.push(format!("{argument} probe failed: {error}")),
+            Ok(output) => {
+                buffered_stderr.extend_from_slice(&attempt_stderr);
+                failures.push(format!(
+                    "{argument} exited with {} without a linker banner (output: {})",
+                    output.status,
+                    dylint_link_probe_excerpt(&output.stdout, &output.stderr)
+                ));
+            }
+            Err(error) => {
+                buffered_stderr.extend_from_slice(&attempt_stderr);
+                failures.push(format!("{argument} probe failed: {error}"));
+            }
         }
     }
+    let _ = stderr.write_all(&buffered_stderr);
     Err(dylint_unavailable_error(
         "dylint-link",
         version,

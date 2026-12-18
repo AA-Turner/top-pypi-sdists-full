@@ -23,9 +23,9 @@ class OwnDnsPreflight:
         ok (bool): True only when `code` is `ok`.
         code (OwnDnsPreflightCode):
         domain (str):
-        key (None | str | Unset): The refusal catalogue key
+        key (None | str | Unset): The refusal catalogue key, null when ok.
         params (OwnDnsPreflightParams | Unset):
-        message (str | Unset): The fix
+        message (str | Unset): The fix, in the caller's language. Empty when ok.
         zone (str | Unset):
         provider (str | Unset):
         permission (str | Unset):

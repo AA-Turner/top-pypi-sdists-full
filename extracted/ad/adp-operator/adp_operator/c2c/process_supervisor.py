@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import os
+from multiprocessing.connection import wait as wait_for_process
 import importlib.metadata
 import re
 import subprocess
@@ -14,6 +16,8 @@ from pathlib import Path
 
 from adp_operator.c2c.business_process import BusinessProcessEndpoint
 from adp_operator.c2c.errors import BusinessGenerationUnavailable
+
+WATCHDOG_MIN_START_INTERVAL = 60  # Test interval; raise to 300 after validation.
 
 
 class ProcessBusinessSupervisor:
@@ -38,6 +42,10 @@ class ProcessBusinessSupervisor:
         self._reclaiming = set()
         self._execution_timer = None
         self._execution_timer_generation = 0
+        self._watchdog_enabled = False
+        self._watchdog_timer = None
+        self._watchdog_watched = set()
+        self._watchdog_last_start = 0.0
         self.instance_id = None
         self.operator_name = config["name"]
         self.operator_class = _GenerationOperatorClass(config["name"], weight)
@@ -249,6 +257,10 @@ class ProcessBusinessSupervisor:
 
     def stop(self, timeout=None, force=False):
         with self._lock:
+            self._watchdog_enabled = False
+            if self._watchdog_timer is not None:
+                self._watchdog_timer.cancel()
+                self._watchdog_timer = None
             endpoints = [
                 record["endpoint"] for record in self._records.values()
                 if record["endpoint"] is not None
@@ -402,7 +414,118 @@ class ProcessBusinessSupervisor:
             "current": current,
             "generations": generations,
             "draining": [],
+            "watchdog_enabled": self._watchdog_enabled,
+            "watchdog_interval_seconds": WATCHDOG_MIN_START_INTERVAL,
         }
+
+    def set_watchdog(self, enabled):
+        if not isinstance(enabled, bool):
+            raise ValueError("守护开关必须是布尔值")
+        self._require_parent()
+        with self._lock:
+            was_enabled = self._watchdog_enabled
+            self._watchdog_enabled = enabled
+            if not enabled and self._watchdog_timer is not None:
+                self._watchdog_timer.cancel()
+                self._watchdog_timer = None
+            if enabled:
+                self._sync_watchdog_locked()
+                if not was_enabled and not self._records:
+                    if self._watchdog_timer is not None:
+                        self._watchdog_timer.cancel()
+                        self._watchdog_timer = None
+                    self._watchdog_start()
+        self._changed()
+        return self.state()
+
+    def _sync_watchdog_locked(self):
+        if not self._watchdog_enabled:
+            return
+        endpoints = [
+            record["endpoint"] for record in self._records.values()
+            if record["endpoint"] is not None
+        ]
+        for endpoint in endpoints:
+            if endpoint in self._watchdog_watched or self._pid_missing(endpoint):
+                continue
+            sentinel = os.dup(endpoint.process.sentinel)
+            self._watchdog_watched.add(endpoint)
+            threading.Thread(
+                target=self._watch_pid_exit,
+                args=(endpoint, sentinel),
+                name=f"c2c-business-watch-{endpoint.instance_id[:8]}",
+                daemon=True,
+            ).start()
+
+    def _watch_pid_exit(self, endpoint, sentinel):
+        try:
+            wait_for_process([sentinel])
+            try:
+                endpoint.process.join(0)
+            except ValueError:
+                pass
+        finally:
+            os.close(sentinel)
+            with self._lock:
+                self._watchdog_watched.discard(endpoint)
+                if self._watchdog_enabled:
+                    self._schedule_watchdog_locked()
+
+    def _schedule_watchdog_locked(self):
+        if not self._watchdog_enabled or self._watchdog_timer is not None:
+            return
+        if any(
+            not self._pid_missing(record["endpoint"])
+            for record in self._records.values()
+            if record["endpoint"] is not None
+        ):
+            return
+        delay = max(0, self._watchdog_last_start + WATCHDOG_MIN_START_INTERVAL - time.monotonic())
+        if delay == 0:
+            self._watchdog_start()
+            return
+        self._watchdog_timer = threading.Timer(delay, self._watchdog_start)
+        self._watchdog_timer.daemon = True
+        self._watchdog_timer.start()
+
+    def _watchdog_start(self):
+        with self._lock:
+            self._watchdog_timer = None
+            if not self._watchdog_enabled:
+                return
+            endpoints = [
+                record["endpoint"] for record in self._records.values()
+                if record["endpoint"] is not None
+            ]
+            if any(not self._pid_missing(endpoint) for endpoint in endpoints):
+                return
+            self._watchdog_last_start = time.monotonic()
+            instance_id = next(iter(self._records), None)
+            if instance_id is not None:
+                self._stopping.discard(instance_id)
+            try:
+                self.start(instance_id=instance_id)
+                logging.info("[业务守护] PID 已消失，启动 Generation: operator=%s", self.operator_name)
+            except Exception:
+                logging.exception("[业务守护] Generation 启动失败: operator=%s", self.operator_name)
+                self._schedule_watchdog_locked()
+
+    @staticmethod
+    def _pid_missing(endpoint):
+        try:
+            endpoint.process.join(0)
+        except ValueError:
+            pass
+        pid = endpoint.process.pid
+        if pid is None:
+            return True
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        return False
 
     def _current_instance_id_locked(self):
         record = self._records.get(self.instance_id)
@@ -662,6 +785,8 @@ class ProcessBusinessSupervisor:
                 raise ValueError(f"未登记 Generation: {instance_id}")
 
     def _changed(self):
+        with self._lock:
+            self._sync_watchdog_locked()
         if self.on_change is not None:
             self.on_change()
 

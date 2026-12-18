@@ -64,12 +64,14 @@ pub mod image_hash;
 pub(crate) mod inflight_compiles;
 pub mod ipc;
 pub mod ipc_peer;
+/// soldr#4780 — RAM-gated Linux jemalloc THP `MALLOC_CONF` injection for rustc.
+pub mod jemalloc_thp;
 /// soldr#3053 — registry of pending/recent terminate and cancel decisions.
 pub(crate) mod kill_decisions;
 pub(crate) mod legacy_sha256_memo;
 pub mod lifecycle;
 pub mod maintenance;
-pub(crate) mod other_generations;
+pub mod other_generations;
 pub mod protocol;
 /// soldr#4704 — Linux PSI + cgroup `memory.high` -> zccache eviction + mimalloc purge.
 pub mod psi_memory_guard;
@@ -100,6 +102,9 @@ pub(crate) mod session_serve;
 /// captured stdout/stderr/exit as running-process `SessionFrame`s for the
 /// broker-relayed SESSION wire.
 pub(crate) mod session_sink;
+/// soldr#3800 — forwards a compile's output while it runs, so Cargo's rmeta
+/// pipelining survives the SESSION relay.
+pub(crate) mod session_stream;
 pub mod shutdown_signal;
 /// soldr#4704 — strict ≤250 ms `SIGTERM` dirty-buffer flush to OS page cache.
 pub mod sigterm_flush;
@@ -107,6 +112,7 @@ pub mod sigterm_flush;
 /// concurrent builds do not contend on `state.sqlite3` with per-compile opens.
 pub mod target_touch_batcher;
 pub mod unit_memory_history;
+pub mod unit_memory_kv;
 /// soldr#1838 Phase 1 -- progressive heartbeats so a long daemon wait
 /// says what it is waiting on instead of going silent to the backstop.
 pub(crate) mod wait_heartbeat;

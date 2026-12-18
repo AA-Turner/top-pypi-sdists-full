@@ -53,19 +53,19 @@ class ClientWalletTopUp:
                 that drifts.
             purpose (ClientWalletTopUpPurpose | Unset):
             is_auto (bool | Unset): Whether a standing instruction created this, rather than a person.
-            ai_pack (None | str | Unset): ONE wallet (owner ruling 2026-12-06): the AI credit pack this top-up buys (the
-                `ai_pack` code sent on `POST /v1/wallet/top-ups`), or `null` for a plain top-up.
+            ai_pack (None | str | Unset): ONE wallet: the AI credit pack this top-up buys (the `ai_pack` code sent on `POST
+                /v1/wallet/top-ups`), or `null` for a plain top-up.
             replayed (bool | Unset): True when this answer is an EARLIER attempt on the same `idempotency_key`: this request
                 charged nothing. A client must not report it as a new payment. Absent or false on a new attempt and in the
                 history list.
             action_url (str | Unset): Where the customer must go to finish paying — a crypto pay-link or an SCA challenge.
                 Losing it strands a pending top-up with no way to complete it.
-            client_secret (str | Unset): 3DSFIX-B (DAY-0755). Zinn® card top-ups only, and only on the response that started
-                a Stripe charge the bank wants to check (`requires_action`). The dashboard hands it, with `publishable_key`, to
-                Stripe.js so the 3-D Secure check opens IN THE PAGE, never a popup. Never stored and never in a list. Absent on
-                a reseller client's top-up (that Stripe account's key is not served). Never on an automatic top-up (WALLET3DS):
-                nobody is present to answer the bank, so it fails with the `authentication` decline class and the customer is
-                mailed a link to top up instead.
+            client_secret (str | Unset): 3DSFIX-B. Zinn® card top-ups only, and only on the response that started a Stripe
+                charge the bank wants to check (`requires_action`). The dashboard hands it, with `publishable_key`, to Stripe.js
+                so the 3-D Secure check opens IN THE PAGE, never a popup. Never stored and never in a list. Absent on a reseller
+                client's top-up (that Stripe account's key is not served). Never on an automatic top-up (WALLET3DS): nobody is
+                present to answer the bank, so it fails with the `authentication` decline class and the customer is mailed a
+                link to top up instead.
             publishable_key (str | Unset): The Zinn® Stripe publishable key (`pk_…`, public by design) that loads Stripe.js
                 for `client_secret`. Present exactly when `client_secret` is.
             gateway (str | Unset): The provider's driver — `stripe`, `paypal`, `nowpayments`. ⛔ Never a credential and never

@@ -68,9 +68,9 @@ def sync_detailed(
 ) -> Response[CheckAgedDomainResponse202 | Error]:
     """Ask the supplier now whether this domain is still for sale — in the background.
 
-     s1014 DOMAINS. Answers at once with 202 and the `live` block; the check itself runs as a Temporal
-    workflow (one per domain at a time — a second ask joins it) because the supplier can take ~35 s
-    cold. Poll `getAgedDomain` until `live.checking` is false. An answer younger than the shop settings'
+     Answers at once with 202 and the `live` block; the check itself runs as a Temporal workflow (one per
+    domain at a time — a second ask joins it) because the supplier can take ~35 s cold. Poll
+    `getAgedDomain` until `live.checking` is false. An answer younger than the shop settings'
     `check_fresh_seconds` (default 120, V1's) is reused without a new call. `sold` takes the domain off
     sale at once; `unknown` (the supplier did not answer) never does. Our own stock answers `available`
     without a supplier call.
@@ -104,9 +104,9 @@ def sync(
 ) -> CheckAgedDomainResponse202 | Error | None:
     """Ask the supplier now whether this domain is still for sale — in the background.
 
-     s1014 DOMAINS. Answers at once with 202 and the `live` block; the check itself runs as a Temporal
-    workflow (one per domain at a time — a second ask joins it) because the supplier can take ~35 s
-    cold. Poll `getAgedDomain` until `live.checking` is false. An answer younger than the shop settings'
+     Answers at once with 202 and the `live` block; the check itself runs as a Temporal workflow (one per
+    domain at a time — a second ask joins it) because the supplier can take ~35 s cold. Poll
+    `getAgedDomain` until `live.checking` is false. An answer younger than the shop settings'
     `check_fresh_seconds` (default 120, V1's) is reused without a new call. `sold` takes the domain off
     sale at once; `unknown` (the supplier did not answer) never does. Our own stock answers `available`
     without a supplier call.
@@ -135,9 +135,9 @@ async def asyncio_detailed(
 ) -> Response[CheckAgedDomainResponse202 | Error]:
     """Ask the supplier now whether this domain is still for sale — in the background.
 
-     s1014 DOMAINS. Answers at once with 202 and the `live` block; the check itself runs as a Temporal
-    workflow (one per domain at a time — a second ask joins it) because the supplier can take ~35 s
-    cold. Poll `getAgedDomain` until `live.checking` is false. An answer younger than the shop settings'
+     Answers at once with 202 and the `live` block; the check itself runs as a Temporal workflow (one per
+    domain at a time — a second ask joins it) because the supplier can take ~35 s cold. Poll
+    `getAgedDomain` until `live.checking` is false. An answer younger than the shop settings'
     `check_fresh_seconds` (default 120, V1's) is reused without a new call. `sold` takes the domain off
     sale at once; `unknown` (the supplier did not answer) never does. Our own stock answers `available`
     without a supplier call.
@@ -169,9 +169,9 @@ async def asyncio(
 ) -> CheckAgedDomainResponse202 | Error | None:
     """Ask the supplier now whether this domain is still for sale — in the background.
 
-     s1014 DOMAINS. Answers at once with 202 and the `live` block; the check itself runs as a Temporal
-    workflow (one per domain at a time — a second ask joins it) because the supplier can take ~35 s
-    cold. Poll `getAgedDomain` until `live.checking` is false. An answer younger than the shop settings'
+     Answers at once with 202 and the `live` block; the check itself runs as a Temporal workflow (one per
+    domain at a time — a second ask joins it) because the supplier can take ~35 s cold. Poll
+    `getAgedDomain` until `live.checking` is false. An answer younger than the shop settings'
     `check_fresh_seconds` (default 120, V1's) is reused without a new call. `sold` takes the domain off
     sale at once; `unknown` (the supplier did not answer) never does. Our own stock answers `available`
     without a supplier call.

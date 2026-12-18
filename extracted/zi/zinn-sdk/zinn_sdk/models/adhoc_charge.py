@@ -51,9 +51,9 @@ class AdhocCharge:
                 same tool the customer chose to replace it with at the next renewal (`scheduleExtraTierSwitch`); `null`
                 otherwise.
             kind (AdhocChargeKind | Unset): What the charge bills, as a name the dashboard shows in the customer's language
-                above the `description` (DAY-0780). An allow-list read from the staff-only `subject_kind`: `compute_service` is
-                a server's own price, `compute_server` an add-on bought for a server. Empty for a charge our team wrote by hand
-                and for any kind a customer has no word for.
+                above the `description`. An allow-list read from the staff-only `subject_kind`: `compute_service` is a server's
+                own price, `compute_server` an add-on bought for a server. Empty for a charge our team wrote by hand and for any
+                kind a customer has no word for.
             discount_minor (int | Unset): The saving already taken off `amount_minor` — an SEO tool's yearly and 3-tool
                 savings (D19), re-priced as the organisation's tool count crosses three. The renewal's invoice line shows
                 `amount_minor + discount_minor` less this discount.

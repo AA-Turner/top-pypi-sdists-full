@@ -404,6 +404,7 @@ MARKER_KERNELS = (
     "_Z14cs_meta_kernel",
     "_Z29tkv_page_metadata_meta_kernel",
     "_Z29tkv_split_combine_meta_kernel",
+    "_Z23tkv_compact_meta_kernel",
     "_Z27tkv_sparse_topk_meta_kernel",
     "_Z26tkv_mla_gather_meta_kernel",
     "_Z25tkv_pooled_cs_meta_kernel",

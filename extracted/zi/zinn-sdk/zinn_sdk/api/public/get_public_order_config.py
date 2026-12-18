@@ -77,27 +77,22 @@ def sync_detailed(
 ) -> Response[Error | OrderConfig]:
     """Everything a buyer configures for one plan, in one call.
 
-     Owner ruling 2026-09-09, on a competitor's order flow: *"when you buy something it has a clear
-    config page for that hosting where all the options reside nice and neatly including the domain and
-    things … we should have these config pages in full too inside our app, so you select the hosting
-    type then they config for it both public and in the app"*.
-
-    **One call by design, not as an optimisation.** A configuration page assembled from five endpoints
+     **One call by design, not as an optimisation.** A configuration page assembled from five endpoints
     renders in five stages, and the two that matter most — the free-domain allowance and the eligible
     addons — would arrive last, after the visitor has already decided.
 
     Everything here is derived from live rows: the terms and their saving are the plan's own two prices
     subtracted, `default_interval` is the cheapest per month rather than a literal, the free-domain
     allowance and its TLDs are the `included_domains` entitlement, the regions come from the activated
-    data centres for this product line (empty on Footprint-Free by owner ruling), and the addons are the
-    extras `Extra.is_eligible_for` admits on this line.
+    data centres for this product line, and the addons are the extras `Extra.is_eligible_for` admits on
+    this line.
 
     A choice the platform cannot **apply** is deliberately absent. There is no PHP-version option:
     measured on the live catalogue, no plan carries a PHP entitlement — PHP is chosen per site after
     provisioning — so a picker here would be a control that changes nothing.
 
-    Lines the owner ruled sellable only inside the app are **not** served here; the signed-in console
-    reads the same shape from `getOrderConfig`.
+    Lines we decided sellable only inside the app are **not** served here; the signed-in console reads
+    the same shape from `getOrderConfig`.
 
     Args:
         plan_code (str):
@@ -134,27 +129,22 @@ def sync(
 ) -> Error | OrderConfig | None:
     """Everything a buyer configures for one plan, in one call.
 
-     Owner ruling 2026-09-09, on a competitor's order flow: *"when you buy something it has a clear
-    config page for that hosting where all the options reside nice and neatly including the domain and
-    things … we should have these config pages in full too inside our app, so you select the hosting
-    type then they config for it both public and in the app"*.
-
-    **One call by design, not as an optimisation.** A configuration page assembled from five endpoints
+     **One call by design, not as an optimisation.** A configuration page assembled from five endpoints
     renders in five stages, and the two that matter most — the free-domain allowance and the eligible
     addons — would arrive last, after the visitor has already decided.
 
     Everything here is derived from live rows: the terms and their saving are the plan's own two prices
     subtracted, `default_interval` is the cheapest per month rather than a literal, the free-domain
     allowance and its TLDs are the `included_domains` entitlement, the regions come from the activated
-    data centres for this product line (empty on Footprint-Free by owner ruling), and the addons are the
-    extras `Extra.is_eligible_for` admits on this line.
+    data centres for this product line, and the addons are the extras `Extra.is_eligible_for` admits on
+    this line.
 
     A choice the platform cannot **apply** is deliberately absent. There is no PHP-version option:
     measured on the live catalogue, no plan carries a PHP entitlement — PHP is chosen per site after
     provisioning — so a picker here would be a control that changes nothing.
 
-    Lines the owner ruled sellable only inside the app are **not** served here; the signed-in console
-    reads the same shape from `getOrderConfig`.
+    Lines we decided sellable only inside the app are **not** served here; the signed-in console reads
+    the same shape from `getOrderConfig`.
 
     Args:
         plan_code (str):
@@ -186,27 +176,22 @@ async def asyncio_detailed(
 ) -> Response[Error | OrderConfig]:
     """Everything a buyer configures for one plan, in one call.
 
-     Owner ruling 2026-09-09, on a competitor's order flow: *"when you buy something it has a clear
-    config page for that hosting where all the options reside nice and neatly including the domain and
-    things … we should have these config pages in full too inside our app, so you select the hosting
-    type then they config for it both public and in the app"*.
-
-    **One call by design, not as an optimisation.** A configuration page assembled from five endpoints
+     **One call by design, not as an optimisation.** A configuration page assembled from five endpoints
     renders in five stages, and the two that matter most — the free-domain allowance and the eligible
     addons — would arrive last, after the visitor has already decided.
 
     Everything here is derived from live rows: the terms and their saving are the plan's own two prices
     subtracted, `default_interval` is the cheapest per month rather than a literal, the free-domain
     allowance and its TLDs are the `included_domains` entitlement, the regions come from the activated
-    data centres for this product line (empty on Footprint-Free by owner ruling), and the addons are the
-    extras `Extra.is_eligible_for` admits on this line.
+    data centres for this product line, and the addons are the extras `Extra.is_eligible_for` admits on
+    this line.
 
     A choice the platform cannot **apply** is deliberately absent. There is no PHP-version option:
     measured on the live catalogue, no plan carries a PHP entitlement — PHP is chosen per site after
     provisioning — so a picker here would be a control that changes nothing.
 
-    Lines the owner ruled sellable only inside the app are **not** served here; the signed-in console
-    reads the same shape from `getOrderConfig`.
+    Lines we decided sellable only inside the app are **not** served here; the signed-in console reads
+    the same shape from `getOrderConfig`.
 
     Args:
         plan_code (str):
@@ -241,27 +226,22 @@ async def asyncio(
 ) -> Error | OrderConfig | None:
     """Everything a buyer configures for one plan, in one call.
 
-     Owner ruling 2026-09-09, on a competitor's order flow: *"when you buy something it has a clear
-    config page for that hosting where all the options reside nice and neatly including the domain and
-    things … we should have these config pages in full too inside our app, so you select the hosting
-    type then they config for it both public and in the app"*.
-
-    **One call by design, not as an optimisation.** A configuration page assembled from five endpoints
+     **One call by design, not as an optimisation.** A configuration page assembled from five endpoints
     renders in five stages, and the two that matter most — the free-domain allowance and the eligible
     addons — would arrive last, after the visitor has already decided.
 
     Everything here is derived from live rows: the terms and their saving are the plan's own two prices
     subtracted, `default_interval` is the cheapest per month rather than a literal, the free-domain
     allowance and its TLDs are the `included_domains` entitlement, the regions come from the activated
-    data centres for this product line (empty on Footprint-Free by owner ruling), and the addons are the
-    extras `Extra.is_eligible_for` admits on this line.
+    data centres for this product line, and the addons are the extras `Extra.is_eligible_for` admits on
+    this line.
 
     A choice the platform cannot **apply** is deliberately absent. There is no PHP-version option:
     measured on the live catalogue, no plan carries a PHP entitlement — PHP is chosen per site after
     provisioning — so a picker here would be a control that changes nothing.
 
-    Lines the owner ruled sellable only inside the app are **not** served here; the signed-in console
-    reads the same shape from `getOrderConfig`.
+    Lines we decided sellable only inside the app are **not** served here; the signed-in console reads
+    the same shape from `getOrderConfig`.
 
     Args:
         plan_code (str):

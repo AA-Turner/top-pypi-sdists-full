@@ -198,6 +198,11 @@ class CredentialsMixin:
         run_id = self._get_bearer_run_id(token)
         if run_id:
             stamp["run_id"] = run_id
+        # The key limit it was sent with (`X-Probe-Key-Limit`, the daemon's `probe` commands): a drainer sends
+        # the write with the same limit, never wider (`drain.credentials._settings_for_op`).
+        key_limit = getattr(self.settings, "key_limit", None)
+        if key_limit:
+            stamp["key_limit"] = key_limit
         # The account behind a stored login, as the sign-in recorded it -- only
         # when recorded for THIS token. A drainer may send a stored-login write
         # with a LATER login of the context only if that login is the same
@@ -281,6 +286,9 @@ class CredentialsMixin:
                         return None
                 elif stamp.get("fingerprint") not in self._credential_fingerprints:
                     return None  # journal.drain looks for the credential that queued it
+                if (stamp.get("key_limit") or None) != (getattr(self.settings, "key_limit", None) or None):
+                    return None  # one key, another limit (the daemon's writes): journal.drain sends it with its own
+
             # BOTH the endpoint and the context name must match before an op
             # replays over this client's credential: tenants can share one API
             # URL, and an op pinned to another context must resolve its own
@@ -510,6 +518,12 @@ class CredentialsMixin:
         if self._credential_stale_warned:
             return
         self._credential_stale_warned = True
+        from ..settings.sign_in_here import get_refused_key
+
+        if (other := get_refused_key(self.settings.token)) is not None:
+            # Another computer's key (401 `credential_wrong_machine`, F1 D26): the one line saying what to run here.
+            _diagnostics.warn(other.describe_sign_in_here())
+            return
         _diagnostics.warn(
             f"probe: the API refused this process's credential and {why}. Heartbeats "
             "and delivery stay refused; the run is marked crashed if this lasts 15 minutes."

@@ -15,9 +15,9 @@ class ComputeServerSoftware:
     Attributes:
         id (str): The provider's software identifier.
         name (str): The software's name, e.g. `NodeJS`.
-        version (str): The version the provider offers
-        description (str): The provider's blurb
-        website (str): The project's home page
+        version (str): The version the provider offers, or `""`.
+        description (str): The provider's blurb, or `""`.
+        website (str): The project's home page, or `""`.
         installed (bool): Whether this machine already has it. Derived by testing for the provider's single "available
             but not yours" token rather than by listing the installed spellings, because the installed side of that field
             carries version detail and an allow-list would report software the customer already has as missing.

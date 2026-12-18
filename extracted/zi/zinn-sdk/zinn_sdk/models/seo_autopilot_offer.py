@@ -19,13 +19,13 @@ class SeoAutopilotOffer:
         code (str): The catalogue add-on code to buy.
         plan (SeoAutopilotOfferPlan):
         niche (SeoAutopilotOfferNiche): `adult_gambling` is the plan's variant for adult and gambling sites (its own
-            price and link sources, owner prices 2026-12-10, DAY-1090).
+            price and link sources, owner prices 2026-12-10).
         name (str):
         price_amount_minor (int): Integer minor units.
         currency (str):
         interval (str):
-        custom (bool): True for the custom monthly budget (DAY-1105): the customer picks the amount with
-            `getSeoAutopilotEstimate` and buys it with `seo_budget_minor`; its price is the minimum.
+        custom (bool): True for the custom monthly budget: the customer picks the amount with `getSeoAutopilotEstimate`
+            and buys it with `seo_budget_minor`; its price is the minimum.
     """
 
     code: str

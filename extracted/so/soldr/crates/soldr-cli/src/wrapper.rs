@@ -294,7 +294,23 @@ pub(crate) fn run_rustc_wrapper(
         &compile_args,
         crate::pyo3_detect::host_triple(),
     );
+    // soldr#4777: forbid `#![feature]` in the declaring workspace's own crates
+    // only; dependencies and nested workspaces (Dylint libraries) keep theirs.
+    let allow_features = matches!(tool_stem, "rustc" | "clippy-driver")
+        .then(crate::allow_features::flag_for_current_unit)
+        .flatten();
+    let compile_args: std::borrow::Cow<[String]> = match allow_features {
+        Some(flag) => {
+            std::borrow::Cow::Owned(crate::allow_features::inject(&compile_args, Some(flag)))
+        }
+        None => compile_args,
+    };
 
+    let compile_args = if tool_stem == "rustc" {
+        crate::codegen::inject(compile_args)
+    } else {
+        compile_args
+    };
     // L2 cold-build skip (issue #980): some rustc invocations cargo
     // issues through RUSTC_WRAPPER can NEVER hit the cache — `--print
     // sysroot` / `--print cfg` probes do not compile anything, and
@@ -349,6 +365,34 @@ fn direct_exec_tool(
     profile: Option<WrapperProfile>,
 ) -> Result<i32, SoldrError> {
     let tool_path = resolve_wrapper_tool_path(tool_arg, tool_stem)?;
+    // soldr#4639: memoize pure read-only rustc metadata probes (`-vV`,
+    // `--print ...`) keyed on compiler binary identity + args + `RUST*` env.
+    if routes_through_embedded_zccache(tool_stem)
+        && crate::cache_lib::cache_enabled_in_current_process()
+        && crate::probe_cache::is_cacheable_probe_args(&effective_args[2..])
+    {
+        if let Ok(paths) = crate::core::SoldrPaths::new() {
+            let env_vars = crate::probe_cache::current_process_env();
+            let (output, hit) = crate::probe_cache::run_or_load_probe(
+                &paths.cache,
+                &tool_path,
+                &effective_args[2..],
+                &env_vars,
+                || crate::probe_cache::spawn_probe_command(&tool_path, &effective_args[2..], true),
+            )?;
+            if let Some(profile) = profile {
+                profile.finish(if hit {
+                    "probe_cache_hit"
+                } else {
+                    "probe_cache_miss"
+                });
+            }
+            use std::io::Write as _;
+            let _ = std::io::stdout().write_all(&output.stdout);
+            let _ = std::io::stderr().write_all(&output.stderr);
+            return Ok(output.exit_code);
+        }
+    }
     crate::fallback_detach::detach_outputs_for_direct_exec(&effective_args[1..])?;
 
     let mut command = std::process::Command::new(&tool_path);
@@ -449,10 +493,35 @@ fn materialize_stdin_source_in(
         return Ok(StdinSourceFile { path: full_path });
     }
 
-    Err(SoldrError::Other(format!(
-        "stdin temp path hash collision at {}",
-        full_path.display()
-    )))
+    // soldr#4100: a 256-bit BLAKE3 collision is cryptographically impossible;
+    // a mismatched pre-existing file at `full_path` is stale or truncated from
+    // an interrupted write. Replace it atomically instead of failing the build.
+    overwrite_stale_stdin_source(&full_path, bytes)?;
+    Ok(StdinSourceFile { path: full_path })
+}
+
+fn overwrite_stale_stdin_source(path: &std::path::Path, bytes: &[u8]) -> Result<(), SoldrError> {
+    use std::io::Write as _;
+
+    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let _ = std::fs::create_dir_all(parent);
+    let mut tmp = kernal_api::fs::TemporaryFile::new_in(parent).map_err(|e| {
+        SoldrError::Other(format!(
+            "failed to create replacement stdin temp file in {}: {e}",
+            parent.display()
+        ))
+    })?;
+    tmp.write_all(bytes).map_err(|e| {
+        SoldrError::Other(format!("failed to write replacement stdin temp file: {e}"))
+    })?;
+    tmp.persist(path).map_err(|e| {
+        SoldrError::Other(format!(
+            "failed to replace stale stdin temp file {}: {}",
+            path.display(),
+            e.error
+        ))
+    })?;
+    Ok(())
 }
 
 /// How many times to rebuild the scratch file when the directory under it is
@@ -683,6 +752,21 @@ mod tests {
         .unwrap();
 
         assert_ne!(a.path(), b.path());
+    }
+
+    #[test]
+    fn stale_corrupt_full_hash_stdin_temp_file_is_replaced_atomically() {
+        let root = kernal_api::fs::TemporaryDirectory::new().expect("scratch root");
+        let bytes = b"fn main() { println!(\"hello 4100\"); }\n";
+        let hex = zccache::hash::hash_bytes(bytes).to_hex();
+        let short_path = root.path().join(format!("soldr-stdin-{}.rs", &hex[..16]));
+        let full_path = root.path().join(format!("soldr-stdin-{hex}.rs"));
+        std::fs::write(&short_path, b"different-short").unwrap();
+        std::fs::write(&full_path, b"truncated-corrupt").unwrap();
+
+        let file = materialize_stdin_source_in(root.path(), bytes).expect("heal stale temp");
+        assert_eq!(file.path(), full_path.as_path());
+        assert_eq!(std::fs::read(file.path()).unwrap(), bytes);
     }
 
     // -------- is_non_cacheable_rustc (issue #980, L2) --------

@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsBudgetFlagsResponse200]:
-    """Campaigns held back by their budget while they convert (za-142).
+    """Campaigns held back by their budget while they convert.
 
      Gated on `ads.view`. Refreshed by the connection's daily audit (AUTO3); a campaign no longer held
     back is no longer listed. Most impressions lost first, at most 200.
@@ -108,7 +108,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsBudgetFlagsResponse200 | None:
-    """Campaigns held back by their budget while they convert (za-142).
+    """Campaigns held back by their budget while they convert.
 
      Gated on `ads.view`. Refreshed by the connection's daily audit (AUTO3); a campaign no longer held
     back is no longer listed. Most impressions lost first, at most 200.
@@ -135,7 +135,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsBudgetFlagsResponse200]:
-    """Campaigns held back by their budget while they convert (za-142).
+    """Campaigns held back by their budget while they convert.
 
      Gated on `ads.view`. Refreshed by the connection's daily audit (AUTO3); a campaign no longer held
     back is no longer listed. Most impressions lost first, at most 200.
@@ -165,7 +165,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsBudgetFlagsResponse200 | None:
-    """Campaigns held back by their budget while they convert (za-142).
+    """Campaigns held back by their budget while they convert.
 
      Gated on `ads.view`. Refreshed by the connection's daily audit (AUTO3); a campaign no longer held
     back is no longer listed. Most impressions lost first, at most 200.

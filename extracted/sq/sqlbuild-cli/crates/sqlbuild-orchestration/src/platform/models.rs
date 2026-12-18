@@ -445,6 +445,9 @@ pub struct WarehouseSyncState {
     pub running: Option<RunningSync>,
     /// The newest report is a failure.
     pub failing: bool,
+    /// When the target last completed a full sync, as the server received it; null before its first since the server recorded these.
+    #[schema(required = true)]
+    pub completed_at: Option<DateTime<Utc>>,
 }
 
 /// When a target last reported a connection check, as the health read finds it.
@@ -1832,7 +1835,10 @@ pub enum PlanRowSection {
     HeldBack,
     /// `--changed` nodes that run only when something they read changed.
     Unchanged,
+    /// Plan warnings of `warning` or `error` severity.
     Warnings,
+    /// Plan warnings of `info` severity, which inform rather than warn.
+    Notes,
 }
 
 /// One page of a section's rows whose name contains `name`, ignoring case; `offset` defaults to 0 and `limit` to the cap.

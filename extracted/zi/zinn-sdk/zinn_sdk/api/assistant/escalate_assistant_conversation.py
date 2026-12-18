@@ -91,9 +91,9 @@ def sync_detailed(
      ⭐ The point of `needs_human`. Opens a ticket carrying the whole transcript, so the customer does not
     start again somewhere else and the agent opens something that already contains the question and what
     the assistant could not do. **Idempotent** — a second call returns the same ticket with `200` rather
-    than opening a duplicate. Requires `tickets.reply`. ⭐ Spam guard (s1014 TICKETSPAM): the support
-    restriction and rate limit apply here as on `createTicket`, and past the open-ticket limit the hand-
-    off joins the newest open ticket (`200` with `merged`).
+    than opening a duplicate. Requires `tickets.reply`. ⭐ Spam guard: the support restriction and rate
+    limit apply here as on `createTicket`, and past the open-ticket limit the hand-off joins the newest
+    open ticket (`200` with `merged`).
 
     Args:
         conversation_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -128,9 +128,9 @@ def sync(
      ⭐ The point of `needs_human`. Opens a ticket carrying the whole transcript, so the customer does not
     start again somewhere else and the agent opens something that already contains the question and what
     the assistant could not do. **Idempotent** — a second call returns the same ticket with `200` rather
-    than opening a duplicate. Requires `tickets.reply`. ⭐ Spam guard (s1014 TICKETSPAM): the support
-    restriction and rate limit apply here as on `createTicket`, and past the open-ticket limit the hand-
-    off joins the newest open ticket (`200` with `merged`).
+    than opening a duplicate. Requires `tickets.reply`. ⭐ Spam guard: the support restriction and rate
+    limit apply here as on `createTicket`, and past the open-ticket limit the hand-off joins the newest
+    open ticket (`200` with `merged`).
 
     Args:
         conversation_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -160,9 +160,9 @@ async def asyncio_detailed(
      ⭐ The point of `needs_human`. Opens a ticket carrying the whole transcript, so the customer does not
     start again somewhere else and the agent opens something that already contains the question and what
     the assistant could not do. **Idempotent** — a second call returns the same ticket with `200` rather
-    than opening a duplicate. Requires `tickets.reply`. ⭐ Spam guard (s1014 TICKETSPAM): the support
-    restriction and rate limit apply here as on `createTicket`, and past the open-ticket limit the hand-
-    off joins the newest open ticket (`200` with `merged`).
+    than opening a duplicate. Requires `tickets.reply`. ⭐ Spam guard: the support restriction and rate
+    limit apply here as on `createTicket`, and past the open-ticket limit the hand-off joins the newest
+    open ticket (`200` with `merged`).
 
     Args:
         conversation_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -195,9 +195,9 @@ async def asyncio(
      ⭐ The point of `needs_human`. Opens a ticket carrying the whole transcript, so the customer does not
     start again somewhere else and the agent opens something that already contains the question and what
     the assistant could not do. **Idempotent** — a second call returns the same ticket with `200` rather
-    than opening a duplicate. Requires `tickets.reply`. ⭐ Spam guard (s1014 TICKETSPAM): the support
-    restriction and rate limit apply here as on `createTicket`, and past the open-ticket limit the hand-
-    off joins the newest open ticket (`200` with `merged`).
+    than opening a duplicate. Requires `tickets.reply`. ⭐ Spam guard: the support restriction and rate
+    limit apply here as on `createTicket`, and past the open-ticket limit the hand-off joins the newest
+    open ticket (`200` with `merged`).
 
     Args:
         conversation_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

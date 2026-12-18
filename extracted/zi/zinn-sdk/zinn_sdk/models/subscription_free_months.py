@@ -20,10 +20,10 @@ T = TypeVar("T", bound="SubscriptionFreeMonths")
 @_attrs_define
 class SubscriptionFreeMonths:
     """One offer's free months on a package. Renewals inside the window bill nothing, except an upgrade made during or just
-    before the window, which pays only the price difference (`renewal_charge`, owner ruling G1).
+    before the window, which pays only the price difference.
 
         Attributes:
-            promotion (str): The offer key
+            promotion (str): The offer key, e.g. `store_3_free`.
             headline (str):
             months (int):
             free_from (datetime.datetime):
@@ -31,7 +31,7 @@ class SubscriptionFreeMonths:
             in_free_period (bool): `true` once the free months have started.
             renewal_charge (None | SubscriptionFreeMonthsRenewalChargeType0): What each renewal inside the window charges
                 after an upgrade (the price difference), or `null` when the renewals are free.
-            code (None | str | Unset): The offer's checkout code
+            code (None | str | Unset): The offer's checkout code, if it has one.
             subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
     """

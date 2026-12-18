@@ -66,7 +66,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error]:
-    """The account's Performance Max reading (za-185).
+    """The account's Performance Max reading.
 
      Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
     request: each enabled Performance Max campaign with its asset groups and Google's ad strength, each
@@ -104,7 +104,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | None:
-    """The account's Performance Max reading (za-185).
+    """The account's Performance Max reading.
 
      Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
     request: each enabled Performance Max campaign with its asset groups and Google's ad strength, each
@@ -137,7 +137,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error]:
-    """The account's Performance Max reading (za-185).
+    """The account's Performance Max reading.
 
      Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
     request: each enabled Performance Max campaign with its asset groups and Google's ad strength, each
@@ -173,7 +173,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | None:
-    """The account's Performance Max reading (za-185).
+    """The account's Performance Max reading.
 
      Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
     request: each enabled Performance Max campaign with its asset groups and Google's ad strength, each

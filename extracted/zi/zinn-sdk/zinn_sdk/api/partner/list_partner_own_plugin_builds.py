@@ -78,10 +78,10 @@ def sync_detailed(
     """Every published build of our WordPress plugins, by tree digest.
 
      For a partner platform (V1) that exempts our own plugins from its customers' file and disk
-    allowances (owner ruling 2026-10-01): a plugin folder is exempt only when its tree digest equals the
-    digest of a build we published (our release channel, Freemius free and premium builds,
-    WordPress.org). The digest is SHA-256 over every directory, every file's path and size, and the
-    content of each top-level `.php` file, prefixed with `digest_version`.
+    allowances: a plugin folder is exempt only when its tree digest equals the digest of a build we
+    published (our release channel, Freemius free and premium builds, WordPress.org). The digest is
+    SHA-256 over every directory, every file's path and size, and the content of each top-level `.php`
+    file, prefixed with `digest_version`.
 
     `want` names folder versions the partner saw on its own sites that this list lacks (`dir@version`,
     comma-separated, at most 200). They are queued and looked up at our sources by our hourly sweep,
@@ -118,10 +118,10 @@ def sync(
     """Every published build of our WordPress plugins, by tree digest.
 
      For a partner platform (V1) that exempts our own plugins from its customers' file and disk
-    allowances (owner ruling 2026-10-01): a plugin folder is exempt only when its tree digest equals the
-    digest of a build we published (our release channel, Freemius free and premium builds,
-    WordPress.org). The digest is SHA-256 over every directory, every file's path and size, and the
-    content of each top-level `.php` file, prefixed with `digest_version`.
+    allowances: a plugin folder is exempt only when its tree digest equals the digest of a build we
+    published (our release channel, Freemius free and premium builds, WordPress.org). The digest is
+    SHA-256 over every directory, every file's path and size, and the content of each top-level `.php`
+    file, prefixed with `digest_version`.
 
     `want` names folder versions the partner saw on its own sites that this list lacks (`dir@version`,
     comma-separated, at most 200). They are queued and looked up at our sources by our hourly sweep,
@@ -153,10 +153,10 @@ async def asyncio_detailed(
     """Every published build of our WordPress plugins, by tree digest.
 
      For a partner platform (V1) that exempts our own plugins from its customers' file and disk
-    allowances (owner ruling 2026-10-01): a plugin folder is exempt only when its tree digest equals the
-    digest of a build we published (our release channel, Freemius free and premium builds,
-    WordPress.org). The digest is SHA-256 over every directory, every file's path and size, and the
-    content of each top-level `.php` file, prefixed with `digest_version`.
+    allowances: a plugin folder is exempt only when its tree digest equals the digest of a build we
+    published (our release channel, Freemius free and premium builds, WordPress.org). The digest is
+    SHA-256 over every directory, every file's path and size, and the content of each top-level `.php`
+    file, prefixed with `digest_version`.
 
     `want` names folder versions the partner saw on its own sites that this list lacks (`dir@version`,
     comma-separated, at most 200). They are queued and looked up at our sources by our hourly sweep,
@@ -191,10 +191,10 @@ async def asyncio(
     """Every published build of our WordPress plugins, by tree digest.
 
      For a partner platform (V1) that exempts our own plugins from its customers' file and disk
-    allowances (owner ruling 2026-10-01): a plugin folder is exempt only when its tree digest equals the
-    digest of a build we published (our release channel, Freemius free and premium builds,
-    WordPress.org). The digest is SHA-256 over every directory, every file's path and size, and the
-    content of each top-level `.php` file, prefixed with `digest_version`.
+    allowances: a plugin folder is exempt only when its tree digest equals the digest of a build we
+    published (our release channel, Freemius free and premium builds, WordPress.org). The digest is
+    SHA-256 over every directory, every file's path and size, and the content of each top-level `.php`
+    file, prefixed with `digest_version`.
 
     `want` names folder versions the partner saw on its own sites that this list lacks (`dir@version`,
     comma-separated, at most 200). They are queued and looked up at our sources by our hourly sweep,

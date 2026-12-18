@@ -73,13 +73,13 @@ def sync_detailed(
 ) -> Response[ComputeAddPanelStatus | Error]:
     """Whether the Zinn® panel can be added to this server now, and why not.
 
-     P3-008 (cloud panel lane D). `available` is true when the panel can go on this machine now.
-    Otherwise `reason` names why, one of `not_active`, `suspended`, `cluster`, `already` (the panel is
-    on it or being added), `failed` (an earlier attempt failed: a support case, not offered again here),
-    `standing` (the account is not in good standing), `not_offered`, `windows`, `range`, `small` (under
-    2 GB of memory), `starter` (a Docker or Kubernetes starter), `other_panel` (a Plesk licence),
-    `cloudlinux` or `image` (an operating system the panel is not proven on yet). `panel_state` and
-    `panel_message` are the server's own (`ComputeServer`). Requires `sites.view`.
+     `Available` is true when the panel can go on this machine now. Otherwise `reason` names why, one of
+    `not_active`, `suspended`, `cluster`, `already` (the panel is on it or being added), `failed` (an
+    earlier attempt failed: a support case, not offered again here), `standing` (the account is not in
+    good standing), `not_offered`, `windows`, `range`, `small` (under 2 GB of memory), `starter` (a
+    Docker or Kubernetes starter), `other_panel` (a Plesk licence), `cloudlinux` or `image` (an
+    operating system the panel is not proven on yet). `panel_state` and `panel_message` are the server's
+    own (`ComputeServer`). Requires `sites.view`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -111,13 +111,13 @@ def sync(
 ) -> ComputeAddPanelStatus | Error | None:
     """Whether the Zinn® panel can be added to this server now, and why not.
 
-     P3-008 (cloud panel lane D). `available` is true when the panel can go on this machine now.
-    Otherwise `reason` names why, one of `not_active`, `suspended`, `cluster`, `already` (the panel is
-    on it or being added), `failed` (an earlier attempt failed: a support case, not offered again here),
-    `standing` (the account is not in good standing), `not_offered`, `windows`, `range`, `small` (under
-    2 GB of memory), `starter` (a Docker or Kubernetes starter), `other_panel` (a Plesk licence),
-    `cloudlinux` or `image` (an operating system the panel is not proven on yet). `panel_state` and
-    `panel_message` are the server's own (`ComputeServer`). Requires `sites.view`.
+     `Available` is true when the panel can go on this machine now. Otherwise `reason` names why, one of
+    `not_active`, `suspended`, `cluster`, `already` (the panel is on it or being added), `failed` (an
+    earlier attempt failed: a support case, not offered again here), `standing` (the account is not in
+    good standing), `not_offered`, `windows`, `range`, `small` (under 2 GB of memory), `starter` (a
+    Docker or Kubernetes starter), `other_panel` (a Plesk licence), `cloudlinux` or `image` (an
+    operating system the panel is not proven on yet). `panel_state` and `panel_message` are the server's
+    own (`ComputeServer`). Requires `sites.view`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -144,13 +144,13 @@ async def asyncio_detailed(
 ) -> Response[ComputeAddPanelStatus | Error]:
     """Whether the Zinn® panel can be added to this server now, and why not.
 
-     P3-008 (cloud panel lane D). `available` is true when the panel can go on this machine now.
-    Otherwise `reason` names why, one of `not_active`, `suspended`, `cluster`, `already` (the panel is
-    on it or being added), `failed` (an earlier attempt failed: a support case, not offered again here),
-    `standing` (the account is not in good standing), `not_offered`, `windows`, `range`, `small` (under
-    2 GB of memory), `starter` (a Docker or Kubernetes starter), `other_panel` (a Plesk licence),
-    `cloudlinux` or `image` (an operating system the panel is not proven on yet). `panel_state` and
-    `panel_message` are the server's own (`ComputeServer`). Requires `sites.view`.
+     `Available` is true when the panel can go on this machine now. Otherwise `reason` names why, one of
+    `not_active`, `suspended`, `cluster`, `already` (the panel is on it or being added), `failed` (an
+    earlier attempt failed: a support case, not offered again here), `standing` (the account is not in
+    good standing), `not_offered`, `windows`, `range`, `small` (under 2 GB of memory), `starter` (a
+    Docker or Kubernetes starter), `other_panel` (a Plesk licence), `cloudlinux` or `image` (an
+    operating system the panel is not proven on yet). `panel_state` and `panel_message` are the server's
+    own (`ComputeServer`). Requires `sites.view`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -180,13 +180,13 @@ async def asyncio(
 ) -> ComputeAddPanelStatus | Error | None:
     """Whether the Zinn® panel can be added to this server now, and why not.
 
-     P3-008 (cloud panel lane D). `available` is true when the panel can go on this machine now.
-    Otherwise `reason` names why, one of `not_active`, `suspended`, `cluster`, `already` (the panel is
-    on it or being added), `failed` (an earlier attempt failed: a support case, not offered again here),
-    `standing` (the account is not in good standing), `not_offered`, `windows`, `range`, `small` (under
-    2 GB of memory), `starter` (a Docker or Kubernetes starter), `other_panel` (a Plesk licence),
-    `cloudlinux` or `image` (an operating system the panel is not proven on yet). `panel_state` and
-    `panel_message` are the server's own (`ComputeServer`). Requires `sites.view`.
+     `Available` is true when the panel can go on this machine now. Otherwise `reason` names why, one of
+    `not_active`, `suspended`, `cluster`, `already` (the panel is on it or being added), `failed` (an
+    earlier attempt failed: a support case, not offered again here), `standing` (the account is not in
+    good standing), `not_offered`, `windows`, `range`, `small` (under 2 GB of memory), `starter` (a
+    Docker or Kubernetes starter), `other_panel` (a Plesk licence), `cloudlinux` or `image` (an
+    operating system the panel is not proven on yet). `panel_state` and `panel_message` are the server's
+    own (`ComputeServer`). Requires `sites.view`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

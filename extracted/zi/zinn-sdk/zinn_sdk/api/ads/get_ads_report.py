@@ -105,7 +105,7 @@ def sync_detailed(
     days: GetAdsReportDays | Unset = GetAdsReportDays.VALUE_30,
     connection_id: UUID | Unset = UNSET,
 ) -> Response[Error | GetAdsReportResponse200]:
-    """Reporting per ad account and per agency client (za-23).
+    """Reporting per ad account and per agency client.
 
      Gated on `ads.view`. Every connected ad account in the organisations the person can view — for an
     agency its own organisation and every client organisation below it — with spend, clicks,
@@ -152,7 +152,7 @@ def sync(
     days: GetAdsReportDays | Unset = GetAdsReportDays.VALUE_30,
     connection_id: UUID | Unset = UNSET,
 ) -> Error | GetAdsReportResponse200 | None:
-    """Reporting per ad account and per agency client (za-23).
+    """Reporting per ad account and per agency client.
 
      Gated on `ads.view`. Every connected ad account in the organisations the person can view — for an
     agency its own organisation and every client organisation below it — with spend, clicks,
@@ -194,7 +194,7 @@ async def asyncio_detailed(
     days: GetAdsReportDays | Unset = GetAdsReportDays.VALUE_30,
     connection_id: UUID | Unset = UNSET,
 ) -> Response[Error | GetAdsReportResponse200]:
-    """Reporting per ad account and per agency client (za-23).
+    """Reporting per ad account and per agency client.
 
      Gated on `ads.view`. Every connected ad account in the organisations the person can view — for an
     agency its own organisation and every client organisation below it — with spend, clicks,
@@ -239,7 +239,7 @@ async def asyncio(
     days: GetAdsReportDays | Unset = GetAdsReportDays.VALUE_30,
     connection_id: UUID | Unset = UNSET,
 ) -> Error | GetAdsReportResponse200 | None:
-    """Reporting per ad account and per agency client (za-23).
+    """Reporting per ad account and per agency client.
 
      Gated on `ads.view`. Every connected ad account in the organisations the person can view — for an
     agency its own organisation and every client organisation below it — with spend, clicks,

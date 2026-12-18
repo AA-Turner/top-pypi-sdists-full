@@ -4,15 +4,20 @@ Provides a unified interface for loading, inference, and prediction conversion
 across different detection frameworks.
 """
 
-from typing import Any
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from sahi.annotation import Category
 from sahi.logger import logger
 from sahi.prediction import ObjectPrediction
+from sahi.utils.compatibility import fix_full_shape_list, fix_shift_amount_list
 from sahi.utils.import_utils import check_requirements
 from sahi.utils.torch_utils import empty_cuda_cache, select_device
+
+if TYPE_CHECKING:
+    from sahi.slicing import SlicedImage, SliceImageResult
 
 
 class DetectionModel:
@@ -25,6 +30,16 @@ class DetectionModel:
     """
 
     required_packages: list[str] | None = None
+    requires_contiguous_input: bool = True
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Give a new inference implementation contiguous images unless it explicitly opts out."""
+        super().__init_subclass__(**kwargs)
+        if (
+            "requires_contiguous_input" not in vars(cls)
+            and {"perform_inference", "perform_batch_inference"} & vars(cls).keys()
+        ):
+            cls.requires_contiguous_input = True
 
     def __init__(
         self,
@@ -56,7 +71,8 @@ class DetectionModel:
             category_mapping: dict: str to str
                 Mapping from category id (str) to category name (str) e.g. {"1": "pedestrian"}
             category_remapping: dict: str to int
-                Remap category ids based on category names, after performing inference e.g. {"car": 3}
+                Remap category ids after performing inference. Keys are the model's category ids as strings, values
+                the new ids, e.g. {"0": 3}. Category names are kept. Every predicted id needs a key.
             load_at_init: bool
                 If True, automatically loads the model at initialization
             image_size: int
@@ -145,6 +161,10 @@ class DetectionModel:
         """
         raise NotImplementedError()
 
+    def _tensor_slice_predictor(self, tile_shape: tuple[int, ...]) -> Callable | None:
+        """Return an inference function accepting CUDA HWC views and their source tiles, if supported."""
+        return None
+
     def perform_batch_inference(self, images: list[np.ndarray]) -> None:
         """Performs inference on a batch of images.
 
@@ -201,16 +221,22 @@ class DetectionModel:
                 f"{type(self._object_prediction_list_per_image)}"
             )
             return
-        for object_prediction_list in self._object_prediction_list_per_image:  # type: ignore
+        for object_prediction_list in self._object_prediction_list_per_image:
             for object_prediction in object_prediction_list:
                 old_category_id_str = str(object_prediction.category.id)
+                if old_category_id_str not in self.category_remapping:
+                    raise ValueError(
+                        f"category_remapping has no entry for category id {old_category_id_str!r} "
+                        f"({object_prediction.category.name!r}). Its keys are the model's category ids as strings "
+                        f'and its values the new ids, e.g. {{"0": 3}}.'
+                    )
                 new_category_id_int = self.category_remapping[old_category_id_str]
                 object_prediction.category = Category(id=new_category_id_int, name=object_prediction.category.name)
 
     def convert_original_predictions(
         self,
-        shift_amount: list[list[int | float]] | None = [[0, 0]],
-        full_shape: list[list[int | float]] | None = None,
+        shift_amount: Sequence[Sequence[float]] | Sequence[float] | None = [[0, 0]],
+        full_shape: Sequence[Sequence[float]] | Sequence[float] | None = None,
     ) -> None:
         """Convert raw predictions to ObjectPrediction lists.
 
@@ -226,16 +252,14 @@ class DetectionModel:
             full_shape: Per-image full image sizes ``[[height, width], ...]``
                 or a single ``[height, width]`` for one image.
         """
+        shift_amount_list = fix_shift_amount_list(shift_amount)
+        full_shape_list = fix_full_shape_list(full_shape)
+
         batch_images = getattr(self, "_batch_images", None)
         if batch_images is not None:
-            from sahi.utils.compatibility import fix_full_shape_list, fix_shift_amount_list
-
-            shift_amount_list = fix_shift_amount_list(shift_amount)
-            full_shape_list = fix_full_shape_list(full_shape)
-
             all_preds: list[list[ObjectPrediction]] = []
             for i, image in enumerate(batch_images):
-                self.perform_inference(np.ascontiguousarray(image))
+                self.perform_inference(np.ascontiguousarray(image) if self.requires_contiguous_input else image)
                 sa: list[list[int | float]] = [shift_amount_list[i]] if shift_amount_list else [[0, 0]]
                 fs: list[list[int | float]] | None = [full_shape_list[i]] if full_shape_list else None
                 self._create_object_prediction_list_from_original_predictions(
@@ -251,8 +275,8 @@ class DetectionModel:
 
         # Standard single-image path
         self._create_object_prediction_list_from_original_predictions(
-            shift_amount_list=shift_amount,
-            full_shape_list=full_shape,
+            shift_amount_list=shift_amount_list,
+            full_shape_list=full_shape_list,
         )
         if self.category_remapping:
             self._apply_category_remapping()
@@ -280,10 +304,67 @@ class DetectionModel:
         return self._object_prediction_list_per_image or []
 
     @property
-    def original_predictions(self) -> object:
+    def original_predictions(self) -> Any:
         """Returns the raw predictions from the underlying model.
 
         The format is model-specific and is set by ``perform_inference`` or
         ``perform_batch_inference``.
         """
         return self._original_predictions
+
+
+def predict_slice_batches(
+    model: DetectionModel, result: "SliceImageResult", batch_size: int, indices: Iterable[int]
+) -> Iterator[list["SlicedImage"]]:
+    """Run inference for each batch and release any device frame before the full-image pass."""
+    frame = result.original_image
+    tiles = result.sliced_image_list
+    infer_tensors = None
+    prepare = getattr(model, "_tensor_slice_predictor", None)
+    if (
+        prepare is not None
+        and batch_size > 1
+        and len(tiles) > 1
+        and str(model.device).startswith("cuda")
+        and frame is not None
+        and frame.dtype == np.uint8
+    ):
+        infer_tensors = prepare(tiles[0].image.shape)
+    contiguous = getattr(model, "requires_contiguous_input", True)
+    if infer_tensors is None:
+        for i in indices:
+            batch = tiles[i * batch_size : (i + 1) * batch_size]
+            model.perform_batch_inference([np.ascontiguousarray(t.image) if contiguous else t.image for t in batch])
+            yield batch
+        return
+
+    import torch
+
+    frame = np.require(frame, requirements=["C", "W"])
+    # Upload the whole frame once when it is no larger than two input batches. A larger frame is
+    # uploaded one band of rows per batch, so device memory stays bounded on very large images.
+    whole = frame.nbytes <= 2 * batch_size * tiles[0].image.nbytes
+    device_frame = torch.from_numpy(frame).to(model.device) if whole else None
+    # Bands go through their own stream: a copy from pageable memory on the compute stream would
+    # first wait for the previous batch to finish, so the next batch could not be queued meanwhile.
+    upload_stream = None if whole else torch.cuda.Stream(device=model.device)
+    for i in indices:
+        batch = tiles[i * batch_size : (i + 1) * batch_size]
+        top = 0
+        source = device_frame
+        if source is None:
+            top = min(tile.starting_pixel[1] for tile in batch)
+            bottom = max(tile.starting_pixel[1] + tile.image.shape[0] for tile in batch)
+            assert upload_stream is not None
+            with torch.cuda.stream(upload_stream):
+                source = torch.from_numpy(frame[top:bottom]).to(model.device)
+            compute_stream = torch.cuda.current_stream(model.device)
+            compute_stream.wait_stream(upload_stream)
+            source.record_stream(compute_stream)
+        tensor_tiles = []
+        for tile in batch:
+            x, y = tile.starting_pixel
+            height, width = tile.image.shape[:2]
+            tensor_tiles.append(source[y - top : y - top + height, x : x + width])
+        infer_tensors(tensor_tiles, batch)
+        yield batch

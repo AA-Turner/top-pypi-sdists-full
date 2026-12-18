@@ -32,11 +32,14 @@ __all__ = (
     "DeploymentCreatorType",
     "DeploymentModeType",
     "DeploymentOptionType",
+    "DeploymentPriorityType",
+    "DeploymentQueueStatusType",
     "DeploymentReadyActionType",
     "DeploymentStatusType",
     "DeploymentSuccessfulWaiterName",
     "DeploymentTargetTypeType",
     "DeploymentTypeType",
+    "DeploymentWaitReasonType",
     "DeploymentWaitTypeType",
     "EC2TagFilterTypeType",
     "ErrorCodeType",
@@ -99,6 +102,8 @@ DeploymentCreatorType = Literal[
 ]
 DeploymentModeType = Literal["RESTART", "STANDARD"]
 DeploymentOptionType = Literal["WITHOUT_TRAFFIC_CONTROL", "WITH_TRAFFIC_CONTROL"]
+DeploymentPriorityType = Literal["EXPEDITED", "NORMAL"]
+DeploymentQueueStatusType = Literal["DISABLED", "ENABLED"]
 DeploymentReadyActionType = Literal["CONTINUE_DEPLOYMENT", "STOP_DEPLOYMENT"]
 DeploymentStatusType = Literal[
     "Baking", "Created", "Failed", "InProgress", "Queued", "Ready", "Stopped", "Succeeded"
@@ -108,6 +113,7 @@ DeploymentTargetTypeType = Literal[
     "CloudFormationTarget", "ECSTarget", "InstanceTarget", "LambdaTarget"
 ]
 DeploymentTypeType = Literal["BLUE_GREEN", "IN_PLACE"]
+DeploymentWaitReasonType = Literal["TARGET_BUSY"]
 DeploymentWaitTypeType = Literal["READY_WAIT", "TERMINATION_WAIT"]
 EC2TagFilterTypeType = Literal["KEY_AND_VALUE", "KEY_ONLY", "VALUE_ONLY"]
 ErrorCodeType = Literal[
@@ -121,6 +127,7 @@ ErrorCodeType = Literal[
     "CODEDEPLOY_RESOURCE_CANNOT_BE_FOUND",
     "CUSTOMER_APPLICATION_UNHEALTHY",
     "DEPLOYMENT_GROUP_MISSING",
+    "DEPLOYMENT_PREEMPTED",
     "ECS_UPDATE_ERROR",
     "ELASTIC_LOAD_BALANCING_INVALID",
     "ELB_INVALID_INSTANCE",

@@ -21,7 +21,7 @@ class SiteSshAccess:
 
         Attributes:
             permitted (bool): Whether SSH may be used on this site: the package type includes it AND the account is a paying
-                one (trials and unpaid accounts are refused, s1014 row 85).
+                one (trials and unpaid accounts are refused).
             unavailable_reason (SiteSshAccessUnavailableReason): Why `permitted` is false. `plan` = the package excludes
                 SSH; `not_paying` = a trial or an account with no payment yet. Keys stay LISTED, adding one answers `422` with
                 `refusal.ssh.paidOnly`, and the account's login shell is locked on the server (keys kept, SFTP unaffected) until

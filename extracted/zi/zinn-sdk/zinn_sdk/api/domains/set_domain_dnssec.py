@@ -96,13 +96,13 @@ def sync_detailed(
 ) -> Response[DomainDnssec | Error]:
     """Switch DNSSEC on or off for one zone.
 
-     P6e-017. `enabled: true` signs the zone at its DNS network, publishes the DS at the registrar when
-    the domain is registered with us (otherwise shows it to copy) and reports `on` only once the parent
-    publishes it. `enabled: false` withdraws the DS first, waits until the parent stops publishing it
-    and its cached copies have expired (the DS TTL, a day when unknown), and only then stops signing.
-    Both run in the background (202); sending the current value again re-checks now. One zone per
-    request: there is no bulk form. While DNSSEC is not `off`, a nameserver change is refused and a CDN
-    or DNS-network move waits for `off`. Requires `domains.dns.manage`.
+     `Enabled: true` signs the zone at its DNS network, publishes the DS at the registrar when the domain
+    is registered with us (otherwise shows it to copy) and reports `on` only once the parent publishes
+    it. `enabled: false` withdraws the DS first, waits until the parent stops publishing it and its
+    cached copies have expired (the DS TTL, a day when unknown), and only then stops signing. Both run
+    in the background (202); sending the current value again re-checks now. One zone per request: there
+    is no bulk form. While DNSSEC is not `off`, a nameserver change is refused and a CDN or DNS-network
+    move waits for `off`. Requires `domains.dns.manage`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -137,13 +137,13 @@ def sync(
 ) -> DomainDnssec | Error | None:
     """Switch DNSSEC on or off for one zone.
 
-     P6e-017. `enabled: true` signs the zone at its DNS network, publishes the DS at the registrar when
-    the domain is registered with us (otherwise shows it to copy) and reports `on` only once the parent
-    publishes it. `enabled: false` withdraws the DS first, waits until the parent stops publishing it
-    and its cached copies have expired (the DS TTL, a day when unknown), and only then stops signing.
-    Both run in the background (202); sending the current value again re-checks now. One zone per
-    request: there is no bulk form. While DNSSEC is not `off`, a nameserver change is refused and a CDN
-    or DNS-network move waits for `off`. Requires `domains.dns.manage`.
+     `Enabled: true` signs the zone at its DNS network, publishes the DS at the registrar when the domain
+    is registered with us (otherwise shows it to copy) and reports `on` only once the parent publishes
+    it. `enabled: false` withdraws the DS first, waits until the parent stops publishing it and its
+    cached copies have expired (the DS TTL, a day when unknown), and only then stops signing. Both run
+    in the background (202); sending the current value again re-checks now. One zone per request: there
+    is no bulk form. While DNSSEC is not `off`, a nameserver change is refused and a CDN or DNS-network
+    move waits for `off`. Requires `domains.dns.manage`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -173,13 +173,13 @@ async def asyncio_detailed(
 ) -> Response[DomainDnssec | Error]:
     """Switch DNSSEC on or off for one zone.
 
-     P6e-017. `enabled: true` signs the zone at its DNS network, publishes the DS at the registrar when
-    the domain is registered with us (otherwise shows it to copy) and reports `on` only once the parent
-    publishes it. `enabled: false` withdraws the DS first, waits until the parent stops publishing it
-    and its cached copies have expired (the DS TTL, a day when unknown), and only then stops signing.
-    Both run in the background (202); sending the current value again re-checks now. One zone per
-    request: there is no bulk form. While DNSSEC is not `off`, a nameserver change is refused and a CDN
-    or DNS-network move waits for `off`. Requires `domains.dns.manage`.
+     `Enabled: true` signs the zone at its DNS network, publishes the DS at the registrar when the domain
+    is registered with us (otherwise shows it to copy) and reports `on` only once the parent publishes
+    it. `enabled: false` withdraws the DS first, waits until the parent stops publishing it and its
+    cached copies have expired (the DS TTL, a day when unknown), and only then stops signing. Both run
+    in the background (202); sending the current value again re-checks now. One zone per request: there
+    is no bulk form. While DNSSEC is not `off`, a nameserver change is refused and a CDN or DNS-network
+    move waits for `off`. Requires `domains.dns.manage`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -212,13 +212,13 @@ async def asyncio(
 ) -> DomainDnssec | Error | None:
     """Switch DNSSEC on or off for one zone.
 
-     P6e-017. `enabled: true` signs the zone at its DNS network, publishes the DS at the registrar when
-    the domain is registered with us (otherwise shows it to copy) and reports `on` only once the parent
-    publishes it. `enabled: false` withdraws the DS first, waits until the parent stops publishing it
-    and its cached copies have expired (the DS TTL, a day when unknown), and only then stops signing.
-    Both run in the background (202); sending the current value again re-checks now. One zone per
-    request: there is no bulk form. While DNSSEC is not `off`, a nameserver change is refused and a CDN
-    or DNS-network move waits for `off`. Requires `domains.dns.manage`.
+     `Enabled: true` signs the zone at its DNS network, publishes the DS at the registrar when the domain
+    is registered with us (otherwise shows it to copy) and reports `on` only once the parent publishes
+    it. `enabled: false` withdraws the DS first, waits until the parent stops publishing it and its
+    cached copies have expired (the DS TTL, a day when unknown), and only then stops signing. Both run
+    in the background (202); sending the current value again re-checks now. One zone per request: there
+    is no bulk form. While DNSSEC is not `off`, a nameserver change is refused and a CDN or DNS-network
+    move waits for `off`. Requires `domains.dns.manage`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

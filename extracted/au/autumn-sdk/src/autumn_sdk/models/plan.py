@@ -414,7 +414,6 @@ class PlanPriceItemTierTypedDict(TypedDict):
     amount: float
     flat_amount: NotRequired[float]
     additional_currencies: NotRequired[List[PlanItemTierAdditionalCurrencyTypedDict]]
-    feature_amounts: NotRequired[Dict[str, float]]
 
 
 class PlanPriceItemTier(BaseModel):
@@ -426,13 +425,9 @@ class PlanPriceItemTier(BaseModel):
 
     additional_currencies: Optional[List[PlanItemTierAdditionalCurrency]] = None
 
-    feature_amounts: Optional[Dict[str, float]] = None
-
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(
-            ["flat_amount", "additional_currencies", "feature_amounts"]
-        )
+        optional_fields = set(["flat_amount", "additional_currencies"])
         serialized = handler(self)
         m = {}
 
@@ -565,6 +560,95 @@ class PlanItemVolumeDiscount(BaseModel):
     tiers: List[PlanItemVolumeDiscountTier]
 
 
+PlanDiscountMeasure = Union[
+    Literal[
+        "spend",
+        "units",
+    ],
+    UnrecognizedStr,
+]
+
+
+class PlanDiscountBasedOnTypedDict(TypedDict):
+    feature_ids: NotRequired[List[str]]
+    measure: NotRequired[PlanDiscountMeasure]
+
+
+class PlanDiscountBasedOn(BaseModel):
+    feature_ids: Optional[List[str]] = None
+
+    measure: Optional[PlanDiscountMeasure] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids", "measure"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+PlanDiscountToTypedDict = TypeAliasType("PlanDiscountToTypedDict", Union[float, str])
+
+
+PlanDiscountTo = TypeAliasType("PlanDiscountTo", Union[float, str])
+
+
+class PlanDiscountTierTypedDict(TypedDict):
+    to: PlanDiscountToTypedDict
+    percent_off: float
+
+
+class PlanDiscountTier(BaseModel):
+    to: PlanDiscountTo
+
+    percent_off: float
+
+
+class PlanDiscountTypedDict(TypedDict):
+    id: str
+    tiers: List[PlanDiscountTierTypedDict]
+    name: NotRequired[str]
+    applies_to: NotRequired[List[str]]
+    based_on: NotRequired[PlanDiscountBasedOnTypedDict]
+
+
+class PlanDiscount(BaseModel):
+    id: str
+
+    tiers: List[PlanDiscountTier]
+
+    name: Optional[str] = None
+
+    applies_to: Optional[List[str]] = None
+
+    based_on: Optional[PlanDiscountBasedOn] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["name", "applies_to", "based_on"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 class PlanItemPriceTypedDict(TypedDict):
     interval: PlanPriceItemInterval
     r"""Billing interval for this price. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
@@ -590,6 +674,8 @@ class PlanItemPriceTypedDict(TypedDict):
     r"""The event property this price's usage lines are split by on invoices. Omitted when the lines are not split."""
     volume_discount: NotRequired[PlanItemVolumeDiscountTypedDict]
     r"""Deprecated: a monetary credit system's graduated `tiers` are its volume discount. Set only on prices created with this field: % off total spend by spend thresholds, billed as one negative invoice line. Omitted when there is none."""
+    discounts: NotRequired[List[PlanDiscountTypedDict]]
+    r"""Usage discounts on a monetary credit system's usage-based price: each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. Omitted when there are none."""
 
 
 class PlanItemPrice(BaseModel):
@@ -634,6 +720,9 @@ class PlanItemPrice(BaseModel):
     ] = None
     r"""Deprecated: a monetary credit system's graduated `tiers` are its volume discount. Set only on prices created with this field: % off total spend by spend thresholds, billed as one negative invoice line. Omitted when there is none."""
 
+    discounts: Optional[List[PlanDiscount]] = None
+    r"""Usage discounts on a monetary credit system's usage-based price: each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. Omitted when there are none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -646,6 +735,7 @@ class PlanItemPrice(BaseModel):
                 "processors",
                 "group_by",
                 "volume_discount",
+                "discounts",
             ]
         )
         nullable_fields = set(["max_purchase"])
@@ -1513,6 +1603,8 @@ class PlanConfigTypedDict(TypedDict):
 
     ignore_past_due: NotRequired[bool]
     r"""If true, entitlements attached to this plan will still reset on schedule even when the customer's product is in a past_due state."""
+    cancel_on_payment_failure: NotRequired[bool]
+    r"""If true, a subscription to this plan is cancelled, and its unpaid invoice voided, once a renewal payment has failed and no retry is left. Every retry runs first; a payment method that isn't retried cancels after its one attempt. Add-ons ignore it and follow the main plans they're billed with: it applies only when every main plan on the subscription has it set, and ignore_past_due on any plan takes precedence."""
     anchor_to_month_start: NotRequired[bool]
     r"""Anchor billing and reset cycles to the 1st of the month (UTC)."""
 
@@ -1523,12 +1615,17 @@ class PlanConfig(BaseModel):
     ignore_past_due: Optional[bool] = False
     r"""If true, entitlements attached to this plan will still reset on schedule even when the customer's product is in a past_due state."""
 
+    cancel_on_payment_failure: Optional[bool] = False
+    r"""If true, a subscription to this plan is cancelled, and its unpaid invoice voided, once a renewal payment has failed and no retry is left. Every retry runs first; a payment method that isn't retried cancels after its one attempt. Add-ons ignore it and follow the main plans they're billed with: it applies only when every main plan on the subscription has it set, and ignore_past_due on any plan takes precedence."""
+
     anchor_to_month_start: Optional[bool] = False
     r"""Anchor billing and reset cycles to the 1st of the month (UTC)."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["ignore_past_due", "anchor_to_month_start"])
+        optional_fields = set(
+            ["ignore_past_due", "cancel_on_payment_failure", "anchor_to_month_start"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -2269,7 +2366,6 @@ class PlanVariantDetailsPriceTierTypedDict(TypedDict):
     additional_currencies: NotRequired[
         List[PlanVariantDetailsTierAdditionalCurrencyTypedDict]
     ]
-    feature_amounts: NotRequired[Dict[str, float]]
 
 
 class PlanVariantDetailsPriceTier(BaseModel):
@@ -2283,13 +2379,9 @@ class PlanVariantDetailsPriceTier(BaseModel):
         None
     )
 
-    feature_amounts: Optional[Dict[str, float]] = None
-
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(
-            ["flat_amount", "additional_currencies", "feature_amounts"]
-        )
+        optional_fields = set(["flat_amount", "additional_currencies"])
         serialized = handler(self)
         m = {}
 
@@ -2367,6 +2459,95 @@ class PlanVariantDetailsVolumeDiscount(BaseModel):
     tiers: List[PlanVolumeDiscountVariantDetailsTier]
 
 
+PlanVariantDetailsMeasure = Union[
+    Literal[
+        "spend",
+        "units",
+    ],
+    UnrecognizedStr,
+]
+
+
+class PlanVariantDetailsBasedOnTypedDict(TypedDict):
+    feature_ids: NotRequired[List[str]]
+    measure: NotRequired[PlanVariantDetailsMeasure]
+
+
+class PlanVariantDetailsBasedOn(BaseModel):
+    feature_ids: Optional[List[str]] = None
+
+    measure: Optional[PlanVariantDetailsMeasure] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids", "measure"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+PlanDiscountsToTypedDict = TypeAliasType("PlanDiscountsToTypedDict", Union[float, str])
+
+
+PlanDiscountsTo = TypeAliasType("PlanDiscountsTo", Union[float, str])
+
+
+class PlanDiscountsTierTypedDict(TypedDict):
+    to: PlanDiscountsToTypedDict
+    percent_off: float
+
+
+class PlanDiscountsTier(BaseModel):
+    to: PlanDiscountsTo
+
+    percent_off: float
+
+
+class PlanDiscountsTypedDict(TypedDict):
+    id: str
+    tiers: List[PlanDiscountsTierTypedDict]
+    name: NotRequired[str]
+    applies_to: NotRequired[List[str]]
+    based_on: NotRequired[PlanVariantDetailsBasedOnTypedDict]
+
+
+class PlanDiscounts(BaseModel):
+    id: str
+
+    tiers: List[PlanDiscountsTier]
+
+    name: Optional[str] = None
+
+    applies_to: Optional[List[str]] = None
+
+    based_on: Optional[PlanVariantDetailsBasedOn] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["name", "applies_to", "based_on"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 class PlanVariantDetailsPriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -2392,6 +2573,8 @@ class PlanVariantDetailsPriceTypedDict(TypedDict):
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
     volume_discount: NotRequired[Nullable[PlanVariantDetailsVolumeDiscountTypedDict]]
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+    discounts: NotRequired[Nullable[List[PlanDiscountsTypedDict]]]
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
 
 
 class PlanVariantDetailsPrice(BaseModel):
@@ -2435,6 +2618,9 @@ class PlanVariantDetailsPrice(BaseModel):
     ] = UNSET
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
+    discounts: OptionalNullable[List[PlanDiscounts]] = UNSET
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -2448,9 +2634,12 @@ class PlanVariantDetailsPrice(BaseModel):
                 "max_purchase",
                 "group_by",
                 "volume_discount",
+                "discounts",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
+        nullable_fields = set(
+            ["max_purchase", "group_by", "volume_discount", "discounts"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -3937,7 +4126,6 @@ class PlanUpsertLicensePriceTierTypedDict(TypedDict):
     additional_currencies: NotRequired[
         List[PlanUpsertLicenseTierAdditionalCurrencyTypedDict]
     ]
-    feature_amounts: NotRequired[Dict[str, float]]
 
 
 class PlanUpsertLicensePriceTier(BaseModel):
@@ -3951,13 +4139,9 @@ class PlanUpsertLicensePriceTier(BaseModel):
         None
     )
 
-    feature_amounts: Optional[Dict[str, float]] = None
-
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(
-            ["flat_amount", "additional_currencies", "feature_amounts"]
-        )
+        optional_fields = set(["flat_amount", "additional_currencies"])
         serialized = handler(self)
         m = {}
 
@@ -4035,6 +4219,99 @@ class PlanUpsertLicenseVolumeDiscount(BaseModel):
     tiers: List[PlanVolumeDiscountUpsertLicenseTier]
 
 
+PlanUpsertLicenseMeasure = Union[
+    Literal[
+        "spend",
+        "units",
+    ],
+    UnrecognizedStr,
+]
+
+
+class PlanUpsertLicenseBasedOnTypedDict(TypedDict):
+    feature_ids: NotRequired[List[str]]
+    measure: NotRequired[PlanUpsertLicenseMeasure]
+
+
+class PlanUpsertLicenseBasedOn(BaseModel):
+    feature_ids: Optional[List[str]] = None
+
+    measure: Optional[PlanUpsertLicenseMeasure] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids", "measure"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+PlanDiscountsUpsertLicenseToTypedDict = TypeAliasType(
+    "PlanDiscountsUpsertLicenseToTypedDict", Union[float, str]
+)
+
+
+PlanDiscountsUpsertLicenseTo = TypeAliasType(
+    "PlanDiscountsUpsertLicenseTo", Union[float, str]
+)
+
+
+class PlanDiscountsUpsertLicenseTierTypedDict(TypedDict):
+    to: PlanDiscountsUpsertLicenseToTypedDict
+    percent_off: float
+
+
+class PlanDiscountsUpsertLicenseTier(BaseModel):
+    to: PlanDiscountsUpsertLicenseTo
+
+    percent_off: float
+
+
+class PlanUpsertLicenseDiscountsTypedDict(TypedDict):
+    id: str
+    tiers: List[PlanDiscountsUpsertLicenseTierTypedDict]
+    name: NotRequired[str]
+    applies_to: NotRequired[List[str]]
+    based_on: NotRequired[PlanUpsertLicenseBasedOnTypedDict]
+
+
+class PlanUpsertLicenseDiscounts(BaseModel):
+    id: str
+
+    tiers: List[PlanDiscountsUpsertLicenseTier]
+
+    name: Optional[str] = None
+
+    applies_to: Optional[List[str]] = None
+
+    based_on: Optional[PlanUpsertLicenseBasedOn] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["name", "applies_to", "based_on"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 class PlanUpsertLicensePriceTypedDict(TypedDict):
     r"""Pricing for usage beyond included units. Omit for free features."""
 
@@ -4062,6 +4339,8 @@ class PlanUpsertLicensePriceTypedDict(TypedDict):
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
     volume_discount: NotRequired[Nullable[PlanUpsertLicenseVolumeDiscountTypedDict]]
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+    discounts: NotRequired[Nullable[List[PlanUpsertLicenseDiscountsTypedDict]]]
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
 
 
 class PlanUpsertLicensePrice(BaseModel):
@@ -4107,6 +4386,9 @@ class PlanUpsertLicensePrice(BaseModel):
     ] = UNSET
     r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
+    discounts: OptionalNullable[List[PlanUpsertLicenseDiscounts]] = UNSET
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -4120,9 +4402,12 @@ class PlanUpsertLicensePrice(BaseModel):
                 "max_purchase",
                 "group_by",
                 "volume_discount",
+                "discounts",
             ]
         )
-        nullable_fields = set(["max_purchase", "group_by", "volume_discount"])
+        nullable_fields = set(
+            ["max_purchase", "group_by", "volume_discount", "discounts"]
+        )
         serialized = handler(self)
         m = {}
 

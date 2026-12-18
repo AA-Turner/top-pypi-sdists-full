@@ -6,8 +6,8 @@ from collections.abc import Callable, Sequence
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.functional_dependency import build_fd_determines_all
 from trilogy.core.processing.join_resolution import PlannedPairs
@@ -21,7 +21,7 @@ from .group_parts import RootRequest
 from .history import V4History
 from .join_plan_model import JoinPlan, PairingKind
 from .models import GroupAttrs
-from .planned_keys import _join_elected_bridges, _planned_side, side_members
+from .planned_key_sides import _join_elected_bridges, _planned_side, side_members
 from .strategy_common import _concepts_at, _iter_strategy_nodes, _leaf_datasources
 
 

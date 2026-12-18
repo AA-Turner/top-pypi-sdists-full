@@ -9,6 +9,9 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.get_app_embed_token_by_path_response_200_icon import GetAppEmbedTokenByPathResponse200Icon
+    from ..models.get_app_embed_token_by_path_response_200_run_approval import (
+        GetAppEmbedTokenByPathResponse200RunApproval,
+    )
     from ..models.get_app_embed_token_by_path_response_200_trust_prompt import (
         GetAppEmbedTokenByPathResponse200TrustPrompt,
     )
@@ -55,6 +58,9 @@ class GetAppEmbedTokenByPathResponse200:
             and removing the icon (`null`) deletes it.
         moved_to (Union[Unset, None, str]): On Windmill Cloud, asked for an anonymous app off the public app domain: the
             domain the app is served from, and nothing else is set.
+        run_approval (Union[Unset, None, GetAppEmbedTokenByPathResponse200RunApproval]): Set when the app's runnables
+            run as this viewer (Viewer mode, or a raw app's frontend SDK token) and the viewer has yet to approve its live
+            version. Read the details and approve through `apps/run_approval`; runs are refused until then.
     """
 
     raw_app: bool
@@ -69,6 +75,7 @@ class GetAppEmbedTokenByPathResponse200:
     trust_version: Union[Unset, None, int] = UNSET
     icon: Union[Unset, "GetAppEmbedTokenByPathResponse200Icon"] = UNSET
     moved_to: Union[Unset, None, str] = UNSET
+    run_approval: Union[Unset, None, "GetAppEmbedTokenByPathResponse200RunApproval"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -99,6 +106,9 @@ class GetAppEmbedTokenByPathResponse200:
             icon = self.icon.to_dict()
 
         moved_to = self.moved_to
+        run_approval: Union[Unset, None, Dict[str, Any]] = UNSET
+        if not isinstance(self.run_approval, Unset):
+            run_approval = self.run_approval.to_dict() if self.run_approval else None
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -128,12 +138,17 @@ class GetAppEmbedTokenByPathResponse200:
             field_dict["icon"] = icon
         if moved_to is not UNSET:
             field_dict["moved_to"] = moved_to
+        if run_approval is not UNSET:
+            field_dict["run_approval"] = run_approval
 
         return field_dict
 
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.get_app_embed_token_by_path_response_200_icon import GetAppEmbedTokenByPathResponse200Icon
+        from ..models.get_app_embed_token_by_path_response_200_run_approval import (
+            GetAppEmbedTokenByPathResponse200RunApproval,
+        )
         from ..models.get_app_embed_token_by_path_response_200_trust_prompt import (
             GetAppEmbedTokenByPathResponse200TrustPrompt,
         )
@@ -182,6 +197,15 @@ class GetAppEmbedTokenByPathResponse200:
 
         moved_to = d.pop("moved_to", UNSET)
 
+        _run_approval = d.pop("run_approval", UNSET)
+        run_approval: Union[Unset, None, GetAppEmbedTokenByPathResponse200RunApproval]
+        if _run_approval is None:
+            run_approval = None
+        elif isinstance(_run_approval, Unset):
+            run_approval = UNSET
+        else:
+            run_approval = GetAppEmbedTokenByPathResponse200RunApproval.from_dict(_run_approval)
+
         get_app_embed_token_by_path_response_200 = cls(
             raw_app=raw_app,
             sandbox=sandbox,
@@ -195,6 +219,7 @@ class GetAppEmbedTokenByPathResponse200:
             trust_version=trust_version,
             icon=icon,
             moved_to=moved_to,
+            run_approval=run_approval,
         )
 
         get_app_embed_token_by_path_response_200.additional_properties = d

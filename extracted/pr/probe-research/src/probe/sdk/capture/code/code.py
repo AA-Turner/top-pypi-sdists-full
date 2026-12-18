@@ -236,12 +236,13 @@ def _include_entries(
     is skipped and a file whose content holds a credential goes through ``gate``,
     both reported in ``skipped`` -- a directory include sweeps up whatever sits
     in it, and nothing about naming a folder says "upload the key in it". The
-    same goes for the SDK's own folders (``own``, `probe.sdk.capture.owndirs`): its
-    queue is never the run's code, reported once per folder.
+    same goes for the SDK's own folders (``own``, `probe.sdk.capture.owndirs`) and any
+    run's outbox queue: never the run's code, reported once per folder.
     """
     import glob as _glob
 
     own_reported = {s["path"] for s in skipped if s.get("reason") == _owndirs.REASON}
+    queues = _owndirs.OutboxQueues(cwd)  # another run's outbox, by its layout (D6)
 
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -268,6 +269,7 @@ def _include_entries(
                 if rel in already or rel in seen:
                     continue
                 top = own.top(rel) if own is not None else None
+                top = top if top is not None else queues.find_top(rel)
                 if top is not None:
                     if top not in own_reported:
                         own_reported.add(top)

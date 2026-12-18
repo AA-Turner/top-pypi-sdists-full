@@ -28,8 +28,7 @@ class PostLeadStoreShareOutboundResponse200:
         duplicate (int):
         refused (list[PostLeadStoreShareOutboundResponse200RefusedItem]):
         held (int | Unset): Only present when a row was HELD: queued with a reason, never refused and never mailed until
-            released. `zh_launch_claim_store` rows from GB are held (`gb_store_held`; UK sole traders, owner decision
-            pending).
+            released. `zh_launch_claim_store` rows from GB are held.
         held_reasons (PostLeadStoreShareOutboundResponse200HeldReasons | Unset):
     """
 

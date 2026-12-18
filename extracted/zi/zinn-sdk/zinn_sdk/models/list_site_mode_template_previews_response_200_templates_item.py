@@ -22,7 +22,7 @@ class ListSiteModeTemplatePreviewsResponse200TemplatesItem:
         layout (ListSiteModeTemplatePreviewsResponse200TemplatesItemLayout):
         accent (str):
         d_accent (str):
-        html (str): The complete HTML document
+        html (str): The complete HTML document, for a sandboxed frame.
     """
 
     key: str

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: langchain-agentcore-codeinterpreter
-Version: 0.0.7
+Version: 0.0.8
 Summary: Amazon Bedrock AgentCore Code Interpreter sandbox integration for Deep Agents
 Project-URL: Source Code, https://github.com/langchain-ai/langchain-aws/tree/main/libs/agentcore-codeinterpreter
 Project-URL: Repository, https://github.com/langchain-ai/langchain-aws
@@ -21,7 +21,7 @@ Description-Content-Type: text/markdown
 
 Amazon Bedrock AgentCore Code Interpreter sandbox integration for [Deep Agents](https://github.com/langchain-ai/deepagents).
 
-This package provides `AgentCoreSandbox` — a [`SandboxBackendProtocol`](https://docs.langchain.com/oss/deepagents/sandboxes) implementation that wraps AgentCore's [Code Interpreter](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html), a secure, isolated MicroVM environment for executing code. `AgentCoreSandbox.create()` starts a session and stops it when you close the sandbox or leave a `with` block.
+This package provides `AgentCoreSandbox` — a [`SandboxBackendProtocol`](https://docs.langchain.com/oss/python/deepagents/sandboxes) implementation that wraps AgentCore's [Code Interpreter](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html), a secure, isolated MicroVM environment for executing code. `AgentCoreSandbox.create()` starts a session and stops it when you close the sandbox or leave a `with` block.
 
 > **Note:** For the LangChain `BaseTool` integration (used with `create_react_agent` and LangGraph agents), see [`langchain-aws[tools]`](https://github.com/langchain-ai/langchain-aws). This package is specifically for the Deep Agents `BaseSandbox` protocol.
 
@@ -145,7 +145,7 @@ for r in results:
 
 AgentCore sessions cannot be reconnected once stopped. Each session is a fresh, isolated MicroVM, and its files are gone when it ends. Sessions auto-expire after `session_timeout_seconds` (default 15 minutes, maximum 8 hours); calls after that return a session-expired error.
 
-`execute()` honors `timeout` by running the command under GNU `timeout` inside the sandbox. A command stopped this way returns exit code 124.
+`execute()` honors `timeout` by running the command under GNU `timeout` inside the sandbox. A command stopped this way returns exit code 124. Without a `timeout`, commands are stopped after 120 seconds, like the other Deep Agents backends, so a command that never finishes (such as `sudo` waiting for a password) doesn't use up the session. Pass `timeout` to `create()` to change this, or `timeout=None` for no limit; `timeout=0` on an `execute()` call turns off the limit for that call. Cancelling an `aexecute` call kills its command and the processes it started.
 
 AgentCore caps each request and response at 100 MB and gives each session 10 GB of disk. See [AgentCore quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/bedrock-agentcore-limits.html).
 

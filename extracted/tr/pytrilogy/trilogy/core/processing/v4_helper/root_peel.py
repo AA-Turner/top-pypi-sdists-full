@@ -5,19 +5,19 @@ from collections import defaultdict
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import (
     BoolExpr,
-    BuildConcept,
     BuildSubselectComparison,
     BuildWhereClause,
 )
-from trilogy.core.processing.condition_utility import decompose_condition
+from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.utility import walk_lineage
 
 from .constants import EdgeKind
 from .edges import EdgeMap, edge_kind
 from .models import ConceptAttrs
-from .region_domains import RegionDomain
+from .region_domain_base import RegionDomain
 from .root_dimension_clusters import _split_root_dimension_clusters
 from .root_partition_base import _grouping_keys, _RootDemand
 

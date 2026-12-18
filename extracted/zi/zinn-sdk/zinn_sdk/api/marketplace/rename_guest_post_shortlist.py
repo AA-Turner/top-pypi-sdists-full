@@ -83,8 +83,6 @@ def sync_detailed(
 ) -> Response[Error | GuestPostShortlist]:
     """Rename a shortlist.
 
-     ANS-132 slice 3.
-
     Args:
         shortlist_id (str):
         body (RenameGuestPostShortlistBody | Unset):
@@ -117,8 +115,6 @@ def sync(
 ) -> Error | GuestPostShortlist | None:
     """Rename a shortlist.
 
-     ANS-132 slice 3.
-
     Args:
         shortlist_id (str):
         body (RenameGuestPostShortlistBody | Unset):
@@ -145,8 +141,6 @@ async def asyncio_detailed(
     body: RenameGuestPostShortlistBody | Unset = UNSET,
 ) -> Response[Error | GuestPostShortlist]:
     """Rename a shortlist.
-
-     ANS-132 slice 3.
 
     Args:
         shortlist_id (str):
@@ -177,8 +171,6 @@ async def asyncio(
     body: RenameGuestPostShortlistBody | Unset = UNSET,
 ) -> Error | GuestPostShortlist | None:
     """Rename a shortlist.
-
-     ANS-132 slice 3.
 
     Args:
         shortlist_id (str):

@@ -20,8 +20,8 @@ class AdsWordPressConfigShield:
         enabled (bool):
         refusal (AdsWordPressConfigShieldRefusalType1 | AdsWordPressConfigShieldRefusalType2Type1 |
             AdsWordPressConfigShieldRefusalType3Type1 | None): Why the shield may not score this site's clicks now (a site
-            we do not host needs the click-shield add-on; §2.46 good standing). While set, the plugin collects nothing and
-            shows the add-on offer.
+            we do not host needs the click-shield add-on, good standing). While set, the plugin collects nothing and shows
+            the add-on offer.
         max_hits (int):
         dwell_seconds (int):
     """

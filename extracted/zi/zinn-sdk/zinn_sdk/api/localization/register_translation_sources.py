@@ -112,7 +112,7 @@ def sync_detailed(
         body (TranslationSourceBatch): A batch must register something, retire something, or both.
             A body with neither `items` nor a prune is a `422`: it would otherwise answer `200` with
             an empty result list, which is a reassuring success for a request that did nothing and is
-            indistinguishable from a batch whose items were lost in transit (§2.44).
+            indistinguishable from a batch whose items were lost in transit.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -167,7 +167,7 @@ def sync(
         body (TranslationSourceBatch): A batch must register something, retire something, or both.
             A body with neither `items` nor a prune is a `422`: it would otherwise answer `200` with
             an empty result list, which is a reassuring success for a request that did nothing and is
-            indistinguishable from a batch whose items were lost in transit (§2.44).
+            indistinguishable from a batch whose items were lost in transit.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -217,7 +217,7 @@ async def asyncio_detailed(
         body (TranslationSourceBatch): A batch must register something, retire something, or both.
             A body with neither `items` nor a prune is a `422`: it would otherwise answer `200` with
             an empty result list, which is a reassuring success for a request that did nothing and is
-            indistinguishable from a batch whose items were lost in transit (§2.44).
+            indistinguishable from a batch whose items were lost in transit.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -270,7 +270,7 @@ async def asyncio(
         body (TranslationSourceBatch): A batch must register something, retire something, or both.
             A body with neither `items` nor a prune is a `422`: it would otherwise answer `200` with
             an empty result list, which is a reassuring success for a request that did nothing and is
-            indistinguishable from a batch whose items were lost in transit (§2.44).
+            indistinguishable from a batch whose items were lost in transit.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

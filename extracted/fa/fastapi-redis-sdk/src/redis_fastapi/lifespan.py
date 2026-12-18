@@ -92,6 +92,35 @@ async def _probe_rate_limit_capabilities(ps: _PoolState) -> None:
         )
 
 
+async def _ensure_session_indexes(app: Any, ps: _PoolState) -> None:
+    """Create the session indexes once, at pool init.
+
+    Best-effort by design, like :func:`_probe_rate_limit_capabilities`.  A
+    Redis that is unreachable at boot must not stop the app from starting, so
+    every failure here is swallowed: the store creates a missing index on the
+    first search instead.
+
+    Runs only when sessions are wired with the built-in store.  A ``store`` or
+    ``store_factory`` supplied by the application owns its own indexes.
+    """
+    from redis_fastapi.session_backend import RedisSessionStore, _StoreCapabilities
+
+    options = getattr(app.state, "_redis_session_options", None)
+    if options is None or options.store is not None or options.store_factory:
+        return
+    if ps.session_capabilities is None:
+        ps.session_capabilities = _StoreCapabilities()
+    try:
+        store = RedisSessionStore(
+            ps.get_async_client(),
+            capabilities=ps.session_capabilities,
+            **options.kwargs,
+        )
+        await store.ensure_indexes()
+    except Exception:
+        logger.debug("Session index setup skipped", exc_info=True)
+
+
 # Only the ``allkeys-*`` policies can reclaim a key that carries no TTL.
 # ``noeviction`` (the Redis OSS default) and the ``volatile-*`` family (the
 # default on ElastiCache, Azure Cache for Redis, and Memorystore) leave such
@@ -166,6 +195,30 @@ async def _check_cache_eviction_safety(ps: _PoolState) -> None:
         )
 
 
+def _stream_pool_size(app: FastAPI) -> int | None:
+    """The pool size stream readers need, if streams are on and need more."""
+    if getattr(app.state, "_redis_streams", None) is None:
+        return None
+    from redis_fastapi.stream_backend import stream_pool_size
+
+    return stream_pool_size()
+
+
+def _start_streams(app: FastAPI) -> list[Any]:
+    """Bind the stream and task objects to the new pool.
+
+    Returns them in the order to close them at shutdown: tasks first, so
+    their producers write their last states, then streams.
+    """
+    started = []
+    for name in ("_redis_tasks", "_redis_streams"):
+        feature = getattr(app.state, name, None)
+        if feature is not None:
+            feature._start()
+            started.append(feature)
+    return started
+
+
 @asynccontextmanager
 async def redis_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Manage Redis connection pools across the application lifecycle.
@@ -200,31 +253,47 @@ async def redis_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     ps = _PoolState()
     app.state._redis = ps
 
+    # Live stream readers each hold a connection, so a pool too small for
+    # the reader cap is built larger.  ``None`` leaves it as configured.
+    size = _stream_pool_size(app)
     if settings.cluster:
-        ps.async_cluster = _PoolState.build_async_cluster()
+        ps.async_cluster = _PoolState.build_async_cluster(size)
     elif settings.sentinel:
-        ps.async_sentinel, ps.async_pool = _PoolState.build_async_sentinel()
+        ps.async_sentinel, ps.async_pool = _PoolState.build_async_sentinel(size)
     else:
-        ps.async_pool = _PoolState.build_async_pool()
+        ps.async_pool = _PoolState.build_async_pool(size)
 
-    if getattr(app.state, "_redis_rate_limiting", False):
-        await _probe_rate_limit_capabilities(ps)
-
-    if getattr(app.state, "_redis_caching", False):
-        await _check_cache_eviction_safety(ps)
-
+    streams: list[Any] = []
     try:
+        # The startup checks swallow errors but not cancellation, so they
+        # run inside the try: the pool still closes if startup is cancelled.
+        await _ensure_session_indexes(app, ps)
+
+        if getattr(app.state, "_redis_rate_limiting", False):
+            await _probe_rate_limit_capabilities(ps)
+
+        if getattr(app.state, "_redis_caching", False):
+            await _check_cache_eviction_safety(ps)
+
+        streams = _start_streams(app)
         yield
     finally:
-        ps.clear()
-        if settings.cluster:
-            await ps.async_cluster.aclose()  # type: ignore[union-attr]
-            ps.async_cluster = None
-        else:
-            await ps.async_pool.aclose()  # type: ignore[union-attr]
-            ps.async_pool = None
-        if ps.async_sentinel is not None:
-            for node in ps.async_sentinel.sentinels:
-                await node.aclose()
-            ps.async_sentinel = None
-        _shutdown_redis_otel(otel_instance)
+        try:
+            # Before the pool closes: cancelled task producers write their
+            # last states.  It can wait several seconds, so the pool close
+            # below runs even if the server cancels the shutdown here.
+            for feature in streams:
+                await feature.aclose()
+        finally:
+            ps.clear()
+            if settings.cluster:
+                await ps.async_cluster.aclose()  # type: ignore[union-attr]
+                ps.async_cluster = None
+            else:
+                await ps.async_pool.aclose()  # type: ignore[union-attr]
+                ps.async_pool = None
+            if ps.async_sentinel is not None:
+                for node in ps.async_sentinel.sentinels:
+                    await node.aclose()
+                ps.async_sentinel = None
+            _shutdown_redis_otel(otel_instance)

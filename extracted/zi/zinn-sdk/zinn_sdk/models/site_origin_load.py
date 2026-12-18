@@ -30,7 +30,7 @@ class SiteOriginLoad:
         requests (int):
         slow_by_kind (OriginLoadStateSlowByKind): Keys: own_jobs, visitor_ajax, admin, translated_paths, pages.
         top_kind (OriginLoadStateTopKind):
-        ep_faults (int): PHP entry-process denials (508)
+        ep_faults (int): PHP entry-process denials (508), worst 5 minutes.
         peak_slow (int):
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         checked_at (datetime.datetime | None):

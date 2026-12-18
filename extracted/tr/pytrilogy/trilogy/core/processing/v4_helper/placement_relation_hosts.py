@@ -5,16 +5,14 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import (
     Derivation,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import (
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import (
-    padding_disjuncts,
-)
+from trilogy.core.processing.condition_null_proofs import padding_disjuncts
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,
 )
@@ -57,11 +55,12 @@ def _window_over_rows(gid: str, scope: "_PlacementScope") -> bool:
         _emits_group_by(g, buckets)
         and buckets[g].depth_label == bucket.depth_label
         and buckets[g].grain_components == bucket.grain_components
+        and g in nx.ancestors(scope.host_graph, gid)
         for g in scope.main_lineage
     ):
         return False
     concepts = scope.environment.concepts
-    return all(_numbers_rows(concepts.get(a)) for a in bucket.primary_members)
+    return all(_numbers_rows(concepts.get(a), scope) for a in bucket.primary_members)
 
 
 def _ranks_past_coalesced_key(
@@ -79,13 +78,38 @@ def _ranks_past_coalesced_key(
     )
 
 
-def _numbers_rows(concept: BuildConcept | None) -> bool:
+def _reads_stored_aggregate(gid: str, scope: "_PlacementScope") -> bool:
+    """A window over an aggregate a scan stores: no group gates its rows, so
+    it hosts the gate even one reading a set (40037)."""
+    concepts = scope.environment.concepts
+    return any(
+        isinstance(c, BuildConcept) and c.is_aggregate and _stored(c, scope)
+        for a in scope.buckets[gid].primary_members
+        if (concept := concepts.get(a)) is not None
+        and isinstance(
+            lineage := concept.lineage,
+            (BuildNavigationWindowItem, BuildNumberingWindowItem),
+        )
+        for c in [*lineage.concept_arguments, *(o.expr for o in lineage.order_by)]
+    )
+
+
+def _numbers_rows(concept: BuildConcept | None, scope: "_PlacementScope") -> bool:
     lineage = concept.lineage if concept is not None else None
     return isinstance(
         lineage, (BuildNavigationWindowItem, BuildNumberingWindowItem)
     ) and not any(
-        isinstance(c, BuildConcept) and c.is_aggregate
+        isinstance(c, BuildConcept) and c.is_aggregate and not _stored(c, scope)
         for c in [*lineage.concept_arguments, *(o.expr for o in lineage.order_by)]
+    )
+
+
+def _stored(concept: BuildConcept, scope: "_PlacementScope") -> bool:
+    """An aggregate a scan serves (a summary's column): no group computes
+    it, so none hosts the gate for the rows it sits on (40037)."""
+    producers = _producer_groups({concept.address}, scope.buckets, scope.group_outputs)
+    return bool(producers) and all(
+        scope.buckets[g].derivation == Derivation.ROOT for g in producers
     )
 
 
@@ -399,7 +423,9 @@ def _barrier_closure(
     """What the barriers' grain determines: every column of a group whose grain
     it holds, and each join key's other spellings. A column outside it splits a
     barrier's group, so a rejected row comes back as a row of its own (93431:
-    `r.v0` beside groups by `t.w0`)."""
+    `r.v0` beside groups by `t.w0`). A rowset boundary claiming no grain (its
+    filtered value `species ? c` alone) holds rows no grain determines
+    (`Rowsets.grainless_boundary_is_no_constant`)."""
     held = set(_held_join_keys(_barrier_columns(barriers, buckets, frozenset()), scope))
     held |= _barrier_columns(barriers, buckets, frozenset())
     grown = True
@@ -407,7 +433,11 @@ def _barrier_closure(
         grown = False
         for bucket in buckets.values():
             members = set(bucket.primary_members)
-            if set(bucket.grain_components) <= held and not members <= held:
+            if (
+                set(bucket.grain_components) <= held
+                and not members <= held
+                and (bucket.grain_components or bucket.derivation != Derivation.ROWSET)
+            ):
                 held |= members | _held_join_keys(members, scope)
                 grown = True
     return held

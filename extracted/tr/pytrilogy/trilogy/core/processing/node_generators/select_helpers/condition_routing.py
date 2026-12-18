@@ -1,16 +1,13 @@
 from collections.abc import Iterable
 from enum import Enum, auto
 
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildDatasource,
-    BuildWhereClause,
-)
+from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_implication import condition_implies
 from trilogy.core.processing.condition_utility import (
     combine_condition_atoms,
-    condition_implies,
     condition_required_addresses,
-    decompose_condition,
     flatten_conditions,
     is_null_concept,
     is_scalar_condition,

@@ -104,7 +104,7 @@ def sync_detailed(
 
     A destination `listSiteBuildTargets` marks `publishable: false` (no repository on a WordPress or PHP
     fleet site, or a static site still being set up) is refused with `not_publishable` before any row or
-    backup is created (s1014 L57).
+    backup is created.
 
     `disposition` decides what happens to whatever is already on the destination:
 
@@ -171,7 +171,7 @@ def sync(
 
     A destination `listSiteBuildTargets` marks `publishable: false` (no repository on a WordPress or PHP
     fleet site, or a static site still being set up) is refused with `not_publishable` before any row or
-    backup is created (s1014 L57).
+    backup is created.
 
     `disposition` decides what happens to whatever is already on the destination:
 
@@ -233,7 +233,7 @@ async def asyncio_detailed(
 
     A destination `listSiteBuildTargets` marks `publishable: false` (no repository on a WordPress or PHP
     fleet site, or a static site still being set up) is refused with `not_publishable` before any row or
-    backup is created (s1014 L57).
+    backup is created.
 
     `disposition` decides what happens to whatever is already on the destination:
 
@@ -298,7 +298,7 @@ async def asyncio(
 
     A destination `listSiteBuildTargets` marks `publishable: false` (no repository on a WordPress or PHP
     fleet site, or a static site still being set up) is refused with `not_publishable` before any row or
-    backup is created (s1014 L57).
+    backup is created.
 
     `disposition` decides what happens to whatever is already on the destination:
 

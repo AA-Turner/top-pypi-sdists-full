@@ -73,8 +73,8 @@ def sync_detailed(
     """Find the company sign-in for an e-mail address ("Sign in with SSO").
 
      Unauthenticated, throttled per trusted client (`sso_discover`, 30/hour). `idp_hint` is the org's
-    provider alias when the address's domain is VERIFIED by an org (DAY-1022) whose SSO is ENABLED
-    (DAY-1005); the dashboard then sends the person to `/?intent=login&idp=<idp_hint>`.
+    provider alias when the address's domain is VERIFIED by an org whose SSO is ENABLED; the dashboard
+    then sends the person to `/?intent=login&idp=<idp_hint>`.
 
     ⛔ **No enumeration.** Every other address (unclaimed domain, pending claim, SSO off) gets the
     identical `{"idp_hint": null}`, so the endpoint never says which domains we host or which orgs use
@@ -110,8 +110,8 @@ def sync(
     """Find the company sign-in for an e-mail address ("Sign in with SSO").
 
      Unauthenticated, throttled per trusted client (`sso_discover`, 30/hour). `idp_hint` is the org's
-    provider alias when the address's domain is VERIFIED by an org (DAY-1022) whose SSO is ENABLED
-    (DAY-1005); the dashboard then sends the person to `/?intent=login&idp=<idp_hint>`.
+    provider alias when the address's domain is VERIFIED by an org whose SSO is ENABLED; the dashboard
+    then sends the person to `/?intent=login&idp=<idp_hint>`.
 
     ⛔ **No enumeration.** Every other address (unclaimed domain, pending claim, SSO off) gets the
     identical `{"idp_hint": null}`, so the endpoint never says which domains we host or which orgs use
@@ -142,8 +142,8 @@ async def asyncio_detailed(
     """Find the company sign-in for an e-mail address ("Sign in with SSO").
 
      Unauthenticated, throttled per trusted client (`sso_discover`, 30/hour). `idp_hint` is the org's
-    provider alias when the address's domain is VERIFIED by an org (DAY-1022) whose SSO is ENABLED
-    (DAY-1005); the dashboard then sends the person to `/?intent=login&idp=<idp_hint>`.
+    provider alias when the address's domain is VERIFIED by an org whose SSO is ENABLED; the dashboard
+    then sends the person to `/?intent=login&idp=<idp_hint>`.
 
     ⛔ **No enumeration.** Every other address (unclaimed domain, pending claim, SSO off) gets the
     identical `{"idp_hint": null}`, so the endpoint never says which domains we host or which orgs use
@@ -177,8 +177,8 @@ async def asyncio(
     """Find the company sign-in for an e-mail address ("Sign in with SSO").
 
      Unauthenticated, throttled per trusted client (`sso_discover`, 30/hour). `idp_hint` is the org's
-    provider alias when the address's domain is VERIFIED by an org (DAY-1022) whose SSO is ENABLED
-    (DAY-1005); the dashboard then sends the person to `/?intent=login&idp=<idp_hint>`.
+    provider alias when the address's domain is VERIFIED by an org whose SSO is ENABLED; the dashboard
+    then sends the person to `/?intent=login&idp=<idp_hint>`.
 
     ⛔ **No enumeration.** Every other address (unclaimed domain, pending claim, SSO off) gets the
     identical `{"idp_hint": null}`, so the endpoint never says which domains we host or which orgs use

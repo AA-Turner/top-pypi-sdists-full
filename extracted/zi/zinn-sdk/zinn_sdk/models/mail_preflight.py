@@ -33,10 +33,10 @@ class MailPreflight:
                 email today".
             reason (str): Customer-grade English describing what was found. English only: a client shows its own translated
                 copy for `reason_code` and keeps this for logs and support.
-            reason_code (MailPreflightReasonCode): What was found, as a stable code the client translates (MAILUX, §2.19):
-                `ready` (no mail anywhere else, safe), `already_ours` (already points here, safe), `foreign_mx` (live mail
-                elsewhere would be replaced), `zone_unreadable` (the zone could not be read), `no_nameservers` (the domain has
-                no public nameservers, so it receives no mail and cannot be set up yet).
+            reason_code (MailPreflightReasonCode): What was found, as a stable code the client translates: `ready` (no mail
+                anywhere else, safe), `already_ours` (already points here, safe), `foreign_mx` (live mail elsewhere would be
+                replaced), `zone_unreadable` (the zone could not be read), `no_nameservers` (the domain has no public
+                nameservers, so it receives no mail and cannot be set up yet).
             warnings (list[str]): Non-blocking observations about the zone.
     """
 

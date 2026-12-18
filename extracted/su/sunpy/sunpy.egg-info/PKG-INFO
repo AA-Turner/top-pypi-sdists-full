@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sunpy
-Version: 8.0.1
+Version: 8.0.2
 Summary: SunPy core package: Python for Solar Physics
 Author-email: The SunPy Community <sunpy@googlegroups.com>
 License-Expression: BSD-3-Clause
@@ -16,13 +16,13 @@ Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Science/Research
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
-Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.11
+Classifier: Topic :: Scientific/Engineering :: Physics
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Classifier: Topic :: Scientific/Engineering :: Physics
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: Implementation :: CPython
 Provides: sunpy
 Requires-Python: >=3.12
 Description-Content-Type: text/x-rst
@@ -89,12 +89,18 @@ Requires-Dist: itables>=2.2.4; extra == "jupyter"
 Requires-Dist: ipywidgets>=8.1.0; extra == "jupyter"
 Provides-Extra: tests-only
 Requires-Dist: hvpy>=1.1.0; extra == "tests-only"
+Requires-Dist: hypothesis>=6.121; extra == "tests-only"
 Requires-Dist: jplephem>=2.23; extra == "tests-only"
 Requires-Dist: psutil>=6.0.0; extra == "tests-only"
-Requires-Dist: pytest-astropy>=0.12.0; extra == "tests-only"
-Requires-Dist: pytest-mpl>=0.18.0; extra == "tests-only"
-Requires-Dist: pytest-run-parallel>=0.6.0; extra == "tests-only"
 Requires-Dist: pytest>=8.3.0; extra == "tests-only"
+Requires-Dist: pytest-arraydiff>=0.5; extra == "tests-only"
+Requires-Dist: pytest-cov>=5.0.0; extra == "tests-only"
+Requires-Dist: pytest-doctestplus>=1.7.1; extra == "tests-only"
+Requires-Dist: pytest-filter-subpackage>=0.1.2; extra == "tests-only"
+Requires-Dist: pytest-mock>=3.17; extra == "tests-only"
+Requires-Dist: pytest-mpl>=0.18.0; extra == "tests-only"
+Requires-Dist: pytest-remotedata>=0.4.1; extra == "tests-only"
+Requires-Dist: pytest-run-parallel>=0.6.0; extra == "tests-only"
 Requires-Dist: responses>=0.26.0; extra == "tests-only"
 Provides-Extra: asdf-tests
 Requires-Dist: sunpy[asdf]; extra == "asdf-tests"

@@ -22,7 +22,7 @@ class InvoiceLine:
         Attributes:
             id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             description (str): The line as issued. On a line for a plan the leading plan name is served in the caller's
-                stored interface language (DAY-0860); the issued document and its PDF keep the text as issued.
+                stored interface language; the issued document and its PDF keep the text as issued.
             quantity (int):
             unit_amount_minor (int):
             discount_minor (int):
@@ -31,7 +31,7 @@ class InvoiceLine:
             tax_amount_minor (int):
             tax_treatment (TaxTreatment): How a line was taxed, captured at issue and never recomputed. `not_registered`
                 means no registration of the seller covered the supply date. An order placed through a partner's checkout
-                (PBN.LTD's V1) is Zinn Digital®'s sale and is rated by the same rules (s1014 TAX2, owner 2026-10-22).
+                (PBN.LTD's V1) is Zinn Digital®'s sale and is rated by the same rules.
             tax_service_type (str | Unset): `electronically_supplied` or `general_service`, frozen at issue — the
                 classification that decided **where** this line was supplied. Blank on documents issued before it existed; those
                 were all `not_registered` at 0%, so nobody classified them and inventing one now would put historical money on a

@@ -55,8 +55,8 @@ def sync_detailed(
 ) -> Response[Error | str]:
     """This organisation's guest-post orders as a CSV download.
 
-     ANS-132 - every paid guest-post order of the organisation, streamed as `text/csv` (formula-guarded
-    cells). Requires `billing.payment.manage`. The source of a feed site is never named. `Cache-Control:
+     Every paid guest-post order of the organisation, streamed as `text/csv` (formula-guarded cells).
+    Requires `billing.payment.manage`. The source of a feed site is never named. `Cache-Control:
     private, no-store`.
 
     Raises:
@@ -82,8 +82,8 @@ def sync(
 ) -> Error | str | None:
     """This organisation's guest-post orders as a CSV download.
 
-     ANS-132 - every paid guest-post order of the organisation, streamed as `text/csv` (formula-guarded
-    cells). Requires `billing.payment.manage`. The source of a feed site is never named. `Cache-Control:
+     Every paid guest-post order of the organisation, streamed as `text/csv` (formula-guarded cells).
+    Requires `billing.payment.manage`. The source of a feed site is never named. `Cache-Control:
     private, no-store`.
 
     Raises:
@@ -105,8 +105,8 @@ async def asyncio_detailed(
 ) -> Response[Error | str]:
     """This organisation's guest-post orders as a CSV download.
 
-     ANS-132 - every paid guest-post order of the organisation, streamed as `text/csv` (formula-guarded
-    cells). Requires `billing.payment.manage`. The source of a feed site is never named. `Cache-Control:
+     Every paid guest-post order of the organisation, streamed as `text/csv` (formula-guarded cells).
+    Requires `billing.payment.manage`. The source of a feed site is never named. `Cache-Control:
     private, no-store`.
 
     Raises:
@@ -130,8 +130,8 @@ async def asyncio(
 ) -> Error | str | None:
     """This organisation's guest-post orders as a CSV download.
 
-     ANS-132 - every paid guest-post order of the organisation, streamed as `text/csv` (formula-guarded
-    cells). Requires `billing.payment.manage`. The source of a feed site is never named. `Cache-Control:
+     Every paid guest-post order of the organisation, streamed as `text/csv` (formula-guarded cells).
+    Requires `billing.payment.manage`. The source of a feed site is never named. `Cache-Control:
     private, no-store`.
 
     Raises:

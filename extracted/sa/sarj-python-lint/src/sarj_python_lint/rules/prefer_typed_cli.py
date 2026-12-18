@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 import sys
 import tomllib
@@ -169,10 +170,11 @@ class PreferTypedCli(Rule):
         facts = AnnotationOrigins(context)
         if facts.provenance.wildcard or facts.provenance.dynamic_namespace:
             return []
-        raw = _raw_cli_inputs(facts)
+        reads = _argv_reads(facts)
+        raw = _raw_cli_inputs(facts, reads)
         nodes: set[ast.expr | ast.arg] = set(raw)
         commands: set[Function] = _registered_commands(facts) if "typer" in source else set()
-        parses = _hand_parsed_vectors(facts, raw, self.code, commands=commands)
+        parses = _hand_parsed_vectors(facts, reads, raw, self.code, commands=commands)
         for function in commands:
             for argument in ast.iter_child_nodes(function.args):
                 if isinstance(argument, ast.arg) and _untyped_parameter(argument, facts):
@@ -251,16 +253,18 @@ def _typer(raw: object) -> bool:
         return False
 
 
-def _raw_cli_inputs(facts: AnnotationOrigins) -> set[ast.expr]:
-    nodes: set[ast.expr] = set()
-    if "argv" in facts.context.symbol_source:
-        nodes.update(
-            node
-            for node in facts.context.nodes(ast.Attribute, ast.Name)
-            if isinstance(node.ctx, ast.Load)
-            and facts.qualified(node, node) == "sys.argv"
-            and not _retained_argv(node, facts)
-        )
+def _argv_reads(facts: AnnotationOrigins) -> tuple[ast.expr, ...]:
+    if "argv" not in facts.context.symbol_source:
+        return ()
+    return tuple(
+        node
+        for node in facts.context.nodes(ast.Attribute, ast.Name)
+        if isinstance(node.ctx, ast.Load) and facts.qualified(node, node) == "sys.argv"
+    )
+
+
+def _raw_cli_inputs(facts: AnnotationOrigins, reads: tuple[ast.expr, ...]) -> set[ast.expr]:
+    nodes = {node for node in reads if not _retained_argv(node, facts)}
     for call in facts.context.nodes(ast.Call):
         if facts.qualified(call.func, call) in _RAW_PARSERS | _CLICK_COMMANDS:
             nodes.add(call)
@@ -283,18 +287,18 @@ class _ParseEvidence:
 
 
 def _hand_parsed_vectors(
-    facts: AnnotationOrigins, raw: set[ast.expr], code: str, *, commands: set[Function]
+    facts: AnnotationOrigins,
+    reads: tuple[ast.expr, ...],
+    raw: Collection[ast.expr],
+    code: str,
+    *,
+    commands: Collection[Function],
 ) -> list[ast.expr]:
     context = facts.context
     tree = context.tree
     if tree is None or "argv" not in context.symbol_source:
         return []
-    reads = {
-        node
-        for node in context.nodes(ast.Attribute, ast.Name)
-        if isinstance(node.ctx, ast.Load) and facts.qualified(node, node) == "sys.argv"
-    }
-    seeds: set[ast.expr] = {node for node in reads & raw if context.suppressions.is_suppressed(node.lineno, code)}
+    seeds = {node for node in reads if node in raw and context.suppressions.is_suppressed(node.lineno, code)}
     vectors: dict[_Scope, set[str]] = {
         scope: set()
         for node in seeds
@@ -306,7 +310,7 @@ def _hand_parsed_vectors(
 
 
 def _declared_main_vectors(
-    tree: ast.Module, facts: AnnotationOrigins, commands: set[Function]
+    tree: ast.Module, facts: AnnotationOrigins, commands: Collection[Function]
 ) -> dict[_Scope, set[str]]:
     return {
         function: {"argv"}
@@ -349,7 +353,7 @@ def _propagate_vectors(
 
 
 def _pass_vectors(
-    nodes: list[ast.AST],
+    nodes: Sequence[ast.AST],
     names: set[str],
     seeds: set[ast.expr],
     facts: AnnotationOrigins,
@@ -458,7 +462,7 @@ def _derives(node: ast.expr, names: set[str], seeds: set[ast.expr], facts: Annot
 
 
 def _vector_names(
-    scope: _Scope, nodes: list[ast.AST], parameters: set[str], seeds: set[ast.expr], facts: AnnotationOrigins
+    scope: _Scope, nodes: Sequence[ast.AST], parameters: Collection[str], seeds: set[ast.expr], facts: AnnotationOrigins
 ) -> set[str]:
     bindings = facts.provenance.bindings.get(scope, {})
     writes = {
@@ -494,7 +498,7 @@ def _binding_source(binding: ast.AST, facts: AnnotationOrigins) -> ast.expr | No
 
 def _stable_vector_names(
     names: set[str],
-    writes: dict[str, tuple[ast.expr | None, ...]],
+    writes: Mapping[str, tuple[ast.expr | None, ...]],
     seeds: set[ast.expr],
     facts: AnnotationOrigins,
 ) -> set[str]:
@@ -511,13 +515,13 @@ def _stable_vector_names(
 
 
 def _grow_names(
-    nodes: list[ast.AST],
-    writes: dict[str, tuple[ast.expr | None, ...]],
+    nodes: Sequence[ast.AST],
+    writes: Mapping[str, tuple[ast.expr | None, ...]],
     names: set[str],
     seeds: set[ast.expr],
     facts: AnnotationOrigins,
     *,
-    parameters: set[str],
+    parameters: Collection[str],
 ) -> set[str]:
     derived = {
         name
@@ -579,7 +583,7 @@ def _vector_class_member(owner: ast.ClassDef, member: str, facts: AnnotationOrig
 
 
 def _first_parse(
-    nodes: list[ast.AST], names: set[str], seeds: set[ast.expr], facts: AnnotationOrigins
+    nodes: Sequence[ast.AST], names: set[str], seeds: set[ast.expr], facts: AnnotationOrigins
 ) -> ast.expr | None:
     evidence = [item for node in nodes if (item := _parse_evidence(node, names, seeds, facts)) is not None]
     if not evidence or (all(item.index_only for item in evidence) and _forwarded_whole(nodes, names)):
@@ -609,7 +613,9 @@ def _parse_evidence(
     return None
 
 
-def _subscript_parse(node: ast.Subscript, seeds: set[ast.expr], facts: AnnotationOrigins) -> _ParseEvidence | None:
+def _subscript_parse(
+    node: ast.Subscript, seeds: Collection[ast.expr], facts: AnnotationOrigins
+) -> _ParseEvidence | None:
     index = node.slice
     if isinstance(index, ast.UnaryOp) and isinstance(index.op, ast.USub):
         index = index.operand
@@ -660,7 +666,7 @@ def _compares_argument(node: ast.AST, item: str) -> bool:
             return False
 
 
-def _forwarded_whole(nodes: list[ast.AST], names: set[str]) -> bool:
+def _forwarded_whole(nodes: Sequence[ast.AST], names: Collection[str]) -> bool:
     return any(
         isinstance(node, ast.Call)
         and any(
@@ -914,7 +920,9 @@ def _guard_condition(call: ast.Call, facts: AnnotationOrigins) -> ast.expr | Non
     )
 
 
-def _raises(body: list[ast.stmt], facts: AnnotationOrigins, *, seen: frozenset[ast.FunctionDef] = frozenset()) -> bool:
+def _raises(
+    body: Sequence[ast.stmt], facts: AnnotationOrigins, *, seen: frozenset[ast.FunctionDef] = frozenset()
+) -> bool:
     if len(body) != 1 or any(isinstance(node, ast.Yield | ast.YieldFrom) for node in ast.walk(body[0])):
         return False
     if isinstance(body[0], ast.Raise):

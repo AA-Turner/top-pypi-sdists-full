@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[DomainForwardReading | Error]:
-    """Read a domain's forward (P4-060).
+    """Read a domain's forward.
 
      Where a parked domain sends its visitors, served by the holder-page edge, and whether it can forward
     at all. `eligible` is false, with `ineligible_reason` `site_attached`, `no_zone` or `dns_external`,
@@ -111,7 +111,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> DomainForwardReading | Error | None:
-    """Read a domain's forward (P4-060).
+    """Read a domain's forward.
 
      Where a parked domain sends its visitors, served by the holder-page edge, and whether it can forward
     at all. `eligible` is false, with `ineligible_reason` `site_attached`, `no_zone` or `dns_external`,
@@ -141,7 +141,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[DomainForwardReading | Error]:
-    """Read a domain's forward (P4-060).
+    """Read a domain's forward.
 
      Where a parked domain sends its visitors, served by the holder-page edge, and whether it can forward
     at all. `eligible` is false, with `ineligible_reason` `site_attached`, `no_zone` or `dns_external`,
@@ -174,7 +174,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> DomainForwardReading | Error | None:
-    """Read a domain's forward (P4-060).
+    """Read a domain's forward.
 
      Where a parked domain sends its visitors, served by the holder-page edge, and whether it can forward
     at all. `eligible` is false, with `ineligible_reason` `site_attached`, `no_zone` or `dns_external`,

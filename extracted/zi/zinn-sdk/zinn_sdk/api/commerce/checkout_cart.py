@@ -107,24 +107,23 @@ def sync_detailed(
      Converts the cart to an **immutable order**: re-prices every line, re-verifies each domain
     availability token (a stale/taken one is a `409`, with no charge), computes tax, places the order
     and charges it **wallet-first**. Fulfilment (provisioning/registration) then runs asynchronously as
-    a Temporal workflow — this call never blocks on it (§2.9); poll the order `status` or the resource
-    it produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order
-    and never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`,
-    `adhoc:`, `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal
-    sweep; the same key still replays the same order. Requires `billing.payment.manage`. An open cart
-    still in another currency than the account currency is re-priced in the account currency and the
-    checkout is refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms
-    the new figure (P2-056).
+    a Temporal workflow — this call never blocks on it; poll the order `status` or the resource it
+    produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order and
+    never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`, `adhoc:`,
+    `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal sweep; the
+    same key still replays the same order. Requires `billing.payment.manage`. An open cart still in
+    another currency than the account currency is re-priced in the account currency and the checkout is
+    refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms the new
+    figure.
 
     **Pay first.** A cart carrying a new plan (`hosting_plan`, `compute_server`, `managed_database` or
     `boards_plan`) is refused with a `422` and the refusal `refusal.billing.renewalUnpaidNewPlan` while
     any subscription of the organisation owes an unpaid renewal, before tax is computed and before any
     order row or charge. Pay the renewal on the billing page, then check out.
 
-    **Room.** Server capacity has no effect before payment (owner ruling 2026-11-22): checkout never
-    refuses, delays or annotates an order for room. Once an order is paid and its sites do not fit, the
-    owner is told once, and a customer who then deploys or adds a site with no room sees only "Your site
-    is being set up." (owner, 2026-11-25).
+    **Room.** Server capacity has no effect before payment: checkout never refuses, delays or annotates
+    an order for room. Once an order is paid and its sites do not fit, the owner is told once, and a
+    customer who then deploys or adds a site with no room sees only "Your site is being set up.".
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -165,24 +164,23 @@ def sync(
      Converts the cart to an **immutable order**: re-prices every line, re-verifies each domain
     availability token (a stale/taken one is a `409`, with no charge), computes tax, places the order
     and charges it **wallet-first**. Fulfilment (provisioning/registration) then runs asynchronously as
-    a Temporal workflow — this call never blocks on it (§2.9); poll the order `status` or the resource
-    it produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order
-    and never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`,
-    `adhoc:`, `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal
-    sweep; the same key still replays the same order. Requires `billing.payment.manage`. An open cart
-    still in another currency than the account currency is re-priced in the account currency and the
-    checkout is refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms
-    the new figure (P2-056).
+    a Temporal workflow — this call never blocks on it; poll the order `status` or the resource it
+    produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order and
+    never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`, `adhoc:`,
+    `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal sweep; the
+    same key still replays the same order. Requires `billing.payment.manage`. An open cart still in
+    another currency than the account currency is re-priced in the account currency and the checkout is
+    refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms the new
+    figure.
 
     **Pay first.** A cart carrying a new plan (`hosting_plan`, `compute_server`, `managed_database` or
     `boards_plan`) is refused with a `422` and the refusal `refusal.billing.renewalUnpaidNewPlan` while
     any subscription of the organisation owes an unpaid renewal, before tax is computed and before any
     order row or charge. Pay the renewal on the billing page, then check out.
 
-    **Room.** Server capacity has no effect before payment (owner ruling 2026-11-22): checkout never
-    refuses, delays or annotates an order for room. Once an order is paid and its sites do not fit, the
-    owner is told once, and a customer who then deploys or adds a site with no room sees only "Your site
-    is being set up." (owner, 2026-11-25).
+    **Room.** Server capacity has no effect before payment: checkout never refuses, delays or annotates
+    an order for room. Once an order is paid and its sites do not fit, the owner is told once, and a
+    customer who then deploys or adds a site with no room sees only "Your site is being set up.".
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -218,24 +216,23 @@ async def asyncio_detailed(
      Converts the cart to an **immutable order**: re-prices every line, re-verifies each domain
     availability token (a stale/taken one is a `409`, with no charge), computes tax, places the order
     and charges it **wallet-first**. Fulfilment (provisioning/registration) then runs asynchronously as
-    a Temporal workflow — this call never blocks on it (§2.9); poll the order `status` or the resource
-    it produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order
-    and never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`,
-    `adhoc:`, `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal
-    sweep; the same key still replays the same order. Requires `billing.payment.manage`. An open cart
-    still in another currency than the account currency is re-priced in the account currency and the
-    checkout is refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms
-    the new figure (P2-056).
+    a Temporal workflow — this call never blocks on it; poll the order `status` or the resource it
+    produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order and
+    never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`, `adhoc:`,
+    `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal sweep; the
+    same key still replays the same order. Requires `billing.payment.manage`. An open cart still in
+    another currency than the account currency is re-priced in the account currency and the checkout is
+    refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms the new
+    figure.
 
     **Pay first.** A cart carrying a new plan (`hosting_plan`, `compute_server`, `managed_database` or
     `boards_plan`) is refused with a `422` and the refusal `refusal.billing.renewalUnpaidNewPlan` while
     any subscription of the organisation owes an unpaid renewal, before tax is computed and before any
     order row or charge. Pay the renewal on the billing page, then check out.
 
-    **Room.** Server capacity has no effect before payment (owner ruling 2026-11-22): checkout never
-    refuses, delays or annotates an order for room. Once an order is paid and its sites do not fit, the
-    owner is told once, and a customer who then deploys or adds a site with no room sees only "Your site
-    is being set up." (owner, 2026-11-25).
+    **Room.** Server capacity has no effect before payment: checkout never refuses, delays or annotates
+    an order for room. Once an order is paid and its sites do not fit, the owner is told once, and a
+    customer who then deploys or adds a site with no room sees only "Your site is being set up.".
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -274,24 +271,23 @@ async def asyncio(
      Converts the cart to an **immutable order**: re-prices every line, re-verifies each domain
     availability token (a stale/taken one is a `409`, with no charge), computes tax, places the order
     and charges it **wallet-first**. Fulfilment (provisioning/registration) then runs asynchronously as
-    a Temporal workflow — this call never blocks on it (§2.9); poll the order `status` or the resource
-    it produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order
-    and never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`,
-    `adhoc:`, `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal
-    sweep; the same key still replays the same order. Requires `billing.payment.manage`. An open cart
-    still in another currency than the account currency is re-priced in the account currency and the
-    checkout is refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms
-    the new figure (P2-056).
+    a Temporal workflow — this call never blocks on it; poll the order `status` or the resource it
+    produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order and
+    never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`, `adhoc:`,
+    `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal sweep; the
+    same key still replays the same order. Requires `billing.payment.manage`. An open cart still in
+    another currency than the account currency is re-priced in the account currency and the checkout is
+    refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms the new
+    figure.
 
     **Pay first.** A cart carrying a new plan (`hosting_plan`, `compute_server`, `managed_database` or
     `boards_plan`) is refused with a `422` and the refusal `refusal.billing.renewalUnpaidNewPlan` while
     any subscription of the organisation owes an unpaid renewal, before tax is computed and before any
     order row or charge. Pay the renewal on the billing page, then check out.
 
-    **Room.** Server capacity has no effect before payment (owner ruling 2026-11-22): checkout never
-    refuses, delays or annotates an order for room. Once an order is paid and its sites do not fit, the
-    owner is told once, and a customer who then deploys or adds a site with no room sees only "Your site
-    is being set up." (owner, 2026-11-25).
+    **Room.** Server capacity has no effect before payment: checkout never refuses, delays or annotates
+    an order for room. Once an order is paid and its sites do not fit, the owner is told once, and a
+    customer who then deploys or adds a site with no room sees only "Your site is being set up.".
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

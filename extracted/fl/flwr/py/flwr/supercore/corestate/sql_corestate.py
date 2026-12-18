@@ -24,7 +24,6 @@ from logging import ERROR
 from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
-from google.protobuf.json_format import MessageToDict
 from sqlalchemy import (
     MetaData,
     and_,
@@ -50,6 +49,7 @@ from flwr.common.constant import (
     FLWR_TASK_TOKEN_LENGTH,
     HEARTBEAT_DEFAULT_INTERVAL,
     HEARTBEAT_PATIENCE,
+    INT64_MAX_VALUE,
     SERIES_ID_NUM_BYTES,
     TASK_ID_NUM_BYTES,
     Status,
@@ -64,7 +64,9 @@ from flwr.proto.control_pb2 import (  # pylint: disable=E0611
     Automation,
     BootstrapResponse,
     Event,
+    GetNotificationPreferencesResponse,
     Notification,
+    NotificationPreferences,
     StartRunRequest,
     StreamEventsResponse,
 )
@@ -95,6 +97,7 @@ from flwr.supercore.constant import (
     FLOWER_AGENT_APP_ID,
     OBJECT_PUSH_SESSION_TTL_SECONDS,
     AutomationStatus,
+    ConnectorToolGrantMode,
     EventType,
     SpaceItemType,
 )
@@ -112,6 +115,9 @@ from flwr.supercore.state.schema.corestate_models import (
 from flwr.supercore.state.schema.corestate_models import Connector as ConnectorModel
 from flwr.supercore.state.schema.corestate_models import (
     ConnectorOAuthSession as ConnectorOAuthSessionModel,
+)
+from flwr.supercore.state.schema.corestate_models import (
+    ConnectorToolPermission as ConnectorToolPermissionModel,
 )
 from flwr.supercore.state.schema.corestate_models import Event as EventModel
 from flwr.supercore.state.schema.corestate_models import Fab as FabModel
@@ -159,6 +165,7 @@ from flwr.supercore.typing import ConnectorOAuthSessionRecord, ConnectorRecord
 
 from ..object_store import ObjectStore
 from .corestate import CoreState, _validate_space_item
+from .sql_event_store import store_sql_event
 from .utils import (
     context_from_bytes,
     context_to_bytes,
@@ -752,9 +759,9 @@ class SqlCoreState(CoreState, SqlMixin):  # pylint: disable=R0904
         with self.session() as session:
             # Insert the Space first so the agent can reference it as its default.
             agent_id = uuid4()
-            space_model = SpaceModel(
-                id=f"@{handle}/{agent_id}", title="", created_at=created_at
-            )
+            space_id = f"@{handle}/{agent_id}"
+            validate_space_id(space_id)
+            space_model = SpaceModel(id=space_id, title="", created_at=created_at)
             session.add(space_model)
             session.flush()
             model = AgentModel(
@@ -983,6 +990,8 @@ class SqlCoreState(CoreState, SqlMixin):  # pylint: disable=R0904
                 )
                 if run.agent_id is not None
             ],
+            # Capture recipient notifications after the cursor so changes can replay.
+            notifications=self._notifier.list_notifications(flwr_aid),
             cursor=head or 0,
         )
 
@@ -999,50 +1008,31 @@ class SqlCoreState(CoreState, SqlMixin):  # pylint: disable=R0904
             flwr_aid, notification_id, read=read, archived=archived
         )
 
+    def get_notification_preferences(
+        self, flwr_aid: str
+    ) -> GetNotificationPreferencesResponse:
+        """Delegate recipient-scoped settings to the configured notifier."""
+        return self._notifier.get_notification_preferences(flwr_aid)
+
+    def set_notification_preferences(
+        self, flwr_aid: str, preferences: Sequence[NotificationPreferences]
+    ) -> None:
+        """Delegate the recipient's explicit channel choices to the notifier."""
+        self._notifier.set_notification_preferences(flwr_aid, preferences)
+
     def store_event(
         self,
         event_type: str,
-        payload: Agent | Automation | Space | SpaceItem | ProtoRun | Task,
+        payload: (
+            Agent | Automation | Space | SpaceItem | ProtoRun | Task | Notification
+        ),
         recipients: Sequence[str] | None = None,
         space_id: str | None = None,
     ) -> UUID:
         """Create an event and its deliveries, returning its UUID."""
-        event_id = uuid4()
+        # Reuse an active transaction when a state mutation publishes an event.
         with self.session() as session:
-            if recipients is None:
-                if space_id is None:
-                    raise ValueError("Provide recipients or a space_id")
-                recipients = session.scalars(
-                    select(SpaceParticipantTable.c.flwr_aid).where(
-                        SpaceParticipantTable.c.space_id == space_id,
-                        SpaceParticipantTable.c.flwr_aid.is_not(None),
-                    )
-                ).all()
-            session.execute(
-                insert(EventModel).values(
-                    event_id=event_id,
-                    type=event_type,
-                    space_id=space_id,
-                    payload=MessageToDict(payload, preserving_proto_field_name=True),
-                    created_at=now(),
-                )
-            )
-            for user_id in sorted(set(recipients)):
-                seq = session.execute(
-                    self.dialect_insert(UserEventFeedModel)
-                    .values(user_id=user_id, last_seq=1)
-                    .on_conflict_do_update(
-                        index_elements=[UserEventFeedModel.user_id],
-                        set_={"last_seq": UserEventFeedModel.last_seq + 1},
-                    )
-                    .returning(UserEventFeedModel.last_seq)
-                ).scalar_one()
-                session.execute(
-                    insert(UserEventModel).values(
-                        user_id=user_id, seq=seq, event_id=event_id
-                    )
-                )
-        return event_id
+            return store_sql_event(session, event_type, payload, recipients, space_id)
 
     def get_user_events(
         self, flwr_aid: str, after_seq: int = 0, *, limit: int = 100
@@ -1397,6 +1387,76 @@ class SqlCoreState(CoreState, SqlMixin):  # pylint: disable=R0904
                 return None
             return _connector_from_model(row)
 
+    def get_connector_tool_permissions(
+        self, connector_ids: Sequence[int], agent_id: UUID | None = None
+    ) -> dict[int, dict[str, str]]:
+        """Read grants for requested connectors in one query without loading secrets."""
+        # Runtime IDs are uint64, but connector IDs are signed 64-bit in storage.
+        valid_ids = [
+            connector_id
+            for connector_id in connector_ids
+            if 0 < connector_id <= INT64_MAX_VALUE
+        ]
+        if not valid_ids:
+            return {}
+        # The outer join retains owned connectors that have no grant rows.
+        stmt = (
+            select(
+                ConnectorModel.connector_id,
+                ConnectorToolPermissionModel.tool_name,
+                ConnectorToolPermissionModel.permission,
+            )
+            .outerjoin(ConnectorToolPermissionModel)
+            .where(ConnectorModel.connector_id.in_(valid_ids))
+        )
+        if agent_id is not None:
+            stmt = stmt.where(ConnectorModel.agent_id == agent_id)
+        with self.session() as session:
+            permissions: dict[int, dict[str, str]] = {}
+            for connector_id, tool_name, permission in session.execute(stmt).tuples():
+                grants = permissions.setdefault(connector_id, {})
+                if tool_name is not None:
+                    grants[tool_name] = permission
+            return permissions
+
+    def set_connector_tool_permissions(
+        self, connector_id: int, permissions: dict[str, ConnectorToolGrantMode]
+    ) -> bool:
+        """Upsert a batch of tool permissions for an existing connector."""
+        if not permissions:
+            return False
+        stmt = self.dialect_insert(ConnectorToolPermissionModel).values(
+            [
+                {
+                    "connector_id": connector_id,
+                    "tool_name": name,
+                    "permission": mode.value,
+                }
+                for name, mode in permissions.items()
+            ]
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[
+                ConnectorToolPermissionModel.connector_id,
+                ConnectorToolPermissionModel.tool_name,
+            ],
+            set_={"permission": stmt.excluded.permission},
+        )
+        with self.session() as session:
+            # Lock the connector so deletion cannot race with the batch upsert.
+            if (
+                session.scalar(
+                    update(ConnectorModel)
+                    .where(ConnectorModel.connector_id == connector_id)
+                    .values(connector_ref=ConnectorModel.connector_ref)
+                    .returning(ConnectorModel.connector_id)
+                )
+                is None
+            ):
+                return False
+            session.execute(stmt)
+            return True
+
     def get_agent_connectors(self, agent_id: UUID) -> Sequence[ConnectorRecord]:
         """List an agent's connectors in ascending connector ID order."""
         stmt = select(ConnectorModel).where(ConnectorModel.agent_id == agent_id)
@@ -1598,11 +1658,15 @@ class SqlCoreState(CoreState, SqlMixin):  # pylint: disable=R0904
                     )
                     if active_ids != agent_ids:
                         raise ValueError("Agent participant does not exist")
+                # The primary key reserves the ID even after the Space is archived.
                 model = session.scalars(
-                    insert(SpaceModel)
+                    self.dialect_insert(SpaceModel)
                     .values(id=space_id, title="", created_at=now())
+                    .on_conflict_do_nothing()
                     .returning(SpaceModel)
-                ).one()
+                ).one_or_none()
+                if model is None:
+                    raise ValueError("Space ID already exists")
                 if members:
                     session.execute(
                         insert(SpaceParticipantTable),

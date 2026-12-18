@@ -82,15 +82,15 @@ def sync_detailed(
 ) -> Response[DomainBulkResults | Error]:
     """Apply one action to many domains, with a result per domain.
 
-     P4-061. Applies the action to each domain through **the same write path as the one-domain
-    endpoints** (`updateDomainSettings`, `setNameservers`, `updateDomainContact`), so each row is
-    refused for exactly the reasons, and in the words, those endpoints use. Each row is `applied`,
-    `no_change`, `refused` (with `message` and, where the refusal is a registered one, `refusal` for a
-    localized rendering), `unsupported` (held in a linked registrar account, named in `via`, whose
-    connection cannot write this setting yet) or `elsewhere` (registered at another registrar no linked
-    account holds; never sent to one). A nameserver change to a domain held in a linked account is
-    written through that connection (the linked driver's own nameserver update, after the same empty-
-    apex refusal) and the row carries `via`. One refused domain never undoes another.
+     Applies the action to each domain through **the same write path as the one-domain endpoints**
+    (`updateDomainSettings`, `setNameservers`, `updateDomainContact`), so each row is refused for
+    exactly the reasons, and in the words, those endpoints use. Each row is `applied`, `no_change`,
+    `refused` (with `message` and, where the refusal is a registered one, `refusal` for a localized
+    rendering), `unsupported` (held in a linked registrar account, named in `via`, whose connection
+    cannot write this setting yet) or `elsewhere` (registered at another registrar no linked account
+    holds; never sent to one). A nameserver change to a domain held in a linked account is written
+    through that connection (the linked driver's own nameserver update, after the same empty-apex
+    refusal) and the row carries `via`. One refused domain never undoes another.
 
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the
@@ -98,8 +98,7 @@ def sync_detailed(
     never silently truncated. Every change is audit-logged per domain. Requires `domains.dns.manage`.
 
     Args:
-        body (DomainBulkActionRequest): One bulk domain action over an explicit selection
-            (P4-061).
+        body (DomainBulkActionRequest): One bulk domain action over an explicit selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -127,15 +126,15 @@ def sync(
 ) -> DomainBulkResults | Error | None:
     """Apply one action to many domains, with a result per domain.
 
-     P4-061. Applies the action to each domain through **the same write path as the one-domain
-    endpoints** (`updateDomainSettings`, `setNameservers`, `updateDomainContact`), so each row is
-    refused for exactly the reasons, and in the words, those endpoints use. Each row is `applied`,
-    `no_change`, `refused` (with `message` and, where the refusal is a registered one, `refusal` for a
-    localized rendering), `unsupported` (held in a linked registrar account, named in `via`, whose
-    connection cannot write this setting yet) or `elsewhere` (registered at another registrar no linked
-    account holds; never sent to one). A nameserver change to a domain held in a linked account is
-    written through that connection (the linked driver's own nameserver update, after the same empty-
-    apex refusal) and the row carries `via`. One refused domain never undoes another.
+     Applies the action to each domain through **the same write path as the one-domain endpoints**
+    (`updateDomainSettings`, `setNameservers`, `updateDomainContact`), so each row is refused for
+    exactly the reasons, and in the words, those endpoints use. Each row is `applied`, `no_change`,
+    `refused` (with `message` and, where the refusal is a registered one, `refusal` for a localized
+    rendering), `unsupported` (held in a linked registrar account, named in `via`, whose connection
+    cannot write this setting yet) or `elsewhere` (registered at another registrar no linked account
+    holds; never sent to one). A nameserver change to a domain held in a linked account is written
+    through that connection (the linked driver's own nameserver update, after the same empty-apex
+    refusal) and the row carries `via`. One refused domain never undoes another.
 
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the
@@ -143,8 +142,7 @@ def sync(
     never silently truncated. Every change is audit-logged per domain. Requires `domains.dns.manage`.
 
     Args:
-        body (DomainBulkActionRequest): One bulk domain action over an explicit selection
-            (P4-061).
+        body (DomainBulkActionRequest): One bulk domain action over an explicit selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -167,15 +165,15 @@ async def asyncio_detailed(
 ) -> Response[DomainBulkResults | Error]:
     """Apply one action to many domains, with a result per domain.
 
-     P4-061. Applies the action to each domain through **the same write path as the one-domain
-    endpoints** (`updateDomainSettings`, `setNameservers`, `updateDomainContact`), so each row is
-    refused for exactly the reasons, and in the words, those endpoints use. Each row is `applied`,
-    `no_change`, `refused` (with `message` and, where the refusal is a registered one, `refusal` for a
-    localized rendering), `unsupported` (held in a linked registrar account, named in `via`, whose
-    connection cannot write this setting yet) or `elsewhere` (registered at another registrar no linked
-    account holds; never sent to one). A nameserver change to a domain held in a linked account is
-    written through that connection (the linked driver's own nameserver update, after the same empty-
-    apex refusal) and the row carries `via`. One refused domain never undoes another.
+     Applies the action to each domain through **the same write path as the one-domain endpoints**
+    (`updateDomainSettings`, `setNameservers`, `updateDomainContact`), so each row is refused for
+    exactly the reasons, and in the words, those endpoints use. Each row is `applied`, `no_change`,
+    `refused` (with `message` and, where the refusal is a registered one, `refusal` for a localized
+    rendering), `unsupported` (held in a linked registrar account, named in `via`, whose connection
+    cannot write this setting yet) or `elsewhere` (registered at another registrar no linked account
+    holds; never sent to one). A nameserver change to a domain held in a linked account is written
+    through that connection (the linked driver's own nameserver update, after the same empty-apex
+    refusal) and the row carries `via`. One refused domain never undoes another.
 
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the
@@ -183,8 +181,7 @@ async def asyncio_detailed(
     never silently truncated. Every change is audit-logged per domain. Requires `domains.dns.manage`.
 
     Args:
-        body (DomainBulkActionRequest): One bulk domain action over an explicit selection
-            (P4-061).
+        body (DomainBulkActionRequest): One bulk domain action over an explicit selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -210,15 +207,15 @@ async def asyncio(
 ) -> DomainBulkResults | Error | None:
     """Apply one action to many domains, with a result per domain.
 
-     P4-061. Applies the action to each domain through **the same write path as the one-domain
-    endpoints** (`updateDomainSettings`, `setNameservers`, `updateDomainContact`), so each row is
-    refused for exactly the reasons, and in the words, those endpoints use. Each row is `applied`,
-    `no_change`, `refused` (with `message` and, where the refusal is a registered one, `refusal` for a
-    localized rendering), `unsupported` (held in a linked registrar account, named in `via`, whose
-    connection cannot write this setting yet) or `elsewhere` (registered at another registrar no linked
-    account holds; never sent to one). A nameserver change to a domain held in a linked account is
-    written through that connection (the linked driver's own nameserver update, after the same empty-
-    apex refusal) and the row carries `via`. One refused domain never undoes another.
+     Applies the action to each domain through **the same write path as the one-domain endpoints**
+    (`updateDomainSettings`, `setNameservers`, `updateDomainContact`), so each row is refused for
+    exactly the reasons, and in the words, those endpoints use. Each row is `applied`, `no_change`,
+    `refused` (with `message` and, where the refusal is a registered one, `refusal` for a localized
+    rendering), `unsupported` (held in a linked registrar account, named in `via`, whose connection
+    cannot write this setting yet) or `elsewhere` (registered at another registrar no linked account
+    holds; never sent to one). A nameserver change to a domain held in a linked account is written
+    through that connection (the linked driver's own nameserver update, after the same empty-apex
+    refusal) and the row carries `via`. One refused domain never undoes another.
 
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the
@@ -226,8 +223,7 @@ async def asyncio(
     never silently truncated. Every change is audit-logged per domain. Requires `domains.dns.manage`.
 
     Args:
-        body (DomainBulkActionRequest): One bulk domain action over an explicit selection
-            (P4-061).
+        body (DomainBulkActionRequest): One bulk domain action over an explicit selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -84,9 +84,9 @@ def sync_detailed(
 ) -> Response[Error | SiteSecrets]:
     """Change the site's database password and rewrite wp-config.php to match.
 
-     `sites.panel_access` on the site's org, audit-logged (P3-069). Starts a background job that sets a
-    new database password and writes it into `wp-config.php`, proves a real database login, then keeps
-    it; on any failure the site is put back on its current password. About one second in which the site
+     `sites.panel_access` on the site's org, audit-logged. Starts a background job that sets a new
+    database password and writes it into `wp-config.php`, proves a real database login, then keeps it;
+    on any failure the site is put back on its current password. About one second in which the site
     cannot reach its database. The new password is never shown. WordPress and WooCommerce sites on our
     own servers only (`422` otherwise); `409` while a change is already running.
 
@@ -120,9 +120,9 @@ def sync(
 ) -> Error | SiteSecrets | None:
     """Change the site's database password and rewrite wp-config.php to match.
 
-     `sites.panel_access` on the site's org, audit-logged (P3-069). Starts a background job that sets a
-    new database password and writes it into `wp-config.php`, proves a real database login, then keeps
-    it; on any failure the site is put back on its current password. About one second in which the site
+     `sites.panel_access` on the site's org, audit-logged. Starts a background job that sets a new
+    database password and writes it into `wp-config.php`, proves a real database login, then keeps it;
+    on any failure the site is put back on its current password. About one second in which the site
     cannot reach its database. The new password is never shown. WordPress and WooCommerce sites on our
     own servers only (`422` otherwise); `409` while a change is already running.
 
@@ -151,9 +151,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteSecrets]:
     """Change the site's database password and rewrite wp-config.php to match.
 
-     `sites.panel_access` on the site's org, audit-logged (P3-069). Starts a background job that sets a
-    new database password and writes it into `wp-config.php`, proves a real database login, then keeps
-    it; on any failure the site is put back on its current password. About one second in which the site
+     `sites.panel_access` on the site's org, audit-logged. Starts a background job that sets a new
+    database password and writes it into `wp-config.php`, proves a real database login, then keeps it;
+    on any failure the site is put back on its current password. About one second in which the site
     cannot reach its database. The new password is never shown. WordPress and WooCommerce sites on our
     own servers only (`422` otherwise); `409` while a change is already running.
 
@@ -185,9 +185,9 @@ async def asyncio(
 ) -> Error | SiteSecrets | None:
     """Change the site's database password and rewrite wp-config.php to match.
 
-     `sites.panel_access` on the site's org, audit-logged (P3-069). Starts a background job that sets a
-    new database password and writes it into `wp-config.php`, proves a real database login, then keeps
-    it; on any failure the site is put back on its current password. About one second in which the site
+     `sites.panel_access` on the site's org, audit-logged. Starts a background job that sets a new
+    database password and writes it into `wp-config.php`, proves a real database login, then keeps it;
+    on any failure the site is put back on its current password. About one second in which the site
     cannot reach its database. The new password is never shown. WordPress and WooCommerce sites on our
     own servers only (`422` otherwise); `409` while a change is already running.
 

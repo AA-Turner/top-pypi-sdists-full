@@ -95,14 +95,13 @@ def sync_detailed(
 ) -> Response[GuestPostSitePage]:
     """Guest-post sites on sale, filtered, sorted and paged, every row blurred (public).
 
-     GUESTFEED1114 (ZinnHub ZH-5491, owner 2026-11-14) — the guest-post sites from ZinnHub's site-
-    listings feed (synced hourly), for a visitor who is not signed in. ⛔ No site is NAMED: every row is
-    `label` "Site 12" (its number) with `domain`, `domain_ascii`, `name` and `sample_url` null and
-    `revealed: false`, even when a bearer token is sent (this endpoint reads no credentials at all). No
-    filter or sort reads the real domain, so it cannot be probed. Filters: `language`, `country`,
-    `min_dr`, `max_price_minor`, `link_type`; `sort` `dr` (default), `price` or `newest`; `per_page` 24,
-    48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes; no
-    authentication.
+     The guest-post sites from ZinnHub's site-listings feed (synced hourly), for a visitor who is not
+    signed in. ⛔ No site is NAMED: every row is `label` "Site 12" (its number) with `domain`,
+    `domain_ascii`, `name` and `sample_url` null and `revealed: false`, even when a bearer token is sent
+    (this endpoint reads no credentials at all). No filter or sort reads the real domain, so it cannot
+    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`; `sort` `dr`
+    (default), `price` or `newest`; `per_page` 24, 48 or 96. Prices are integer minor units of
+    `currency`, before VAT. Cached 5 minutes; no authentication.
 
     Args:
         language (str | Unset):
@@ -155,14 +154,13 @@ def sync(
 ) -> GuestPostSitePage | None:
     """Guest-post sites on sale, filtered, sorted and paged, every row blurred (public).
 
-     GUESTFEED1114 (ZinnHub ZH-5491, owner 2026-11-14) — the guest-post sites from ZinnHub's site-
-    listings feed (synced hourly), for a visitor who is not signed in. ⛔ No site is NAMED: every row is
-    `label` "Site 12" (its number) with `domain`, `domain_ascii`, `name` and `sample_url` null and
-    `revealed: false`, even when a bearer token is sent (this endpoint reads no credentials at all). No
-    filter or sort reads the real domain, so it cannot be probed. Filters: `language`, `country`,
-    `min_dr`, `max_price_minor`, `link_type`; `sort` `dr` (default), `price` or `newest`; `per_page` 24,
-    48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes; no
-    authentication.
+     The guest-post sites from ZinnHub's site-listings feed (synced hourly), for a visitor who is not
+    signed in. ⛔ No site is NAMED: every row is `label` "Site 12" (its number) with `domain`,
+    `domain_ascii`, `name` and `sample_url` null and `revealed: false`, even when a bearer token is sent
+    (this endpoint reads no credentials at all). No filter or sort reads the real domain, so it cannot
+    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`; `sort` `dr`
+    (default), `price` or `newest`; `per_page` 24, 48 or 96. Prices are integer minor units of
+    `currency`, before VAT. Cached 5 minutes; no authentication.
 
     Args:
         language (str | Unset):
@@ -210,14 +208,13 @@ async def asyncio_detailed(
 ) -> Response[GuestPostSitePage]:
     """Guest-post sites on sale, filtered, sorted and paged, every row blurred (public).
 
-     GUESTFEED1114 (ZinnHub ZH-5491, owner 2026-11-14) — the guest-post sites from ZinnHub's site-
-    listings feed (synced hourly), for a visitor who is not signed in. ⛔ No site is NAMED: every row is
-    `label` "Site 12" (its number) with `domain`, `domain_ascii`, `name` and `sample_url` null and
-    `revealed: false`, even when a bearer token is sent (this endpoint reads no credentials at all). No
-    filter or sort reads the real domain, so it cannot be probed. Filters: `language`, `country`,
-    `min_dr`, `max_price_minor`, `link_type`; `sort` `dr` (default), `price` or `newest`; `per_page` 24,
-    48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes; no
-    authentication.
+     The guest-post sites from ZinnHub's site-listings feed (synced hourly), for a visitor who is not
+    signed in. ⛔ No site is NAMED: every row is `label` "Site 12" (its number) with `domain`,
+    `domain_ascii`, `name` and `sample_url` null and `revealed: false`, even when a bearer token is sent
+    (this endpoint reads no credentials at all). No filter or sort reads the real domain, so it cannot
+    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`; `sort` `dr`
+    (default), `price` or `newest`; `per_page` 24, 48 or 96. Prices are integer minor units of
+    `currency`, before VAT. Cached 5 minutes; no authentication.
 
     Args:
         language (str | Unset):
@@ -268,14 +265,13 @@ async def asyncio(
 ) -> GuestPostSitePage | None:
     """Guest-post sites on sale, filtered, sorted and paged, every row blurred (public).
 
-     GUESTFEED1114 (ZinnHub ZH-5491, owner 2026-11-14) — the guest-post sites from ZinnHub's site-
-    listings feed (synced hourly), for a visitor who is not signed in. ⛔ No site is NAMED: every row is
-    `label` "Site 12" (its number) with `domain`, `domain_ascii`, `name` and `sample_url` null and
-    `revealed: false`, even when a bearer token is sent (this endpoint reads no credentials at all). No
-    filter or sort reads the real domain, so it cannot be probed. Filters: `language`, `country`,
-    `min_dr`, `max_price_minor`, `link_type`; `sort` `dr` (default), `price` or `newest`; `per_page` 24,
-    48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes; no
-    authentication.
+     The guest-post sites from ZinnHub's site-listings feed (synced hourly), for a visitor who is not
+    signed in. ⛔ No site is NAMED: every row is `label` "Site 12" (its number) with `domain`,
+    `domain_ascii`, `name` and `sample_url` null and `revealed: false`, even when a bearer token is sent
+    (this endpoint reads no credentials at all). No filter or sort reads the real domain, so it cannot
+    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`; `sort` `dr`
+    (default), `price` or `newest`; `per_page` 24, 48 or 96. Prices are integer minor units of
+    `currency`, before VAT. Cached 5 minutes; no authentication.
 
     Args:
         language (str | Unset):

@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsExperimentSpec,
 ) -> Response[Error | StartAdsExperimentResponse201]:
-    """Start a dated budget test — kept as ONE change waiting for approval (za-193).
+    """Start a dated budget test — kept as ONE change waiting for approval.
 
      Gated on `ads.manage`. Reads the chosen campaigns' budgets from Google now (one read, the caller
     waits for it) and keeps the new budgets as ONE pending change in the approval queue,
@@ -105,8 +105,7 @@ def sync_detailed(
 
     Args:
         connection_id (UUID):
-        body (AdsExperimentSpec): A dated budget test (za-193). Closed ranges; anything outside is
-            refused.
+        body (AdsExperimentSpec): A dated budget test. Closed ranges; anything outside is refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,7 +133,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsExperimentSpec,
 ) -> Error | StartAdsExperimentResponse201 | None:
-    """Start a dated budget test — kept as ONE change waiting for approval (za-193).
+    """Start a dated budget test — kept as ONE change waiting for approval.
 
      Gated on `ads.manage`. Reads the chosen campaigns' budgets from Google now (one read, the caller
     waits for it) and keeps the new budgets as ONE pending change in the approval queue,
@@ -148,8 +147,7 @@ def sync(
 
     Args:
         connection_id (UUID):
-        body (AdsExperimentSpec): A dated budget test (za-193). Closed ranges; anything outside is
-            refused.
+        body (AdsExperimentSpec): A dated budget test. Closed ranges; anything outside is refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -172,7 +170,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsExperimentSpec,
 ) -> Response[Error | StartAdsExperimentResponse201]:
-    """Start a dated budget test — kept as ONE change waiting for approval (za-193).
+    """Start a dated budget test — kept as ONE change waiting for approval.
 
      Gated on `ads.manage`. Reads the chosen campaigns' budgets from Google now (one read, the caller
     waits for it) and keeps the new budgets as ONE pending change in the approval queue,
@@ -186,8 +184,7 @@ async def asyncio_detailed(
 
     Args:
         connection_id (UUID):
-        body (AdsExperimentSpec): A dated budget test (za-193). Closed ranges; anything outside is
-            refused.
+        body (AdsExperimentSpec): A dated budget test. Closed ranges; anything outside is refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -213,7 +210,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsExperimentSpec,
 ) -> Error | StartAdsExperimentResponse201 | None:
-    """Start a dated budget test — kept as ONE change waiting for approval (za-193).
+    """Start a dated budget test — kept as ONE change waiting for approval.
 
      Gated on `ads.manage`. Reads the chosen campaigns' budgets from Google now (one read, the caller
     waits for it) and keeps the new budgets as ONE pending change in the approval queue,
@@ -227,8 +224,7 @@ async def asyncio(
 
     Args:
         connection_id (UUID):
-        body (AdsExperimentSpec): A dated budget test (za-193). Closed ranges; anything outside is
-            refused.
+        body (AdsExperimentSpec): A dated budget test. Closed ranges; anything outside is refused.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

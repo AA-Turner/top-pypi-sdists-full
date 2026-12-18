@@ -25,9 +25,9 @@ class PublicCheckoutResult:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         next_ (PublicCheckoutResultNext): What the client should do next. `payment` — the order exists and is
             `pending_payment`; nothing has been charged. `done` — the order totals **zero** and there is nothing to charge,
-            so the customer is finished: this is what a free trial returns (owner ruling 2026-08-09 — a trial takes no card
-            and starts immediately). It is keyed on the order TOTAL, not on the trial flag, because zero is zero however it
-            got there and a payment step for nothing is a payment step for nothing.
+            so the customer is finished: this is what a free trial returns (a trial takes no card and starts immediately).
+            It is keyed on the order TOTAL, not on the trial flag, because zero is zero however it got there and a payment
+            step for nothing is a payment step for nothing.
         currency (str): ISO 4217 code of the placed order.
         subtotal_minor (int): The order's net amount, in minor units.
         tax_minor (int): The tax computed for `billing.country`, in minor units. A guest basket has no country, so this
@@ -40,11 +40,11 @@ class PublicCheckoutResult:
         status_token (str | Unset): ORDERCONF-1121. The capability that reads THIS order's real payment state back
             through `POST /v1/public/checkout/order-status`, which the confirmation page does before it says anything about
             the order. Opaque, signed by the engine; it reaches one order and carries no personal data. Keep it out of URLs.
-        sign_in_url (str | Unset): P1-040. Only with `next: done`: a single-use sign-in link (valid 120 seconds) for the
-            buyer of a zero-total order that settled in this call, so a $0 plan lands signed in. Empty when any gate refused
-            it (an address already verified, a link already handed out for this person, an order that did not settle).
-            Verify-after: the "verified" the link makes the identity provider say is not believed until the confirm e-mail
-            is followed. A credential — never put it in a URL the page shows.
+        sign_in_url (str | Unset): Only with `next: done`: a single-use sign-in link (valid 120 seconds) for the buyer
+            of a zero-total order that settled in this call, so a $0 plan lands signed in. Empty when any gate refused it
+            (an address already verified, a link already handed out for this person, an order that did not settle). Verify-
+            after: the "verified" the link makes the identity provider say is not believed until the confirm e-mail is
+            followed. A credential — never put it in a URL the page shows.
     """
 
     order_id: UUID

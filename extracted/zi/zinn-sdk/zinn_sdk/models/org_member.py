@@ -33,7 +33,7 @@ class OrgMember:
             role_assignable (bool): Whether `PATCH` on this member would be accepted — the caller holds
                 `members.role.assign` here, does not outrank themselves, and this is not the last owner. ⛔ *Which* role may then
                 be conferred is `GET /v1/orgs/{orgId}/roles`; this says only whether the picker should render.
-            client_limited (bool): Whether this member is limited to named client accounts (ANS-147). `GET
+            client_limited (bool): Whether this member is limited to named client accounts. `GET
                 /v1/orgs/{orgId}/members/{userId}/client-access` says which.
             client_access_editable (bool): Whether `PUT /v1/orgs/{orgId}/members/{userId}/client-access` would accept a
                 change for this member: the caller holds `members.role.assign` here and does not outrank them, and the member is

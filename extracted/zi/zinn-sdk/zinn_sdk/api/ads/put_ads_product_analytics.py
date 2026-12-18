@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsProductAnalyticsIn,
 ) -> Response[AdsProductSource | Error]:
-    """Connect or update the product analytics project (za-190).
+    """Connect or update the product analytics project.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_connected`. The project's personal API
     key is checked against the vendor once, then kept in Vault only. At least one of the stage event
@@ -128,7 +128,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsProductAnalyticsIn,
 ) -> AdsProductSource | Error | None:
-    """Connect or update the product analytics project (za-190).
+    """Connect or update the product analytics project.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_connected`. The project's personal API
     key is checked against the vendor once, then kept in Vault only. At least one of the stage event
@@ -160,7 +160,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsProductAnalyticsIn,
 ) -> Response[AdsProductSource | Error]:
-    """Connect or update the product analytics project (za-190).
+    """Connect or update the product analytics project.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_connected`. The project's personal API
     key is checked against the vendor once, then kept in Vault only. At least one of the stage event
@@ -195,7 +195,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsProductAnalyticsIn,
 ) -> AdsProductSource | Error | None:
-    """Connect or update the product analytics project (za-190).
+    """Connect or update the product analytics project.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_connected`. The project's personal API
     key is checked against the vendor once, then kept in Vault only. At least one of the stage event

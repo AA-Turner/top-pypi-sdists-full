@@ -438,6 +438,7 @@ async def list_transactions(
     payment_status: str = "",
     overdue: bool = False,
     txn_type: str = "",
+    include_sub_projects: bool = True,
     limit: int = 50,
     offset: int = 0,
 ) -> dict:
@@ -446,8 +447,18 @@ async def list_transactions(
     ``search`` matches a substring (case-insensitive) against the merchant
     slug OR any line item description on the transaction. Powers the
     unified ledger UI's single search box.
+
+    ``project_slug`` naming a parent project also matches its sub-projects
+    unless ``include_sub_projects=false``.
     """
     ledger = _ledger(request)
+    from agntspace.finance.project_tree import project_filter
+
+    project = await project_filter(
+        getattr(request.app.state, "project_service", None),
+        project_slug,
+        include_sub_projects=include_sub_projects,
+    )
     # The user's configured wall clock, so "overdue" answers the question the
     # user is actually asking rather than UTC's or the server OS's version.
     # Derived per request; never a stored flag, which is stale the next day.
@@ -458,7 +469,7 @@ async def list_transactions(
         since=since,
         until=until,
         merchant_slug=merchant_slug,
-        project_slug=project_slug,
+        project_slug=project,
         category_slug=category_slug,
         currency=currency,
         status=status,
@@ -476,7 +487,7 @@ async def list_transactions(
         since=since,
         until=until,
         merchant_slug=merchant_slug,
-        project_slug=project_slug,
+        project_slug=project,
         category_slug=category_slug,
         currency=currency,
         status=status,
@@ -509,6 +520,7 @@ async def list_items(
     currency: str = "",
     status: str = "",
     search: str = "",
+    include_sub_projects: bool = True,
     limit: int = 500,
     offset: int = 0,
 ) -> dict:
@@ -523,13 +535,22 @@ async def list_items(
     ``project_slug`` matches the EFFECTIVE project (the line's own project
     else its receipt's). Pass ``project_slug=__none__`` for items with no
     effective project at all. Rule 20 shape: ``{items, total, has_more}``.
+    A parent project also matches its sub-projects unless
+    ``include_sub_projects=false``.
     """
     ledger = _ledger(request)
+    from agntspace.finance.project_tree import project_filter
+
+    project = await project_filter(
+        getattr(request.app.state, "project_service", None),
+        project_slug,
+        include_sub_projects=include_sub_projects,
+    )
     rows = await ledger.list_line_items(
         since=since,
         until=until,
         merchant_slug=merchant_slug,
-        project_slug=project_slug,
+        project_slug=project,
         category_slug=category_slug,
         currency=currency,
         status=status,
@@ -541,7 +562,7 @@ async def list_items(
         since=since,
         until=until,
         merchant_slug=merchant_slug,
-        project_slug=project_slug,
+        project_slug=project,
         category_slug=category_slug,
         currency=currency,
         status=status,
@@ -5485,7 +5506,11 @@ async def _build_finance_aggregations(
     Returns three orthogonal slices:
       - ``by_project``: one row per project_slug present in verified txns
         for the period. Includes prior-period total + MoM delta + linked
-        budget consumption (when a budget targets this project).
+        budget consumption (when a budget targets this project). Every row
+        carries ``title`` and ``parent``. A project with sub-projects that
+        spent in the period also carries ``rollup`` (its own spend plus its
+        sub-projects', same fields) and ``sub_projects``; it is listed even
+        with no spend of its own. ``spend`` is always the project's own.
       - ``by_category``: one row per category_slug seen in line items for
         the period. Same shape as by_project for cross-comparison.
       - ``by_month``: ``months_back`` months of multi-currency spend totals
@@ -5560,61 +5585,79 @@ async def _build_finance_aggregations(
             "merchants": {},
         })
 
-    proj_now: dict[str, dict] = {}
-    for t in period_txns:
-        cur = (t.currency or "").upper() or "—"
-        items = list(t.items or ())
-        if not items:
-            # Headless txn — attribute the whole total to the txn's project
-            slug = t.project_slug or UNATTRIBUTED_SLUG
-            bucket = _ensure_proj_bucket(proj_now, slug)
-            try:
-                total = Decimal(t.total or "0.00")
-            except Exception:
-                total = Decimal("0.00")
-            bucket["spend"][cur] = bucket["spend"].get(cur, Decimal("0")) + total
-            bucket["txn_count"] += 1
-            if t.merchant_slug:
-                bucket["merchants"][t.merchant_slug] = bucket["merchants"].get(t.merchant_slug, Decimal("0")) + total
-            continue
+    # Sub-projects (one level, from the project service). Each line keeps the
+    # project it was assigned to; the same walk keyed by ``tree.root`` gives a
+    # parent its total including its sub-projects, with txn_count counting a
+    # receipt split across two sub-projects once.
+    from agntspace.finance.project_tree import load_project_tree
 
-        seen_proj_for_txn: set[str] = set()
-        for item in items:
-            slug = _effective_project(item, t)
-            bucket = _ensure_proj_bucket(proj_now, slug)
-            try:
-                amt = Decimal(item.amount or "0.00")
-            except Exception:
-                amt = Decimal("0.00")
-            bucket["spend"][cur] = bucket["spend"].get(cur, Decimal("0")) + amt
-            if t.merchant_slug:
-                bucket["merchants"][t.merchant_slug] = bucket["merchants"].get(t.merchant_slug, Decimal("0")) + amt
-            cat = item.category_slug or ""
-            if cat:
-                bucket["categories"][cat] = bucket["categories"].get(cat, Decimal("0")) + amt
-            seen_proj_for_txn.add(slug)
-        # txn_count += 1 for each distinct effective project this txn touched
-        for slug in seen_proj_for_txn:
-            proj_now[slug]["txn_count"] += 1
+    tree = await load_project_tree(getattr(request.app.state, "project_service", None))
 
-    proj_prior: dict[str, Decimal] = {}
-    for t in prior_txns:
-        items = list(t.items or ())
-        if not items:
-            slug = t.project_slug or UNATTRIBUTED_SLUG
-            try:
-                total = Decimal(t.total or "0.00")
-            except Exception:
-                total = Decimal("0.00")
-            proj_prior[slug] = proj_prior.get(slug, Decimal("0")) + total
-            continue
-        for item in items:
-            slug = _effective_project(item, t)
-            try:
-                amt = Decimal(item.amount or "0.00")
-            except Exception:
-                amt = Decimal("0.00")
-            proj_prior[slug] = proj_prior.get(slug, Decimal("0")) + amt
+    def _bucket_spend(txns, key) -> dict[str, dict]:
+        buckets: dict[str, dict] = {}
+        for t in txns:
+            cur = (t.currency or "").upper() or "—"
+            items = list(t.items or ())
+            if not items:
+                # Headless txn — attribute the whole total to the txn's project
+                slug = key(t.project_slug or UNATTRIBUTED_SLUG)
+                bucket = _ensure_proj_bucket(buckets, slug)
+                try:
+                    total = Decimal(t.total or "0.00")
+                except Exception:
+                    total = Decimal("0.00")
+                bucket["spend"][cur] = bucket["spend"].get(cur, Decimal("0")) + total
+                bucket["txn_count"] += 1
+                if t.merchant_slug:
+                    bucket["merchants"][t.merchant_slug] = bucket["merchants"].get(t.merchant_slug, Decimal("0")) + total
+                continue
+
+            seen_proj_for_txn: set[str] = set()
+            for item in items:
+                slug = key(_effective_project(item, t))
+                bucket = _ensure_proj_bucket(buckets, slug)
+                try:
+                    amt = Decimal(item.amount or "0.00")
+                except Exception:
+                    amt = Decimal("0.00")
+                bucket["spend"][cur] = bucket["spend"].get(cur, Decimal("0")) + amt
+                if t.merchant_slug:
+                    bucket["merchants"][t.merchant_slug] = bucket["merchants"].get(t.merchant_slug, Decimal("0")) + amt
+                cat = item.category_slug or ""
+                if cat:
+                    bucket["categories"][cat] = bucket["categories"].get(cat, Decimal("0")) + amt
+                seen_proj_for_txn.add(slug)
+            # txn_count += 1 for each distinct effective project this txn touched
+            for slug in seen_proj_for_txn:
+                buckets[slug]["txn_count"] += 1
+        return buckets
+
+    def _prior_spend(txns, key) -> dict[str, Decimal]:
+        totals: dict[str, Decimal] = {}
+        for t in txns:
+            items = list(t.items or ())
+            if not items:
+                slug = key(t.project_slug or UNATTRIBUTED_SLUG)
+                try:
+                    total = Decimal(t.total or "0.00")
+                except Exception:
+                    total = Decimal("0.00")
+                totals[slug] = totals.get(slug, Decimal("0")) + total
+                continue
+            for item in items:
+                slug = key(_effective_project(item, t))
+                try:
+                    amt = Decimal(item.amount or "0.00")
+                except Exception:
+                    amt = Decimal("0.00")
+                totals[slug] = totals.get(slug, Decimal("0")) + amt
+        return totals
+
+    def _own(slug: str) -> str:
+        return slug
+
+    proj_now = _bucket_spend(period_txns, _own)
+    proj_prior = _prior_spend(prior_txns, _own)
 
     # Pull budgets to mark which projects have one + show consumption.
     # Each snapshot now carries a `remaining` field (cap - spent, decimal
@@ -5643,8 +5686,7 @@ async def _build_finance_aggregations(
                 "percent_consumed": pct,
             })
 
-    by_project: list[dict] = []
-    for slug, bucket in proj_now.items():
+    def _spend_row(bucket: dict, prior_total: Decimal) -> dict:
         # Pick "primary currency" as the largest one for delta math
         primary_total = max(bucket["spend"].values()) if bucket["spend"] else Decimal("0")
         primary_cur = ""
@@ -5652,7 +5694,6 @@ async def _build_finance_aggregations(
             if amt == primary_total:
                 primary_cur = cur
                 break
-        prior_total = proj_prior.get(slug, Decimal("0"))
         delta_pct = 0.0
         if prior_total > 0:
             delta_pct = float((primary_total - prior_total) / prior_total)
@@ -5660,8 +5701,7 @@ async def _build_finance_aggregations(
             delta_pct = 1.0  # 100% increase from zero
         top_cat = max(bucket["categories"].items(), key=lambda kv: kv[1], default=("", Decimal("0")))
         top_merch = max(bucket["merchants"].items(), key=lambda kv: kv[1], default=("", Decimal("0")))
-        by_project.append({
-            "slug": slug,
+        return {
             "spend": [
                 {"currency": cur, "total": f"{amt:.2f}"}
                 for cur, amt in sorted(bucket["spend"].items())
@@ -5673,10 +5713,47 @@ async def _build_finance_aggregations(
             "mom_delta_pct": delta_pct,
             "top_category": top_cat[0] or "",
             "top_merchant": top_merch[0] or "",
+        }
+
+    by_project: list[dict] = []
+    rows_by_slug: dict[str, dict] = {}
+    for slug, bucket in proj_now.items():
+        row = {
+            "slug": slug,
+            **_spend_row(bucket, proj_prior.get(slug, Decimal("0"))),
             "budgets": proj_budgets.get(slug, []),
-        })
+        }
+        by_project.append(row)
+        rows_by_slug[slug] = row
+
+    # A parent's row carries ``rollup``: its own spend plus its sub-projects',
+    # in the same shape. ``spend``/``primary_total`` stay the project's OWN
+    # figures, so summing rows never counts a line twice. A parent with no
+    # lines of its own but spending sub-projects still gets a row (own spend
+    # empty) — otherwise the parent would be missing from the list.
+    if tree.children_of:
+        rolled_now = _bucket_spend(period_txns, tree.root)
+        rolled_prior = _prior_spend(prior_txns, tree.root)
+        for parent, children in tree.children_of.items():
+            rolled = rolled_now.get(parent)
+            if rolled is None:
+                continue
+            row = rows_by_slug.get(parent)
+            if row is None:
+                row = {
+                    "slug": parent,
+                    **_spend_row(_ensure_proj_bucket({}, parent), Decimal("0")),
+                    "budgets": proj_budgets.get(parent, []),
+                }
+                by_project.append(row)
+                rows_by_slug[parent] = row
+            row["rollup"] = _spend_row(rolled, rolled_prior.get(parent, Decimal("0")))
+            row["sub_projects"] = list(children)
+    for row in by_project:
+        row["title"] = tree.title(row["slug"])
+        row["parent"] = tree.parent_of.get(row["slug"], "")
     by_project.sort(
-        key=lambda p: Decimal(p["primary_total"] or "0"),
+        key=lambda p: Decimal((p.get("rollup") or p)["primary_total"] or "0"),
         reverse=True,
     )
 
@@ -6308,10 +6385,19 @@ async def finance_project_detail(
     txn_limit = max(1, min(txn_limit, 500))
     offset = max(0, offset)
 
+    # A parent project's page covers its sub-projects too: the ledger filter
+    # is the project and its sub-projects, and a receipt touching two of them
+    # is one row. Budgets and split-receipt notes below stay this project's own.
+    from agntspace.finance.project_tree import load_project_tree
+
+    tree = await load_project_tree(getattr(request.app.state, "project_service", None))
+    scope = tree.scope(project_slug)
+    project_filter = scope if len(scope) > 1 else project_slug
+
     # All verified txns for this project (no date filter — full history)
     project_txns = await ledger.list_transactions(
         status="verified",
-        project_slug=project_slug,
+        project_slug=project_filter,
         limit=_NO_LIMIT,
     )
 
@@ -6319,7 +6405,7 @@ async def finance_project_detail(
     # only has an invoice waiting for approval is not a 404.
     draft_txns = await ledger.list_transactions(
         status="draft",
-        project_slug=project_slug,
+        project_slug=project_filter,
         limit=_NO_LIMIT,
     )
 
@@ -6442,6 +6528,14 @@ async def finance_project_detail(
 
     return {
         "project_slug": project_slug,
+        "title": tree.title(project_slug),
+        "parent": tree.parent_of.get(project_slug, ""),
+        "parent_title": tree.title(tree.parent_of[project_slug]) if project_slug in tree.parent_of else "",
+        # The sub-projects whose receipts are included above (empty when none).
+        "sub_projects": [
+            {"slug": child, "title": tree.title(child)}
+            for child in tree.children_of.get(project_slug, ())
+        ],
         "summary": {
             "spend": [
                 {"currency": cur, "total": f"{total:.2f}"}

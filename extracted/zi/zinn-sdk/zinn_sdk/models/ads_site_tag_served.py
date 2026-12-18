@@ -17,7 +17,7 @@ T = TypeVar("T", bound="AdsSiteTagServed")
 
 @_attrs_define
 class AdsSiteTagServed:
-    """za-126: the ids this site actually serves — its own, else the organisation's tracking hub's.
+    """The ids this site actually serves — its own, else the organisation's tracking hub's.
 
     Attributes:
         google_ads_id (str | Unset):

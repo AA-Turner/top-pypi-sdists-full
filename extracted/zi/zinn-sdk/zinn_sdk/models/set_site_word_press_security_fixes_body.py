@@ -15,10 +15,10 @@ class SetSiteWordPressSecurityFixesBody:
     """
     Attributes:
         enabled (bool): True to receive automatic security fixes. Example: True.
-        deactivate_unfixed (bool | Unset): P3-074. What happens to a vulnerable plugin with NO published fix: true
-            switches it off on the next daily check (files and settings kept; each version once, so switching it back on is
-            respected), recorded in Recent changes and e-mailed; false (the default) only reports it. Omit to leave the
-            stored choice unchanged. Example: False.
+        deactivate_unfixed (bool | Unset): What happens to a vulnerable plugin with NO published fix: true switches it
+            off on the next daily check (files and settings kept; each version once, so switching it back on is respected),
+            recorded in Recent changes and e-mailed; false (the default) only reports it. Omit to leave the stored choice
+            unchanged. Example: False.
     """
 
     enabled: bool

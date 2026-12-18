@@ -20,13 +20,13 @@ T = TypeVar("T", bound="EspConnection")
 
 @_attrs_define
 class EspConnection:
-    """A tenant's own e-mail provider account. ⚖️ Owner ruling 2026-08-26 — a reseller sends through their own account, and
-    one that is missing or unverified is REFUSED rather than quietly served from the platform key. ⛔ `status`
-    distinguishes three states because the fix differs in each; one collapsed message tells the operator nothing they
-    can act on. ⭐ The platform's own staff org is the one exception: with no account of its own it sends through the
-    platform account, and reads `platform` (with the From and Reply-To that account sends as) — or
-    `platform_key_missing` when the platform key is absent from this environment, the one case where a staff campaign is
-    refused. A customer or reseller org never reads either.
+    """A tenant's own e-mail provider account. A reseller sends through their own account, and one that is missing or
+    unverified is REFUSED rather than quietly served from the platform key. ⛔ `status` distinguishes three states
+    because the fix differs in each; one collapsed message tells the operator nothing they can act on. ⭐ The platform's
+    own staff org is the one exception: with no account of its own it sends through the platform account, and reads
+    `platform` (with the From and Reply-To that account sends as) — or `platform_key_missing` when the platform key is
+    absent from this environment, the one case where a staff campaign is refused. A customer or reseller org never reads
+    either.
 
         Attributes:
             connected (bool):

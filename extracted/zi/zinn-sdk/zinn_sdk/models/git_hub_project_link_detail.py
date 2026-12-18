@@ -46,8 +46,8 @@ class GitHubProjectLinkDetail:
         short_description (str | Unset):
         closed (bool | Unset):
         public (bool | Unset):
-        direction (GitHubSyncDirection | Unset): `both` is the default (owner ruling, 2026-09-03: a new connection is
-            read-write immediately). `pull` is the honest remedy when a push keeps being refused.
+        direction (GitHubSyncDirection | Unset): `both` is the default (a new connection is read-write immediately).
+            `pull` is the honest remedy when a push keeps being refused.
         notice_delivery (GitHubNoticeDelivery | Unset): Where a connection's overdue / gone-quiet / over-WIP notices are
             allowed to go. Both values raise the same notices and both render them on the board — the difference is
             delivery, never detection. `in_app` is the default: connecting a project must not mail anybody, because a busy

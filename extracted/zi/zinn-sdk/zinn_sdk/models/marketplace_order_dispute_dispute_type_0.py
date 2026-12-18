@@ -31,8 +31,7 @@ class MarketplaceOrderDisputeDisputeType0:
             | MarketplaceOrderDisputeDisputeType0OutcomeType3Type1 | None):
         note (str):
         resolved_at (datetime.datetime | None):
-        credit_minor (int | None | Unset): s1014 L22 — what went back to the buyer's account credit (refund_credit
-            only).
+        credit_minor (int | None | Unset): What went back to the buyer's account credit (refund_credit only).
         credit_currency (None | str | Unset):
     """
 

@@ -163,7 +163,7 @@ def sync_detailed(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsSummaryResponse200]:
-    """Zinn® Ads analytics KPI tiles for a period and its comparison (za-280).
+    """Zinn® Ads analytics KPI tiles for a period and its comparison.
 
      The period and comparison-period totals with a sparkline per figure, and the totals per account
     currency. Gated on `ads.view` over the organisations the person can view; `org_id` narrows to that
@@ -171,7 +171,7 @@ def sync_detailed(
     network call. Money is integer micros of the reporting `currency`: each account's currency is
     converted at the CURRENT stored rate, named in `fx`; a currency with no rate is left out of the
     blended figures and listed in `unconverted`. Conversions are thousandths; ROAS, CTR and conversion
-    rate are basis points; CPA and CPC are micros; a ratio with no denominator is null (za-280).
+    rate are basis points; CPA and CPC are micros; a ratio with no denominator is null.
 
     Args:
         org_id (UUID | Unset):
@@ -241,7 +241,7 @@ def sync(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsSummaryResponse200 | None:
-    """Zinn® Ads analytics KPI tiles for a period and its comparison (za-280).
+    """Zinn® Ads analytics KPI tiles for a period and its comparison.
 
      The period and comparison-period totals with a sparkline per figure, and the totals per account
     currency. Gated on `ads.view` over the organisations the person can view; `org_id` narrows to that
@@ -249,7 +249,7 @@ def sync(
     network call. Money is integer micros of the reporting `currency`: each account's currency is
     converted at the CURRENT stored rate, named in `fx`; a currency with no rate is left out of the
     blended figures and listed in `unconverted`. Conversions are thousandths; ROAS, CTR and conversion
-    rate are basis points; CPA and CPC are micros; a ratio with no denominator is null (za-280).
+    rate are basis points; CPA and CPC are micros; a ratio with no denominator is null.
 
     Args:
         org_id (UUID | Unset):
@@ -314,7 +314,7 @@ async def asyncio_detailed(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsSummaryResponse200]:
-    """Zinn® Ads analytics KPI tiles for a period and its comparison (za-280).
+    """Zinn® Ads analytics KPI tiles for a period and its comparison.
 
      The period and comparison-period totals with a sparkline per figure, and the totals per account
     currency. Gated on `ads.view` over the organisations the person can view; `org_id` narrows to that
@@ -322,7 +322,7 @@ async def asyncio_detailed(
     network call. Money is integer micros of the reporting `currency`: each account's currency is
     converted at the CURRENT stored rate, named in `fx`; a currency with no rate is left out of the
     blended figures and listed in `unconverted`. Conversions are thousandths; ROAS, CTR and conversion
-    rate are basis points; CPA and CPC are micros; a ratio with no denominator is null (za-280).
+    rate are basis points; CPA and CPC are micros; a ratio with no denominator is null.
 
     Args:
         org_id (UUID | Unset):
@@ -390,7 +390,7 @@ async def asyncio(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsSummaryResponse200 | None:
-    """Zinn® Ads analytics KPI tiles for a period and its comparison (za-280).
+    """Zinn® Ads analytics KPI tiles for a period and its comparison.
 
      The period and comparison-period totals with a sparkline per figure, and the totals per account
     currency. Gated on `ads.view` over the organisations the person can view; `org_id` narrows to that
@@ -398,7 +398,7 @@ async def asyncio(
     network call. Money is integer micros of the reporting `currency`: each account's currency is
     converted at the CURRENT stored rate, named in `fx`; a currency with no rate is left out of the
     blended figures and listed in `unconverted`. Conversions are thousandths; ROAS, CTR and conversion
-    rate are basis points; CPA and CPC are micros; a ratio with no denominator is null (za-280).
+    rate are basis points; CPA and CPC are micros; a ratio with no denominator is null.
 
     Args:
         org_id (UUID | Unset):

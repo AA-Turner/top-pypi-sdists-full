@@ -1,3 +1,5 @@
+#![allow(deprecated)] // The FFI retains deprecated constructors for compatibility.
+
 use std::convert::TryFrom;
 use std::os::raw::c_char;
 
@@ -41,7 +43,7 @@ pub extern "C" fn opendp_transformations__make_cast(
     }
     dispatch!(monomorphize, [
         (M_, @dataset_metrics),
-        (TIA_, @primitives), 
+        (TIA_, @primitives),
         (TOA_, @primitives)
     ], (input_domain, input_metric))
     .into()
@@ -78,7 +80,7 @@ pub extern "C" fn opendp_transformations__make_cast_default(
     }
     dispatch!(monomorphize, [
         (M_, @dataset_metrics),
-        (TIA_, @primitives), 
+        (TIA_, @primitives),
         (TOA_, @primitives)
     ], (input_domain, input_metric))
     .into()
@@ -115,7 +117,7 @@ pub extern "C" fn opendp_transformations__make_cast_inherent(
     }
     dispatch!(monomorphize, [
         (M_, @dataset_metrics),
-        (TIA_, @primitives), 
+        (TIA_, @primitives),
         (TOA_, @floats)
     ], (input_domain, input_metric))
     .into()

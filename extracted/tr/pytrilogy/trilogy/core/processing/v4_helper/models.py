@@ -11,7 +11,7 @@ from trilogy.core.enums import (
     Granularity,
     Purpose,
 )
-from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.nodes import StrategyNode
 
@@ -268,8 +268,11 @@ class GroupAttrs(_HeldKeys, Labelled):
     # rows (`region_domains.decide_region_domains`): the region's spans.
     extent_spans: frozenset[str] = frozenset()
     # Of `extent_spans`, the ones bound `?` by some source whose NULL member
-    # the domain holds (`region_domains._takes_a_value_on_a_null_member`).
+    # the domain holds (`region_domain_scope._takes_a_value_on_a_null_member`).
     null_member_spans: frozenset[str] = frozenset()
+    # a set source whose EXISTENCE edge `_drop_implied_ordering_edges` took
+    # (its consumer already reaches it by lineage): still read as a set
+    feeds_set_past_lineage: bool = False
     # Set on a single-entity dimension ROOT group: the entity's key(s).
     dim_keys: frozenset[str] = frozenset()
     # Set on a ROOT group, and on a rowset boundary's region domain.
@@ -532,7 +535,7 @@ class GroupBucket(_HeldKeys, Labelled):
     primary_node_ids: list[str] = field(default_factory=list)
     # Spans of the extension regions this scan's rows pair with, riding it as
     # join columns: a region's domain and the scans beside it
-    # (`region_domains.carry_region_spans`).
+    # (`region_domain_streams.carry_region_spans`).
     carried_spans: list[str] = field(default_factory=list)
     member_depths: dict[str, DepthLabel] = field(default_factory=dict)
     label: str = ""

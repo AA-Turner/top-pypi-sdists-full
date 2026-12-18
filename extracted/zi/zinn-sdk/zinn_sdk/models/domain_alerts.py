@@ -22,7 +22,7 @@ class DomainAlerts:
         unlimited (bool):
         free (int): Active searches every organisation keeps with no plan.
         active (int):
-        hard_max (int): Saved searches an organisation may keep at all
+        hard_max (int): Saved searches an organisation may keep at all, paused included.
         plans (list[DomainAlertsPlansItem]):
         searches (list[DomainAlertSearch]):
     """

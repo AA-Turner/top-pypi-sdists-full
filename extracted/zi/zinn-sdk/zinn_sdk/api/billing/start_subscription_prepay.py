@@ -106,14 +106,13 @@ def sync_detailed(
 
     Requires `billing.payment.manage`. `422` carries a `code` in its details: `TOO_FEW` / `TOO_MANY`
     (outside the allowed range), `NOT_PREPAYABLE` (ended, comped or free), `RAIL_NOT_SUPPORTED` (billed
-    by PayPal and PayPal cannot be reached to cancel the agreement; P1-085: when it can, the paid
-    prepayment cancels the agreement first and the plan then renews by invoice), `ORDER_IN_FLIGHT`, or
+    by PayPal and PayPal cannot be reached to cancel the agreement,: when it can, the paid prepayment
+    cancels the agreement first and the plan then renews by invoice), `ORDER_IN_FLIGHT`, or
     `ARREARS_OUTSTANDING` — the subscription owes missed periods (`Subscription.periods_owed` > 0) and
-    fewer periods than that were asked for: a payment that leaves the service paused is not sold here
-    (W43-107; s1014 R40). Asking for `periods >= periods_owed` is the **pay everything owed** order: it
-    extends from the date the subscription is paid through, so it covers every missed period first,
-    brings the service back, and cancels the unpaid renewal order(s) it paid for so the same month is
-    never chased twice.
+    fewer periods than that were asked for: a payment that leaves the service paused is not sold here.
+    Asking for `periods >= periods_owed` is the **pay everything owed** order: it extends from the date
+    the subscription is paid through, so it covers every missed period first, brings the service back,
+    and cancels the unpaid renewal order(s) it paid for so the same month is never chased twice.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -165,14 +164,13 @@ def sync(
 
     Requires `billing.payment.manage`. `422` carries a `code` in its details: `TOO_FEW` / `TOO_MANY`
     (outside the allowed range), `NOT_PREPAYABLE` (ended, comped or free), `RAIL_NOT_SUPPORTED` (billed
-    by PayPal and PayPal cannot be reached to cancel the agreement; P1-085: when it can, the paid
-    prepayment cancels the agreement first and the plan then renews by invoice), `ORDER_IN_FLIGHT`, or
+    by PayPal and PayPal cannot be reached to cancel the agreement,: when it can, the paid prepayment
+    cancels the agreement first and the plan then renews by invoice), `ORDER_IN_FLIGHT`, or
     `ARREARS_OUTSTANDING` — the subscription owes missed periods (`Subscription.periods_owed` > 0) and
-    fewer periods than that were asked for: a payment that leaves the service paused is not sold here
-    (W43-107; s1014 R40). Asking for `periods >= periods_owed` is the **pay everything owed** order: it
-    extends from the date the subscription is paid through, so it covers every missed period first,
-    brings the service back, and cancels the unpaid renewal order(s) it paid for so the same month is
-    never chased twice.
+    fewer periods than that were asked for: a payment that leaves the service paused is not sold here.
+    Asking for `periods >= periods_owed` is the **pay everything owed** order: it extends from the date
+    the subscription is paid through, so it covers every missed period first, brings the service back,
+    and cancels the unpaid renewal order(s) it paid for so the same month is never chased twice.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -219,14 +217,13 @@ async def asyncio_detailed(
 
     Requires `billing.payment.manage`. `422` carries a `code` in its details: `TOO_FEW` / `TOO_MANY`
     (outside the allowed range), `NOT_PREPAYABLE` (ended, comped or free), `RAIL_NOT_SUPPORTED` (billed
-    by PayPal and PayPal cannot be reached to cancel the agreement; P1-085: when it can, the paid
-    prepayment cancels the agreement first and the plan then renews by invoice), `ORDER_IN_FLIGHT`, or
+    by PayPal and PayPal cannot be reached to cancel the agreement,: when it can, the paid prepayment
+    cancels the agreement first and the plan then renews by invoice), `ORDER_IN_FLIGHT`, or
     `ARREARS_OUTSTANDING` — the subscription owes missed periods (`Subscription.periods_owed` > 0) and
-    fewer periods than that were asked for: a payment that leaves the service paused is not sold here
-    (W43-107; s1014 R40). Asking for `periods >= periods_owed` is the **pay everything owed** order: it
-    extends from the date the subscription is paid through, so it covers every missed period first,
-    brings the service back, and cancels the unpaid renewal order(s) it paid for so the same month is
-    never chased twice.
+    fewer periods than that were asked for: a payment that leaves the service paused is not sold here.
+    Asking for `periods >= periods_owed` is the **pay everything owed** order: it extends from the date
+    the subscription is paid through, so it covers every missed period first, brings the service back,
+    and cancels the unpaid renewal order(s) it paid for so the same month is never chased twice.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -276,14 +273,13 @@ async def asyncio(
 
     Requires `billing.payment.manage`. `422` carries a `code` in its details: `TOO_FEW` / `TOO_MANY`
     (outside the allowed range), `NOT_PREPAYABLE` (ended, comped or free), `RAIL_NOT_SUPPORTED` (billed
-    by PayPal and PayPal cannot be reached to cancel the agreement; P1-085: when it can, the paid
-    prepayment cancels the agreement first and the plan then renews by invoice), `ORDER_IN_FLIGHT`, or
+    by PayPal and PayPal cannot be reached to cancel the agreement,: when it can, the paid prepayment
+    cancels the agreement first and the plan then renews by invoice), `ORDER_IN_FLIGHT`, or
     `ARREARS_OUTSTANDING` — the subscription owes missed periods (`Subscription.periods_owed` > 0) and
-    fewer periods than that were asked for: a payment that leaves the service paused is not sold here
-    (W43-107; s1014 R40). Asking for `periods >= periods_owed` is the **pay everything owed** order: it
-    extends from the date the subscription is paid through, so it covers every missed period first,
-    brings the service back, and cancels the unpaid renewal order(s) it paid for so the same month is
-    never chased twice.
+    fewer periods than that were asked for: a payment that leaves the service paused is not sold here.
+    Asking for `periods >= periods_owed` is the **pay everything owed** order: it extends from the date
+    the subscription is paid through, so it covers every missed period first, brings the service back,
+    and cancels the unpaid renewal order(s) it paid for so the same month is never chased twice.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

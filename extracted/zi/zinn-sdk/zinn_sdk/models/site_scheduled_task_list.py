@@ -30,7 +30,7 @@ class SiteScheduledTaskList:
             this reports what the customer may use, and the two differ whenever a plan sells less than the package template
             happens to permit.
         permitted (bool): Whether this site may have scheduled tasks at all: the plan includes them AND the account is a
-            paying one (trials and unpaid accounts are refused, s1014 row 85).
+            paying one (trials and unpaid accounts are refused).
         unavailable_reason (SiteScheduledTaskListUnavailableReason): Why `permitted` is false. `plan` = the plan
             excludes scheduled tasks; `not_paying` = a trial or an account with no payment yet (create, enable and run now
             answer `422` with `refusal.cron.paidOnly`; existing jobs are written off on the server until the account pays,

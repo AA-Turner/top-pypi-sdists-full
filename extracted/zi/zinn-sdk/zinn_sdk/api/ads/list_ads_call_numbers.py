@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsCallNumberList | Error]:
-    """The ad account's Zinn® tracking numbers and their prices (za-160).
+    """The ad account's Zinn® tracking numbers and their prices.
 
      Gated on `ads.view`. Numbers held, ordering or releasing (released and failed ones are left out),
     the per-minute price of a forwarded call, the account's number cap and the `pool_key` the customer's
@@ -110,7 +110,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsCallNumberList | Error | None:
-    """The ad account's Zinn® tracking numbers and their prices (za-160).
+    """The ad account's Zinn® tracking numbers and their prices.
 
      Gated on `ads.view`. Numbers held, ordering or releasing (released and failed ones are left out),
     the per-minute price of a forwarded call, the account's number cap and the `pool_key` the customer's
@@ -139,7 +139,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsCallNumberList | Error]:
-    """The ad account's Zinn® tracking numbers and their prices (za-160).
+    """The ad account's Zinn® tracking numbers and their prices.
 
      Gated on `ads.view`. Numbers held, ordering or releasing (released and failed ones are left out),
     the per-minute price of a forwarded call, the account's number cap and the `pool_key` the customer's
@@ -171,7 +171,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsCallNumberList | Error | None:
-    """The ad account's Zinn® tracking numbers and their prices (za-160).
+    """The ad account's Zinn® tracking numbers and their prices.
 
      Gated on `ads.view`. Numbers held, ordering or releasing (released and failed ones are left out),
     the per-minute price of a forwarded call, the account's number cap and the `pool_key` the customer's

@@ -20,7 +20,7 @@ import tempfile
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -30,6 +30,7 @@ from cayu.cli._generator_transaction import (
     generator_planning_guard,
     recover_generator_transaction,
 )
+from cayu.cli._release_check import project_requires_newer_cayu
 from cayu.cli.generate import (
     GENERATOR_PLAN_SCHEMA_VERSION,
     GeneratorApplyError,
@@ -53,11 +54,13 @@ from cayu.cli.scaffold_check import _scaffold_contract
 from cayu.cli.scaffold_ci import generated_ci_choice
 from cayu.cli.scaffold_convention import _creation_command, local_database_path
 from cayu.cli.scaffold_plan import (
+    UNKNOWN_NAME_CODES,
     ApplicationPlan,
     ScaffoldPlanError,
-    declared_capabilities,
+    declared_plan,
+    newer_cayu_may_own,
+    newer_cayu_may_read,
     normalize_application_plan,
-    preset_spec,
 )
 from cayu.workspaces.local import LocalWorkspace
 
@@ -134,6 +137,13 @@ def _failure(code: str, message: str, output_format: str) -> int:
     return 2
 
 
+def _with_newer_cayu(reason: str, root: Path, document: Mapping[str, object]) -> str:
+    """*reason*, followed by the newer Cayu the project requires and how to update to it."""
+
+    newer = project_requires_newer_cayu(root, document)
+    return reason if newer is None else f"{reason}. {newer.describe()} {newer.hint}"
+
+
 def _manual(reason: str, *, path: str = "pyproject.toml") -> PresetConversionPlan:
     return PresetConversionPlan(
         status="manual_action_required",
@@ -164,8 +174,12 @@ def plan_preset_conversion(
             "there is no [tool.cayu.scaffold] contract; only projects created by "
             "`cayu new` can be converted"
         )
-    if contract.get("convention") != 1:
-        return _manual(f"scaffold convention {contract.get('convention')!r} is not supported")
+    convention = contract.get("convention")
+    if convention != 1:
+        reason = f"scaffold convention {convention!r} is not supported"
+        if newer_cayu_may_own(convention):
+            reason = _with_newer_cayu(reason, root, document)
+        return _manual(reason)
     project_table = document.get("project")
     name = project_table.get("name") if isinstance(project_table, Mapping) else None
     if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
@@ -186,9 +200,15 @@ def plan_preset_conversion(
         None if agents_md is None else agents_md.decode("utf-8", errors="replace")
     )
     try:
-        source = _declared_plan(contract, name=name, agent_name=declared_agent_name, ci=ci)
+        source = declared_plan(contract, name=name, agent_name=declared_agent_name, ci=ci)
     except ScaffoldPlanError as exc:
-        return _manual(f"the declared scaffold plan is invalid: {exc}")
+        if exc.code in UNKNOWN_NAME_CODES:
+            reason = f"the declared scaffold plan names something this Cayu doesn't know: {exc}"
+        else:
+            reason = f"the declared scaffold plan is invalid: {exc}"
+        if newer_cayu_may_read(exc.code):
+            reason = _with_newer_cayu(reason, root, document)
+        return _manual(reason)
     try:
         target = normalize_application_plan(
             name=name,
@@ -381,37 +401,6 @@ def render_preset_conversion(plan: PresetConversionPlan, *, applied: bool) -> st
         lines.append("Verify:")
         lines.extend(f"  {command}" for command in plan.verification_commands)
     return "\n".join(lines)
-
-
-def _declared_plan(
-    contract: Mapping[str, object], *, name: str, agent_name: str, ci: str
-) -> ApplicationPlan:
-    for field in ("preset", "provider", "execution"):
-        if type(contract.get(field)) is not str:
-            raise ScaffoldPlanError("invalid_" + field, f"{field} must be a string")
-    recorded = contract.get("capabilities")
-    if not isinstance(recorded, list) or any(type(item) is not str for item in recorded):
-        raise ScaffoldPlanError("invalid_capabilities", "capabilities must be a list of strings")
-    preset = cast("str", contract["preset"])
-    defaults = set(preset_spec(preset).default_capabilities)
-    recorded = list(declared_capabilities(preset, cast("list[str]", recorded)))
-    selected = set(recorded)
-    plan = normalize_application_plan(
-        name=name,
-        agent_name=agent_name,
-        preset=preset,
-        provider=cast("str", contract["provider"]),
-        execution=cast("str", contract["execution"]),
-        with_capabilities=tuple(sorted(selected - defaults)),
-        without_capabilities=tuple(sorted(defaults - selected)),
-        ci=ci,
-    )
-    if list(plan.capabilities) != recorded:
-        raise ScaffoldPlanError(
-            "capabilities_not_normalized",
-            "capabilities must match the normalized selected plan",
-        )
-    return plan
 
 
 def _declared_agent_name(root: Path) -> str | None:

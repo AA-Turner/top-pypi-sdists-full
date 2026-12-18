@@ -14,9 +14,9 @@ T = TypeVar("T", bound="SiteRegionMoveDnsRecordType0")
 
 @_attrs_define
 class SiteRegionMoveDnsRecordType0:
-    """ANS-056: the one record the customer must set at their DNS host for a move whose DNS is held elsewhere; null for
-    every other move. `value` is the new box's address, the same one the move waits to see on public DNS.
-    `waiting_since` is set once the new copy is ready and the move waits; `seen_at` once public DNS answered it.
+    """The one record the customer must set at their DNS host for a move whose DNS is held elsewhere; null for every other
+    move. `value` is the new box's address, the same one the move waits to see on public DNS. `waiting_since` is set
+    once the new copy is ready and the move waits; `seen_at` once public DNS answered it.
 
         Attributes:
             type_ (SiteRegionMoveDnsRecordType0Type):

@@ -75,9 +75,9 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Withdraw the site access given to support on this ticket.
 
-     The customer takes back the "give support access" consent (s1014 L39). Staff can no longer open the
-    site from this ticket. Idempotent — withdrawing twice is `204` both times. Closing the ticket
-    withdraws it too. Requires `tickets.reply`; a grant on another ticket is a `404`.
+     The customer takes back the "give support access" consent. Staff can no longer open the site from
+    this ticket. Idempotent — withdrawing twice is `204` both times. Closing the ticket withdraws it
+    too. Requires `tickets.reply`; a grant on another ticket is a `404`.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -113,9 +113,9 @@ def sync(
 ) -> Any | Error | None:
     """Withdraw the site access given to support on this ticket.
 
-     The customer takes back the "give support access" consent (s1014 L39). Staff can no longer open the
-    site from this ticket. Idempotent — withdrawing twice is `204` both times. Closing the ticket
-    withdraws it too. Requires `tickets.reply`; a grant on another ticket is a `404`.
+     The customer takes back the "give support access" consent. Staff can no longer open the site from
+    this ticket. Idempotent — withdrawing twice is `204` both times. Closing the ticket withdraws it
+    too. Requires `tickets.reply`; a grant on another ticket is a `404`.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -146,9 +146,9 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Withdraw the site access given to support on this ticket.
 
-     The customer takes back the "give support access" consent (s1014 L39). Staff can no longer open the
-    site from this ticket. Idempotent — withdrawing twice is `204` both times. Closing the ticket
-    withdraws it too. Requires `tickets.reply`; a grant on another ticket is a `404`.
+     The customer takes back the "give support access" consent. Staff can no longer open the site from
+    this ticket. Idempotent — withdrawing twice is `204` both times. Closing the ticket withdraws it
+    too. Requires `tickets.reply`; a grant on another ticket is a `404`.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -182,9 +182,9 @@ async def asyncio(
 ) -> Any | Error | None:
     """Withdraw the site access given to support on this ticket.
 
-     The customer takes back the "give support access" consent (s1014 L39). Staff can no longer open the
-    site from this ticket. Idempotent — withdrawing twice is `204` both times. Closing the ticket
-    withdraws it too. Requires `tickets.reply`; a grant on another ticket is a `404`.
+     The customer takes back the "give support access" consent. Staff can no longer open the site from
+    this ticket. Idempotent — withdrawing twice is `204` both times. Closing the ticket withdraws it
+    too. Requires `tickets.reply`; a grant on another ticket is a `404`.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

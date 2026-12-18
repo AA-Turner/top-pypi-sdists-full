@@ -19,8 +19,8 @@ class SocialAiModelPicker:
     """
     Attributes:
         org_id (UUID):
-        markup (str): Decimal string
-        credit_usd (str): One credit at the largest pack
+        markup (str): Decimal string, the approved 3x.
+        credit_usd (str): One credit at the largest pack, decimal string.
         jobs (list[SocialAiModelJob]):
     """
 

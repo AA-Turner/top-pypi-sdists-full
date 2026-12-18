@@ -14,7 +14,7 @@ class ModelObject(UniversalBaseModel):
     owned_by: str
     access: typing.Optional[ModelObjectAccess] = pydantic.Field(default=None)
     """
-    How the model is offered. `"provisioned"`: Provisioned Throughput, enabled per organisation (without access, `deepseekv4-pro` returns `400` and the others return `404` and aren't listed). `"standard"`: serverless, any API key can call it.
+    How the model is offered. `"provisioned"`: Provisioned Throughput, enabled per organisation (without access, `deepseekv4-pro` returns `400` and `kimi-k3.1-pro` returns `404` and isn't listed). `"standard"`: serverless, any API key can call it.
     """
 
     if IS_PYDANTIC_V2:

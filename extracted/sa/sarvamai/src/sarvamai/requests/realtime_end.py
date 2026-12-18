@@ -7,8 +7,10 @@ import typing_extensions
 
 class RealtimeEndParams(typing_extensions.TypedDict):
     """
-    Gracefully ends the session. The server finalizes any pending utterance
-    and closes the connection.
+    Gracefully ends the session. The server finalizes any pending utterance,
+    sends the remaining transcripts, and then sends `session.end`. The server
+    does not close the socket: close it from your client after you receive
+    `session.end`.
     """
 
     event: typing.Literal["end"]

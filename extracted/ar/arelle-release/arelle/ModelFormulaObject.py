@@ -2217,9 +2217,22 @@ class ModelInstantDuration(ModelFilter):
             facts: set[ModelFact],
             cmplmt: bool
         ) -> set[ModelFact]:
-        otherFact = xpCtx.inScopeVars.get(self.variable)  # type: ignore[arg-type]
-        if (otherFact is not None and isinstance(otherFact, ModelFact) and otherFact.isItem and
-            otherFact.context is not None and otherFact.context.isStartEndPeriod):
+        # flatten because a fallback value binding holds the whole XPath result stack, e.g. [[fact]]
+        otherValues = xpCtx.flattenSequence(xpCtx.inScopeVars.get(self.variable))  # type: ignore[arg-type]
+        otherFact = (xpCtx.modelItem(otherValues[0])
+                     if len(otherValues) == 1 and isinstance(otherValues[0], ModelObject) else None)
+        if otherFact is None:
+            # xfi:period($#variable) accepts only a single item fact (e.g. not a fallback value 0), otherwise
+            # err:XPTY0004 (Period Filters 1.0, 2.6). It is the right operand of an `and` whose left operand is
+            # xfi:is-instant-period(.), which Arelle short-circuits, so it is only evaluated for instant candidates.
+            if any(fact.isItem and fact.context is not None and fact.context.isInstantPeriod for fact in facts):
+                raise XPathContext.XPathException(
+                    xpCtx, "err:XPTY0004",  # type: ignore[arg-type]
+                    _("Instant-duration filter variable {0} must be bound to a single item fact, found {1}").format(
+                        self.variable, otherValues
+                    )
+                )
+        elif otherFact.context is not None and otherFact.context.isStartEndPeriod:
             if self.boundary == "start":
                 otherDatetime = otherFact.context.startDatetime
             else:
@@ -2228,7 +2241,7 @@ class ModelInstantDuration(ModelFilter):
                        if cmplmt ^ (fact.isItem and (fact.context is not None and
                                                      fact.context.isInstantPeriod and
                                                      fact.context.instantDatetime == otherDatetime)))
-        return facts  # couldn't filter
+        return facts if cmplmt else set()
 
     @property
     def propertyView(self) -> tuple[tuple[str, str | QName | None], ...]:  # type: ignore[override]

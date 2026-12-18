@@ -1379,6 +1379,67 @@ def wire():
         yield recorder
 
 
+def questions(original, current, weights, examples, max_questions, *, task_context, lms=None):
+    return [{"name": "hint", "instructions": "Is there a hint?"}]
+
+
+@pytest.mark.parametrize("name", ["reanchor", "side_questions"])
+def test_decision_optimizer_wire(wire, name):
+    wire.answer(
+        "POST",
+        201,
+        {
+            "optimization_id": "op_1",
+            "status": "awaiting_data",
+            "upload_url": "http://localhost:3000/api/v1/optimizations/op_1/bundle",
+            "upload_method": "PUT",
+        },
+    )
+    wire.answer("PUT", 204, {})
+    wire.answer("GET", 200, {"status": "completed", "result_deployment_id": "dep-B", "best_score": 0.5})
+    side = name == "side_questions"
+    _sdk().optimize_deployment(
+        "d_0123456789ab",
+        optimizer=name,
+        trainset=_examples()[0],
+        metric=scalar_metric,
+        proposer=questions if side else None,
+        poll_interval=0,
+    )
+    post, upload, poll = wire.requests
+    assert post.url.path.endswith(f"/optimize/{name}")
+    assert poll.url.path.endswith(f"/optimize/{name}/op_1")
+    assert json.loads(post.content)["config"] == (
+        {"max_proposals": 3, "reflection_minibatch_size": 60, "check_fraction": 0.5, "n_folds": 5, "seed": 0}
+        if side
+        else {}
+    )
+    with zipfile.ZipFile(io.BytesIO(upload.content)) as bundle:
+        assert not bundle.read("valset.ndjson").strip()
+        assert ("proposer.py" in bundle.namelist()) == side
+
+
+@pytest.mark.parametrize(
+    "name,kwargs,key",
+    [
+        ("reanchor", {"proposer": questions}, "proposer"),
+        ("reanchor", {"reflection_lm": "openai/gpt-4o"}, "reflection"),
+        ("reanchor", {"max_proposals": 1}, "max_proposals"),
+        ("side_questions", {}, "proposer"),
+        ("side_questions", {"config": {"dataset_metric": True}}, "dataset_metric"),
+        ("side_questions", {"config": {"checkset": []}}, "checkset"),
+        ("side_questions", {"config": {"class_weight": {0: -1}}, "proposer": questions}, "class_weight"),
+        ("side_questions", {"auto": "light"}, "auto"),
+    ],
+)
+def test_decision_optimizer_refuses_unsupported_settings(wire, name, kwargs, key):
+    with pytest.raises(ValueError, match=key):
+        _sdk().optimize_deployment(
+            "d_0123456789ab", optimizer=name, trainset=_examples()[0], metric=scalar_metric, **kwargs
+        )
+    assert not wire.requests
+
+
 class TestContinueOptimization:
     """``continue_optimization`` starts a run from one candidate of a completed run.
 

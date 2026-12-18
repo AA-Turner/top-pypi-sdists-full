@@ -20,7 +20,7 @@ T = TypeVar("T", bound="MarketplaceManagedSaleState")
 
 @_attrs_define
 class MarketplaceManagedSaleState:
-    """the managed-sale add-on for one listing. `price` is the catalogue row in the caller's currency (integer minor
+    """The managed-sale add-on for one listing. `price` is the catalogue row in the caller's currency (integer minor
     units). `eligible` is `offered` and no `reason`; `reason` is why this listing does not qualify (`notBusiness`,
     `listingClosed`, `noPrice`, `fxUnavailable`, `dealDeskInstead`, `alreadyBought`). `purchase` is the listing's
     managed sale that still counts, or null.

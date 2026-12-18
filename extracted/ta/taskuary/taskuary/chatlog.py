@@ -520,7 +520,11 @@ def _read(store, tid: int, level: str = None, ending: bool = False, also=None, c
     # ...read on one reader snapshot, and built after it, never under the writer's lock (store.pinned_read): `also`, what else must be read
     # in the same view (serve: what waits by the box)
     with store.pinned_read():
-        rows = store._rows('SELECT * FROM chatlog WHERE TaskId=? ORDER BY Id', (int(tid),))
+        # Older logs filed both the reopen reason and the status transition as presses.
+        # Match the reason by audit ID so even two real reopens in one second stay distinct.
+        rows = store._rows("SELECT * FROM chatlog WHERE TaskId=? AND (Kind!='press' OR Key NOT IN "
+                           "(SELECT 'p:' || Id FROM audit WHERE EntityType='task' AND EntityId=? AND Action='reopen')) "
+                           "ORDER BY Id", (int(tid), int(tid)))
         side = also() if also else None
     kids, kept, out, turns = {}, {}, [], {}
     w = waits_from(rows)[0]
@@ -1625,6 +1629,10 @@ def _advance(store, tid: int) -> None:
             if st == 'pending' and b.get('what') != 'batch' and (w := _card(rv).get('was')) and _words(b) != _words(_card(rv)): update(store, tid, k, was=w)
             if st == 'pending' and rv['ReviewId'] in q['past']: st = 'passed'
             if rv['ReviewId'] in steps: st = 'pending'                  # ...its step handed to him on a page is the card's next press
+            # The worker read reviews before it read the chat rows. A decision in
+            # between must not be undone by that older pending snapshot.
+            if st == 'pending' and r['State'] != st and rv['ReviewId'] not in steps:
+                if (store.get_review(rv['ReviewId']) or {}).get('Status') not in ('pending', 'held'): continue
             # ...and its words as its review now says them: the text a card kept while it waited is not the dismissed card's (a tracker comment
             # dismissed kept its waiting `was`, and the page swapped its own card for "Not sent" - macOS CI, whichever beat wrote it first)
             if st != r['State']: update(store, tid, k, state=st, **({'was': _card(rv).get('was')} if st == 'rejected' and b.get('what') != 'batch' else {}), **({'decided': rv['DecidedAt']} if rv.get('DecidedAt') else {}))

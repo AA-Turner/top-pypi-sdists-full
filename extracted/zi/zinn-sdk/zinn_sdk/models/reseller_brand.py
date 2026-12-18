@@ -52,8 +52,8 @@ class ResellerBrand:
         sending_domain_status (str): The provider's own status word, for display. Never branch on it.
         sending_domain_records (list[BrandDnsRecord]):
         client_developer_tools (bool | Unset): Whether your clients see the developer tools (off by default).
-        panel_hostname_claim (BrandHostnameClaim | None | Unset): A hostname asked for and not yet proven (za-24), with
-            the TXT record that proves it; `null` when there is none.
+        panel_hostname_claim (BrandHostnameClaim | None | Unset): A hostname asked for and not yet proven, with the TXT
+            record that proves it; `null` when there is none.
         palette (ResellerBrandPalette | Unset): Named design-system colour tokens, `{token: "#rrggbb"}`, over the closed
             set in `palette_tokens`.
 
@@ -86,8 +86,8 @@ class ResellerBrand:
             constraints differ: mail clients render on a light background whatever the reader's theme, block SVG, and give
             no control over scaling.
         email_logo_url (str | Unset):
-        dns_nameservers (list[str] | Unset): Deprecated and no longer used for anything (P5-160). Always empty for a
-            brand saved since 2026-11-28. A reseller's own nameservers are `GET /v1/reseller/nameservers`.
+        dns_nameservers (list[str] | Unset): Deprecated and no longer used for anything. Always empty for a brand saved
+            since 2026-11-28. A reseller's own nameservers are `GET /v1/reseller/nameservers`.
         font_catalogue (list[ResellerBrandFontCatalogueItem] | Unset): The typefaces you may pick, served **with** the
             value so a new one appears in your picker on deploy rather than when somebody remembers to update the app too.
         layout_options (ResellerBrandLayoutOptions | Unset): The allowed values for each layout choice, keyed by field

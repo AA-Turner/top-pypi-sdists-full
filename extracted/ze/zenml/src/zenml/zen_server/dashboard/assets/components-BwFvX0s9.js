@@ -1,0 +1,1 @@
+import{ir as e,u as t}from"./index-B83b_YZi.js";var n=e();function r(){return(0,n.jsx)(t,{section:`components`})}export{r as component};

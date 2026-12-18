@@ -43,7 +43,7 @@ from ..metrics import BUILT_IN_METRICS
 # seed field is bounded by MAX_SEED, as its constructor's check_seed is.
 from ..seed import MAX_SEED
 from dataclasses import dataclass, replace
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from typing import Any, Literal, Optional
 
 __all__ = [
@@ -73,7 +73,6 @@ __all__ = [
     "TRAFFIC_LIGHT_STATES",
     "TRUTHY_VALUES",
     "FALSY_VALUES",
-    "is_checked",
     "read_bool",
     "action_specs",
     "binding_specs",
@@ -167,9 +166,7 @@ INT_LIST_KINDS: tuple[FieldKind, ...] = ("int_list", "lanelet_list")
 #: would promise that a search fills the whole set.
 SEARCHABLE_LANELET_KINDS: frozenset[str] = frozenset({"lanelet"})
 
-#: Values a checked HTML checkbox may submit, and the strings a hand-edited
-#: document may spell a ``bool`` field with.  One set, so form parsing and
-#: document coercion cannot drift on what counts as true.
+#: The strings a hand-edited document may spell a true ``bool`` field with.
 TRUTHY_VALUES = frozenset({"1", "true", "on", "yes"})
 
 #: The strings that spell false, the counterpart of :data:`TRUTHY_VALUES`.
@@ -177,17 +174,6 @@ TRUTHY_VALUES = frozenset({"1", "true", "on", "yes"})
 #: nothing else: anything outside both (``"ture"``, ``"enabled"``, ``"2"``) is
 #: a validation error, never a quiet ``False`` (#1459).
 FALSY_VALUES = frozenset({"0", "false", "off", "no"})
-
-
-def is_checked(form: Mapping[str, Any], name: str) -> bool:
-    """Return whether a checkbox named *name* was submitted as checked.
-
-    An unchecked HTML checkbox submits nothing, so a missing field is
-    unchecked; a present one is checked when it spells one of
-    :data:`TRUTHY_VALUES`.  The editor's routes and its service read their
-    checkboxes through this one function.
-    """
-    return str(form.get(name, "")).lower() in TRUTHY_VALUES
 
 
 def read_bool(value: Any) -> Optional[bool]:
@@ -2416,6 +2402,33 @@ _ADVERSITY_KINDS: tuple[SelectOption, ...] = (
     SelectOption("merge", "Cut off a merge"),
 )
 
+#: The route pose a construction zone's lane is measured from, in place of
+#: its lanelet: a logical scenario places the zone on its route, on any map.
+_ZONE_ROUTE_POSE = BuiltArgument(
+    kwarg="route_pose",
+    target="..trajectory.authoring:authored_route_pose",
+    parts=(BuiltPart(args=(("route_vertex", "route_pose"),)),),
+)
+
+
+def _zone_route_pose_field(what: str) -> FieldSpec:
+    """A construction zone card's ``route_pose`` field; *what* names what its
+    start and end are (the work, the approach)."""
+    return FieldSpec(
+        name="route_pose",
+        label="Route pose",
+        kind="route_trajectory",
+        default=None,
+        required=False,
+        help=(
+            "Where the lane is measured from, as one lane route vertex "
+            "('lane ds=... d_lane=... anchor=...', as Route vertices take "
+            "them), placed on the scenario's route when the zone appears; it "
+            f"takes the place of the lanelet, and {what} count from it."
+        ),
+    )
+
+
 _CONSTRUCTION_SETTINGS = (
     "construction_type",
     "spacing",
@@ -2448,14 +2461,19 @@ register_action_spec(
                     ),
                 ),
             ),
+            _ZONE_ROUTE_POSE,
         ),
         fields=(
+            _zone_route_pose_field("the work's start and end"),
             FieldSpec(
                 name="lanelet_id",
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                help="The lane the zone is on is measured from this lanelet's start.",
+                help=(
+                    "The lane the zone is on is measured from this lanelet's "
+                    "start. Not needed with a route pose."
+                ),
             ),
             FieldSpec(
                 name="start_s",
@@ -2642,14 +2660,19 @@ register_action_spec(
                     ),
                 ),
             ),
+            _ZONE_ROUTE_POSE,
         ),
         fields=(
+            _zone_route_pose_field("the approach's start and the intersection"),
             FieldSpec(
                 name="lanelet_id",
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                help="The approach is measured from this lanelet's start.",
+                help=(
+                    "The approach is measured from this lanelet's start. Not "
+                    "needed with a route pose."
+                ),
             ),
             FieldSpec(
                 name="start_s",
@@ -3188,6 +3211,19 @@ register_action_spec(
                 required=False,
                 unit="m",
                 help="Or for this far before arriving (needs a final speed).",
+            ),
+            FieldSpec(
+                name="lead_time_s",
+                label="Ahead of the partner by",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="s",
+                help=(
+                    "Arrive this long before the partner reaches its point "
+                    "(negative: after it), timed from the partner's progress "
+                    "every tick. 0: together."
+                ),
             ),
             FieldSpec(
                 name="tolerance_m",
@@ -6055,9 +6091,9 @@ register_condition_spec(
                 default=None,
                 minimum=1,
                 help=(
-                    "Typed, not picked: the viewer's regulatory layer reports "
-                    "the linestring that draws a sign, not the id of the "
-                    "regulatory element itself."
+                    "Typed, not picked: a map's regulatory layer draws the "
+                    "linestring of a sign, not the id of the regulatory "
+                    "element itself."
                 ),
             ),
             FieldSpec(

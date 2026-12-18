@@ -79,7 +79,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsRuleRunsResponse200]:
-    """A rule's run log — every run, what it read and what it did (za-196).
+    """A rule's run log — every run, what it read and what it did.
 
      Gated on `ads.view`. Newest first, the last 90 days. Each run says how many campaigns it checked
     and, for every campaign that met the condition, the reading and the outcome: `applied` / `queued`
@@ -116,7 +116,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsRuleRunsResponse200 | None:
-    """A rule's run log — every run, what it read and what it did (za-196).
+    """A rule's run log — every run, what it read and what it did.
 
      Gated on `ads.view`. Newest first, the last 90 days. Each run says how many campaigns it checked
     and, for every campaign that met the condition, the reading and the outcome: `applied` / `queued`
@@ -148,7 +148,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsRuleRunsResponse200]:
-    """A rule's run log — every run, what it read and what it did (za-196).
+    """A rule's run log — every run, what it read and what it did.
 
      Gated on `ads.view`. Newest first, the last 90 days. Each run says how many campaigns it checked
     and, for every campaign that met the condition, the reading and the outcome: `applied` / `queued`
@@ -183,7 +183,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsRuleRunsResponse200 | None:
-    """A rule's run log — every run, what it read and what it did (za-196).
+    """A rule's run log — every run, what it read and what it did.
 
      Gated on `ads.view`. Newest first, the last 90 days. Each run says how many campaigns it checked
     and, for every campaign that met the condition, the reading and the outcome: `applied` / `queued`

@@ -86,7 +86,7 @@ def sync_detailed(
 ) -> Response[Error]:
     """Download several invoices or credit notes as one zip of PDFs.
 
-     ANS-068. Each document in the zip is the same file `getInvoiceDocument` serves, in the same language
+     Each document in the zip is the same file `getInvoiceDocument` serves, in the same language
     (`?locale=` or the account's own, bounded per document's organisation). At most 25 documents per
     request: the dashboard splits a larger selection into several requests, one zip each. ⛔ All or
     nothing on scope: one id the caller cannot read is a `404` for the whole request, so the endpoint is
@@ -124,7 +124,7 @@ def sync(
 ) -> Error | None:
     """Download several invoices or credit notes as one zip of PDFs.
 
-     ANS-068. Each document in the zip is the same file `getInvoiceDocument` serves, in the same language
+     Each document in the zip is the same file `getInvoiceDocument` serves, in the same language
     (`?locale=` or the account's own, bounded per document's organisation). At most 25 documents per
     request: the dashboard splits a larger selection into several requests, one zip each. ⛔ All or
     nothing on scope: one id the caller cannot read is a `404` for the whole request, so the endpoint is
@@ -157,7 +157,7 @@ async def asyncio_detailed(
 ) -> Response[Error]:
     """Download several invoices or credit notes as one zip of PDFs.
 
-     ANS-068. Each document in the zip is the same file `getInvoiceDocument` serves, in the same language
+     Each document in the zip is the same file `getInvoiceDocument` serves, in the same language
     (`?locale=` or the account's own, bounded per document's organisation). At most 25 documents per
     request: the dashboard splits a larger selection into several requests, one zip each. ⛔ All or
     nothing on scope: one id the caller cannot read is a `404` for the whole request, so the endpoint is
@@ -193,7 +193,7 @@ async def asyncio(
 ) -> Error | None:
     """Download several invoices or credit notes as one zip of PDFs.
 
-     ANS-068. Each document in the zip is the same file `getInvoiceDocument` serves, in the same language
+     Each document in the zip is the same file `getInvoiceDocument` serves, in the same language
     (`?locale=` or the account's own, bounded per document's organisation). At most 25 documents per
     request: the dashboard splits a larger selection into several requests, one zip each. ⛔ All or
     nothing on scope: one id the caller cannot read is a `404` for the whole request, so the endpoint is

@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsMeasurementHealth | Error]:
-    """Optimisation score, conversion goals, offline uploads and PMax automation (za-253).
+    """Optimisation score, conversion goals, offline uploads and PMax automation.
 
      Gated on `ads.view`. What the daily audit's measurement-health step stored for the caller's own
     connection, never a network call in the request: Google's optimisation score in basis points
@@ -115,7 +115,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsMeasurementHealth | Error | None:
-    """Optimisation score, conversion goals, offline uploads and PMax automation (za-253).
+    """Optimisation score, conversion goals, offline uploads and PMax automation.
 
      Gated on `ads.view`. What the daily audit's measurement-health step stored for the caller's own
     connection, never a network call in the request: Google's optimisation score in basis points
@@ -149,7 +149,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsMeasurementHealth | Error]:
-    """Optimisation score, conversion goals, offline uploads and PMax automation (za-253).
+    """Optimisation score, conversion goals, offline uploads and PMax automation.
 
      Gated on `ads.view`. What the daily audit's measurement-health step stored for the caller's own
     connection, never a network call in the request: Google's optimisation score in basis points
@@ -186,7 +186,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsMeasurementHealth | Error | None:
-    """Optimisation score, conversion goals, offline uploads and PMax automation (za-253).
+    """Optimisation score, conversion goals, offline uploads and PMax automation.
 
      Gated on `ads.view`. What the daily audit's measurement-health step stored for the caller's own
     connection, never a network call in the request: Google's optimisation score in basis points

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, override
@@ -107,7 +108,7 @@ def _is_return_self_or_cls(
     return all(preserves_type(value) for value in visitor.returns)
 
 
-def _block_can_fall_through(statements: list[ast.stmt]) -> bool:
+def _block_can_fall_through(statements: Sequence[ast.stmt]) -> bool:
     if not statements:
         return True
     match statements[-1]:
@@ -297,10 +298,14 @@ class PreferSelfTypeAnnotation(Rule):
             def _check_func(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
                 if not self.class_stack:
                     return
-                if node.name == "__init__" or _ruff_owns_self_annotation(node.name):
+                returns = node.returns
+                if returns is None or node.name == "__init__" or _ruff_owns_self_annotation(node.name):
                     return
                 current_class = self.class_stack[-1]
-                if node.name in scope_bound_names([member for member in current_class.body if member is not node]):
+                matched_name = _matched_enclosing_class_annotation(returns, current_class.name)
+                if matched_name is None or node.name in scope_bound_names(
+                    [member for member in current_class.body if member is not node]
+                ):
                     return
                 if id(current_class) in metaclass_ids or _is_final_class(current_class, imports):
                     return
@@ -313,22 +318,13 @@ class PreferSelfTypeAnnotation(Rule):
                 scope = _method_scope_facts(node)
                 if receiver is None or receiver in scope.bindings or scope.is_generator:
                     return
-                returns = node.returns
-                if returns is None:
-                    return
 
-                matched_name = _matched_enclosing_class_annotation(returns, current_class.name)
-
-                if (
-                    matched_name
-                    and _is_return_self_or_cls(
-                        node,
-                        receiver=receiver,
-                        is_classmethod=method_kind is _MethodKind.CLASS,
-                        allow_pydantic_constructors=_is_pydantic_model(current_class, imports),
-                    )
-                    and not is_suppressed(source_lines, returns.lineno, "SARJ078")
-                ):
+                if _is_return_self_or_cls(
+                    node,
+                    receiver=receiver,
+                    is_classmethod=method_kind is _MethodKind.CLASS,
+                    allow_pydantic_constructors=_is_pydantic_model(current_class, imports),
+                ) and not is_suppressed(source_lines, returns.lineno, "SARJ078"):
                     diags.append(
                         Diagnostic(
                             path=path,
@@ -694,7 +690,7 @@ def _is_metaclass_base(
     base: ast.expr,
     imports: ImportIndex,
     mutated_builtins: frozenset[str],
-    local_metaclasses: set[str],
+    local_metaclasses: Collection[str],
 ) -> bool:
     return (
         _is_builtin(base, "type", imports, mutated_builtins)
@@ -703,7 +699,7 @@ def _is_metaclass_base(
     )
 
 
-def _declared_metaclass_names(classes: list[ast.ClassDef]) -> set[str]:
+def _declared_metaclass_names(classes: Sequence[ast.ClassDef]) -> set[str]:
     return {
         node.name
         for node in classes
@@ -902,7 +898,10 @@ def _is_transparent_decorator(decorator: ast.expr, imports: ImportIndex) -> bool
 
 
 def _register_metaclass_subclasses(
-    classes: list[ast.ClassDef], imports: ImportIndex, mutated_builtins: frozenset[str], metaclass_type_names: set[str]
+    classes: Sequence[ast.ClassDef],
+    imports: ImportIndex,
+    mutated_builtins: frozenset[str],
+    metaclass_type_names: set[str],
 ) -> bool:
     changed = False
     for node in classes:

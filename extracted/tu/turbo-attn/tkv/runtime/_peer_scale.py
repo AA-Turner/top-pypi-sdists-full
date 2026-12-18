@@ -9,7 +9,8 @@ from __future__ import annotations
 from typing import Any
 
 #: Peer-scale tolerance: a cell's centroid abs-max may deviate from the
-#: median of its same-(side, bit-width) peers by at most this factor.
+#: median of its same-(side, bit-width) peers by at most this factor, unless
+#: the cell's own measurement clears it (:func:`_measured_sound`).
 #: The line has to sit above the ordinary per-layer spread of a healthy
 #: bundle and below the smallest defect this guard exists to catch — a
 #: codebook fitted at the wrong octave (0.5x/2x/4x/...). Each reported
@@ -38,10 +39,25 @@ def peer_scale_violations(store: dict, *, tol: float = PEER_SCALE_TOL) -> list[s
     return out
 
 
+def _measured_sound(cell: dict) -> bool:
+    """The fit measured this cell's served codebook no worse than the analytic one on its data.
+
+    The abs-max is the outermost centroid, which follows the extreme tail of a
+    layer's data: a heavy-tailed layer's sits well off its peers' while its
+    codebook is the right one for that data. A codebook fitted at the wrong
+    octave spans s times the data range at the same level count and loses
+    log2(s) bits, so on its own capture it reconstructs worse than the analytic
+    codebook. A cell with no such measurement is judged by its scale alone.
+    """
+    served, gauss = cell.get("served_mse"), cell.get("gauss_mse")
+    return served is not None and gauss is not None and float(served) <= float(gauss)
+
+
 def _peer_scale_violations(cents: dict, *, tol: float) -> list[str]:
     "Detect per-entry centroid scale outliers among peer layers."
     per_key: dict[tuple[str, Any], dict[str, float]] = {}
     per_key_mse: dict[tuple[str, Any], dict[str, float]] = {}
+    sound: set[tuple[str, str]] = set()
     for lid, block in cents.items():
         if not str(lid).isdigit() or not isinstance(block, dict):
             continue
@@ -53,6 +69,8 @@ def _peer_scale_violations(cents: dict, *, tol: float) -> list[str]:
                 continue
             group = (key, block.get("head_dim"))
             per_key.setdefault(group, {})[str(lid)] = max(abs(float(x)) for x in c)
+            if _measured_sound(cell):
+                sound.add((key, str(lid)))
             cm = cell.get("calib_mse")
             if cm is not None:
                 per_key_mse.setdefault(group, {})[str(lid)] = float(cm)
@@ -79,7 +97,7 @@ def _peer_scale_violations(cents: dict, *, tol: float) -> list[str]:
         boundary_lids = {min(per_layer, key=int), max(per_layer, key=int)}
         for lid, am in sorted(per_layer.items(), key=lambda kv: int(kv[0])):
             ratio = am / med
-            if ratio <= tol and ratio >= 1.0 / tol:
+            if (ratio <= tol and ratio >= 1.0 / tol) or (key, lid) in sound:
                 continue
             lid_mse = mse_peers.get(lid)
             if (

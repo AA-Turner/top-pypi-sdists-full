@@ -30,12 +30,12 @@ class TransferCandidate:
             names no organisation (the cart and order placement refuse it with
             `refusal.checkout.domainNotTransferableHere`). `MAIL_LIVE_ON_NAME` — no longer produced (mail does not refuse a
             connected name since XFERCONN, 2026-12-01); kept so older clients still render it. `NOT_PRICED` — we sell the
-            TLD but hold no transfer price in this currency. Read from the registry's own record (RDAP), before payment
-            (P6d-017): `LOCKED` — a client or server transfer lock is on; unlock it at the current registrar and check
-            again. `TOO_NEW` — registered under 60 days ago, and `RECENTLY_TRANSFERRED` — transferred under 60 days ago;
-            both carry `eligible_from`. `REDEMPTION` — in redemption or pending delete; the current registrar must restore
-            it first. `PREMIUM_NAME` — the registrar prices this name at a registry premium (P6d-003); the cart refuses it
-            on add with the same code, so it is refused here before anybody pays.
+            TLD but hold no transfer price in this currency. Read from the registry's own record (RDAP), before payment:
+            `LOCKED` — a client or server transfer lock is on; unlock it at the current registrar and check again. `TOO_NEW`
+            — registered under 60 days ago, and `RECENTLY_TRANSFERRED` — transferred under 60 days ago; both carry
+            `eligible_from`. `REDEMPTION` — in redemption or pending delete; the current registrar must restore it first.
+            `PREMIUM_NAME` — the registrar prices this name at a registry premium; the cart refuses it on add with the same
+            code, so it is refused here before anybody pays.
         amount_minor (int | None): What this name costs as the next line of a basket holding the eligible rows above it,
             priced the way the cart prices it: with the automatic free-transfer offer (its allowance for a never-paid
             account and its cost ceiling), so a row the confirm prices 0 says 0 here. A plan-included free transfer is

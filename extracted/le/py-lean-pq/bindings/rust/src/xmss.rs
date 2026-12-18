@@ -40,7 +40,7 @@ pub const SECRET_KEY_LEN: usize = SEED_LEN;
 /// Byte length of an encoded signature.
 ///
 /// ```text
-///     leaf index       4  (little-endian)
+///     leaf index       4  (big-endian)
 ///     randomizer      20
 ///     chain values  1600 = 80 * 20
 ///     path           640 = 32 * 20
@@ -63,7 +63,7 @@ const _: () = assert!(LOG_LIFETIME == LeafIndex::BITS as usize);
 const _: fn(UpstreamLeafIndex) -> LeafIndex = |index| index;
 const _: fn(UpstreamSecretKey) -> Seed = |seed| seed;
 
-/// A leanXMSS public key: a Merkle root and its public parameter.
+/// A leanXMSS public key: a public parameter and a Merkle root.
 ///
 /// Keys order by their encoded bytes, the order aggregate claims are sorted in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -86,7 +86,7 @@ impl PublicKey {
         Ok(Self(LeanXmssPublicKey::from_bytes(array)))
     }
 
-    /// Encodes the key as its root followed by its public parameter.
+    /// Encodes the key as its public parameter followed by its root.
     #[must_use]
     pub fn to_bytes(&self) -> [u8; PUBLIC_KEY_LEN] {
         self.0.to_bytes()
@@ -96,7 +96,7 @@ impl PublicKey {
     ///
     /// On Linux `x86_64` and `aarch64` this runs the proved verifier, whose wrapper uses
     /// `wrapperStackSize` bytes of stack below its entry (7344 on `x86_64`, 7216 on `aarch64`;
-    /// `formal/lean_sig_asm/XmssAsm/Statement/{X64,Arm}.lean`). A caller on a small custom stack
+    /// `formal/Bridge/XmssAsm/Statement/{X64,Arm}.lean`). A caller on a small custom stack
     /// also leaves headroom for its own frames and for the conversion frames of this method, which
     /// sit outside that budget.
     ///

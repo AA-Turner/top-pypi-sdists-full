@@ -24,7 +24,7 @@ class ComputeTrafficStatus:
         cap_gb_milli (int | None): C, this month's allowance (100 % on every screen).
         packs_sold (bool):
         reset_at (datetime.datetime): When the allowance resets and packs expire (UTC).
-        days_left (int): Whole days until reset_at
+        days_left (int): Whole days until reset_at, rounded up.
         stopped (bool): The traffic cap has powered this server off.
         run_out_at (datetime.datetime | None): Forecast run-out before the reset; null = on track or no forecast.
         hold (ComputeTrafficStopHoldSummary | None):

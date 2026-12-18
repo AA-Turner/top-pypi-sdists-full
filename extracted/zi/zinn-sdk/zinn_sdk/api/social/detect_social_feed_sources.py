@@ -75,17 +75,20 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SocialFeedDetectRequest,
 ) -> Response[Error | SocialFeedDetected]:
-    """Find what one of the organisation's hosted sites can auto-post from (products, posts, feeds, sitemap
-    pages) with its categories.
+    """Find what one of the organisation's hosted sites, or any shop address, can auto-post from (products,
+    posts, feeds, sitemap pages) with its categories.
 
      Works for any site we host: WordPress / WooCommerce (REST + Store API), Shopify-style
     `/products.json` stores, Joomla / Drupal / Ghost / Magento and other sites that advertise
-    RSS, Atom or JSON feeds, and static or Node sites through their XML sitemap. Only public
-    addresses of the customer's own site are read; nothing is stored. Add a returned source
+    RSS, Atom or JSON feeds, and static or Node sites through their XML sitemap. Instead of
+    a hosted site, `url` names ANY public shop (a Shopify or WooCommerce store hosted
+    elsewhere, row 30). Only public addresses are read; nothing is stored. Add a returned source
     with `createSocialFeed` (`url`, `site_id`, `source_kind`, chosen `categories`).
 
     Args:
-        body (SocialFeedDetectRequest):
+        body (SocialFeedDetectRequest): Give ONE of site_id (a site hosted with us) or url (any
+            public shop or site, e.g. a Shopify or WooCommerce store hosted elsewhere); neither is a
+            422 site_or_url.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -111,17 +114,20 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SocialFeedDetectRequest,
 ) -> Error | SocialFeedDetected | None:
-    """Find what one of the organisation's hosted sites can auto-post from (products, posts, feeds, sitemap
-    pages) with its categories.
+    """Find what one of the organisation's hosted sites, or any shop address, can auto-post from (products,
+    posts, feeds, sitemap pages) with its categories.
 
      Works for any site we host: WordPress / WooCommerce (REST + Store API), Shopify-style
     `/products.json` stores, Joomla / Drupal / Ghost / Magento and other sites that advertise
-    RSS, Atom or JSON feeds, and static or Node sites through their XML sitemap. Only public
-    addresses of the customer's own site are read; nothing is stored. Add a returned source
+    RSS, Atom or JSON feeds, and static or Node sites through their XML sitemap. Instead of
+    a hosted site, `url` names ANY public shop (a Shopify or WooCommerce store hosted
+    elsewhere, row 30). Only public addresses are read; nothing is stored. Add a returned source
     with `createSocialFeed` (`url`, `site_id`, `source_kind`, chosen `categories`).
 
     Args:
-        body (SocialFeedDetectRequest):
+        body (SocialFeedDetectRequest): Give ONE of site_id (a site hosted with us) or url (any
+            public shop or site, e.g. a Shopify or WooCommerce store hosted elsewhere); neither is a
+            422 site_or_url.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,17 +148,20 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SocialFeedDetectRequest,
 ) -> Response[Error | SocialFeedDetected]:
-    """Find what one of the organisation's hosted sites can auto-post from (products, posts, feeds, sitemap
-    pages) with its categories.
+    """Find what one of the organisation's hosted sites, or any shop address, can auto-post from (products,
+    posts, feeds, sitemap pages) with its categories.
 
      Works for any site we host: WordPress / WooCommerce (REST + Store API), Shopify-style
     `/products.json` stores, Joomla / Drupal / Ghost / Magento and other sites that advertise
-    RSS, Atom or JSON feeds, and static or Node sites through their XML sitemap. Only public
-    addresses of the customer's own site are read; nothing is stored. Add a returned source
+    RSS, Atom or JSON feeds, and static or Node sites through their XML sitemap. Instead of
+    a hosted site, `url` names ANY public shop (a Shopify or WooCommerce store hosted
+    elsewhere, row 30). Only public addresses are read; nothing is stored. Add a returned source
     with `createSocialFeed` (`url`, `site_id`, `source_kind`, chosen `categories`).
 
     Args:
-        body (SocialFeedDetectRequest):
+        body (SocialFeedDetectRequest): Give ONE of site_id (a site hosted with us) or url (any
+            public shop or site, e.g. a Shopify or WooCommerce store hosted elsewhere); neither is a
+            422 site_or_url.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -176,17 +185,20 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SocialFeedDetectRequest,
 ) -> Error | SocialFeedDetected | None:
-    """Find what one of the organisation's hosted sites can auto-post from (products, posts, feeds, sitemap
-    pages) with its categories.
+    """Find what one of the organisation's hosted sites, or any shop address, can auto-post from (products,
+    posts, feeds, sitemap pages) with its categories.
 
      Works for any site we host: WordPress / WooCommerce (REST + Store API), Shopify-style
     `/products.json` stores, Joomla / Drupal / Ghost / Magento and other sites that advertise
-    RSS, Atom or JSON feeds, and static or Node sites through their XML sitemap. Only public
-    addresses of the customer's own site are read; nothing is stored. Add a returned source
+    RSS, Atom or JSON feeds, and static or Node sites through their XML sitemap. Instead of
+    a hosted site, `url` names ANY public shop (a Shopify or WooCommerce store hosted
+    elsewhere, row 30). Only public addresses are read; nothing is stored. Add a returned source
     with `createSocialFeed` (`url`, `site_id`, `source_kind`, chosen `categories`).
 
     Args:
-        body (SocialFeedDetectRequest):
+        body (SocialFeedDetectRequest): Give ONE of site_id (a site hosted with us) or url (any
+            public shop or site, e.g. a Shopify or WooCommerce store hosted elsewhere); neither is a
+            422 site_or_url.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

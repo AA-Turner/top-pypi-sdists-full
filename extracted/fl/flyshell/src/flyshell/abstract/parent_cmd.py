@@ -1,5 +1,6 @@
 # src/flyshell/abstract/parent_cmd.py
 
+# TODO: Once command migration is complete, remove dual support
 from flyshell.abstract.base_cmd import BaseCmd
 from flyshell.descriptors import stderr, stdout
 
@@ -50,7 +51,7 @@ class ParentCmd(BaseCmd):
         if sub_name not in self._sub_registry:
             stderr.err(
                 f"Unknown subcommand '{sub_name}' for '{self.name}'. "
-                f"Use '{self.name} -h' or '--help' to see all valid subcommands."
+                f"Use '{self.name} -h' or '--help' to see all valid subcommands.\n"
             )
             return 1
         target = self._sub_registry[sub_name]
@@ -60,7 +61,24 @@ class ParentCmd(BaseCmd):
         if len(sub_args) < target.min_args:
             err_msg = f"'{self.name} {target.name}' requires at least {target.min_args} argument(s)."
             if target.options:
-                err_msg += f" Accepted arguments: {target.options}"
+                err_msg += f" Accepted arguments: {target.options}.\n"
             stderr.err(err_msg)
             return 1
-        return target.execute(sub_args)
+        header, footer = target.render_frame(sub_args, is_tty=stdout.isatty())
+        if header is not None:
+            stdout(header)
+        result = target.execute(sub_args)
+        if isinstance(result, int) and not isinstance(result, bool):
+            if footer is not None:
+                stdout(footer)
+            return result
+        if isinstance(result, tuple):
+            if header is None and footer is None:
+                return result
+            code, message = result
+            if message:
+                stdout(message)
+            if footer is not None:
+                stdout(footer)
+            return code
+        return result

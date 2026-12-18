@@ -4,6 +4,8 @@ mod dependency_cycles;
 mod facade_bypass;
 mod go_graph;
 mod go_symbols;
+pub(crate) mod inline_expressions;
+pub(crate) mod inline_helpers;
 mod javascript_graph;
 mod javascript_symbols;
 mod module_graph;
@@ -13,6 +15,7 @@ mod redundancy;
 pub(crate) mod reexport;
 mod rust_graph;
 mod symbol_reach;
+mod validators;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -47,6 +50,8 @@ pub(super) enum UntangleKind {
     SingleUseModule,
     SingleUseWrapper,
     DuplicateDefinition,
+    InlineProjectHelper,
+    InlineExportedExpression,
     PrivateImportReexport,
     IntraPackagePrivateImport,
     CollidingExport,
@@ -86,6 +91,10 @@ pub(crate) struct WorkspaceFileFacts {
     defaults: Option<redundancy::DefaultArgFacts>,
     #[serde(default)]
     lookalikes: Vec<crate::lookalikes::Definition>,
+    #[serde(default)]
+    helper_forms: inline_helpers::FileForms,
+    #[serde(default)]
+    expressions: inline_expressions::FileExpressions,
     javascript: Option<javascript_graph::Module>,
     go: Option<go_graph::GoFile>,
     rust: Option<rust_graph::RustModule>,
@@ -145,6 +154,16 @@ pub(crate) fn extract_workspace_file_with_root(
     } else {
         Vec::new()
     };
+    let helper_forms = if language == SupportLang::Python {
+        inline_helpers::file_forms(&root.root())
+    } else {
+        inline_helpers::FileForms::default()
+    };
+    let expressions = if language == SupportLang::Python {
+        inline_expressions::file_expressions(&root.root())
+    } else {
+        inline_expressions::FileExpressions::default()
+    };
     let javascript = javascript::is_js_ts(language).then(|| {
         javascript_graph::Module::read(shown.clone(), tracked.clone(), absolute.clone(), text, root)
     });
@@ -163,6 +182,8 @@ pub(crate) fn extract_workspace_file_with_root(
         python,
         defaults,
         lookalikes,
+        helper_forms,
+        expressions,
         javascript,
         go,
         rust,
@@ -199,9 +220,9 @@ pub(crate) fn evaluate_workspace_graph(
     tree: Tree<'_>,
     listing: &Listing,
     defaults: DefaultArgsMode,
-    allowed_duplicates: &[crate::settings::AllowedDuplicate],
+    untangle_settings: &crate::settings::UntangleSettings,
 ) -> Result<Vec<WorkspaceDiagnostic>> {
-    let findings = collect_workspace_findings(files, tree, listing, defaults, allowed_duplicates)?;
+    let findings = collect_workspace_findings(files, tree, listing, defaults, untangle_settings)?;
     Ok(findings_to_diagnostics(findings))
 }
 
@@ -210,11 +231,14 @@ pub(crate) fn evaluate_workspace_graph(
 pub(crate) fn evaluate_file_local(
     files: &[(String, SupportLang, &str)],
     defaults: DefaultArgsMode,
-    allowed_duplicates: &[crate::settings::AllowedDuplicate],
+    untangle_settings: &crate::settings::UntangleSettings,
 ) -> Result<Vec<WorkspaceDiagnostic>> {
     let mut findings = Vec::new();
     let mut default_facts: Vec<(String, redundancy::DefaultArgFacts)> = Vec::new();
     let mut lookalikes: Vec<(String, Vec<crate::lookalikes::Definition>)> = Vec::new();
+    let mut helper_forms: Vec<(String, Option<String>, inline_helpers::FileForms)> = Vec::new();
+    let mut expressions: Vec<(String, Option<String>, inline_expressions::FileExpressions)> =
+        Vec::new();
 
     for (shown, language, text) in files {
         if *language != SupportLang::Python {
@@ -236,6 +260,17 @@ pub(crate) fn evaluate_file_local(
             if !defs.is_empty() {
                 lookalikes.push((shown.clone(), defs));
             }
+            let path = std::path::Path::new(shown);
+            let forms = inline_helpers::file_forms(&root.root());
+            if !forms.is_empty() {
+                let module = crate::imports::module_name(path, std::path::Path::is_file);
+                helper_forms.push((shown.clone(), module, forms));
+            }
+            let found = inline_expressions::file_expressions(&root.root());
+            if !found.is_empty() {
+                let module = crate::imports::module_name(path, std::path::Path::is_file);
+                expressions.push((shown.clone(), module, found));
+            }
         }
     }
 
@@ -252,9 +287,10 @@ pub(crate) fn evaluate_file_local(
             .iter()
             .map(|(shown, defs)| (shown.as_str(), defs.as_slice()))
             .collect();
-        for clone in
-            crate::lookalikes::workspace_duplicate_findings(&clone_inputs, allowed_duplicates)
-        {
+        for clone in crate::lookalikes::workspace_duplicate_findings(
+            &clone_inputs,
+            &untangle_settings.allowed_duplicates,
+        ) {
             findings.push(Finding {
                 kind: UntangleKind::DuplicateDefinition,
                 places: clone
@@ -268,7 +304,88 @@ pub(crate) fn evaluate_file_local(
         }
     }
 
+    let helper_inputs: Vec<(&str, Option<&str>, &inline_helpers::FileForms)> = helper_forms
+        .iter()
+        .map(|(shown, module, forms)| (shown.as_str(), module.as_deref(), forms))
+        .collect();
+    findings.extend(inline_copy_findings(
+        &helper_inputs,
+        &untangle_settings.preferred_helpers,
+    ));
+
+    let expression_inputs: Vec<(&str, Option<&str>, &inline_expressions::FileExpressions)> =
+        expressions
+            .iter()
+            .map(|(shown, module, found)| (shown.as_str(), module.as_deref(), found))
+            .collect();
+    findings.extend(inline_expression_findings(
+        &expression_inputs,
+        &untangle_settings.allowed_duplicates,
+    ));
+
     Ok(findings_to_diagnostics(findings))
+}
+
+/// `untangle/inline-exported-expression` findings over the expressions of production Python
+/// files. An inline copy also names the formula's file, which its executable fix reads
+/// (dynd/xpd#129); a pair names both functions and keeps the brief.
+fn inline_expression_findings(
+    files: &[(&str, Option<&str>, &inline_expressions::FileExpressions)],
+    allowed_duplicates: &[crate::settings::AllowedDuplicate],
+) -> Vec<Finding> {
+    inline_expressions::inline_expressions(files, allowed_duplicates)
+        .into_iter()
+        .map(|found| Finding {
+            kind: UntangleKind::InlineExportedExpression,
+            places: found
+                .places
+                .iter()
+                .map(|(path, line)| FindingPlace::line(path, *line))
+                .chain(found.formula_path.as_deref().map(FindingPlace::file))
+                .collect(),
+            evidence: found.message,
+            symbol: Some(found.formula),
+        })
+        .collect()
+}
+
+/// `untangle/inline-project-helper` findings over the forms of production Python files: inline
+/// copies of one-`return` predicates, and functions that repeat the guards of a
+/// `preferred-helpers` validator. A predicate copy also names the helper's file, which its
+/// executable fix reads (dynd/xpd#124); validator copies carry only the site and keep the brief.
+fn inline_copy_findings(
+    files: &[(&str, Option<&str>, &inline_helpers::FileForms)],
+    preferred: &[String],
+) -> Vec<Finding> {
+    let validator_inputs: Vec<(&str, Option<&str>, &[validators::Validator])> = files
+        .iter()
+        .map(|&(path, module, forms)| (path, module, forms.validators.as_slice()))
+        .collect();
+    let copies = inline_helpers::inline_copies(files)
+        .into_iter()
+        .map(|copy| {
+            (
+                copy.path,
+                copy.line,
+                copy.message,
+                copy.helper,
+                Some(copy.helper_path),
+            )
+        });
+    let validator_copies = validators::validator_copies(&validator_inputs, preferred)
+        .into_iter()
+        .map(|copy| (copy.path, copy.line, copy.message, copy.helper, None));
+    copies
+        .chain(validator_copies)
+        .map(|(path, line, message, helper, helper_path)| Finding {
+            kind: UntangleKind::InlineProjectHelper,
+            places: std::iter::once(FindingPlace::line(&path, line))
+                .chain(helper_path.as_deref().map(FindingPlace::file))
+                .collect(),
+            evidence: message,
+            symbol: Some(helper),
+        })
+        .collect()
 }
 
 fn findings_to_diagnostics(findings: Vec<Finding>) -> Vec<WorkspaceDiagnostic> {
@@ -285,6 +402,8 @@ fn findings_to_diagnostics(findings: Vec<Finding>) -> Vec<WorkspaceDiagnostic> {
                 UntangleKind::SingleUseModule => "single-use-module",
                 UntangleKind::SingleUseWrapper => "single-use-wrapper",
                 UntangleKind::DuplicateDefinition => "duplicate-definition",
+                UntangleKind::InlineProjectHelper => "inline-project-helper",
+                UntangleKind::InlineExportedExpression => "inline-exported-expression",
                 UntangleKind::PrivateImportReexport => "private-import-reexport",
                 UntangleKind::IntraPackagePrivateImport => "intra-package-private-import",
                 UntangleKind::CollidingExport => "colliding-export",
@@ -312,7 +431,7 @@ fn collect_workspace_findings(
     tree: Tree<'_>,
     listing: &Listing,
     defaults: DefaultArgsMode,
-    allowed_duplicates: &[crate::settings::AllowedDuplicate],
+    untangle_settings: &crate::settings::UntangleSettings,
 ) -> Result<Vec<Finding>> {
     let mut findings = Vec::new();
     if defaults == DefaultArgsMode::Include {
@@ -343,9 +462,10 @@ fn collect_workspace_findings(
         .map(|file| (file.shown.as_str(), file.lookalikes.as_slice()))
         .collect();
     if !clone_inputs.is_empty() {
-        for clone in
-            crate::lookalikes::workspace_duplicate_findings(&clone_inputs, allowed_duplicates)
-        {
+        for clone in crate::lookalikes::workspace_duplicate_findings(
+            &clone_inputs,
+            &untangle_settings.allowed_duplicates,
+        ) {
             findings.push(Finding {
                 kind: UntangleKind::DuplicateDefinition,
                 places: clone
@@ -358,6 +478,40 @@ fn collect_workspace_findings(
             });
         }
     }
+
+    let helper_inputs: Vec<(&str, Option<&str>, &inline_helpers::FileForms)> = files
+        .iter()
+        .filter_map(|file| {
+            let py = file.python.as_ref()?;
+            (py.zone == crate::zones::Zone::Production && !file.helper_forms.is_empty()).then_some(
+                (
+                    file.shown.as_str(),
+                    py.module_name.as_deref(),
+                    &file.helper_forms,
+                ),
+            )
+        })
+        .collect();
+    findings.extend(inline_copy_findings(
+        &helper_inputs,
+        &untangle_settings.preferred_helpers,
+    ));
+
+    let expression_inputs: Vec<(&str, Option<&str>, &inline_expressions::FileExpressions)> = files
+        .iter()
+        .filter_map(|file| {
+            let py = file.python.as_ref()?;
+            (py.zone == crate::zones::Zone::Production && !file.expressions.is_empty()).then_some((
+                file.shown.as_str(),
+                py.module_name.as_deref(),
+                &file.expressions,
+            ))
+        })
+        .collect();
+    findings.extend(inline_expression_findings(
+        &expression_inputs,
+        &untangle_settings.allowed_duplicates,
+    ));
 
     let mut python_modules = Vec::new();
     let mut javascript = Vec::new();

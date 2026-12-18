@@ -18,7 +18,7 @@ class VerifyMarketplaceListingRevenueResponse200:
     Attributes:
         payouts_12m (int): Whole units of `currency` (US dollars).
         monthly_average (int):
-        currency (str): Always USD
+        currency (str): Always USD, the display currency.
         payouts (int): How many payouts were counted.
         kept (bool):
         verified_at (datetime.datetime):

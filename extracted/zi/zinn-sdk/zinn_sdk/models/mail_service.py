@@ -38,10 +38,10 @@ class MailService:
                 `managed` — we make one when the domain is provisioned (the Footprint-Free/PBN line and our own fleet);
                 `self_service` — we make nothing and the customer creates their own.
 
-                ⚖️ **Since the owner's ruling of 2026-08-16 this does NOT restrict the customer.** On every line the customer
-                creates, renames and deletes their own mailboxes up to `mailbox_limit`. The field is published so a client can
-                explain a mailbox nobody asked for. The one address that cannot be deleted or renamed is identified per mailbox
-                by `Mailbox.system_managed`, not by this value.
+                ⚖️ **Since our decision this does NOT restrict the customer.** On every line the customer creates, renames and
+                deletes their own mailboxes up to `mailbox_limit`. The field is published so a client can explain a mailbox
+                nobody asked for. The one address that cannot be deleted or renamed is identified per mailbox by
+                `Mailbox.system_managed`, not by this value.
 
                 ⛔ It previously meant "the customer may neither add nor remove any", which is what `managed` reads like and is
                 no longer true. A client still branching on it to hide the add button is showing a restriction that no longer
@@ -57,14 +57,13 @@ class MailService:
                 website — that line grants `max_sites: 0` — and is still `mail_only: true`. Deriving it from a null `site` looks
                 correct today and stops being correct the moment anything creates such a row.
             status (MailServiceStatus): A mail service's lifecycle state.
-            provider (MailProvider): Which provider serves a domain's mail. `custom` is **the reseller's own provider**
-                (W40-MAIL, owner ruling 2026-09-06): a white-label reseller sells mail they buy elsewhere, declares its MX / SPF
-                / DKIM / autodiscover / client hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is
-                defaulted for it.
+            provider (MailProvider): Which provider serves a domain's mail. `custom` is **the reseller's own provider**: a
+                white-label reseller sells mail they buy elsewhere, declares its MX / SPF / DKIM / autodiscover / client
+                hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for it.
             mailbox_quota_mb (int): Size of each mailbox in MB, captured when the service was created.
             mailbox_limit (int): Mailboxes allowed on this domain; `-1` is uncapped. Captured when the service was created;
                 a later downgrade is enforced against the live plan as well, so the number actually applied is the smaller of
-                the two. At the captured limit, granting +10 mailbox packs (P1-123) are added, never above the platform ceiling.
+                the two. At the captured limit, granting +10 mailbox packs are added, never above the platform ceiling.
             mailboxes_used (int): How many mailboxes currently consume the allowance.
             created_at (datetime.datetime):
             provider_config (MailProviderConfig | None | Unset): The `custom` provider's declared values, served back so the
@@ -75,14 +74,14 @@ class MailService:
                 a stored site id would go stale the day a domain moved between sites — and nothing would notice, because mail
                 would keep working. `null` is a normal state (a BYO hostname, or mail kept after its site was deleted), not an
                 error.
-            mailbox_create_refusal (None | str | Unset): P2c-090: the refusal message key creating a mailbox on this service
-                would be answered with (`refusal.mail.zinnNotOffered` under a white label with no own mail hostnames), or `null`
-                when it would not be refused. Computed from the create endpoint's own predicate, so the panel says why and what
-                to do instead of offering an "Add mailbox" button that always fails.
+            mailbox_create_refusal (None | str | Unset): The refusal message key creating a mailbox on this service would be
+                answered with (`refusal.mail.zinnNotOffered` under a white label with no own mail hostnames), or `null` when it
+                would not be refused. Computed from the create endpoint's own predicate, so the panel says why and what to do
+                instead of offering an "Add mailbox" button that always fails.
             domain_id (None | Unset | UUID): The registered domain this serves, when we hold the registration.
-            mailbox_plan_move (MailServiceMailboxPlanMoveType1 | None | Unset): P1-123. `null` unless the domain is at its
-                limit, the mailbox-pack launch switch is on for the org, and a bigger active plan on the line the org holds
-                includes more mailboxes ("or move to <plan>, which includes <m>").
+            mailbox_plan_move (MailServiceMailboxPlanMoveType1 | None | Unset): `Null` unless the domain is at its limit,
+                the mailbox-pack launch switch is on for the org, and a bigger active plan on the line the org holds includes
+                more mailboxes ("or move to <plan>, which includes <m>").
             dns_applied_at (datetime.datetime | None | Unset): When the mail DNS was last published. `null` means never —
                 mailboxes that exist but receive nothing, which is the one state a customer must be told about.
             awaiting_delegation (bool | Unset): `true` when the service's mail records are STAGED in our zone and the domain
@@ -90,22 +89,22 @@ class MailService:
                 catch-all work, but no mail arrives until the domain points at our nameservers. Goes `false` when the records
                 are confirmed live (`dns_applied_at` set).
             inbound_state (MailServiceInboundState | Unset): Whether mail for this domain ARRIVES here, by the domain's own
-                public DNS, checked hourly and on every read of `GET /v1/mail/services/{mailServiceId}/dns-records` (P4-066).
-                `status` is the provisioning state; show an `active` service as working only when this is `verified` (MX, SPF
-                and DKIM all answer with our values). `not_arriving`: the MX is missing or points elsewhere, so no mail reaches
-                the mailboxes; `incomplete`: mail arrives but SPF or DKIM is missing; `unknown`: the domain's nameservers could
-                not be asked (never shown as broken); `unchecked`: not asked yet.
+                public DNS, checked hourly and on every read of `GET /v1/mail/services/{mailServiceId}/dns-records`. `status` is
+                the provisioning state; show an `active` service as working only when this is `verified` (MX, SPF and DKIM all
+                answer with our values). `not_arriving`: the MX is missing or points elsewhere, so no mail reaches the
+                mailboxes; `incomplete`: mail arrives but SPF or DKIM is missing; `unknown`: the domain's nameservers could not
+                be asked (never shown as broken); `unchecked`: not asked yet.
             inbound_checked_at (datetime.datetime | None | Unset): When `inbound_state` was last measured; `null` = never.
-            shown_status (str | Unset): The ONLY status a customer surface renders (P4-066). A non-active service carries
-                its `status` unchanged; an `active` one is `active` only when `inbound_state` is `verified`, else
-                `not_receiving` (MX missing or elsewhere), `records_incomplete` (MX here, SPF/DKIM missing) or `checking` (not
-                yet readable). A `failed` service whose `failure_class` is `customer_dns` is `awaiting_dns` (P4-068): the
-                domain's DNS is somewhere we cannot write, so the customer adds the records (`GET
-                /v1/mail/services/{mailServiceId}/dns-records`) at their DNS host and asks again (`POST
-                /v1/mail/services/{mailServiceId}/retry`); a nameserver change to us finishes it on its own.
+            shown_status (str | Unset): The ONLY status a customer surface renders. A non-active service carries its
+                `status` unchanged; an `active` one is `active` only when `inbound_state` is `verified`, else `not_receiving`
+                (MX missing or elsewhere), `records_incomplete` (MX here, SPF/DKIM missing) or `checking` (not yet readable). A
+                `failed` service whose `failure_class` is `customer_dns` is `awaiting_dns`: the domain's DNS is somewhere we
+                cannot write, so the customer adds the records (`GET /v1/mail/services/{mailServiceId}/dns-records`) at their
+                DNS host and asks again (`POST /v1/mail/services/{mailServiceId}/retry`); a nameserver change to us finishes it
+                on its own.
             failure_class (MailServiceFailureClassType1 | MailServiceFailureClassType2Type1 |
-                MailServiceFailureClassType3Type1 | None | Unset): Who can fix a `failed` setup (P4-068); `null` unless `status`
-                is `failed`. `customer_dns`: the domain's DNS is not ours to write (records to add at the DNS host; a nameserver
+                MailServiceFailureClassType3Type1 | None | Unset): Who can fix a `failed` setup; `null` unless `status` is
+                `failed`. `customer_dns`: the domain's DNS is not ours to write (records to add at the DNS host; a nameserver
                 change to us re-drives the setup at once). `platform`: ours to fix. `unknown`: not established. Never the error
                 text.
     """

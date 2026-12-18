@@ -35,7 +35,7 @@ class AgencySeoSite:
         monthly_spend_cap_micros (int | None): USD micros.
         spent_this_month_micros (int): USD micros, net of refunds, from the credit ledger.
         cap_remaining_micros (int | None):
-        held_kinds (AgencySeoSiteHeldKinds): Kinds held for credit
+        held_kinds (AgencySeoSiteHeldKinds): Kinds held for credit, and since when.
         open_guard_incidents (int):
         scores (AgencySeoSiteScores):
         client (AgencySeoSiteClientType0 | None):

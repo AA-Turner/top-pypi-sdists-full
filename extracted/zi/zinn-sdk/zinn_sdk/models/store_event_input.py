@@ -40,7 +40,7 @@ class StoreEventInput:
             TranslatePress adapt it). Appended to order_received and completed messages; omit it and the message carries no
             link.
         customer (StoreEventInputCustomer | Unset):
-        cart_key (str | Unset): The store's cart reference (cart_abandoned
+        cart_key (str | Unset): The store's cart reference (cart_abandoned, cart_recovered).
         cart_url (str | Unset): The shopper's restore-cart link. Kept as the contact's {{cart_url}} only when it is
             https on the store's own host.
         product (StoreEventInputProduct | Unset): The product viewed (product_viewed).

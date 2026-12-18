@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ApproveAdsCampaignObjectiveResponse200 | Error]:
-    """A person's approval puts the proposed objective in force (za-184).
+    """A person's approval puts the proposed objective in force.
 
      Gated on `ads.manage`; audit action `ads.objective_approve`. `422 badState` when nothing is
     proposed. The account's audit starts at once: the bid-strategy ladder then judges the campaign
@@ -122,7 +122,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ApproveAdsCampaignObjectiveResponse200 | Error | None:
-    """A person's approval puts the proposed objective in force (za-184).
+    """A person's approval puts the proposed objective in force.
 
      Gated on `ads.manage`; audit action `ads.objective_approve`. `422 badState` when nothing is
     proposed. The account's audit starts at once: the bid-strategy ladder then judges the campaign
@@ -155,7 +155,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ApproveAdsCampaignObjectiveResponse200 | Error]:
-    """A person's approval puts the proposed objective in force (za-184).
+    """A person's approval puts the proposed objective in force.
 
      Gated on `ads.manage`; audit action `ads.objective_approve`. `422 badState` when nothing is
     proposed. The account's audit starts at once: the bid-strategy ladder then judges the campaign
@@ -191,7 +191,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ApproveAdsCampaignObjectiveResponse200 | Error | None:
-    """A person's approval puts the proposed objective in force (za-184).
+    """A person's approval puts the proposed objective in force.
 
      Gated on `ads.manage`; audit action `ads.objective_approve`. `422 badState` when nothing is
     proposed. The account's audit starts at once: the bid-strategy ladder then judges the campaign

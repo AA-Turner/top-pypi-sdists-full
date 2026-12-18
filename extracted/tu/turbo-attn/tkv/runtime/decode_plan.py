@@ -42,7 +42,9 @@ def _step_key(attn_metadata, batch: int, page_size: int) -> tuple:
     from tkv.kernels.page_metadata import csr_generation
     from tkv.runtime.page_metadata import _capture_stamp
 
-    return (csr_generation(), id(attn_metadata), _capture_stamp(), int(batch), int(page_size))
+    sparse = getattr(attn_metadata, "_tq_sparse_step", None)
+    step = sparse[0] if sparse is not None else id(attn_metadata)
+    return (csr_generation(), step, _capture_stamp(), int(batch), int(page_size))
 
 
 def register_step_plan(

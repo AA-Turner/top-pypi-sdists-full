@@ -106,9 +106,9 @@ def sync_detailed(
 ) -> Response[Error | SiteWordPressPluginList]:
     """Network-activate or network-deactivate a plugin on a multisite network.
 
-     Runs `wp plugin activate|deactivate <slug> --network` on the site (ANS-060), so the plugin runs on
-    every sub-site of the network, then re-reads the listing, where a network-activated plugin reports
-    `status: active-network`. A plugin the platform manages cannot be network-deactivated (`422`).
+     Runs `wp plugin activate|deactivate <slug> --network` on the site, so the plugin runs on every sub-
+    site of the network, then re-reads the listing, where a network-activated plugin reports `status:
+    active-network`. A plugin the platform manages cannot be network-deactivated (`422`).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -146,9 +146,9 @@ def sync(
 ) -> Error | SiteWordPressPluginList | None:
     """Network-activate or network-deactivate a plugin on a multisite network.
 
-     Runs `wp plugin activate|deactivate <slug> --network` on the site (ANS-060), so the plugin runs on
-    every sub-site of the network, then re-reads the listing, where a network-activated plugin reports
-    `status: active-network`. A plugin the platform manages cannot be network-deactivated (`422`).
+     Runs `wp plugin activate|deactivate <slug> --network` on the site, so the plugin runs on every sub-
+    site of the network, then re-reads the listing, where a network-activated plugin reports `status:
+    active-network`. A plugin the platform manages cannot be network-deactivated (`422`).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -181,9 +181,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteWordPressPluginList]:
     """Network-activate or network-deactivate a plugin on a multisite network.
 
-     Runs `wp plugin activate|deactivate <slug> --network` on the site (ANS-060), so the plugin runs on
-    every sub-site of the network, then re-reads the listing, where a network-activated plugin reports
-    `status: active-network`. A plugin the platform manages cannot be network-deactivated (`422`).
+     Runs `wp plugin activate|deactivate <slug> --network` on the site, so the plugin runs on every sub-
+    site of the network, then re-reads the listing, where a network-activated plugin reports `status:
+    active-network`. A plugin the platform manages cannot be network-deactivated (`422`).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -219,9 +219,9 @@ async def asyncio(
 ) -> Error | SiteWordPressPluginList | None:
     """Network-activate or network-deactivate a plugin on a multisite network.
 
-     Runs `wp plugin activate|deactivate <slug> --network` on the site (ANS-060), so the plugin runs on
-    every sub-site of the network, then re-reads the listing, where a network-activated plugin reports
-    `status: active-network`. A plugin the platform manages cannot be network-deactivated (`422`).
+     Runs `wp plugin activate|deactivate <slug> --network` on the site, so the plugin runs on every sub-
+    site of the network, then re-reads the listing, where a network-activated plugin reports `status:
+    active-network`. A plugin the platform manages cannot be network-deactivated (`422`).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

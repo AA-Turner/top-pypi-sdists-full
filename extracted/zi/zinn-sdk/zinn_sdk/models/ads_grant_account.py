@@ -22,20 +22,20 @@ class AdsGrantAccount:
         currency (str):
         status (str):
         connected (bool):
-        connected_org_id (str | Unset): za-52: the organisation (this one or one of its client organisations) the
-            account is connected under; "" when it is not connected.
+        connected_org_id (str | Unset): The organisation (this one or one of its client organisations) the account is
+            connected under; "" when it is not connected.
         error (str | Unset): Why Google would not list this account's details.
         business_id (str | Unset): METABUILD (Meta, `business_management` granted): the Meta business portfolio the ad
             account sits in; the picker groups accounts under it. Absent otherwise.
         business_name (str | Unset): METABUILD — the business portfolio's name.
-        parent_id (str | Unset): Google only (za-52): the manager account this account sits under ("" for one the person
-            reaches directly).
-        parent_name (str | Unset): Google only (za-52): that manager's name.
+        parent_id (str | Unset): Google only: the manager account this account sits under ("" for one the person reaches
+            directly).
+        parent_name (str | Unset): Google only: that manager's name.
         sandbox (bool | Unset): X Ads only (XADS1): a SANDBOX account (`ads-api-sandbox`), which runs no ads and spends
             nothing. Its `customer_id` is `sbx-<id>`.
-        timezone (str | Unset): ChatGPT Ads only (za-318): the account's IANA time zone.
-        review_status (str | Unset): ChatGPT Ads only (za-318): OpenAI's brand review of the account (`in_review`,
-            `rejected`, `approved`); an account serves only once it is `approved`.
+        timezone (str | Unset): ChatGPT Ads only: the account's IANA time zone.
+        review_status (str | Unset): ChatGPT Ads only: OpenAI's brand review of the account (`in_review`, `rejected`,
+            `approved`); an account serves only once it is `approved`.
     """
 
     customer_id: str

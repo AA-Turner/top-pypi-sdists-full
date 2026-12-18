@@ -16,7 +16,7 @@ T = TypeVar("T", bound="EmailMarketingAiWriteRequest")
 class EmailMarketingAiWriteRequest:
     """
     Attributes:
-        brief (str): What the email is about
+        brief (str): What the email is about, in the customer's words.
         locale (str | Unset): The language to write in (a BCP 47 tag); defaults to en.
         tone (EmailMarketingAiWriteRequestTone | Unset):  Default: EmailMarketingAiWriteRequestTone.FRIENDLY.
     """

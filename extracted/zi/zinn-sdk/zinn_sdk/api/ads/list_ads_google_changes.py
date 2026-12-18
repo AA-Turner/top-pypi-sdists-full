@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsGoogleChanges | Error]:
-    """Changes Google made in this account by itself, judged against the customer's rules (za-194).
+    """Changes Google made in this account by itself, judged against the customer's rules.
 
      Gated on `ads.view`. The last 30 days of changes the account's change history says GOOGLE made
     (§Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation), `recommendation`
@@ -117,7 +117,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsGoogleChanges | Error | None:
-    """Changes Google made in this account by itself, judged against the customer's rules (za-194).
+    """Changes Google made in this account by itself, judged against the customer's rules.
 
      Gated on `ads.view`. The last 30 days of changes the account's change history says GOOGLE made
     (§Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation), `recommendation`
@@ -153,7 +153,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsGoogleChanges | Error]:
-    """Changes Google made in this account by itself, judged against the customer's rules (za-194).
+    """Changes Google made in this account by itself, judged against the customer's rules.
 
      Gated on `ads.view`. The last 30 days of changes the account's change history says GOOGLE made
     (§Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation), `recommendation`
@@ -192,7 +192,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsGoogleChanges | Error | None:
-    """Changes Google made in this account by itself, judged against the customer's rules (za-194).
+    """Changes Google made in this account by itself, judged against the customer's rules.
 
      Gated on `ads.view`. The last 30 days of changes the account's change history says GOOGLE made
     (§Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation), `recommendation`

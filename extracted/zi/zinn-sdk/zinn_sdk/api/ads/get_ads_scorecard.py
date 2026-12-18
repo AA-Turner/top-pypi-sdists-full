@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsScorecardResponse200]:
-    """Did each automatic change do what it said? The 14-day scorecard (za-214).
+    """Did each automatic change do what it said? The 14-day scorecard.
 
      Gated on `ads.view`. Every automatic change of the last 30 days, newest first (at most 500), read
     from the rows the daily scorecard stored — never a network call in the request. Each change states
@@ -119,7 +119,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsScorecardResponse200 | None:
-    """Did each automatic change do what it said? The 14-day scorecard (za-214).
+    """Did each automatic change do what it said? The 14-day scorecard.
 
      Gated on `ads.view`. Every automatic change of the last 30 days, newest first (at most 500), read
     from the rows the daily scorecard stored — never a network call in the request. Each change states
@@ -157,7 +157,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsScorecardResponse200]:
-    """Did each automatic change do what it said? The 14-day scorecard (za-214).
+    """Did each automatic change do what it said? The 14-day scorecard.
 
      Gated on `ads.view`. Every automatic change of the last 30 days, newest first (at most 500), read
     from the rows the daily scorecard stored — never a network call in the request. Each change states
@@ -198,7 +198,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsScorecardResponse200 | None:
-    """Did each automatic change do what it said? The 14-day scorecard (za-214).
+    """Did each automatic change do what it said? The 14-day scorecard.
 
      Gated on `ads.view`. Every automatic change of the last 30 days, newest first (at most 500), read
     from the rows the daily scorecard stored — never a network call in the request. Each change states

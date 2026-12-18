@@ -89,14 +89,15 @@ def cta_source_gene_ids_for_genome(genome, *, selection_policy: str = "cta_selec
         raise ValueError('Human CTA source exclusions require a human reference; '
                          'use mapped species-specific host-reference evidence')
     import oncoref
+    from .cta_targeting import load_cta_selection, load_selection_index
     if selection_policy == "legacy":
-        return frozenset(oncoref.cta_annotation_gene_ids(genome, unfiltered=True))
-    from .cta_targeting import load_selection_index
-    allowed = load_selection_index(selection_policy)["direct_cta_gene_ids"]
+        allowed = load_cta_selection()["published_nomination_gene_ids"]
+    else:
+        allowed = load_selection_index(selection_policy)["direct_cta_gene_ids"]
     if oncoref.cta_annotation_gene_ids is not oncoref.gene_identity.cta_annotation_gene_ids:
         return frozenset(
             normalize_ensembl_gene_id(g)
-            for g in oncoref.cta_annotation_gene_ids(genome, unfiltered=False)
+            for g in oncoref.cta_annotation_gene_ids(genome, unfiltered=(selection_policy == "legacy"))
             if normalize_ensembl_gene_id(g) in allowed
         )
     identities = oncoref.cta_annotation_gene_identities(genome, candidates=allowed)
@@ -122,6 +123,8 @@ _filtered_kmer_set_cache_lock = threading.Lock()
 # serialized definition and resolved local source-file identities.
 _protein_source_snapshot_cache: dict[str, tuple] = {}
 _protein_source_snapshot_cache_lock = threading.Lock()
+_protein_source_index_cache: dict[str, CompactKmerIndex] = {}
+_protein_source_index_cache_lock = threading.Lock()
 
 # Source-file digests make dataset identities independent of installation
 # paths. File metadata avoids re-reading multi-gigabyte Ensembl inputs when
@@ -153,6 +156,9 @@ def ensembl_dataset_cache_identity(genome) -> Optional[str]:
     ``None`` means the object is not a concrete pyensembl ``Genome`` or its
     required local files cannot be resolved.
     """
+    from varcode.genome import Genome as VarcodeGenome
+    if isinstance(genome, VarcodeGenome):
+        genome = genome._ensembl
     if not isinstance(genome, Genome):
         return None
     files = []
@@ -232,6 +238,7 @@ def clear_reference_proteome_caches() -> None:
         (_kmer_set_cache_lock, _kmer_set_cache),
         (_filtered_kmer_set_cache_lock, _filtered_kmer_set_cache),
         (_protein_source_snapshot_cache_lock, _protein_source_snapshot_cache),
+        (_protein_source_index_cache_lock, _protein_source_index_cache),
         (_ensembl_source_digest_cache_lock, _ensembl_source_digest_cache),
     ):
         with lock:
@@ -303,6 +310,25 @@ def _protein_source_snapshot(genome):
         with _protein_source_snapshot_cache_lock:
             _protein_source_snapshot_cache[cache_key] = snapshot
     return snapshot
+
+
+def _protein_source_index(genome, snapshot) -> CompactKmerIndex:
+    """Return a CompactKmerIndex aligned 1-to-1 with ``snapshot`` entries."""
+    cache_key = ensembl_dataset_cache_identity(genome)
+    if cache_key is not None:
+        with _protein_source_index_cache_lock:
+            cached = _protein_source_index_cache.get(cache_key)
+        if cached is not None:
+            return cached
+    for sequence, _ in snapshot:
+        if "\x00" in sequence:
+            raise ValueError("Protein sequence contains NUL byte")
+    haystack = b"\x00".join(sequence.encode("utf-8") for sequence, _ in snapshot)
+    index = CompactKmerIndex(haystack, min_len=1, max_len=1 << 30)
+    if cache_key is not None:
+        with _protein_source_index_cache_lock:
+            _protein_source_index_cache[cache_key] = index
+    return index
 
 
 def resolve_cache_location():
@@ -838,20 +864,24 @@ def self_reference_matches(
     sources_by_peptide: dict[str, set[SelfReferenceSource]] = {
         peptide: set() for peptide in unique_peptides
     }
-    for sequence, sequence_sources in _protein_source_snapshot(genome):
-        retained_sources = tuple(
-            source for source in sequence_sources
-            if source.gene_id not in excluded_gene_ids
-        )
-        if not retained_sources:
-            continue
-        matching_peptides = [
-            peptide for peptide in unique_peptides if peptide in sequence
-        ]
-        if not matching_peptides:
-            continue
-        for peptide in matching_peptides:
-            sources_by_peptide[peptide].update(retained_sources)
+    snapshot = _protein_source_snapshot(genome)
+    if snapshot:
+        source_index = _protein_source_index(genome, snapshot)
+        for peptide in unique_peptides:
+            if not peptide:
+                continue
+            entry_indices = source_index.matching_entry_indices(peptide)
+            if not entry_indices:
+                continue
+            target_sources = sources_by_peptide[peptide]
+            for entry_idx in entry_indices:
+                sequence_sources = snapshot[entry_idx][1]
+                if excluded_gene_ids:
+                    for source in sequence_sources:
+                        if source.gene_id not in excluded_gene_ids:
+                            target_sources.add(source)
+                else:
+                    target_sources.update(sequence_sources)
 
     germline_overlay = GermlineProteomeOverlay.from_variants(
         germline_variants,

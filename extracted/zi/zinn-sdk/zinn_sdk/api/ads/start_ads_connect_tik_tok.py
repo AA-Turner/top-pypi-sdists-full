@@ -86,7 +86,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectTikTokBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectTikTokResponse200]:
-    """TikTok's authorize URL to connect TikTok advertisers (za-42).
+    """TikTok's authorize URL to connect TikTok advertisers.
 
      Gated on `ads.manage`. The same flow as Meta's, over TikTok's advertiser authorization (TikTok API
     for Business v1.3): the browser goes to `authorize_url` (`business-api.tiktok.com/portal/auth`) and
@@ -123,7 +123,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectTikTokBody | Unset = UNSET,
 ) -> Error | StartAdsConnectTikTokResponse200 | None:
-    """TikTok's authorize URL to connect TikTok advertisers (za-42).
+    """TikTok's authorize URL to connect TikTok advertisers.
 
      Gated on `ads.manage`. The same flow as Meta's, over TikTok's advertiser authorization (TikTok API
     for Business v1.3): the browser goes to `authorize_url` (`business-api.tiktok.com/portal/auth`) and
@@ -155,7 +155,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectTikTokBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectTikTokResponse200]:
-    """TikTok's authorize URL to connect TikTok advertisers (za-42).
+    """TikTok's authorize URL to connect TikTok advertisers.
 
      Gated on `ads.manage`. The same flow as Meta's, over TikTok's advertiser authorization (TikTok API
     for Business v1.3): the browser goes to `authorize_url` (`business-api.tiktok.com/portal/auth`) and
@@ -190,7 +190,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectTikTokBody | Unset = UNSET,
 ) -> Error | StartAdsConnectTikTokResponse200 | None:
-    """TikTok's authorize URL to connect TikTok advertisers (za-42).
+    """TikTok's authorize URL to connect TikTok advertisers.
 
      Gated on `ads.manage`. The same flow as Meta's, over TikTok's advertiser authorization (TikTok API
     for Business v1.3): the browser goes to `authorize_url` (`business-api.tiktok.com/portal/auth`) and

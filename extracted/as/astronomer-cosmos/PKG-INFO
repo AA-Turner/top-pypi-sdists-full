@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: astronomer-cosmos
-Version: 1.16.0
+Version: 1.16.1
 Summary: Orchestrate your dbt projects in Airflow
 Project-URL: Homepage, https://github.com/astronomer/astronomer-cosmos
 Project-URL: Documentation, https://astronomer.github.io/astronomer-cosmos

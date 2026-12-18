@@ -164,7 +164,7 @@ def sync_detailed(
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsImpactResponse200]:
     """How Zinn® Ads helped - money saved, fraud blocked, refunds won, conversions recovered, changes and
-    before vs after (za-281).
+    before vs after.
 
      Over the same filters as the other analytics reads: wasted spend blocked (search terms and keywords
     the audit found spending with no conversion, then blocked or paused, with the measured cost and
@@ -255,7 +255,7 @@ def sync(
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsImpactResponse200 | None:
     """How Zinn® Ads helped - money saved, fraud blocked, refunds won, conversions recovered, changes and
-    before vs after (za-281).
+    before vs after.
 
      Over the same filters as the other analytics reads: wasted spend blocked (search terms and keywords
     the audit found spending with no conversion, then blocked or paused, with the measured cost and
@@ -341,7 +341,7 @@ async def asyncio_detailed(
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsImpactResponse200]:
     """How Zinn® Ads helped - money saved, fraud blocked, refunds won, conversions recovered, changes and
-    before vs after (za-281).
+    before vs after.
 
      Over the same filters as the other analytics reads: wasted spend blocked (search terms and keywords
     the audit found spending with no conversion, then blocked or paused, with the measured cost and
@@ -430,7 +430,7 @@ async def asyncio(
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsImpactResponse200 | None:
     """How Zinn® Ads helped - money saved, fraud blocked, refunds won, conversions recovered, changes and
-    before vs after (za-281).
+    before vs after.
 
      Over the same filters as the other analytics reads: wasted spend blocked (search terms and keywords
     the audit found spending with no conversion, then blocked or paused, with the measured cost and

@@ -95,12 +95,12 @@ def sync_detailed(
 ) -> Response[DeleteEmailMarketingListResponse200 | Error]:
     """Delete a list, and optionally the contacts that are on no other list.
 
-     P6b-026. Gated on `email_marketing.manage`. The list and its memberships are removed; campaigns that
-    used it keep their record and lose the link (`campaigns_detached`). With `delete_contacts=true` the
-    list's contacts that are on NO other list are deleted too, except a contact who unsubscribed,
-    bounced or complained: that record is what keeps them from being mailed again
-    (`contacts_kept_suppressed`). Refused with `409` `CAMPAIGNS_DELETELISTINUSE` while a sending or
-    paused campaign uses the list. Audit action `email_marketing.list.delete`.
+     Gated on `email_marketing.manage`. The list and its memberships are removed; campaigns that used it
+    keep their record and lose the link (`campaigns_detached`). With `delete_contacts=true` the list's
+    contacts that are on NO other list are deleted too, except a contact who unsubscribed, bounced or
+    complained: that record is what keeps them from being mailed again (`contacts_kept_suppressed`).
+    Refused with `409` `CAMPAIGNS_DELETELISTINUSE` while a sending or paused campaign uses the list.
+    Audit action `email_marketing.list.delete`.
 
     Args:
         list_id (UUID):
@@ -138,12 +138,12 @@ def sync(
 ) -> DeleteEmailMarketingListResponse200 | Error | None:
     """Delete a list, and optionally the contacts that are on no other list.
 
-     P6b-026. Gated on `email_marketing.manage`. The list and its memberships are removed; campaigns that
-    used it keep their record and lose the link (`campaigns_detached`). With `delete_contacts=true` the
-    list's contacts that are on NO other list are deleted too, except a contact who unsubscribed,
-    bounced or complained: that record is what keeps them from being mailed again
-    (`contacts_kept_suppressed`). Refused with `409` `CAMPAIGNS_DELETELISTINUSE` while a sending or
-    paused campaign uses the list. Audit action `email_marketing.list.delete`.
+     Gated on `email_marketing.manage`. The list and its memberships are removed; campaigns that used it
+    keep their record and lose the link (`campaigns_detached`). With `delete_contacts=true` the list's
+    contacts that are on NO other list are deleted too, except a contact who unsubscribed, bounced or
+    complained: that record is what keeps them from being mailed again (`contacts_kept_suppressed`).
+    Refused with `409` `CAMPAIGNS_DELETELISTINUSE` while a sending or paused campaign uses the list.
+    Audit action `email_marketing.list.delete`.
 
     Args:
         list_id (UUID):
@@ -176,12 +176,12 @@ async def asyncio_detailed(
 ) -> Response[DeleteEmailMarketingListResponse200 | Error]:
     """Delete a list, and optionally the contacts that are on no other list.
 
-     P6b-026. Gated on `email_marketing.manage`. The list and its memberships are removed; campaigns that
-    used it keep their record and lose the link (`campaigns_detached`). With `delete_contacts=true` the
-    list's contacts that are on NO other list are deleted too, except a contact who unsubscribed,
-    bounced or complained: that record is what keeps them from being mailed again
-    (`contacts_kept_suppressed`). Refused with `409` `CAMPAIGNS_DELETELISTINUSE` while a sending or
-    paused campaign uses the list. Audit action `email_marketing.list.delete`.
+     Gated on `email_marketing.manage`. The list and its memberships are removed; campaigns that used it
+    keep their record and lose the link (`campaigns_detached`). With `delete_contacts=true` the list's
+    contacts that are on NO other list are deleted too, except a contact who unsubscribed, bounced or
+    complained: that record is what keeps them from being mailed again (`contacts_kept_suppressed`).
+    Refused with `409` `CAMPAIGNS_DELETELISTINUSE` while a sending or paused campaign uses the list.
+    Audit action `email_marketing.list.delete`.
 
     Args:
         list_id (UUID):
@@ -217,12 +217,12 @@ async def asyncio(
 ) -> DeleteEmailMarketingListResponse200 | Error | None:
     """Delete a list, and optionally the contacts that are on no other list.
 
-     P6b-026. Gated on `email_marketing.manage`. The list and its memberships are removed; campaigns that
-    used it keep their record and lose the link (`campaigns_detached`). With `delete_contacts=true` the
-    list's contacts that are on NO other list are deleted too, except a contact who unsubscribed,
-    bounced or complained: that record is what keeps them from being mailed again
-    (`contacts_kept_suppressed`). Refused with `409` `CAMPAIGNS_DELETELISTINUSE` while a sending or
-    paused campaign uses the list. Audit action `email_marketing.list.delete`.
+     Gated on `email_marketing.manage`. The list and its memberships are removed; campaigns that used it
+    keep their record and lose the link (`campaigns_detached`). With `delete_contacts=true` the list's
+    contacts that are on NO other list are deleted too, except a contact who unsubscribed, bounced or
+    complained: that record is what keeps them from being mailed again (`contacts_kept_suppressed`).
+    Refused with `409` `CAMPAIGNS_DELETELISTINUSE` while a sending or paused campaign uses the list.
+    Audit action `email_marketing.list.delete`.
 
     Args:
         list_id (UUID):

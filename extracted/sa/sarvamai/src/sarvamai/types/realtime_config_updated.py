@@ -8,13 +8,21 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 
 class RealtimeConfigUpdated(UniversalBaseModel):
     """
-    Acknowledges a config.update, listing the keys that were applied.
+    Acknowledges a config.update, listing the changes that were applied and
+    the session's resolved configuration after the update.
     """
 
     event: typing.Literal["config.updated"] = "config.updated"
     applied: typing.List[str] = pydantic.Field()
     """
-    Config keys that were applied
+    The changes that were applied, each as `key=value` (for example
+    `mode=verbatim`). Empty when nothing changed, such as when the
+    update only carried connection-only keys like `timestamp_granularity`.
+    """
+
+    config: typing.Optional[typing.Dict[str, typing.Any]] = pydantic.Field(default=None)
+    """
+    The session's configuration after the update, in the same shape as `session.begin.config`.
     """
 
     if IS_PYDANTIC_V2:

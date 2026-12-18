@@ -25,7 +25,7 @@ class AdsCampaignObjectiveRowJudgementType0:
     Attributes:
         verdict (AdsCampaignObjectiveRowJudgementType0Verdict):
         label (str): The objective and its target in words.
-        reason (str): The figures it was judged on
+        reason (str): The figures it was judged on, in words.
         ladder (str): The ladder's verdict the same day.
         at (datetime.datetime | None):
         figures (AdsCampaignObjectiveRowJudgementType0Figures): The numbers judged on (money in micros of `currency`):

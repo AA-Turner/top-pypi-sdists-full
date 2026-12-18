@@ -23,7 +23,7 @@ class PremiumDnsOffer:
             available (bool): Show the offer.
             extra (Extra | None): The catalogue row for `code`, priced in the caller's currency exactly as `GET /v1/extras`
                 would serve it. The Premium DNS rows are not public, so the storefront list never carries them; the card's
-                purchase review prices from this row (§2.8: never a number typed in the client). `null` when the offer is not
+                purchase review prices from this row (: never a number typed in the client). `null` when the offer is not
                 available, is already active, or its row is not sellable.
             reason (PremiumDnsOfferReason): Why the offer is hidden, as a CODE for the client to translate. `null` when
                 `available` is true, and also when `active` is true — an existing purchase is not a suppression.

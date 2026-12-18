@@ -55,8 +55,8 @@ class MarketplaceListing:
             Rows carrying `zinn_asset` were added by the platform because the listing sells a site or domain hosted with us;
             a seller cannot remove, rename or reorder them.
         inclusion_revision (int | Unset): How many times the seller has revised the list since publishing.
-        description (str | Unset): s1006 — the long description, PLAIN TEXT: paragraphs separated by a blank line, list
-            lines starting `- `. Never HTML; it is rendered as text.
+        description (str | Unset): The long description, PLAIN TEXT: paragraphs separated by a blank line, list lines
+            starting `- `. Never HTML; it is rendered as text.
         faqs (list[MarketplaceFaq] | Unset): The listing's FAQ, shown on the page and as `FAQPage` structured data.
         zinn_site_id (None | Unset | UUID): The site on our hosting this listing sells, set by `listListingFromSite`
             only. When the listing sells, the site moves into the buyer's account automatically.

@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsExperimentsResponse200]:
-    """The account's dated budget tests (za-193).
+    """The account's dated budget tests.
 
      Gated on `ads.view`. Every budget test of the connection, newest first: its state
     (`awaiting_approval`, `starting`, `running`, `ended`, `failed`, or the change's own status once
@@ -113,7 +113,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsExperimentsResponse200 | None:
-    """The account's dated budget tests (za-193).
+    """The account's dated budget tests.
 
      Gated on `ads.view`. Every budget test of the connection, newest first: its state
     (`awaiting_approval`, `starting`, `running`, `ended`, `failed`, or the change's own status once
@@ -145,7 +145,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsExperimentsResponse200]:
-    """The account's dated budget tests (za-193).
+    """The account's dated budget tests.
 
      Gated on `ads.view`. Every budget test of the connection, newest first: its state
     (`awaiting_approval`, `starting`, `running`, `ended`, `failed`, or the change's own status once
@@ -180,7 +180,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsExperimentsResponse200 | None:
-    """The account's dated budget tests (za-193).
+    """The account's dated budget tests.
 
      Gated on `ads.view`. Every budget test of the connection, newest first: its state
     (`awaiting_approval`, `starting`, `running`, `ended`, `failed`, or the change's own status once

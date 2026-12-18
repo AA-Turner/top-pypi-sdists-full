@@ -444,22 +444,30 @@ def evaluateVariableBindings(
         for varScopeRel in xpCtx.modelXbrl.relationshipSet(XbrlConst.variablesScope).fromModelObject(varSet):
             try:
                 resultQname = varScopeRel.variableQname
-                if resultQname:
-                    overriddenInScopeVar = xpCtx.inScopeVars.get(resultQname)
-                    xpCtx.inScopeVars[resultQname] = result
-                    vb = VariableBinding(xpCtx, varScopeRel)
-                    vb.yieldedEvaluation = result
-                    vb.yieldedFact = newFact
-                    overriddenVarBinding = xpCtx.varBindings.get(resultQname)
-                    xpCtx.varBindings[resultQname] = vb
-                evaluate(xpCtx, cast(ModelVariableSet, varScopeRel.toModelObject), True, uncoveredAspectFacts)
-                if resultQname:
-                    xpCtx.inScopeVars.pop(resultQname)
-                    if overriddenInScopeVar is not None:  # restore overridden value if there was one
+                dependentVarSet = cast(ModelVariableSet, varScopeRel.toModelObject)
+                if not resultQname:
+                    evaluate(xpCtx, dependentVarSet, True, uncoveredAspectFacts)
+                    continue
+
+                vb = VariableBinding(xpCtx, varScopeRel)
+                vb.yieldedEvaluation = result
+                vb.yieldedFact = newFact
+                hadInScopeVar = resultQname in xpCtx.inScopeVars
+                overriddenInScopeVar: Any = xpCtx.inScopeVars.get(resultQname)
+                overriddenVarBinding = xpCtx.varBindings.get(resultQname)
+                xpCtx.inScopeVars[resultQname] = result
+                xpCtx.varBindings[resultQname] = vb
+                try:
+                    evaluate(xpCtx, dependentVarSet, True, uncoveredAspectFacts)
+                finally:
+                    if hadInScopeVar:
                         xpCtx.inScopeVars[resultQname] = overriddenInScopeVar
-                    xpCtx.varBindings.pop(resultQname)
+                    else:
+                        xpCtx.inScopeVars.pop(resultQname, None)
                     if overriddenVarBinding is not None:
                         xpCtx.varBindings[resultQname] = overriddenVarBinding
+                    else:
+                        xpCtx.varBindings.pop(resultQname, None)
                     vb.close()  # dereference
             except XPathContext.XPathException as err:
                 xpCtx.modelXbrl.error(
@@ -536,43 +544,50 @@ def bindVariables(
     # recurse partitions, preserve overlaid var bindings and inScopeVars
     overriddenVarBinding = xpCtx.varBindings.get(varQname)
     xpCtx.varBindings[varQname] = vb
-    for evaluationResult in vb.evaluationResults:
-        overriddenInScopeVar = xpCtx.inScopeVars.get(varQname)
-        xpCtx.inScopeVars[varQname] = evaluationResult
-        evaluationContributedUncoveredAspects: dict[AspectKey, ModelFact | str | None] = {}
-        if vb.isFactVar and not vb.isFallback:
-            # cache uncoveredAspect facts for nested evaluations
-            for aspect in (vb.aspectsDefined | vb.aspectsCovered):
-                # covered aspects may not be defined e.g., test 12062 v11, undefined aspect is a complemented aspect
-                if uncoveredAspectFacts.get(aspect) is None:
-                    evaluationContributedUncoveredAspects[aspect] = uncoveredAspectFacts.get(aspect, "none")
-                    uncoveredAspectFacts[aspect] = None if vb.hasAspectValueCovered(aspect) else vb.yieldedFact
-        if xpCtx.formulaOptions.traceVariableFiltersResult:
-            xpCtx.modelXbrl.info(
-                "formula:trace",
-                _("%(variableType)s %(variable)s: bound value %(result)s"),
-                modelObject=var,
-                variableType=vb.resourceElementName,
-                variable=varQname,
-                result=str(evaluationResult),
-            )
-        if xpCtx.isRunTimeExceeded:
-            raise XPathContext.RunTimeExceededException()
-        if xpCtx.isVariableSetRunTimeExceeded:
-            raise XPathContext.VariableSetRunTimeExceededException()
-        evaluateVar(xpCtx, varSet, varIndex + 1, cachedFilteredFacts, uncoveredAspectFacts)
-        xpCtx.inScopeVars.pop(varQname)
-        if overriddenInScopeVar is not None:  # restore overridden value if there was one
-            xpCtx.inScopeVars[varQname] = overriddenInScopeVar
-        for aspect, priorFact in evaluationContributedUncoveredAspects.items():
-            if priorFact == "none":
-                del uncoveredAspectFacts[aspect]
-            else:
-                uncoveredAspectFacts[aspect] = cast("ModelFact | None", priorFact)
-    xpCtx.varBindings.pop(varQname)
-    vb.close()  # dereference
-    if overriddenVarBinding is not None:
-        xpCtx.varBindings[varQname] = overriddenVarBinding
+    try:
+        for evaluationResult in vb.evaluationResults:
+            hadInScopeVar = varQname in xpCtx.inScopeVars
+            overriddenInScopeVar: Any = xpCtx.inScopeVars.get(varQname)
+            xpCtx.inScopeVars[varQname] = evaluationResult
+            evaluationContributedUncoveredAspects: dict[AspectKey, ModelFact | str | None] = {}
+            # restore bindings in finally so an exception (e.g. an XPath error) doesn't leave stale values in scope
+            try:
+                if vb.isFactVar and not vb.isFallback:
+                    # cache uncoveredAspect facts for nested evaluations
+                    for aspect in (vb.aspectsDefined | vb.aspectsCovered):
+                        # covered aspects may not be defined e.g., test 12062 v11, undefined aspect is a complemented aspect
+                        if uncoveredAspectFacts.get(aspect) is None:
+                            evaluationContributedUncoveredAspects[aspect] = uncoveredAspectFacts.get(aspect, "none")
+                            uncoveredAspectFacts[aspect] = None if vb.hasAspectValueCovered(aspect) else vb.yieldedFact
+                if xpCtx.formulaOptions.traceVariableFiltersResult:
+                    xpCtx.modelXbrl.info(
+                        "formula:trace",
+                        _("%(variableType)s %(variable)s: bound value %(result)s"),
+                        modelObject=var,
+                        variableType=vb.resourceElementName,
+                        variable=varQname,
+                        result=str(evaluationResult),
+                    )
+                if xpCtx.isRunTimeExceeded:
+                    raise XPathContext.RunTimeExceededException()
+                if xpCtx.isVariableSetRunTimeExceeded:
+                    raise XPathContext.VariableSetRunTimeExceededException()
+                evaluateVar(xpCtx, varSet, varIndex + 1, cachedFilteredFacts, uncoveredAspectFacts)
+            finally:
+                if hadInScopeVar:
+                    xpCtx.inScopeVars[varQname] = overriddenInScopeVar
+                else:
+                    xpCtx.inScopeVars.pop(varQname, None)
+                for aspect, priorFact in evaluationContributedUncoveredAspects.items():
+                    if priorFact == "none":
+                        del uncoveredAspectFacts[aspect]
+                    else:
+                        uncoveredAspectFacts[aspect] = cast("ModelFact | None", priorFact)
+    finally:
+        xpCtx.varBindings.pop(varQname, None)
+        vb.close()  # dereference
+        if overriddenVarBinding is not None:
+            xpCtx.varBindings[varQname] = overriddenVarBinding
 
 
 def bindFactVariable(
@@ -683,6 +698,10 @@ def bindFactVariable(
                     ):
                         considerFallback = False
 
+    # If every other fact variable depends on this one, a matching fact makes the fallback redundant.
+    if considerFallback and facts and not hasFactVariableIndependentOf(varSet, varQname):
+        considerFallback = False
+
     vb.facts = facts
     if xpCtx.formulaOptions.traceVariableFiltersResult:
         xpCtx.modelXbrl.info(
@@ -702,6 +721,16 @@ def bindFactVariable(
                 variable=varQname,
                 result=str(vb.values),
             )
+
+
+def hasFactVariableIndependentOf(varSet: ModelVariableSet, varQname: QName) -> bool:
+    for rel in varSet.orderedVariableRelationships:
+        if rel.variableQname == varQname:
+            continue
+        other = rel.toModelObject
+        if isinstance(other, ModelFactVariable) and varQname not in other.variableRefs():
+            return True
+    return False
 
 
 def filterFacts(
@@ -1443,7 +1472,7 @@ def produceOutputFact(xpCtx: XPathContext.XPathContext, formula: ModelFormula, r
                     v = xsString(xpCtx, None, x)
             newFact = outputXbrlInstance.createFact(  # type: ignore[assignment]
                 conceptQname,
-                attributes=attrs,  # type: ignore[arg-type]
+                attributes=attrs,
                 text=v,
                 parent=outputLocation,
                 afterSibling=xpCtx.outputLastFact.get(outputInstanceQname),

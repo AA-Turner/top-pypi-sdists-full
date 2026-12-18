@@ -114,6 +114,7 @@ def query(
     page_size=500,
     filter_os_version=None,
     page_on=None,
+    compact=True,
     **kwargs,
 ):
     token = context.get_token(ctx)
@@ -249,6 +250,70 @@ def _instances_table():
         ),
     ]
     return instance_columns
+
+
+def _safe_get(getter, record, key=None):
+    try:
+        return getter(record, key)
+    except Exception:
+        return None
+
+
+def format_connectors_compact(ctx, connectors, **kwargs):
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    try:
+        org_dictionary, _ = get_org_by_dictionary(ctx, org_id or "")
+    except agilicus_api.exceptions.ForbiddenException:
+        org_dictionary, _ = get_org_by_dictionary(ctx, org_id)
+
+    get_oper_status = _get_oper_status(attrgetter("status.operational_status"))
+    rows = []
+    for connector in connectors:
+        spec = connector.get("spec") or {}
+        metadata = connector.get("metadata") or {}
+        status = connector.get("status") or {}
+        connector_org_id = spec.get("org_id")
+        org = org_dictionary.get(connector_org_id, {})
+        base_row = {
+            "org_id": connector_org_id,
+            "connector_id": metadata.get("id"),
+            "org_name": org.get("organisation"),
+            "connector_name": spec.get("name"),
+            "instance_number": None,
+            "hostname": None,
+            "os_version": None,
+            "version": None,
+            "status": None,
+        }
+        instances = status.get("instances") or []
+        if not instances:
+            rows.append(base_row)
+            continue
+        for instance in instances:
+            row = dict(base_row)
+            row["instance_number"] = _safe_get(_get_instance_number, instance)
+            row["hostname"] = _safe_get(_get_hostname, instance)
+            row["os_version"] = _safe_get(_get_os_version, instance)
+            row["version"] = _safe_get(_get_version, instance)
+            row["status"] = _safe_get(get_oper_status, instance)
+            rows.append(row)
+
+    columns = [
+        column("org_id"),
+        column("connector_id"),
+        column("org_name"),
+        column("connector_name"),
+        column("instance_number"),
+        column("hostname"),
+        column("os_version"),
+        column("version"),
+        column("status"),
+    ]
+    return format_table(ctx, rows, columns, getter=operator.itemgetter)
+
+
+def _get_instance_number(record, key=None):
+    return record.status.instance_number
 
 
 def format_connectors_as_text(

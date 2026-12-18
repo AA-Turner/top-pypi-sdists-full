@@ -40,16 +40,15 @@ class ClientWallet:
             provider (ClientWalletProvider | Unset): ⭐ **Who is holding this money.** One screen serves both, because
                 *"credit you hold with your provider"* is one question whose answer depends on the customer, not on the feature.
                 It matters beyond wording: a `reseller` float can be sent back to the card it came from, while `zinn` credit is
-                **never** refundable — not even on account closure (owner ruling 2026-08-22). Default:
-                ClientWalletProvider.RESELLER.
+                **never** refundable — not even on account closure. Default: ClientWalletProvider.RESELLER.
             purses (list[WalletPurse] | Unset): The owner's *"one ledger, named purses"* — a balance may be restricted to a
                 kind of spending. ⛔ Empty for a reseller float, which has no purses. A purse whose authoritative store is
                 elsewhere is **absent rather than zero**: a zero would be correct about the credit ledger and wrong about what
                 the customer owns.
-            renewal_shortfall (None | RenewalCreditShortfall | Unset): DAY-0843: the soonest renewal in the next 7 days that
-                is set to be paid from credit and that the credit will not cover, or `null`. Read live, so a top-up clears it at
-                once. The screen shows it as a banner with a one-click top-up of `shortfall_minor` (`topup_path` opens the top-
-                up form with it filled in).
+            renewal_shortfall (None | RenewalCreditShortfall | Unset): The soonest renewal in the next 7 days that is set to
+                be paid from credit and that the credit will not cover, or `null`. Read live, so a top-up clears it at once. The
+                screen shows it as a banner with a one-click top-up of `shortfall_minor` (`topup_path` opens the top-up form
+                with it filled in).
             top_up_presets_minor (list[int] | Unset): CR-G8: the top-up form's one-press amounts in this wallet's currency,
                 integer minor units, ascending. US$10, 25, 50 and 100 converted at the stored rate and rounded up to a round
                 figure in the currency (so €10 or ¥2,000, never ¥1,553); each is at or above the smallest top-up taken in the

@@ -82,7 +82,7 @@ def sync_detailed(
 ) -> Response[DomainBulkPreview | Error]:
     """What a bulk domain action would do, per domain, before you confirm it.
 
-     P4-061. For auto-renew on/off, transfer lock on/off, WHOIS privacy on/off, a nameserver change or a
+     For auto-renew on/off, transfer lock on/off, WHOIS privacy on/off, a nameserver change or a
     registrant contact change across a selection, answers **per domain**: `change` (it will be changed),
     `no_change` (already set), `cannot` (with the same refusal the one-domain screen gives: not active
     yet, listed for sale, inside a free domain's stay term), `unsupported` (registered at another
@@ -96,8 +96,7 @@ def sync_detailed(
     per call; a domain outside the caller's scope is simply absent. Requires `sites.view`.
 
     Args:
-        body (DomainBulkActionRequest): One bulk domain action over an explicit selection
-            (P4-061).
+        body (DomainBulkActionRequest): One bulk domain action over an explicit selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -125,7 +124,7 @@ def sync(
 ) -> DomainBulkPreview | Error | None:
     """What a bulk domain action would do, per domain, before you confirm it.
 
-     P4-061. For auto-renew on/off, transfer lock on/off, WHOIS privacy on/off, a nameserver change or a
+     For auto-renew on/off, transfer lock on/off, WHOIS privacy on/off, a nameserver change or a
     registrant contact change across a selection, answers **per domain**: `change` (it will be changed),
     `no_change` (already set), `cannot` (with the same refusal the one-domain screen gives: not active
     yet, listed for sale, inside a free domain's stay term), `unsupported` (registered at another
@@ -139,8 +138,7 @@ def sync(
     per call; a domain outside the caller's scope is simply absent. Requires `sites.view`.
 
     Args:
-        body (DomainBulkActionRequest): One bulk domain action over an explicit selection
-            (P4-061).
+        body (DomainBulkActionRequest): One bulk domain action over an explicit selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -163,7 +161,7 @@ async def asyncio_detailed(
 ) -> Response[DomainBulkPreview | Error]:
     """What a bulk domain action would do, per domain, before you confirm it.
 
-     P4-061. For auto-renew on/off, transfer lock on/off, WHOIS privacy on/off, a nameserver change or a
+     For auto-renew on/off, transfer lock on/off, WHOIS privacy on/off, a nameserver change or a
     registrant contact change across a selection, answers **per domain**: `change` (it will be changed),
     `no_change` (already set), `cannot` (with the same refusal the one-domain screen gives: not active
     yet, listed for sale, inside a free domain's stay term), `unsupported` (registered at another
@@ -177,8 +175,7 @@ async def asyncio_detailed(
     per call; a domain outside the caller's scope is simply absent. Requires `sites.view`.
 
     Args:
-        body (DomainBulkActionRequest): One bulk domain action over an explicit selection
-            (P4-061).
+        body (DomainBulkActionRequest): One bulk domain action over an explicit selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -204,7 +201,7 @@ async def asyncio(
 ) -> DomainBulkPreview | Error | None:
     """What a bulk domain action would do, per domain, before you confirm it.
 
-     P4-061. For auto-renew on/off, transfer lock on/off, WHOIS privacy on/off, a nameserver change or a
+     For auto-renew on/off, transfer lock on/off, WHOIS privacy on/off, a nameserver change or a
     registrant contact change across a selection, answers **per domain**: `change` (it will be changed),
     `no_change` (already set), `cannot` (with the same refusal the one-domain screen gives: not active
     yet, listed for sale, inside a free domain's stay term), `unsupported` (registered at another
@@ -218,8 +215,7 @@ async def asyncio(
     per call; a domain outside the caller's scope is simply absent. Requires `sites.view`.
 
     Args:
-        body (DomainBulkActionRequest): One bulk domain action over an explicit selection
-            (P4-061).
+        body (DomainBulkActionRequest): One bulk domain action over an explicit selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

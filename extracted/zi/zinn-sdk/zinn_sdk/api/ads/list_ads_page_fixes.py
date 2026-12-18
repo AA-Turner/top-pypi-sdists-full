@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsPageFixesResponse200]:
-    """Landing-page fixes applied on sites hosted with us (za-210).
+    """Landing-page fixes applied on sites hosted with us.
 
      Gated on `ads.view`. Every open fix of the connection (being written, ready to preview, being
     applied, applied and still undoable, being undone) and the 20 most recent closed ones. Read from our
@@ -109,7 +109,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsPageFixesResponse200 | None:
-    """Landing-page fixes applied on sites hosted with us (za-210).
+    """Landing-page fixes applied on sites hosted with us.
 
      Gated on `ads.view`. Every open fix of the connection (being written, ready to preview, being
     applied, applied and still undoable, being undone) and the 20 most recent closed ones. Read from our
@@ -137,7 +137,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsPageFixesResponse200]:
-    """Landing-page fixes applied on sites hosted with us (za-210).
+    """Landing-page fixes applied on sites hosted with us.
 
      Gated on `ads.view`. Every open fix of the connection (being written, ready to preview, being
     applied, applied and still undoable, being undone) and the 20 most recent closed ones. Read from our
@@ -168,7 +168,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsPageFixesResponse200 | None:
-    """Landing-page fixes applied on sites hosted with us (za-210).
+    """Landing-page fixes applied on sites hosted with us.
 
      Gated on `ads.view`. Every open fix of the connection (being written, ready to preview, being
     applied, applied and still undoable, being undone) and the 20 most recent closed ones. Read from our

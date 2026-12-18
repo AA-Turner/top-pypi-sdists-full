@@ -81,7 +81,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SendAdsReportScheduleNowResponse200]:
-    """E-mail this period's report now, without moving the schedule (za-200).
+    """E-mail this period's report now, without moving the schedule.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.send`. Refused with `422 notInGoodStanding`
     when the paying organisation is not in good standing. Throttled per caller (`ads_report_send`, 300
@@ -114,7 +114,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SendAdsReportScheduleNowResponse200 | None:
-    """E-mail this period's report now, without moving the schedule (za-200).
+    """E-mail this period's report now, without moving the schedule.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.send`. Refused with `422 notInGoodStanding`
     when the paying organisation is not in good standing. Throttled per caller (`ads_report_send`, 300
@@ -142,7 +142,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SendAdsReportScheduleNowResponse200]:
-    """E-mail this period's report now, without moving the schedule (za-200).
+    """E-mail this period's report now, without moving the schedule.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.send`. Refused with `422 notInGoodStanding`
     when the paying organisation is not in good standing. Throttled per caller (`ads_report_send`, 300
@@ -173,7 +173,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SendAdsReportScheduleNowResponse200 | None:
-    """E-mail this period's report now, without moving the schedule (za-200).
+    """E-mail this period's report now, without moving the schedule.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.send`. Refused with `422 notInGoodStanding`
     when the paying organisation is not in good standing. Throttled per caller (`ads_report_send`, 300

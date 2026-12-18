@@ -31,7 +31,7 @@ class TldRequirements:
         countries (list[str]): Registrant countries the registry accepts (ISO 3166-1 alpha-2); empty means any.
         entity (TldRequirementsEntity):
         state_required (bool):
-        full_name_required (bool): Full first and last name
+        full_name_required (bool): Full first and last name, no initials.
         local_presence_service (bool): A free local-presence service is used for a registrant outside `countries`.
         fields (list[TldRequirementField]):
         source_url (str): The registrar's documentation the rule was read from.

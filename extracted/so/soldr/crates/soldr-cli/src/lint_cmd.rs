@@ -7,11 +7,13 @@
 
 use crate::cargo_front_door;
 use crate::cargo_metadata_soldr::{DylintTarget, LintStep};
+use crate::core::CommandEnvExt as _;
 use crate::core::SoldrError;
 use crate::current_soldr_binary;
 use crate::lint_ci;
 use crate::lint_ci::model::OutputFormat;
 use crate::lint_python::{self, PythonLintFlags};
+use crate::lint_shell;
 use crate::lint_steps::{self, PlannedStep};
 use std::path::PathBuf;
 use std::process::{Child, Command};
@@ -54,6 +56,7 @@ struct LintPlan {
     /// attestation, failing closed without local Rust compilation (soldr#4490).
     remote_only: bool,
     python: PythonLintFlags,
+    check_filter: crate::lint_checks::CheckFilter,
 }
 
 impl LintPlan {
@@ -117,6 +120,7 @@ impl LintPlan {
             ));
         }
         let ci_format = extract_ci_format(&mut scope)?;
+        let check_filter = crate::lint_checks::extract_check_flags(&mut scope)?;
         let (explicit_targets, host_only) = extract_target_flags(&mut scope)?;
         if !matches!(mode, LintMode::Rust | LintMode::All)
             && (host_only || cross_dylint || remote_only_flag || !explicit_targets.is_empty())
@@ -149,6 +153,7 @@ impl LintPlan {
             check_only,
             remote_only: remote_only_flag,
             python,
+            check_filter,
         })
     }
 
@@ -206,22 +211,12 @@ impl LintPlan {
             check_only: false,
             remote_only: false,
             python: PythonLintFlags::default(),
+            check_filter: crate::lint_checks::CheckFilter::default(),
         })
     }
 
-    /// Resolve the additional cross-compile target triples this plan's
-    /// Clippy pass runs beyond the host (soldr#3378 — "declaring a target is
-    /// the marker").
-    ///
-    /// Resolution order: `--host-only` -> none; `--target` (repeatable) ->
-    /// overrides any declared list; otherwise the workspace's declared
-    /// `[workspace.metadata.soldr].targets` (package-metadata fallback),
-    /// honoring `--manifest-path` from the lint scope when present and
-    /// defaulting to the current directory otherwise. Every value — declared
-    /// or explicit — is resolved through the alias table, so a friendly
-    /// spelling (`win-x64`) is accepted and an unknown triple is a clear
-    /// error raised here, before any compile starts. The host's own triple
-    /// is dropped so Clippy never gets a redundant `--target <host>` pass.
+    /// Resolve additional cross-compile targets (`--host-only`, `--target`, or
+    /// `[workspace.metadata.soldr].targets`), dropping the host triple (soldr#3378).
     fn resolve_cross_targets(&self) -> Result<Vec<String>, SoldrError> {
         if self.host_only {
             return Ok(Vec::new());
@@ -399,22 +394,32 @@ impl LintPlan {
         let (config, root) = crate::cargo_metadata_soldr::lint_config_from(start)?;
         let python_root = lint_python::root_from(start, root.as_deref())?;
         let python_only = self.mode == LintMode::Python;
-        let built_ins =
-            if python_only || (root.is_none() && python_root.join("pyproject.toml").is_file()) {
-                Vec::new()
-            } else {
-                let profile = crate::cargo_metadata_canonical::profile_from(start)?;
-                self.rust_step_args(
-                    all_features,
-                    cross_targets,
-                    profile.as_ref().map(|(profile, _)| profile),
-                    config.dylint_targets.as_deref(),
-                )?
-            };
+        // A repo with no Cargo manifest at all but shell scripts has no Rust steps
+        // to plan; a manifest without a lint table keeps its Rust built-ins.
+        let shell_only = root.is_none()
+            && !start.is_file()
+            && crate::cargo_metadata_soldr::find_cargo_toml(start).is_none()
+            && !lint_shell::shell_files(&python_root).is_empty();
+        let non_cargo_repo =
+            shell_only || (root.is_none() && python_root.join("pyproject.toml").is_file());
+        let built_ins = if python_only || non_cargo_repo {
+            Vec::new()
+        } else {
+            let profile = crate::cargo_metadata_canonical::profile_from(start)?;
+            self.rust_step_args(
+                all_features,
+                cross_targets,
+                profile.as_ref().map(|(profile, _)| profile),
+                config.dylint_targets.as_deref(),
+            )?
+        };
         let mut plan = Vec::new();
         for kind in &config.steps {
             if *kind == LintStep::Python {
                 plan.extend(lint_python::plan(&python_root, &config, self.python)?);
+            }
+            if *kind == LintStep::Shell && !python_only {
+                plan.extend(lint_shell::plan(&python_root, &config)?);
             }
             plan.extend(built_ins.iter().filter(|(step, _, _)| step == kind).map(
                 |(_, label, args)| PlannedStep::Cargo {
@@ -442,9 +447,14 @@ impl LintPlan {
                 }
             } else {
                 plan.extend(lint_steps::plan_extras(&config.extra, extra_root)?);
+                plan.extend(crate::lint_checks::plan_checks(
+                    &config.checks,
+                    extra_root,
+                    self.python.fix,
+                )?);
             }
         }
-        Ok(plan)
+        crate::lint_checks::filter_steps(plan, &self.check_filter)
     }
 
     fn dependency_steps(&self) -> Result<Vec<Vec<String>>, SoldrError> {
@@ -815,7 +825,7 @@ fn split_extra_steps(steps: &mut Vec<PlannedStep>) -> Vec<PlannedStep> {
     let mut extras = Vec::new();
     let mut index = 0;
     while index < steps.len() {
-        if matches!(steps[index], PlannedStep::Extra(_)) {
+        if matches!(steps[index], PlannedStep::Extra(_) | PlannedStep::Check(_)) {
             extras.push(steps.remove(index));
         } else {
             index += 1;
@@ -891,7 +901,7 @@ fn run_dependency_steps(
         }
         command.arg("cargo").args(args);
         cargo_front_door::configure_cargo_child_for_timeout(&mut command);
-        command.env(cargo_front_door::INHERIT_PARENT_PROCESS_GROUP_ENV, "1");
+        command.env_key(crate::core::EnvKey::SoldrInternalInheritProcessGroup, "1");
         // soldr#2726: these children inherit soldr's stdio, so whatever they
         // report -- an advisory from `cargo audit`, a denied licence from
         // `cargo deny` -- reaches the user through our streams, and

@@ -72,19 +72,35 @@ def fake_function(
     lib_function.restype = ctypes.c_double
 
     output = c_to_py(lib_function(c_fake_argument))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'fake_function',
-            '__module__': 'fake_module',
-            '__kwargs__': {
-                'fake_argument': fake_argument
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 ";
     assert_eq!(actual_code, expected_code);
+}
+
+#[test]
+fn test_python_serialization_return_types() {
+    let typemap: HashMap<String, String> =
+        serde_json::from_str(&include_str!("python_typemap.json")).unwrap();
+    for return_type in [
+        "AnyMeasurement *",
+        "AnyTransformation *",
+        "AnyDomain *",
+        "AnyMetric *",
+        "AnyMeasure *",
+        "AnyFunction *",
+        "AnyOdometer *",
+    ] {
+        let mut function = make_function(make_argument(), make_argument());
+        function.ret.c_type = Some(format!("FfiResult<{return_type}>"));
+        let code = python::generate_function("fake_module", &function, &typemap, &HashMap::new());
+        assert!(code.contains("output.__opendp_dict__"), "{return_type}");
+    }
+    for return_type in ["AnyObject *", "AnyQueryable *", "int", "char *"] {
+        let mut function = make_function(make_argument(), make_argument());
+        function.ret.c_type = Some(format!("FfiResult<{return_type}>"));
+        let code = python::generate_function("fake_module", &function, &typemap, &HashMap::new());
+        assert!(!code.contains("output.__opendp_dict__"), "{return_type}");
+    }
 }
 
 #[test]
@@ -127,4 +143,56 @@ fake_function <- function(
 }
 ";
     assert_eq!(actual_code, expected_code);
+}
+
+#[test]
+fn test_r_core_vector_transformations_remain_supported() {
+    let hierarchy: HashMap<String, Vec<String>> =
+        serde_json::from_str(&include_str!("type_hierarchy.json")).unwrap();
+    let python_typemap: HashMap<String, String> =
+        serde_json::from_str(&include_str!("python_typemap.json")).unwrap();
+
+    for name in [
+        "make_clamp",
+        "make_impute_constant",
+        "make_count",
+        "make_sum",
+        "make_mean",
+        "make_variance",
+    ] {
+        let mut function = make_function(make_argument(), make_argument());
+        function.name = name.to_string();
+
+        let r_code = r::r::generate_r_function("transformations", &function, &hierarchy);
+        assert!(
+            !r_code.contains(".Deprecated("),
+            "{name} should remain supported in R"
+        );
+
+        let python_code = python::generate_function(
+            "transformations",
+            &function,
+            &python_typemap,
+            &HashMap::new(),
+        );
+        assert!(
+            python_code.contains("@deprecated("),
+            "{name} should remain deprecated in Python"
+        );
+    }
+
+    for (module, name) in [
+        ("transformations", "make_resize"),
+        ("transformations", "make_count_by"),
+        ("measurements", "make_sum"),
+    ] {
+        let mut function = make_function(make_argument(), make_argument());
+        function.name = name.to_string();
+
+        let r_code = r::r::generate_r_function(module, &function, &hierarchy);
+        assert!(
+            r_code.contains(".Deprecated("),
+            "{module}::{name} should remain deprecated"
+        );
+    }
 }

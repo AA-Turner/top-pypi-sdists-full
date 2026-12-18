@@ -16,7 +16,7 @@ class MailServiceSite:
 
         Attributes:
             id (str): The site's id.
-            name (str): The site's name
+            name (str): The site's name, falling back to its domain.
             status (str): The site's lifecycle state.
             product_line (str): The product line the site is on — what decides `mailbox_provisioning`.
     """

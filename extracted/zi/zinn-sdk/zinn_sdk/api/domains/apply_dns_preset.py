@@ -103,7 +103,7 @@ def sync_detailed(
 ) -> Response[DnsPresetApplyResult | Error]:
     """Apply a previewed DNS preset or saved template.
 
-     P4-063. Re-plans the same request and, only when its fingerprint equals the one you send from
+     Re-plans the same request and, only when its fingerprint equals the one you send from
     `previewDnsPreset`, writes every `add` row through the same checks as `createDnsRecord` (CNAMEs
     last). Rows that are not `add` are skipped. Nothing is ever deleted. 409
     `refusal.dns.presetPlanChanged` when the zone changed since the preview (nothing written). Each row
@@ -143,7 +143,7 @@ def sync(
 ) -> DnsPresetApplyResult | Error | None:
     """Apply a previewed DNS preset or saved template.
 
-     P4-063. Re-plans the same request and, only when its fingerprint equals the one you send from
+     Re-plans the same request and, only when its fingerprint equals the one you send from
     `previewDnsPreset`, writes every `add` row through the same checks as `createDnsRecord` (CNAMEs
     last). Rows that are not `add` are skipped. Nothing is ever deleted. 409
     `refusal.dns.presetPlanChanged` when the zone changed since the preview (nothing written). Each row
@@ -178,7 +178,7 @@ async def asyncio_detailed(
 ) -> Response[DnsPresetApplyResult | Error]:
     """Apply a previewed DNS preset or saved template.
 
-     P4-063. Re-plans the same request and, only when its fingerprint equals the one you send from
+     Re-plans the same request and, only when its fingerprint equals the one you send from
     `previewDnsPreset`, writes every `add` row through the same checks as `createDnsRecord` (CNAMEs
     last). Rows that are not `add` are skipped. Nothing is ever deleted. 409
     `refusal.dns.presetPlanChanged` when the zone changed since the preview (nothing written). Each row
@@ -216,7 +216,7 @@ async def asyncio(
 ) -> DnsPresetApplyResult | Error | None:
     """Apply a previewed DNS preset or saved template.
 
-     P4-063. Re-plans the same request and, only when its fingerprint equals the one you send from
+     Re-plans the same request and, only when its fingerprint equals the one you send from
     `previewDnsPreset`, writes every `add` row through the same checks as `createDnsRecord` (CNAMEs
     last). Rows that are not `add` are skipped. Nothing is ever deleted. 409
     `refusal.dns.presetPlanChanged` when the zone changed since the preview (nothing written). Each row

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 import torch
@@ -50,6 +50,30 @@ class SparseIndexPlan:
     k: int
     group: int
     held: bool
+    # Different layers select different pages with the same row lengths.
+    # Use an identity token so the decode cache retains no step tensors.
+    _decode_step: object = field(default_factory=object, init=False, repr=False, compare=False)
+
+    def bind_decode_csr(self, meta, indices: torch.Tensor) -> None:
+        """Publish one full selection to TKV on a fresh, layer-local decode meta.
+
+        The caller enqueues score_select into indices before attention on
+        this stream. Row slices with absolute offsets must use the normal
+        metadata builder. A new plan owns a fresh decode work-list key.
+        """
+        if (
+            meta.seq_lens is not self.seq_lens
+            or indices.dtype != torch.int32
+            or indices.device != self.indptr.device
+            or indices.ndim != 1
+            or not indices.is_contiguous()
+            or indices.numel() < self.num_tokens * (self.k + 1)
+        ):
+            raise ValueError("expected the full sparse plan and its int32 page indices")
+        meta._tq_indptr = self.indptr
+        meta._tq_indices = indices
+        meta._tq_lpl = self.last_page_len
+        meta._tq_sparse_step = (self._decode_step, self.num_tokens, self.page_size)
 
 
 class SparseIndexBuffers:

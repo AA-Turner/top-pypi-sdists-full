@@ -33,10 +33,10 @@ class AdsBidLadderRow:
         channel (str): The network's campaign type (SEARCH, SHOPPING, DISPLAY, VIDEO, MULTI_CHANNEL, DEMAND_GEN,
             PERFORMANCE_MAX, …).
         step (AdsBidLadderRowStep): `impression_share` (Target Impression Share) is kept unless the campaign's objective
-            asks for a share (za-184).
+            asks for a share.
         next_step (AdsBidLadderRowNextStep):
         verdict (AdsBidLadderRowVerdict):
-        need (int): Conversions the next step needs in window_days (vendor minimum x 1.5
+        need (int): Conversions the next step needs in window_days (vendor minimum x 1.5, or our own figure).
         have (float):
         need_7d (int): Demand Gen: conversions also needed in the last 7 days (0: none).
         have_7d (float):
@@ -57,8 +57,8 @@ class AdsBidLadderRow:
         dismissed (bool):
         review (AdsBidLadderRowReviewType0 | None): The measured result 14 days after a switch, per day against the 30
             days before.
-        focus (bool | Unset): za-258: the campaign bids for clicks while the account tracks conversions — its enabled
-            primary conversion actions recorded at least `focus_floor` conversions in the last 30 days (ADSFOCUS-GUARD: the
+        focus (bool | Unset): The campaign bids for clicks while the account tracks conversions — its enabled primary
+            conversion actions recorded at least `focus_floor` conversions in the last 30 days (ADSFOCUS-GUARD: the
             customer's own floor, else 15) — so it moves to Maximise conversions with no target whatever its own count, and
             is not stepped back to clicks for lacking one.
         focus_short (bool | Unset): ADSFOCUS-GUARD: the account recorded conversions, but fewer than `focus_floor`: the
@@ -83,11 +83,9 @@ class AdsBidLadderRow:
             to measure).
         valued_conversions (float | Unset): LADDERFIX: the 30-day primary conversions that carried a value.
         proposed_change (None | str | Unset): LADDERFIX: the pending change the ladder kept for approval.
-        warm_start_until (None | str | Unset): za-264: no bid strategy change before this (an imported account's warm
-            start).
-        health_short (bool | Unset): za-329: ready to step up, but held until the conversion-health checks pass
-            (`health`).
-        health (list[AdsSmartBidHealthItem] | Unset): za-329: the checks holding the step up (empty when none).
+        warm_start_until (None | str | Unset): No bid strategy change before this (an imported account's warm start).
+        health_short (bool | Unset): Ready to step up, but held until the conversion-health checks pass (`health`).
+        health (list[AdsSmartBidHealthItem] | Unset): The checks holding the step up (empty when none).
     """
 
     campaign_id: str

@@ -15,8 +15,8 @@ class PurgeSiteCdnBody:
     """
     Attributes:
         urls (list[str] | Unset): Full http(s) URLs on this site's domain or its subdomains.
-        prefix (str | Unset): A path prefix on this site such as `/blog/`: purges only the cached objects under it
-            (P6e-018). Not with `urls`; no scheme, host or query.
+        prefix (str | Unset): A path prefix on this site such as `/blog/`: purges only the cached objects under it. Not
+            with `urls`; no scheme, host or query.
     """
 
     urls: list[str] | Unset = UNSET

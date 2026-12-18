@@ -28,8 +28,8 @@ class AdsPlan:
     """
     Attributes:
         org_id (UUID):
-        source (AdsPlanSource): `trial` = the tier comes from a live 14-day Zinn® Ads trial (za-295; `trial` says until
-            when). A trial that ended unpaid reads `plan` on the Free plan with `trial_ended: true`.
+        source (AdsPlanSource): `trial` = the tier comes from a live 14-day Zinn® Ads trial (`trial` says until when). A
+            trial that ended unpaid reads `plan` on the Free plan with `trial_ended: true`.
         plan_code (None | str):
         plan_name (None | str):
         interval (None | str):
@@ -47,7 +47,7 @@ class AdsPlan:
         trial (AdsPlanTrialType0 | None | Unset): The live Zinn® Ads trial folded into this plan, or null.
         trial_ended (bool | Unset): The org's Zinn® Ads trial ended unpaid, so it runs on the Free plan's limits
             (nothing deleted; automatic changes wait for approval). Buying any plan restores everything.
-        trial_end_reason (AdsPlanTrialEndReason | Unset): za-298: why the trial ended, "" while `trial_ended` is false.
+        trial_end_reason (AdsPlanTrialEndReason | Unset): Why the trial ended, "" while `trial_ended` is false.
             `shared_ad_account` = the one-trial-per-ad-account rule ended it early, because an ad account this org connected
             had already had a Zinn® Ads free trial in another customer's organisation. `ended` = any other end (the 14 days
             ran out, or staff ended it).

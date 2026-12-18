@@ -22,8 +22,8 @@ class AiProviderOption:
     a provider that will refuse at the first call.
 
         Attributes:
-            provider (AiProviderCode): An LLM vendor a customer may bring their own key for. `xai` was added by W24-G on the
-                owner's 2026-08-20 instruction naming Grok alongside Claude and ChatGPT.
+            provider (AiProviderCode): An LLM vendor a customer may bring their own key for. `xai` was added by W24-G on our
+                decision naming Grok alongside Claude and ChatGPT.
             label (str):
             covered_by_credits (bool): Whether Zinn® AI credits can run this vendor. `false` means BYO-only — we hold no
                 platform key for it, so a customer on credits must add their own.

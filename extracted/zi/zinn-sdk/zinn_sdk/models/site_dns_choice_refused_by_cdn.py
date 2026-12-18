@@ -17,9 +17,9 @@ T = TypeVar("T", bound="SiteDnsChoiceRefusedByCdn")
 class SiteDnsChoiceRefusedByCdn:
     """The complement of `allowed_by_cdn`, with the reason: for each offered CDN vendor, every DNS provider (free pool and
     paid upgrades) it cannot work with, mapped to a reason code the client renders in its own language. A picker shows
-    every DNS provider and disables these with the reason (DAY-0900, "every DNS option"), rather than hiding them.
-    `cdn_runs_dns`: the CDN is the authoritative zone itself (Cloudflare); `incompatible`: a named vendor pair that
-    cannot work; `no_apex`: the bare domain could not resolve through that DNS.
+    every DNS provider and disables these with the reason ("every DNS option"), rather than hiding them. `cdn_runs_dns`:
+    the CDN is the authoritative zone itself (Cloudflare); `incompatible`: a named vendor pair that cannot work;
+    `no_apex`: the bare domain could not resolve through that DNS.
 
         Example:
             {'cloudflare': {'hetzner_dns': 'cdn_runs_dns', 'route53': 'cdn_runs_dns'}, '*': ['azure_dns', 'cloudflare',

@@ -57,9 +57,9 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """ "That solved it" on a public support form — a ticket the AI prevented.
 
-     **Anonymous** (s1014 L39). Moves only a PUBLIC answer (platform organization, surface
-    `public`/`plugin`/`chat`) shown in the last 24 hours. Always `204`, so whether an id exists is not
-    disclosed to an anonymous caller.
+     **Anonymous**. Moves only a PUBLIC answer (platform organization, surface `public`/`plugin`/`chat`)
+    shown in the last 24 hours. Always `204`, so whether an id exists is not disclosed to an anonymous
+    caller.
 
     Args:
         deflection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -91,9 +91,9 @@ def sync(
 ) -> Any | Error | None:
     """ "That solved it" on a public support form — a ticket the AI prevented.
 
-     **Anonymous** (s1014 L39). Moves only a PUBLIC answer (platform organization, surface
-    `public`/`plugin`/`chat`) shown in the last 24 hours. Always `204`, so whether an id exists is not
-    disclosed to an anonymous caller.
+     **Anonymous**. Moves only a PUBLIC answer (platform organization, surface `public`/`plugin`/`chat`)
+    shown in the last 24 hours. Always `204`, so whether an id exists is not disclosed to an anonymous
+    caller.
 
     Args:
         deflection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -120,9 +120,9 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """ "That solved it" on a public support form — a ticket the AI prevented.
 
-     **Anonymous** (s1014 L39). Moves only a PUBLIC answer (platform organization, surface
-    `public`/`plugin`/`chat`) shown in the last 24 hours. Always `204`, so whether an id exists is not
-    disclosed to an anonymous caller.
+     **Anonymous**. Moves only a PUBLIC answer (platform organization, surface `public`/`plugin`/`chat`)
+    shown in the last 24 hours. Always `204`, so whether an id exists is not disclosed to an anonymous
+    caller.
 
     Args:
         deflection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -152,9 +152,9 @@ async def asyncio(
 ) -> Any | Error | None:
     """ "That solved it" on a public support form — a ticket the AI prevented.
 
-     **Anonymous** (s1014 L39). Moves only a PUBLIC answer (platform organization, surface
-    `public`/`plugin`/`chat`) shown in the last 24 hours. Always `204`, so whether an id exists is not
-    disclosed to an anonymous caller.
+     **Anonymous**. Moves only a PUBLIC answer (platform organization, surface `public`/`plugin`/`chat`)
+    shown in the last 24 hours. Always `204`, so whether an id exists is not disclosed to an anonymous
+    caller.
 
     Args:
         deflection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

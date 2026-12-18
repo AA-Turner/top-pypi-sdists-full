@@ -24,7 +24,7 @@ class SeoAutopilotTeamTask:
             renders in the customer's language: person_check = the site itself demands a person (a robot check ticked by
             hand plus a one-time code it e-mails); hand_only = the site has no form we can fill automatically;
             social_sign_in = the site has no e-mail sign-up, only Google/Facebook/LinkedIn/X sign-in (SEOAUTO r68); assisted
-            = the customer pressed "Do it for me" (DAY-1111). Null when the step's kind already says why (SEOAUTO r65).
+            = the customer pressed "Do it for me". Null when the step's kind already says why (SEOAUTO r65).
     """
 
     kind: SeoAutopilotTeamTaskKind

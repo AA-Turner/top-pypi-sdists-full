@@ -29,29 +29,28 @@ class PublicCartPlanCreate:
             later" is a real and common answer, and refusing it would put a wall in front of the purchase this field exists
             to unblock.
         trial (bool | Unset): Start a free trial of this plan instead of buying it. The line prices at zero and the
-            order completes with no payment step (owner ruling 2026-08-09 — a trial takes no card and starts immediately).
-            Default: False.
-        trial_campaign (str | Unset): The campaign a trial is started from (owner, 2026-10-21 — the "Move from Zeabur"
-            page's 30-day trial). Sent only by that campaign's landing page. A campaign-only trial template is invisible to
-            every public surface and is granted only when this names it and it is offered on the plan; any other value is
-            ignored (the plan's public trial, if any, still applies). Meaningless without `trial`.
-        trial_app (PublicCartPlanCreateTrialApp | Unset): The application a trial is started for (owner, 2026-11-02 — an
-            application card's "Start a free trial" starts the matching hosting trial with that application). One of the
-            app-trial picker's values (`APP_TRIAL_CHOICES`); honoured only on a `trial` line whose plan is that
-            application's own trial plan, and refused (422) otherwise. Recorded on the trial as its app choice, so the first
-            run opens the site form on that application's stack with the application chosen. Ignored on a purchase.
+            order completes with no payment step (a trial takes no card and starts immediately). Default: False.
+        trial_campaign (str | Unset): The campaign a trial is started from (the "Move from Zeabur" page's 30-day trial).
+            Sent only by that campaign's landing page. A campaign-only trial template is invisible to every public surface
+            and is granted only when this names it and it is offered on the plan; any other value is ignored (the plan's
+            public trial, if any, still applies). Meaningless without `trial`.
+        trial_app (PublicCartPlanCreateTrialApp | Unset): The application a trial is started for (an application card's
+            "Start a free trial" starts the matching hosting trial with that application). One of the app-trial picker's
+            values (`APP_TRIAL_CHOICES`); honoured only on a `trial` line whose plan is that application's own trial plan,
+            and refused (422) otherwise. Recorded on the trial as its app choice, so the first run opens the site form on
+            that application's stack with the application chosen. Ignored on a purchase.
         region (str | Unset): The data centre the visitor chose for the sites this plan will host. Blank means *no
             preference* — we place them ourselves.
 
-            Parity with the signed-in cart's `region`, which has carried the same choice since the owner ruled (2026-09-01)
-            that a region is picked at purchase as well as per site. Without it the public configuration page could offer
-            the picker and the answer would reach nothing.
+            Parity with the signed-in cart's `region`, which has carried the same choice (2026-09-01) that a region is
+            picked at purchase as well as per site. Without it the public configuration page could offer the picker and the
+            answer would reach nothing.
             Accepts a placement code or a public city slug (`helsinki`, as `GET /v1/catalog/regions` publishes), and is
-            checked against THIS plan's product line (s1014 R37): a city that line cannot use is refused.
+            checked against THIS plan's product line: a city that line cannot use is refused.
 
             Validated against the data centres we can actually honour, not merely against the vocabulary: an unhonourable
             code is a `422` rather than a stored preference every site then quietly ignores. `OrderConfig.regions` is the
-            list to offer — it is **empty** on Footprint-Free by owner ruling, and the picker must then not render at all.
+            list to offer — it is **empty** on Footprint-Free and the picker must then not render at all.
     """
 
     plan_version_id: UUID

@@ -22,7 +22,7 @@ class SitePlanCoverage:
 
     ⛔⛔ And a null has **two** meanings, which `slots_unlimited` separates: with it `false` the plan states no site limit
     and the ceiling is unknown; with it `true` there is no ceiling at all. Rendering one sentence for both is the same
-    §2.44 defect one field over. A `slots_total` of **0** is a real ceiling, not an unknown — `boards_*` and
+    defect one field over. A `slots_total` of **0** is a real ceiling, not an unknown — `boards_*` and
     `managed_database` plans entitle no hosting sites deliberately.
 
         Attributes:

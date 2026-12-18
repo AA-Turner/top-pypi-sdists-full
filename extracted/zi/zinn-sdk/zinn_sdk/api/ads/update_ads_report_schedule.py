@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsReportScheduleBody,
 ) -> Response[Error | UpdateAdsReportScheduleResponse200]:
-    """Change a scheduled report's recipients, language, window or on/off (za-200).
+    """Change a scheduled report's recipients, language, window or on/off.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.save`.
 
@@ -125,7 +125,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UpdateAdsReportScheduleBody,
 ) -> Error | UpdateAdsReportScheduleResponse200 | None:
-    """Change a scheduled report's recipients, language, window or on/off (za-200).
+    """Change a scheduled report's recipients, language, window or on/off.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.save`.
 
@@ -154,7 +154,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsReportScheduleBody,
 ) -> Response[Error | UpdateAdsReportScheduleResponse200]:
-    """Change a scheduled report's recipients, language, window or on/off (za-200).
+    """Change a scheduled report's recipients, language, window or on/off.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.save`.
 
@@ -186,7 +186,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UpdateAdsReportScheduleBody,
 ) -> Error | UpdateAdsReportScheduleResponse200 | None:
-    """Change a scheduled report's recipients, language, window or on/off (za-200).
+    """Change a scheduled report's recipients, language, window or on/off.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.save`.
 

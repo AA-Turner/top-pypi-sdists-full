@@ -4,14 +4,13 @@ import copy
 import os
 import random
 import warnings
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass
 from multiprocessing import Pool
 from pathlib import Path
 from threading import Lock, Thread
 from typing import Any, Literal, TypeVar, cast
 
-import numpy as np
 import shapely
 from tqdm import tqdm
 
@@ -105,7 +104,11 @@ class CocoAnnotation:
 
     @classmethod
     def from_coco_bbox(
-        cls: type[_TCocoAnnotation], bbox: list[int], category_id: int, category_name: str, iscrowd: int = 0
+        cls: type[_TCocoAnnotation],
+        bbox: list[float] | list[int],
+        category_id: int,
+        category_name: str,
+        iscrowd: int = 0,
     ) -> _TCocoAnnotation:
         """Create CocoAnnotation object using coco bbox.
 
@@ -190,8 +193,8 @@ class CocoAnnotation:
             category_name=category_name,
             iscrowd=iscrowd,
         )
-        coco_annotation._segmentation = shapely_annotation.to_coco_segmentation()  # type: ignore[attr-defined, assignment]
-        coco_annotation._shapely_annotation = shapely_annotation  # type: ignore[attr-defined]
+        coco_annotation._segmentation = shapely_annotation.to_coco_segmentation()
+        coco_annotation._shapely_annotation = shapely_annotation
         return coco_annotation
 
     def __init__(
@@ -199,7 +202,7 @@ class CocoAnnotation:
         category_id: int,
         category_name: str | None = None,
         segmentation: list[list[float]] | list[list[int]] | None = None,
-        bbox: list[int] | None = None,
+        bbox: list[float] | list[int] | None = None,
         image_id: int | None = None,
         iscrowd: int = 0,
     ) -> None:
@@ -338,7 +341,7 @@ class CocoPrediction(CocoAnnotation):
     """Class for handling predictions in coco format."""
 
     @classmethod
-    def from_coco_segmentation(  # type: ignore[override]
+    def from_coco_segmentation(  # ty: ignore[incompatible-method-override]
         cls: type[_TCocoPrediction],
         segmentation: list[list[float]] | list[list[int]],
         category_id: int,
@@ -372,9 +375,9 @@ class CocoPrediction(CocoAnnotation):
         )
 
     @classmethod
-    def from_coco_bbox(  # type: ignore[override]
+    def from_coco_bbox(  # ty: ignore[incompatible-method-override]
         cls: type[_TCocoPrediction],
-        bbox: list[int],
+        bbox: list[float] | list[int],
         category_id: int,
         category_name: str,
         score: float,
@@ -406,7 +409,7 @@ class CocoPrediction(CocoAnnotation):
         )
 
     @classmethod
-    def from_coco_annotation_dict(  # type: ignore[override]
+    def from_coco_annotation_dict(  # ty: ignore[incompatible-method-override]
         cls: type[_TCocoPrediction],
         category_name: str,
         annotation_dict: dict,
@@ -446,7 +449,7 @@ class CocoPrediction(CocoAnnotation):
     def __init__(
         self,
         segmentation: list[list[float]] | list[list[int]] | None = None,
-        bbox: list[int] | None = None,
+        bbox: list[float] | list[int] | None = None,
         category_id: int = 0,
         category_name: str = "",
         image_id: int | None = None,
@@ -518,7 +521,7 @@ class CocoVidAnnotation(CocoAnnotation):
         self,
         category_id: int,
         category_name: str,
-        bbox: list[int],
+        bbox: list[float] | list[int],
         image_id: int | None = None,
         instance_id: int | None = None,
         iscrowd: int = 0,
@@ -661,6 +664,8 @@ class CocoVidImage(CocoImage):
     https://github.com/open-mmlab/mmtracking/blob/master/docs/tutorials/customize_dataset.md#the-cocovid-annotation-file
     """
 
+    annotations: list[CocoVidAnnotation]  # ty: ignore[incompatible-attribute-override]
+
     def __init__(
         self,
         file_name: str,
@@ -712,7 +717,7 @@ class CocoVidImage(CocoImage):
             frame_id=frame_id,
         )
 
-    def add_annotation(self, annotation: CocoVidAnnotation) -> None:  # type: ignore[override]
+    def add_annotation(self, annotation: CocoVidAnnotation) -> None:  # ty: ignore[incompatible-method-override]
         """Add annotation to this CocoImage instance.
 
         Args:
@@ -913,6 +918,8 @@ class Coco:
             image_dir=self.image_dir,
             remapping_dict=self.remapping_dict,
             ignore_negative_samples=self.ignore_negative_samples,
+            clip_bboxes_to_img_dims=self.clip_bboxes_to_img_dims,
+            image_id_setting=self.image_id_setting,
         )
         # create category id mapping (currentid2desiredid_mapping)
         for coco_category in self.categories:
@@ -1204,7 +1211,7 @@ class Coco:
         return self._stats if self._stats is not None else {}
 
     def calculate_stats(self) -> None:
-        """Iterate over all annotations and calculate total number of."""
+        """Calculate dataset statistics, reporting zero for minima without observations."""
         # init all stats
         num_annotations = 0
         num_images = len(self.images)
@@ -1216,18 +1223,18 @@ class Coco:
         num_annotations_per_category = copy.deepcopy(category_name_to_zero)
         min_annotation_area_per_category = copy.deepcopy(category_name_to_inf)
         max_annotation_area_per_category = {category["name"]: 0.0 for category in self.json_categories}
-        min_num_annotations_in_image = float("inf")
+        min_num_annotations_in_image = len(self.images[0].annotations) if self.images else 0
         max_num_annotations_in_image = 0
         total_annotation_area = 0.0
-        min_annotation_area = 1e10
+        min_annotation_area = float("inf")
         max_annotation_area = 0.0
         for image in self.images:
-            image_contains_category = {}
+            image_contains_category = set()
             for annotation in image.annotations:
                 annotation_area = annotation.area
                 total_annotation_area += annotation_area
                 num_annotations_per_category[annotation.category_name] += 1
-                image_contains_category[annotation.category_name] = 1
+                image_contains_category.add(annotation.category_name)
                 # update min&max annotation area
                 if annotation_area > max_annotation_area:
                     max_annotation_area = annotation_area
@@ -1243,7 +1250,8 @@ class Coco:
             # update num_annotations
             num_annotations += len(image.annotations)
             # update num_images_per_category
-            num_images_per_category = dict(Counter(num_images_per_category) + Counter(image_contains_category))
+            for category_name in image_contains_category:
+                num_images_per_category[category_name] += 1
             # update min&max_num_annotations_in_image
             num_annotations_in_image = len(image.annotations)
             if num_annotations_in_image > max_num_annotations_in_image:
@@ -1256,6 +1264,10 @@ class Coco:
         else:
             avg_num_annotations_in_image = 0.0
             avg_annotation_area = 0.0
+            min_annotation_area = 0.0
+        for category_name, count in num_annotations_per_category.items():
+            if not count:
+                min_annotation_area_per_category[category_name] = 0.0
 
         self._stats = {
             "num_images": num_images,
@@ -1296,16 +1308,13 @@ class Coco:
         val_images = shuffled_images[num_train:]
 
         # form train val coco objects
-        train_coco = Coco(
-            name=self.name if self.name else "split" + "_train",
-            image_dir=self.image_dir,
-        )
+        train_coco = self._copy_without_images()
+        train_coco.name = self.name if self.name else "split" + "_train"
         train_coco.images = train_images
-        train_coco.categories = self.categories
 
-        val_coco = Coco(name=self.name if self.name else "split" + "_val", image_dir=self.image_dir)
+        val_coco = self._copy_without_images()
+        val_coco.name = self.name if self.name else "split" + "_val"
         val_coco.images = val_images
-        val_coco.categories = self.categories
 
         # return result
         return {
@@ -1356,12 +1365,8 @@ class Coco:
             )
             train_coco = result["train_coco"]
             val_coco = result["val_coco"]
-        elif split_mode == "TRAIN":
-            train_coco = self
-            val_coco = None
-        elif split_mode == "VAL":
-            train_coco = None
-            val_coco = self
+        else:
+            train_coco = val_coco = self
 
         # create train val image dirs
         train_dir: Path | str = ""
@@ -1409,6 +1414,8 @@ class Coco:
             image_dir=self.image_dir,
             remapping_dict=self.remapping_dict,
             ignore_negative_samples=self.ignore_negative_samples,
+            clip_bboxes_to_img_dims=self.clip_bboxes_to_img_dims,
+            image_id_setting=self.image_id_setting,
         )
         # categories are already remapped, copy them instead of remapping again
         coco.categories = copy.deepcopy(self.categories)
@@ -1527,7 +1534,7 @@ class Coco:
                     bbox = ShapelyAnnotation.to_xywh(shapely_ann._shapely_annotation)
                     coco_ann_from_shapely = CocoAnnotation(
                         segmentation=shapely_ann.segmentation if coco_ann.segmentation else None,
-                        bbox=[int(x) for x in bbox],  # type: ignore[list-item]
+                        bbox=bbox,
                         category_id=coco_ann.category_id,
                         category_name=coco_ann.category_name,
                         image_id=coco_ann.image_id,
@@ -1541,7 +1548,12 @@ class Coco:
 
 
 def export_yolo_images_and_txts_from_coco_object(
-    output_dir: str, coco: Coco, ignore_negative_samples: bool = False, mp: bool = False, disable_symlink: bool = False
+    output_dir: str,
+    coco: Coco,
+    ignore_negative_samples: bool = False,
+    mp: bool = False,
+    disable_symlink: bool = False,
+    names: list[str | None] | None = None,
 ) -> None:
     """Create image symlinks and annotation txts in yolo format from coco dataset.
 
@@ -1557,6 +1569,8 @@ def export_yolo_images_and_txts_from_coco_object(
             Should be called in 'if __name__ == __main__:' block.
         disable_symlink: bool
             If True, symlinks are not created. Instead images are copied.
+        names: list[str | None] | None
+            The `names` list of the data yaml, when it was not made from the categories of `coco`.
     """
     logger.info("generating image symlinks and annotation files for yolo...")
     # symlink is not supported in colab
@@ -1565,7 +1579,10 @@ def export_yolo_images_and_txts_from_coco_object(
         disable_symlink = True
     image_dir = coco.image_dir or ""
     # yolo class ids are the positions of the categories in the data yaml `names` list
-    category_id_to_yolo_id = {category_id: ind for ind, category_id in enumerate(coco.category_mapping)}
+    if names is None:
+        category_id_to_yolo_id = {category_id: ind for ind, category_id in enumerate(coco.category_mapping)}
+    else:
+        category_id_to_yolo_id = {category_id: names.index(name) for category_id, name in coco.category_mapping.items()}
     if mp:
         with Pool(processes=48) as pool:
             args = [
@@ -1631,10 +1648,11 @@ def export_single_yolo_image_and_corresponding_txt(
         coco_image_path = os.path.abspath(str(Path(coco_image_dir) / coco_image.file_name))
 
     yolo_image_path_temp = str(Path(output_dir) / Path(coco_image.file_name).name)
-    # increment target file name if already present
+    # increment target file name if the image or its label file is already present,
+    # images that differ only in their suffix would write to the same label file
     yolo_image_path = copy.deepcopy(yolo_image_path_temp)
     name_increment = 2
-    while Path(yolo_image_path).is_file():
+    while Path(yolo_image_path).is_file() or Path(yolo_image_path).with_suffix(".txt").is_file():
         parent_dir = Path(yolo_image_path_temp).parent
         filename = Path(yolo_image_path_temp).stem
         filesuffix = Path(yolo_image_path_temp).suffix
@@ -1789,8 +1807,9 @@ def merge(coco_dict1: dict, coco_dict2: dict, desired_name2id: dict | None = Non
         temp_coco_dict2 = update_categories(desired_name2id, temp_coco_dict2)
 
     # calculate first image and annotation index of the second coco file
-    max_image_id = np.array([image["id"] for image in coco_dict1["images"]]).max()
-    max_annotation_id = np.array([annotation["id"] for annotation in coco_dict1["annotations"]]).max()
+    # the first coco may have no images or no annotations to continue the ids from
+    max_image_id = max((image["id"] for image in coco_dict1["images"]), default=0)
+    max_annotation_id = max((annotation["id"] for annotation in coco_dict1["annotations"]), default=0)
 
     merged_coco_dict = temp_coco_dict1
 
@@ -2184,7 +2203,7 @@ class CocoVid:
             category: CocoCategory
         """
         if not isinstance(category, CocoCategory):
-            raise TypeError("category must be a CocoCategory instance")  # type: ignore
+            raise TypeError("category must be a CocoCategory instance")
         self.categories.append(category)
 
     @property
@@ -2210,12 +2229,15 @@ class CocoVid:
             video: CocoVideo
         """
         if not isinstance(video, CocoVideo):
-            raise TypeError("video must be a CocoVideo instance")  # type: ignore
+            raise TypeError("video must be a CocoVideo instance")
         self.videos.append(video)
 
     @property
     def json(self) -> dict:
-        """Get COCO formatted dictionary."""
+        """Get COCO formatted dictionary.
+
+        Instance ids are renumbered from 1 across all videos.
+        """
         coco_dict = {
             "videos": [],
             "images": [],
@@ -2231,7 +2253,19 @@ class CocoVid:
             coco_dict["videos"].append(coco_video.json)
 
             frame_id = 0
-            instance_id_set = set()
+            # instance ids are unique within their video only, number them over the whole dataset
+            instance_ids = sorted(
+                {
+                    annotation.instance_id
+                    for image in coco_video.images
+                    for annotation in image.annotations
+                    if annotation.instance_id is not None
+                }
+            )
+            instance_id_to_global_id = {
+                instance_id: global_instance_id + ind for ind, instance_id in enumerate(instance_ids)
+            }
+            global_instance_id += len(instance_ids)
             for cocovid_image in coco_video.images:
                 cocovid_image.id = image_id
                 cocovid_image.frame_id = frame_id
@@ -2239,22 +2273,22 @@ class CocoVid:
                 coco_dict["images"].append(cocovid_image.json)
 
                 for cocovid_annotation in cocovid_image.annotations:
-                    if cocovid_annotation.instance_id is not None:  # type: ignore[attr-defined]
-                        instance_id_set.add(cocovid_annotation.instance_id)  # type: ignore[attr-defined]
-                        cocovid_annotation.instance_id += global_instance_id  # type: ignore[attr-defined]
-
-                    cocovid_annotation.id = annotation_id  # type: ignore[attr-defined]
+                    cocovid_annotation.id = annotation_id
                     cocovid_annotation.image_id = cocovid_image.id
-                    coco_dict["annotations"].append(cocovid_annotation.json)
+                    annotation_json = cocovid_annotation.json
+
+                    instance_id = cocovid_annotation.instance_id
+                    if instance_id is not None:
+                        annotation_json["instance_id"] = instance_id_to_global_id[instance_id]
+                    coco_dict["annotations"].append(annotation_json)
 
                     # increment annotation_id
                     annotation_id = copy.deepcopy(annotation_id + 1)
                 # increment image_id and frame_id
                 image_id = copy.deepcopy(image_id + 1)
                 frame_id = copy.deepcopy(frame_id + 1)
-            # increment video_id and global_instance_id
+            # increment video_id
             video_id = copy.deepcopy(video_id + 1)
-            global_instance_id += len(instance_id_set)
 
         return coco_dict
 
@@ -2276,7 +2310,7 @@ def remove_invalid_coco_results(
     elif isinstance(result_list_or_path, list):
         result_list = result_list_or_path
     else:
-        raise TypeError('incorrect type for "result_list_or_path"')  # type: ignore
+        raise TypeError('incorrect type for "result_list_or_path"')
 
     # prepare image info from coco dataset
     if dataset_dict_or_path is not None:
@@ -2285,7 +2319,7 @@ def remove_invalid_coco_results(
         elif isinstance(dataset_dict_or_path, dict):
             dataset_dict = dataset_dict_or_path
         else:
-            raise TypeError('incorrect type for "dataset_dict"')  # type: ignore
+            raise TypeError('incorrect type for "dataset_dict"')
         image_id_to_height: dict[Any, Any] = {}
         image_id_to_width: dict[Any, Any] = {}
         for coco_image in dataset_dict["images"]:
@@ -2324,6 +2358,8 @@ def export_coco_as_yolo(
     """Export current COCO dataset in ultralytics/YOLO format.
 
     Creates train val folders with image symlinks and txt files and a data yaml file.
+    The `names` list in data.yml comes from `train_coco`, and categories found only in
+    `val_coco` are appended to it with a warning.
 
     Args:
         output_dir: str
@@ -2375,6 +2411,14 @@ def export_coco_as_yolo(
     val_dir = Path(os.path.abspath(output_dir)) / "val/"
     val_dir.mkdir(parents=True, exist_ok=True)  # create dir
 
+    assert val_coco, "Validation Coco object not set"
+    # both splits share one data yaml, but their category lists can differ in order or length
+    names = list(train_coco.category_mapping.values())
+    val_only_names = [name for name in val_coco.category_mapping.values() if name not in names]
+    if val_only_names:
+        logger.warning(f"categories that are only in val_coco are added to the data yaml: {val_only_names}")
+        names += val_only_names
+
     # create image symlinks and annotation txts
     export_yolo_images_and_txts_from_coco_object(
         output_dir=str(train_dir),
@@ -2382,22 +2426,23 @@ def export_coco_as_yolo(
         ignore_negative_samples=train_coco.ignore_negative_samples,
         mp=False,
         disable_symlink=disable_symlink,
+        names=names,
     )
-    assert val_coco, "Validation Coco object not set"
     export_yolo_images_and_txts_from_coco_object(
         output_dir=str(val_dir),
         coco=val_coco,
         ignore_negative_samples=val_coco.ignore_negative_samples,
         mp=False,
         disable_symlink=disable_symlink,
+        names=names,
     )
 
     # create yolov5 data yaml
     data = {
         "train": str(train_dir).replace("\\", "/"),
         "val": str(val_dir).replace("\\", "/"),
-        "nc": len(train_coco.category_mapping),
-        "names": list(train_coco.category_mapping.values()),
+        "nc": len(names),
+        "names": names,
     }
     yaml_path = str(Path(output_dir) / "data.yml")
     with open(yaml_path, "w") as outfile:

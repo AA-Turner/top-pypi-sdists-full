@@ -14,7 +14,7 @@ class LeadsSearchResultPacksItem:
     """
     Attributes:
         leads (int):
-        unit_price_micros (int): One lead in this pack
+        unit_price_micros (int): One lead in this pack, millionths of a US dollar.
         total_minor (int): The whole pack in USD cents.
     """
 

@@ -11,7 +11,7 @@ T = TypeVar("T", bound="MeSignInSecurity")
 
 @_attrs_define
 class MeSignInSecurity:
-    """Whether a person has a second sign-in step (P1-059).
+    """Whether a person has a second sign-in step.
 
     Attributes:
         checked (bool): False when the identity provider could not be asked.

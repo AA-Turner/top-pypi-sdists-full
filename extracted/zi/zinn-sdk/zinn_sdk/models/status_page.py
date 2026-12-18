@@ -35,10 +35,10 @@ class StatusPage:
         timezone (str):
         default_locale (str):
         published (bool):
-        hostname (str): The own address
+        hostname (str): The own address, empty when none.
         hostname_status (StatusPageHostnameStatus):
         fallback_url (str):
-        public_url (str): The own address once active
+        public_url (str): The own address once active, else the fallback.
         intro (str | Unset):
         show_response_times (bool | Unset):
         logo (str | Unset): The stored logo's path (empty when none).

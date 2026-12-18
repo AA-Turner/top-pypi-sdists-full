@@ -1192,7 +1192,7 @@ def say_how_to_promote(
 
 
 def _optimizer_arg(value: str) -> str:
-    """Accept the one optimizer this platform runs, and tell a caller who names a
+    """Accept a supported optimizer, and tell a caller who names a
     retired one what to run instead.
 
     Defers to ``cmpnd.optimization.check_optimizer`` rather than restating the sets, so
@@ -1339,6 +1339,13 @@ def cmd_optimize(client: api_client.ApiClient, args: Any) -> Any:
 
     deployment_id = getattr(args, "deployment_id", None)
     program_name = _program_args(args, "optimize", needs_name=deployment_id is None)
+    config = {}
+    for key in ("reflection_minibatch_size", "max_questions", "check_fraction", "n_folds", "C", "class_weight"):
+        value = getattr(args, key, None)
+        if value is not None:
+            if args.optimizer != "side_questions":
+                raise api_client.CliError(f"--{key.replace('_', '-')} requires side_questions")
+            config[key] = value
     labels = label_args.run_labels(getattr(args, "labels", None))
     credential, reflection_lm, lm_credentials = _optimize_credentials(client, args)
     try:
@@ -1369,6 +1376,7 @@ def cmd_optimize(client: api_client.ApiClient, args: Any) -> Any:
             prepared,
             cfg=sdk_config(client),
             optimizer=args.optimizer,
+            config=config,
             deployment_id=deployment_id,
             program_name=program_name,
             # The flag is named for what a command line can carry — a model name,
@@ -1818,7 +1826,9 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
             "bytes and scores the resulting metric, which preserves the authored metric "
             "and included siblings. Model bindings, adapters, and runtime configuration "
             "also shape prompts and scores.\n\n"
-            "`metric` takes five arguments (gold, pred, trace, pred_name, pred_trace) "
+            "On DSPy 3.5, reanchor and side_questions take a scalar metric(gold, pred) and optional valset. "
+            "ReAnchor takes no budget or proposer. SideQuestions needs a proposer or --reflection-model.\n\n"
+            "For GEPA, `metric` takes five arguments (gold, pred, trace, pred_name, pred_trace) "
             "and returns dspy.Prediction(score=, feedback=): gepa writes each new "
             "instruction by reading that feedback. The CLI checks the metric as "
             "dspy.GEPA does before the run starts. `--reflection-model` names the "
@@ -1842,17 +1852,9 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     )
     opt.add_argument(
         "optimizer",
-        # gepa is the only optimizer this platform runs. It stays a positional
-        # rather than becoming implicit because it is what the API path segment
-        # names.
-        #
-        # Validated by a converter rather than `choices=["gepa"]` so a retired name
-        # gets the answer it has everywhere else on the platform — "gepa is the only
-        # optimizer this platform runs" — instead of argparse's bare "invalid
-        # choice". Rejecting it at parse time is what keeps the retirement message
-        # ahead of reading and exec'ing the caller's snippet.
+        # The converter distinguishes retired names from typos before staging the file.
         type=_optimizer_arg,
-        metavar="{gepa}",
+        metavar="{gepa,reanchor,side_questions}",
         help="Which optimizer to run (first-class, like the API path segment)",
     )
     opt.add_argument("source", nargs="?", help="Path to a .py file, or '-' to read stdin")
@@ -1868,9 +1870,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         "--reflection-model",
         dest="reflection_model",
         default=None,
-        help="gepa: litellm model name for the reflection LM that proposes new "
-        "instructions (required for gepa; the server will not substitute the "
-        "deployment's own model)",
+        help="Model that proposes instructions for GEPA or questions for SideQuestions",
     )
     opt.add_argument(
         "--provider",
@@ -1910,10 +1910,17 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         type=_lm_provider_arg,
         action="append",
     )
-    # A budget is mandatory and the optimizer will not choose one — see
-    # `cmpnd.optimization._apply_budget`. Two flags rather than one because a
-    # caller who does not yet know what a run costs reaches for `--auto`, and one
-    # who does reaches for a call count.
+    side = opt.add_argument_group("SideQuestions settings")
+    side.add_argument("--max-questions", type=int)
+    side.add_argument("--reflection-minibatch-size", type=int, help="Examples per proposal (default 60)")
+    side.add_argument("--check-fraction", type=float, help="Fraction for final comparison (default 0.5)")
+    side.add_argument("--n-folds", type=int, help="Cross-fitting folds (default 5)")
+    side.add_argument("--C", type=float, help="Fixed combiner penalty parameter")
+    side.add_argument(
+        "--class-weight",
+        type=lambda s: s if s == "balanced" else json.loads(s),
+        help="balanced or a JSON object of weights by class index",
+    )
     opt.add_argument(
         "--max-metric-calls",
         dest="max_metric_calls",

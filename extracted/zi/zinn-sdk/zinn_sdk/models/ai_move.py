@@ -59,8 +59,8 @@ class AiMove:
         checks (AiMoveChecks | Unset): The switch-over verdict: `preview`, `app`, `passed` (both), then `live` after the
             switch-over.
         go_at (datetime.datetime | None | Unset): When the GO was given.
-        cutover_scheduled_at (datetime.datetime | None | Unset): The minute the customer booked for the switch-over
-            (P4-051); it becomes the GO when it arrives, if the copy has passed its checks.
+        cutover_scheduled_at (datetime.datetime | None | Unset): The minute the customer booked for the switch-over; it
+            becomes the GO when it arrives, if the copy has passed its checks.
         needs (AiMoveNeeds | Unset): What a waiting move is asking the customer for. `replace_existing`: the domain is
             already on another site of this organisation (`existing_site`) — confirm with `replace_site_id` on the access
             form. `address_in_use` (stage `needs_staff`): another organisation holds the address, so no site can be created

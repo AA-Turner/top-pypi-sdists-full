@@ -101,11 +101,11 @@ def sync_detailed(
 ) -> Response[Error | MemberClientAccess]:
     """Limit a team member to named client accounts, or lift the limit.
 
-     For a reseller or agency whose team includes contractors (ANS-147). Requires `members.role.assign`
-    on the org; a limited member never holds it, so cannot lift their own limit or anyone else's.
-    Refusals: **403** for your own access, **409** for an owner (an owner always reaches every client
-    account), **400** for an id that is not a client account of this organisation, **404** for a non-
-    member. Audit-logged as `member.client_access.changed`.
+     For a reseller or agency whose team includes contractors. Requires `members.role.assign` on the org;
+    a limited member never holds it, so cannot lift their own limit or anyone else's. Refusals: **403**
+    for your own access, **409** for an owner (an owner always reaches every client account), **400**
+    for an id that is not a client account of this organisation, **404** for a non-member. Audit-logged
+    as `member.client_access.changed`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -144,11 +144,11 @@ def sync(
 ) -> Error | MemberClientAccess | None:
     """Limit a team member to named client accounts, or lift the limit.
 
-     For a reseller or agency whose team includes contractors (ANS-147). Requires `members.role.assign`
-    on the org; a limited member never holds it, so cannot lift their own limit or anyone else's.
-    Refusals: **403** for your own access, **409** for an owner (an owner always reaches every client
-    account), **400** for an id that is not a client account of this organisation, **404** for a non-
-    member. Audit-logged as `member.client_access.changed`.
+     For a reseller or agency whose team includes contractors. Requires `members.role.assign` on the org;
+    a limited member never holds it, so cannot lift their own limit or anyone else's. Refusals: **403**
+    for your own access, **409** for an owner (an owner always reaches every client account), **400**
+    for an id that is not a client account of this organisation, **404** for a non-member. Audit-logged
+    as `member.client_access.changed`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -182,11 +182,11 @@ async def asyncio_detailed(
 ) -> Response[Error | MemberClientAccess]:
     """Limit a team member to named client accounts, or lift the limit.
 
-     For a reseller or agency whose team includes contractors (ANS-147). Requires `members.role.assign`
-    on the org; a limited member never holds it, so cannot lift their own limit or anyone else's.
-    Refusals: **403** for your own access, **409** for an owner (an owner always reaches every client
-    account), **400** for an id that is not a client account of this organisation, **404** for a non-
-    member. Audit-logged as `member.client_access.changed`.
+     For a reseller or agency whose team includes contractors. Requires `members.role.assign` on the org;
+    a limited member never holds it, so cannot lift their own limit or anyone else's. Refusals: **403**
+    for your own access, **409** for an owner (an owner always reaches every client account), **400**
+    for an id that is not a client account of this organisation, **404** for a non-member. Audit-logged
+    as `member.client_access.changed`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -223,11 +223,11 @@ async def asyncio(
 ) -> Error | MemberClientAccess | None:
     """Limit a team member to named client accounts, or lift the limit.
 
-     For a reseller or agency whose team includes contractors (ANS-147). Requires `members.role.assign`
-    on the org; a limited member never holds it, so cannot lift their own limit or anyone else's.
-    Refusals: **403** for your own access, **409** for an owner (an owner always reaches every client
-    account), **400** for an id that is not a client account of this organisation, **404** for a non-
-    member. Audit-logged as `member.client_access.changed`.
+     For a reseller or agency whose team includes contractors. Requires `members.role.assign` on the org;
+    a limited member never holds it, so cannot lift their own limit or anyone else's. Refusals: **403**
+    for your own access, **409** for an owner (an owner always reaches every client account), **400**
+    for an id that is not a client account of this organisation, **404** for a non-member. Audit-logged
+    as `member.client_access.changed`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

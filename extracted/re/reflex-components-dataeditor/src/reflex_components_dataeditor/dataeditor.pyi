@@ -5,7 +5,7 @@
 # ------------------------------------------------------
 import dataclasses
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
 from typing import Any, Literal, TypedDict
 
@@ -17,6 +17,7 @@ from reflex_base.vars.base import Var
 from reflex_components_core.core.breakpoints import Breakpoints
 
 logger = logging.getLogger(__name__)
+_VERTICAL_BORDER_PROP = "vertical_border"
 
 class GridColumnIcons(Enum):
     Array = "array"
@@ -177,7 +178,11 @@ class DataEditor(NoSSRComponent):
         row_marker_width: Var[int] | int | None = None,
         smooth_scroll_x: Var[bool] | bool | None = None,
         smooth_scroll_y: Var[bool] | bool | None = None,
-        vertical_border: Var[bool] | bool | None = None,
+        vertical_border: Callable[[int], bool]
+        | Mapping[int, Var[bool] | bool | bool]
+        | Var[Callable[[int], bool] | Mapping[int, Var[bool] | bool | bool] | bool]
+        | bool
+        | None = None,
         column_select: Literal["multi", "none", "single"]
         | Var[Literal["multi", "none", "single"]]
         | None = None,
@@ -290,7 +295,7 @@ class DataEditor(NoSSRComponent):
             row_marker_width: Sets the width of row markers in pixels, if unset row markers will automatically size.
             smooth_scroll_x: Enable horizontal smooth scrolling.
             smooth_scroll_y: Enable vertical smooth scrolling.
-            vertical_border: Controls the drawing of the left hand vertical border of a column. If set to a boolean value it controls all borders.
+            vertical_border: Controls the drawing of the left hand vertical border of a column. A boolean controls all columns; a mapping or callback controls columns individually. Unspecified columns in a mapping default to True.
             column_select: Allow columns selections. ("none", "single", "multi")
             range_select: Allow range selections. ("none", "cell", "rect", "multi-cell", "multi-rect").
             row_select: Allow row selections. ("none", "single", "multi").

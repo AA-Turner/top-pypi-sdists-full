@@ -22,7 +22,7 @@ class MarketplaceVendorSelf:
         display_name (str):
         contact_email (str):
         country (str):
-        state (VendorState): `under_review` is the anti-fraud gate, not a formality; `suspended` hides live listings
+        state (VendorState): `Under_review` is the anti-fraud gate, not a formality; `suspended` hides live listings
             while existing orders finish; a `closed` vendor's outstanding balance still pays out.
         created_at (datetime.datetime):
     """

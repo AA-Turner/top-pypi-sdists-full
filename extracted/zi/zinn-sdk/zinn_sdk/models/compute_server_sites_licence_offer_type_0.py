@@ -11,9 +11,9 @@ T = TypeVar("T", bound="ComputeServerSitesLicenceOfferType0")
 
 @_attrs_define
 class ComputeServerSitesLicenceOfferType0:
-    """CP-APPS r3 (owner order A326). The WHMCS licence we sell with a deploy (the default `application_licence_source:
-    zinn`): its tier and monthly price, billed from the first successful install. `null` while none is on sale to this
-    organisation; the dialog then offers the customer's own key only.
+    """CP-APPS r3. The WHMCS licence we sell with a deploy (the default `application_licence_source: zinn`): its tier and
+    monthly price, billed from the first successful install. `null` while none is on sale to this organisation; the
+    dialog then offers the customer's own key only.
 
         Attributes:
             tier (str):

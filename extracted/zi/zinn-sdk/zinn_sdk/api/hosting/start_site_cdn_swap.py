@@ -112,9 +112,9 @@ def sync_detailed(
     zone, or the credential has been revoked since you connected it, the site carries on being served
     exactly where it was.
 
-    A Footprint-Free site needs `footprint_acknowledged` to move onto one account of your own (owner
-    ruling G-3) — every site on one account can be linked to every other on it, which is the connection
-    that line exists to prevent. Requires `hosting.cdn.manage`.
+    A Footprint-Free site needs `footprint_acknowledged` to move onto one account of your own — every
+    site on one account can be linked to every other on it, which is the connection that line exists to
+    prevent. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -170,9 +170,9 @@ def sync(
     zone, or the credential has been revoked since you connected it, the site carries on being served
     exactly where it was.
 
-    A Footprint-Free site needs `footprint_acknowledged` to move onto one account of your own (owner
-    ruling G-3) — every site on one account can be linked to every other on it, which is the connection
-    that line exists to prevent. Requires `hosting.cdn.manage`.
+    A Footprint-Free site needs `footprint_acknowledged` to move onto one account of your own — every
+    site on one account can be linked to every other on it, which is the connection that line exists to
+    prevent. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -223,9 +223,9 @@ async def asyncio_detailed(
     zone, or the credential has been revoked since you connected it, the site carries on being served
     exactly where it was.
 
-    A Footprint-Free site needs `footprint_acknowledged` to move onto one account of your own (owner
-    ruling G-3) — every site on one account can be linked to every other on it, which is the connection
-    that line exists to prevent. Requires `hosting.cdn.manage`.
+    A Footprint-Free site needs `footprint_acknowledged` to move onto one account of your own — every
+    site on one account can be linked to every other on it, which is the connection that line exists to
+    prevent. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -279,9 +279,9 @@ async def asyncio(
     zone, or the credential has been revoked since you connected it, the site carries on being served
     exactly where it was.
 
-    A Footprint-Free site needs `footprint_acknowledged` to move onto one account of your own (owner
-    ruling G-3) — every site on one account can be linked to every other on it, which is the connection
-    that line exists to prevent. Requires `hosting.cdn.manage`.
+    A Footprint-Free site needs `footprint_acknowledged` to move onto one account of your own — every
+    site on one account can be linked to every other on it, which is the connection that line exists to
+    prevent. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

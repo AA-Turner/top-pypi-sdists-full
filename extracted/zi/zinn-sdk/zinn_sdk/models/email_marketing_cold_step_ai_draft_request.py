@@ -16,7 +16,7 @@ T = TypeVar("T", bound="EmailMarketingColdStepAiDraftRequest")
 class EmailMarketingColdStepAiDraftRequest:
     """
     Attributes:
-        brief (str): What the step should say
+        brief (str): What the step should say, in the customer's words.
         locale (str | Unset): The language to write in (a BCP 47 tag); defaults to en.
         tone (EmailMarketingColdStepAiDraftRequestTone | Unset):  Default:
             EmailMarketingColdStepAiDraftRequestTone.FRIENDLY.

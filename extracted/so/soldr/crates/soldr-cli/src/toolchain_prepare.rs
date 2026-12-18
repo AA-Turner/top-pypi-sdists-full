@@ -100,6 +100,7 @@ fn install_requirements(
     manifest: &crate::core::RustToolchainManifest,
     summary: &mut PrepareSummary,
 ) -> Result<i32, SoldrError> {
+    crate::toolchain_preseed::preseed_declared(channel, manifest);
     let install_code = rustup_toolchain_install_with_profile(channel, manifest.profile.as_deref())?;
     if install_code != 0 {
         return Ok(install_code);
@@ -173,16 +174,16 @@ where
             .map_err(|error| {
                 SoldrError::Other(format!("could not create build-tool runtime: {error}"))
             })?;
-        crate::platform::wait::block_on_for(&runtime, future, crate::platform::wait::LONG_CHILD)
+        crate::platform::wait::block_on_for(&runtime, future, crate::platform::wait::OPERATION_JOIN)
             .unwrap_or_else(|error| {
                 Err(SoldrError::Other(format!(
                     "build-tool provisioning: {error}"
                 )))
             })
     });
-    crate::platform::wait::join_for(handle, crate::platform::wait::LONG_CHILD).map_err(|_| {
-        SoldrError::Other("build-tool provisioning thread panicked or overran".to_string())
-    })?
+    crate::platform::wait::join_for(handle, crate::platform::wait::OPERATION_JOIN).map_err(
+        |_| SoldrError::Other("build-tool provisioning thread panicked or overran".to_string()),
+    )?
 }
 
 /// True when build tools may be provisioned without a `rust-toolchain.toml`
@@ -262,6 +263,7 @@ pub(crate) fn link_prepared_toolchain(
 ) -> Option<crate::toolchain_store::LinkStats> {
     let store = crate::toolchain_store::note_use(paths, channel);
     let rustup_home = rustup_home?;
+    crate::toolchain_store::record_home_use(rustup_home, channel);
     let toolchain_dir = discover_prepared_toolchain_dir(rustup_home, channel, host)?;
     Some(crate::toolchain_store::link_toolchain_dir(
         &store,

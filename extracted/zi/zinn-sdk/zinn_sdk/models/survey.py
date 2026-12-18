@@ -29,7 +29,7 @@ class Survey:
         start_date (None | str | Unset):
         end_date (None | str | Unset):
         response_count (int | Unset): How many answers WE hold for it. ⛔ Ours, not the vendor's — the number on the
-            screen and the rows in the CSV must be the same number (§2.52).
+            screen and the rows in the CSV must be the same number.
         targeting (SurveyTargeting | Unset): WHERE and WHEN a survey appears — the owner's *"decide which pages they pop
             up on"*. Stored inside the vendor's record but evaluated entirely by us.
     """

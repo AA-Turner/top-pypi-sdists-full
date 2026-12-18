@@ -20,12 +20,12 @@ class PublicCartItemUpdate:
     brief).
 
         Attributes:
-            requirements (PublicCartItemUpdateRequirements | Unset): P5-140 (g): a `marketplace_package` line's brief,
-                `{question key: answer}`, for the questions in `items[].brief.questions`. Replaces the stored answers.
+            requirements (PublicCartItemUpdateRequirements | Unset): A `marketplace_package` line's brief, `{question key:
+                answer}`, for the questions in `items[].brief.questions`. Replaces the stored answers.
             region (str | Unset): A public city slug (`helsinki`) or placement code; `""` = choose for me.
-            years (int | Unset): s1014 DOMAINS: a domain line's registration term, within the item's own `allowed_years`
-                (the extension's range; one year for a premium name). Out of range is a `422` (`refusal.domains.termNotSold`).
-                The price follows; renewals follow the chosen term.
+            years (int | Unset): A domain line's registration term, within the item's own `allowed_years` (the extension's
+                range; one year for a premium name). Out of range is a `422` (`refusal.domains.termNotSold`). The price follows;
+                renewals follow the chosen term.
     """
 
     requirements: PublicCartItemUpdateRequirements | Unset = UNSET

@@ -40,31 +40,31 @@ class PublicOwnCloudComputeTier:
             bandwidth_tb (int | None): Monthly bandwidth in TB, or `null` when the catalogue does not state it.
             from_prices (list[PublicOwnCloudComputePrice]): The **cheapest** figure this size is sold at, one entry per
                 cadence. ⛔ Not "the price": the dearest data centre can cost over 50% more, so a client that renders one of
-                these without the word *from* is publishing a figure most orders cannot be placed at. ⚖️ Owner ruling 2026-11-10
-                (OWNERANS1110): the cheapest LIST price over every city the size is offered in, EVEN WHEN that city is sold out
-                now, so the figure does not move with supplier stock; checkout still sells only cities in stock.
+                these without the word *from* is publishing a figure most orders cannot be placed at. The cheapest LIST price
+                over every city the size is offered in, EVEN WHEN that city is sold out now, so the figure does not move with
+                supplier stock; checkout still sells only cities in stock.
             locations (list[str]): The cities this size is **priced** in, as our own slugs (`falkenstein`, `singapore`) —
                 never a supplier zone token. ⛔ Priced is not the same as buildable: stock is settled live at order time, so a
                 client must not present this as availability. A city we have no public words for is omitted rather than
                 published as a vendor key.
-            overage_per_tb (list[PublicOwnCloudOverage]): ⚖️ Owner decision D73 (2026-10-08): what one TB of traffic
-                **beyond the included amount** costs in each city, in USD — twice the network provider's published rate, read
-                from the bandwidth ladder the meter bills from, so the page and the invoice are one figure. A city the ladder
-                does not price is absent, never `0`. Charged automatically at thresholds, never in advance.
+            overage_per_tb (list[PublicOwnCloudOverage]): What one TB of traffic **beyond the included amount** costs in
+                each city, in USD — twice the network provider's published rate, read from the bandwidth ladder the meter bills
+                from, so the page and the invoice are one figure. A city the ladder does not price is absent, never `0`. Charged
+                automatically at thresholds, never in advance.
             bandwidth_tb_by_location (list[PublicOwnCloudIncluded]): ⚖️ Q342 (2026-10-08): the traffic this size INCLUDES
                 each month in each city, in decimal TB (10^12 bytes, the unit the meter counts and a 1 TB pack adds), rounded
                 down to 0.01 TB: the CUSTOMER's allowance, 90 % of the network provider's own included-traffic figure for this
                 machine type there (gap 13), the line the machine is powered off at unless a traffic pack is added (e.g. 19.79
                 TB in Europe and 0.98 TB in Singapore for the same VPS size). Empty when the provider's rate card cannot be read
                 — never a guessed figure. `bandwidth_tb` is the single legacy figure and is not the allowance per city.
-            alternative (None | PublicOwnCloudComputeTierAlternativeType1): s1014 AIREGIONS: on a `sold_out` size, the plan
-                a visitor can order now instead (same product line, GPU only for GPU, closest size, matched by the stock watch).
-                `null` on a size that is on sale, or when nothing comparable is available.
-            unmetered_bandwidth (bool | Unset): ⚖️ Owner ruling 2026-11-04 (1104#42): `true` when this size is a dedicated
-                (bare-metal) server in every city it sells in — such a server includes UNLIMITED bandwidth and is never charged
-                for traffic, so `bandwidth_tb` is `null` and `overage_per_tb` is empty. Decided by the same zone test the
-                bandwidth meter uses to skip a dedicated box, so "unlimited" is published exactly where nothing is billed.
-                Always `false` on a cloud size, which is metered.
+            alternative (None | PublicOwnCloudComputeTierAlternativeType1): On a `sold_out` size, the plan a visitor can
+                order now instead (same product line, GPU only for GPU, closest size, matched by the stock watch). `null` on a
+                size that is on sale, or when nothing comparable is available.
+            unmetered_bandwidth (bool | Unset): `True` when this size is a dedicated (bare-metal) server in every city it
+                sells in — such a server includes UNLIMITED bandwidth and is never charged for traffic, so `bandwidth_tb` is
+                `null` and `overage_per_tb` is empty. Decided by the same zone test the bandwidth meter uses to skip a dedicated
+                box, so "unlimited" is published exactly where nothing is billed. Always `false` on a cloud size, which is
+                metered.
             sold_out (bool | Unset): `true` only when the request asked `include_sold_out=true` and the stock watch holds
                 this size sold out: its prices are real, but no data centre can build it now, so it is not orderable. Always
                 `false` on the default list, which omits such sizes.

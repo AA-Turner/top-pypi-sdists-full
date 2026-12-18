@@ -15,9 +15,9 @@ T = TypeVar("T", bound="InvoiceVatCheck")
 
 @_attrs_define
 class InvoiceVatCheck:
-    """One VAT-number check as recorded (P1-159). `service` is the registry asked (`vies`), or `quote` for the answer a
-    guest's quote already showed. `reference` is the registry's consultation number; VIES issues one only when the
-    request names a requester EU VAT number, so it may be blank.
+    """One VAT-number check as recorded. `service` is the registry asked (`vies`), or `quote` for the answer a guest's
+    quote already showed. `reference` is the registry's consultation number; VIES issues one only when the request names
+    a requester EU VAT number, so it may be blank.
 
         Attributes:
             service (str | Unset):  Example: vies.

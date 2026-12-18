@@ -22,7 +22,7 @@ class EmailMarketingZeroBounceVerification:
     """
     Attributes:
         mode (EmailMarketingZeroBounceVerificationMode):
-        checked (int): Addresses sent to ZeroBounce for this campaign (one credit each
+        checked (int): Addresses sent to ZeroBounce for this campaign (one credit each, except `unknown`).
         reused (int): Addresses whose verdict from the last 90 days was reused: no credit spent.
         skipped (int): Recipients not sent to because of their verdict.
         skipped_by_verdict (EmailMarketingZeroBounceVerificationSkippedByVerdict): Skipped recipients per ZeroBounce

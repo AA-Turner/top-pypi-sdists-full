@@ -81,7 +81,7 @@ def sync_detailed(
 ) -> Response[Error | ReportSchedulePage]:
     """Your free scheduled reports (weekly or monthly, by e-mail).
 
-     ANS-186. Stopped schedules are left out. Requires `sites.view`.
+     Stopped schedules are left out. Requires `sites.view`.
 
     Args:
         cursor (str | Unset):
@@ -115,7 +115,7 @@ def sync(
 ) -> Error | ReportSchedulePage | None:
     """Your free scheduled reports (weekly or monthly, by e-mail).
 
-     ANS-186. Stopped schedules are left out. Requires `sites.view`.
+     Stopped schedules are left out. Requires `sites.view`.
 
     Args:
         cursor (str | Unset):
@@ -144,7 +144,7 @@ async def asyncio_detailed(
 ) -> Response[Error | ReportSchedulePage]:
     """Your free scheduled reports (weekly or monthly, by e-mail).
 
-     ANS-186. Stopped schedules are left out. Requires `sites.view`.
+     Stopped schedules are left out. Requires `sites.view`.
 
     Args:
         cursor (str | Unset):
@@ -176,7 +176,7 @@ async def asyncio(
 ) -> Error | ReportSchedulePage | None:
     """Your free scheduled reports (weekly or monthly, by e-mail).
 
-     ANS-186. Stopped schedules are left out. Requires `sites.view`.
+     Stopped schedules are left out. Requires `sites.view`.
 
     Args:
         cursor (str | Unset):

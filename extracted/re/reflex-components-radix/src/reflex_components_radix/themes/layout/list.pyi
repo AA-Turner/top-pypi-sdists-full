@@ -294,7 +294,7 @@ class BaseList(BaseHTML, MarkdownComponentMap):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -596,7 +596,7 @@ class UnorderedList(BaseList, Ul):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -904,7 +904,7 @@ class OrderedList(BaseList, Ol):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1164,7 +1164,7 @@ class ListItem(Li, MarkdownComponentMap):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1467,7 +1467,7 @@ class List(ComponentNamespace):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.

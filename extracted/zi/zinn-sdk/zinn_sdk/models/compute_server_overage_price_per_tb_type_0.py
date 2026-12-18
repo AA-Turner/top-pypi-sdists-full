@@ -10,10 +10,10 @@ T = TypeVar("T", bound="ComputeServerOveragePricePerTbType0")
 
 @_attrs_define
 class ComputeServerOveragePricePerTbType0:
-    """⚖️ Owner decision D73: what one TB beyond the included traffic costs THIS customer (their price, never our cost),
-    for a machine on our own cloud — the rate the period is pinned to once metering has started, else the one it would
-    be priced at. `null` for a machine on another range, or one whose location the ladder does not price (the meter
-    counts that and charges nothing).
+    """What one TB beyond the included traffic costs THIS customer (their price, never our cost), for a machine on our own
+    cloud — the rate the period is pinned to once metering has started, else the one it would be priced at. `null` for a
+    machine on another range, or one whose location the ladder does not price (the meter counts that and charges
+    nothing).
 
         Attributes:
             amount_minor (int):

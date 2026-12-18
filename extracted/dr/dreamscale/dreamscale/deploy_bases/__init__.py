@@ -256,6 +256,9 @@ class Session:
     # Its robot waits for each chunk and runs it from its first action: `dreamscale run`
     # drives it in sync mode.
     waits_for_each_chunk: bool = False
+    # Its sessions record rollouts (policy.rollout_recorder) when the control plane grants it;
+    # a grant naming any other family records nothing.
+    records_rollouts: bool = False
     # The model `dreamscale run <robot> --deployment` runs: ``(robot, checkpoint id, row,
     # --model)``, or an error naming how to run it (None: `dreamscale run` doesn't drive it).
     runner: Callable[[Any, str, dict, str | None], str | None] | None = None

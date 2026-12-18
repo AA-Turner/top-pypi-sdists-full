@@ -179,8 +179,10 @@ class SessionCreateParams(TypedDict, total=False):
     """Deprecated.
 
     A session ID of your choice. Steel will reject it in a future release, because
-    the ID that Steel generates records where the session runs. Omit it, use the
-    `id` in the response, and put your own ID in `metadata`.
+    the ID that Steel generates records where the session runs. Omit it and use the
+    `id` in the response. To map sessions to your own records, put your ID in
+    `metadata`. To retry a create without making a duplicate session, send an
+    Idempotency-Key header instead.
     """
 
     solve_captcha: Annotated[bool, PropertyInfo(alias="solveCaptcha")]
@@ -216,6 +218,8 @@ class SessionCreateParams(TypedDict, total=False):
 
     user_agent: Annotated[str, PropertyInfo(alias="userAgent")]
     """Custom user agent string for the browser session"""
+
+    idempotency_key: Annotated[str, PropertyInfo(alias="idempotency-key")]
 
 
 class CredentialsBindingUnionMember1(TypedDict, total=False):

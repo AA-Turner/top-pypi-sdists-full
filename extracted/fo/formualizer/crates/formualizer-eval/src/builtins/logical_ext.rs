@@ -1,5 +1,5 @@
 use super::utils::{
-    ARG_ANY_ONE, CANCEL_POLL_CELLS, CancelPoll, Grid, materialized_shape_too_large,
+    ARG_ANY_ONE, CANCEL_POLL_CELLS, CancelPoll, Grid, materialized_shape_too_large, text_equal,
 };
 use crate::args::ArgSchema;
 use crate::arrow_store::map_error_code;
@@ -281,7 +281,12 @@ impl Function for IfErrorFn {
                 ExcelError::new_value(),
             )));
         }
-        error_guard(args, ctx, ErrorGuard::AnyError)
+        error_guard(
+            args[0].value(),
+            &mut || args[1].value(),
+            ctx,
+            ErrorGuard::AnyError,
+        )
     }
 }
 
@@ -371,7 +376,12 @@ impl Function for IfNaFn {
                 ExcelError::new_value(),
             )));
         }
-        error_guard(args, ctx, ErrorGuard::NaOnly)
+        error_guard(
+            args[0].value(),
+            &mut || args[1].value(),
+            ctx,
+            ErrorGuard::NaOnly,
+        )
     }
 }
 
@@ -400,7 +410,7 @@ impl Function for IfNaFn {
  */
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ErrorGuard {
+pub(crate) enum ErrorGuard {
     /// IFERROR: every error kind selects the fallback.
     AnyError,
     /// IFNA: only `#N/A` selects the fallback.
@@ -423,22 +433,23 @@ impl ErrorGuard {
 }
 
 /// Failures that describe the evaluation request rather than a cell value.
-pub(super) fn is_live_fault(error: &ExcelError) -> bool {
+pub(crate) fn is_live_fault(error: &ExcelError) -> bool {
     error.kind == ExcelErrorKind::Cancelled
         || matches!(error.extra(), ExcelErrorExtra::Resource { .. })
 }
 
-fn error_guard<'a, 'b, 'c>(
-    args: &'c [ArgumentHandle<'a, 'b>],
+pub(crate) fn error_guard<'b>(
+    value: Result<CalcValue<'b>, ExcelError>,
+    fallback: &mut dyn FnMut() -> Result<CalcValue<'b>, ExcelError>,
     ctx: &dyn FunctionContext<'b>,
     guard: ErrorGuard,
 ) -> Result<CalcValue<'b>, ExcelError> {
-    let value = match args[0].value() {
+    let value = match value {
         Ok(value) => value,
         Err(error) if is_live_fault(&error) => return Err(error),
         // IFERROR has always caught evaluation failures of its value; IFNA
         // has always propagated them.
-        Err(_) if guard == ErrorGuard::AnyError => return args[1].value(),
+        Err(_) if guard == ErrorGuard::AnyError => return fallback(),
         Err(error) => return Err(error),
     };
 
@@ -450,7 +461,7 @@ fn error_guard<'a, 'b, 'c>(
         | CalcValue::AnnotatedScalar(LiteralValue::Error(ref e), _)
             if guard.matches_kind(e.kind) =>
         {
-            return args[1].value();
+            return fallback();
         }
         // Host functions may return an annotated array; the annotation is kept
         // on the clean passthrough and dropped from a rebuilt array, like
@@ -480,7 +491,7 @@ fn error_guard<'a, 'b, 'c>(
         other => return Ok(other),
     };
 
-    let fallback = match args[1].value() {
+    let fallback = match fallback() {
         Ok(fallback) => fallback,
         Err(error) if is_live_fault(&error) => return Err(error),
         Err(error) => CalcValue::Scalar(LiteralValue::Error(error)),
@@ -672,7 +683,8 @@ pub struct IfsFn; // IFS(cond1, val1, cond2, val2, ...)
 /// # Remarks
 /// - Arguments must be provided as pairs; odd argument counts return `#VALUE!`.
 /// - Conditions accept booleans and numbers (`0` FALSE, non-zero TRUE); blank is FALSE.
-/// - Text conditions return `#VALUE!`; error conditions propagate.
+/// - Text spelling `TRUE`/`FALSE` (any case) is that logical, as in `IF`.
+/// - Other text conditions return `#VALUE!`; error conditions propagate.
 /// - If no condition is TRUE, returns `#N/A`.
 ///
 /// # Examples
@@ -760,6 +772,10 @@ impl Function for IfsFn {
                 LiteralValue::Boolean(b) => b,
                 LiteralValue::Number(n) => n != 0.0,
                 LiteralValue::Int(i) => i != 0,
+                // Text spelling a logical is that logical (Excel coerces
+                // "TRUE"/"FALSE" in any case, as IF does); other text is #VALUE!.
+                LiteralValue::Text(ref t) if t.eq_ignore_ascii_case("TRUE") => true,
+                LiteralValue::Text(ref t) if t.eq_ignore_ascii_case("FALSE") => false,
                 LiteralValue::Empty => false,
                 LiteralValue::Error(e) => {
                     return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(e)));
@@ -806,6 +822,8 @@ fn resolve_ifs_reference_or_value<'b>(
             LiteralValue::Boolean(value) => value,
             LiteralValue::Number(value) => value != 0.0,
             LiteralValue::Int(value) => value != 0,
+            LiteralValue::Text(ref text) if text.eq_ignore_ascii_case("TRUE") => true,
+            LiteralValue::Text(ref text) if text.eq_ignore_ascii_case("FALSE") => false,
             LiteralValue::Empty => false,
             LiteralValue::Error(error) => {
                 return Ok(FunctionResolution::Value(crate::traits::CalcValue::Scalar(
@@ -959,7 +977,10 @@ fn switch_values_equal(a: &LiteralValue, b: &LiteralValue) -> bool {
         (LiteralValue::Number(x), LiteralValue::Int(y)) => (x - *y as f64).abs() < 1e-12,
         (LiteralValue::Int(x), LiteralValue::Number(y)) => (*x as f64 - y).abs() < 1e-12,
         (LiteralValue::Boolean(x), LiteralValue::Boolean(y)) => x == y,
-        (LiteralValue::Text(x), LiteralValue::Text(y)) => x.eq_ignore_ascii_case(y),
+        // Literal Unicode case-insensitive text equality with an ASCII fast path
+        // and sharp S -> SS folding (matches Excel's measured SWITCH("É","é",1,2) = 1
+        // and SWITCH("Strasse","Straße",1,2) = 1, without wildcard/criteria parsing).
+        (LiteralValue::Text(x), LiteralValue::Text(y)) => text_equal(x, y),
         (LiteralValue::Empty, LiteralValue::Empty) => true,
         // A blank on either side is numeric zero, as in Excel: a blank
         // selector matches a `0` case and a blank case matches a `0` selector.
@@ -1188,6 +1209,38 @@ mod tests {
     }
 
     #[test]
+    fn ifs_text_true_false_conditions_are_logicals() {
+        // Excel coerces a condition spelled TRUE/FALSE (any case), as IF does;
+        // other text is #VALUE!.
+        let wb = TestWorkbook::new()
+            .with_function(std::sync::Arc::new(IfsFn))
+            .with_cell_a1("Sheet1", "A1", LiteralValue::Text("TRUE".into()))
+            .with_cell_a1("Sheet1", "A2", LiteralValue::Text("false".into()))
+            .with_cell_a1("Sheet1", "A3", LiteralValue::Text("nope".into()));
+        let ctx = interp(&wb);
+        let eval = |formula: &str| {
+            ctx.evaluate_ast(&formualizer_parse::parser::parse(formula).unwrap())
+                .unwrap()
+                .into_literal()
+        };
+        let as_f64 = |v: LiteralValue| match v {
+            LiteralValue::Int(i) => i as f64,
+            LiteralValue::Number(n) => n,
+            other => panic!("expected a number, got {other:?}"),
+        };
+        assert_eq!(as_f64(eval("=IFS(A2,1,A1,2)")), 2.0);
+        assert_eq!(as_f64(eval("=IFS(\"true\",1)")), 1.0);
+        match eval("=IFS(A2,1)") {
+            LiteralValue::Error(e) => assert_eq!(e.kind, ExcelErrorKind::Na),
+            other => panic!("expected #N/A, got {other:?}"),
+        }
+        match eval("=IFS(A3,1,TRUE,2)") {
+            LiteralValue::Error(e) => assert_eq!(e.kind, ExcelErrorKind::Value),
+            other => panic!("expected #VALUE!, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn not_number_zero_and_nonzero() {
         let wb = TestWorkbook::new().with_function(std::sync::Arc::new(NotFn));
         let ctx = interp(&wb);
@@ -1282,6 +1335,41 @@ mod tests {
                 .into_literal(),
             LiteralValue::Text("b".into())
         );
+    }
+
+    #[test]
+    fn switch_text_unicode_case_and_ascii_fast_path() {
+        crate::builtins::utils::fold_test_hooks::reset();
+        assert!(switch_values_equal(
+            &LiteralValue::Text("abc".into()),
+            &LiteralValue::Text("ABC".into())
+        ));
+        assert!(!switch_values_equal(
+            &LiteralValue::Text("abc".into()),
+            &LiteralValue::Text("abd".into())
+        ));
+        assert_eq!(
+            crate::builtins::utils::fold_test_hooks::folds(),
+            0,
+            "ASCII SWITCH comparisons must stay on the ASCII fast path"
+        );
+
+        assert!(switch_values_equal(
+            &LiteralValue::Text("É".into()),
+            &LiteralValue::Text("é".into())
+        ));
+        assert!(switch_values_equal(
+            &LiteralValue::Text("Strasse".into()),
+            &LiteralValue::Text("Straße".into())
+        ));
+        assert!(!switch_values_equal(
+            &LiteralValue::Text("É".into()),
+            &LiteralValue::Text("e".into())
+        ));
+        assert!(!switch_values_equal(
+            &LiteralValue::Text("a".into()),
+            &LiteralValue::Text("*".into())
+        ));
     }
 
     #[test]

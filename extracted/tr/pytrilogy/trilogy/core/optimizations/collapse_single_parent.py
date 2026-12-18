@@ -2,24 +2,22 @@ from collections.abc import Collection
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from trilogy.constants import CONFIG
 from trilogy.core.enums import (
     Derivation,
     SourceType,
 )
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
+from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildConceptArgs,
-    BuildRowsetItem,
-    BuildWindowItem,
     LooseBuildConceptList,
 )
-from trilogy.core.models.execute import (
-    CTE,
-    RecursiveCTE,
-    UnionCTE,
-)
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildWindowItem
+from trilogy.core.models.build.lineage import BuildRowsetItem
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
+from trilogy.core.optimizations.fold_size import fold_growth
 from trilogy.core.optimizations.utils import (
     ROW_RESHAPING_SOURCE_TYPES,
     SENSITIVE_DERIVATIONS,
@@ -35,10 +33,8 @@ from trilogy.core.optimizations.utils import (
     rename_reference,
     repoint_consumers,
 )
-from trilogy.core.processing.condition_utility import (
-    decompose_condition,
-    gather_windows,
-)
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_utility import gather_windows
 from trilogy.utility import append_new, assume_unique, unique
 
 if TYPE_CHECKING:
@@ -87,12 +83,14 @@ def computes_sensitive_derivation(cte: CTE) -> bool:
     folded in from a child would then apply before that derivation instead of
     over its output."""
     materialized = {addr for addr, sources in cte.source_map.items() if sources}
+    # shared: lineage walked for an earlier column held no window
+    seen: set[str] = set()
     for column in cte.output_columns:
         if column.address in materialized:
             continue
         if column.derivation in SENSITIVE_DERIVATIONS:
             return True
-        if gather_windows(column.lineage, materialized):
+        if gather_windows(column.lineage, materialized, seen):
             return True
     return False
 
@@ -420,6 +418,11 @@ def apply_child_merge(parent: CTE, cte: CTE, merge_mode: MergeMode) -> None:
                 or column.address in parent.existence_source_map
             ):
                 parent.source_map[column.address] = []
+    # so is an aggregate's input the child computes and no longer shows
+    # (`count(k ? c)` once its group folded into the child)
+    for address, sources in cte.source_map.items():
+        if not sources and address in parent.existence_source_map:
+            parent.source_map[address] = []
 
     carry_child_state(parent, cte)
     # a re-aggregate the child computed reads its partial where the parent does
@@ -529,6 +532,8 @@ class CollapseSingleParent(OptimizationRule):
             cte, parent, parent_outputs
         ):
             return False, None
+        if self._fold_bloats(cte, parent):
+            return False, None
 
         self.log(
             f"Collapsing {merge_mode.value} CTE {cte.name} into parent {parent.name} ({parent.source.source_type})."
@@ -543,6 +548,19 @@ class CollapseSingleParent(OptimizationRule):
         repoint_consumers(cte, parent, inverse_map)
 
         return True, {cte.name: parent.name}
+
+    def _fold_bloats(self, cte: CTE, parent: CTE) -> bool:
+        # An engine plans SQL in time proportional to its size and gains
+        # nothing per row from the fold, so a fold that repeats a computed
+        # column's expression at every read stays a CTE.
+        growth = fold_growth(cte, parent)
+        if growth <= CONFIG.optimizations.fold_growth_budget:
+            return False
+        self.log(
+            f"Folding {cte.name} into {parent.name} repeats {growth} "
+            "characters of computed columns, skipping"
+        )
+        return True
 
     def _child_merge_mode(self, cte: CTE) -> MergeMode | None:
         """The child's merge mode, or None when the child alone rules out a fold."""

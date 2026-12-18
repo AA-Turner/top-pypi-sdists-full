@@ -24,9 +24,9 @@ class ResellerServiceDetail:
 
     Usage is deliberately absent from `listResellerServices` and present only here. Reading it is a round trip to the
     hosting platform (cached, ~minutes), so putting it on the list would be one network call per row — a loop over a
-    queryset that calls a network per row, which is exactly what forbids. A billing panel syncing usage walks its own
-    service list and reads this endpoint per service, which is bounded by that reseller's own client count and served
-    from cache in between.
+    queryset that calls a network per row, which is exactly what our policy forbids. A billing panel syncing usage walks
+    its own service list and reads this endpoint per service, which is bounded by that reseller's own client count and
+    served from cache in between.
 
         Attributes:
             site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -67,7 +67,7 @@ class ResellerServiceDetail:
             disk_used_bytes (int | None | Unset): Null when the hosting platform has no usage to report for this site.
             bandwidth_used_bytes (int | None | Unset): Outbound bandwidth this billing period, or null.
             usage_measured_at (datetime.datetime | None | Unset): When the reading was taken. Null alongside null usage — so
-                "we have not measured this" is never mistaken for "it used nothing" (§2.44).
+                "we have not measured this" is never mistaken for "it used nothing".
     """
 
     site_id: UUID

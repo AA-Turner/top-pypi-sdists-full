@@ -81,9 +81,8 @@ def sync_detailed(
 ) -> Response[Error | OfferList]:
     """The upsells this customer has earned, best first.
 
-     ⚖️ Owner, 2026-08-28: *"on the app overview screen should we not upsell some things"*, and — on how
-    they are chosen — *"we shuld have 3 there and they should roate ... we should be able to devide in
-    admin which ones to incluide and which not with siple on off swithc"*.
+     And — on how they are chosen — *"we shuld have 3 there and they should roate... we should be able to
+    devide in admin which ones to incluide and which not with siple on off swithc"*.
 
     Every **active** offer whose audience reaches this customer and whose signal is true for them,
     ordered by the rank an operator set, with copy already translated into the reader's own language.
@@ -95,8 +94,8 @@ def sync_detailed(
 
     ⛔ A reseller's own client is served an **empty list**, whatever the catalogue says. Selling Zinn®
     products at Zinn® prices inside a reseller's white-labelled dashboard, to the reseller's customer,
-    undercuts the reseller who is paying us (owner ruling, same day). An account that is not in good
-    standing is likewise never sold to (§2.46).
+    undercuts the reseller who is paying us (same day). An account that is not in good standing is
+    likewise never sold to.
 
     ⛔ An offer whose link names a site the reader does not have is **dropped**, not rendered with a
     broken destination. Requires `sites.view`.
@@ -134,9 +133,8 @@ def sync(
 ) -> Error | OfferList | None:
     """The upsells this customer has earned, best first.
 
-     ⚖️ Owner, 2026-08-28: *"on the app overview screen should we not upsell some things"*, and — on how
-    they are chosen — *"we shuld have 3 there and they should roate ... we should be able to devide in
-    admin which ones to incluide and which not with siple on off swithc"*.
+     And — on how they are chosen — *"we shuld have 3 there and they should roate... we should be able to
+    devide in admin which ones to incluide and which not with siple on off swithc"*.
 
     Every **active** offer whose audience reaches this customer and whose signal is true for them,
     ordered by the rank an operator set, with copy already translated into the reader's own language.
@@ -148,8 +146,8 @@ def sync(
 
     ⛔ A reseller's own client is served an **empty list**, whatever the catalogue says. Selling Zinn®
     products at Zinn® prices inside a reseller's white-labelled dashboard, to the reseller's customer,
-    undercuts the reseller who is paying us (owner ruling, same day). An account that is not in good
-    standing is likewise never sold to (§2.46).
+    undercuts the reseller who is paying us (same day). An account that is not in good standing is
+    likewise never sold to.
 
     ⛔ An offer whose link names a site the reader does not have is **dropped**, not rendered with a
     broken destination. Requires `sites.view`.
@@ -182,9 +180,8 @@ async def asyncio_detailed(
 ) -> Response[Error | OfferList]:
     """The upsells this customer has earned, best first.
 
-     ⚖️ Owner, 2026-08-28: *"on the app overview screen should we not upsell some things"*, and — on how
-    they are chosen — *"we shuld have 3 there and they should roate ... we should be able to devide in
-    admin which ones to incluide and which not with siple on off swithc"*.
+     And — on how they are chosen — *"we shuld have 3 there and they should roate... we should be able to
+    devide in admin which ones to incluide and which not with siple on off swithc"*.
 
     Every **active** offer whose audience reaches this customer and whose signal is true for them,
     ordered by the rank an operator set, with copy already translated into the reader's own language.
@@ -196,8 +193,8 @@ async def asyncio_detailed(
 
     ⛔ A reseller's own client is served an **empty list**, whatever the catalogue says. Selling Zinn®
     products at Zinn® prices inside a reseller's white-labelled dashboard, to the reseller's customer,
-    undercuts the reseller who is paying us (owner ruling, same day). An account that is not in good
-    standing is likewise never sold to (§2.46).
+    undercuts the reseller who is paying us (same day). An account that is not in good standing is
+    likewise never sold to.
 
     ⛔ An offer whose link names a site the reader does not have is **dropped**, not rendered with a
     broken destination. Requires `sites.view`.
@@ -233,9 +230,8 @@ async def asyncio(
 ) -> Error | OfferList | None:
     """The upsells this customer has earned, best first.
 
-     ⚖️ Owner, 2026-08-28: *"on the app overview screen should we not upsell some things"*, and — on how
-    they are chosen — *"we shuld have 3 there and they should roate ... we should be able to devide in
-    admin which ones to incluide and which not with siple on off swithc"*.
+     And — on how they are chosen — *"we shuld have 3 there and they should roate... we should be able to
+    devide in admin which ones to incluide and which not with siple on off swithc"*.
 
     Every **active** offer whose audience reaches this customer and whose signal is true for them,
     ordered by the rank an operator set, with copy already translated into the reader's own language.
@@ -247,8 +243,8 @@ async def asyncio(
 
     ⛔ A reseller's own client is served an **empty list**, whatever the catalogue says. Selling Zinn®
     products at Zinn® prices inside a reseller's white-labelled dashboard, to the reseller's customer,
-    undercuts the reseller who is paying us (owner ruling, same day). An account that is not in good
-    standing is likewise never sold to (§2.46).
+    undercuts the reseller who is paying us (same day). An account that is not in good standing is
+    likewise never sold to.
 
     ⛔ An offer whose link names a site the reader does not have is **dropped**, not rendered with a
     broken destination. Requires `sites.view`.

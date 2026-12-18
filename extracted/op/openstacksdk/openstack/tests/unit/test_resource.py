@@ -1297,6 +1297,36 @@ class TestResource(base.TestCase):
             request_body[0],
         )
 
+    def test_unknown_attrs_update_patch_preserves_properties(self):
+        class Test(resource.Resource):
+            properties = resource.Body('properties')
+            _store_unknown_attrs_as_properties = True
+            allow_patch = True
+
+        initial = {'unchanged': 'keep', 'updated': 'old'}
+        sot = Test.existing(properties=initial)
+        sot._update(updated='new')
+
+        self.assertEqual(
+            {'unchanged': 'keep', 'updated': 'new'}, sot.properties
+        )
+        self.assertEqual(
+            [{'op': 'replace', 'path': '/updated', 'value': 'new'}],
+            sot._prepare_request(requires_id=False, patch=True).body,
+        )
+
+        sot = Test.existing(properties=initial)
+        sot._update(properties={'updated': 'new'})
+
+        self.assertEqual({'updated': 'new'}, sot.properties)
+        self.assertEqual(
+            [
+                {'op': 'remove', 'path': '/unchanged'},
+                {'op': 'replace', 'path': '/updated', 'value': 'new'},
+            ],
+            sot._prepare_request(requires_id=False, patch=True).body,
+        )
+
     def test_unknown_attrs_under_props_translate_response(self):
         class Test(resource.Resource):
             properties = resource.Body("properties")
@@ -3587,12 +3617,26 @@ class TestResourceFind(base.TestCase):
             mock_existing.assert_called_once_with(
                 id='name', connection=mock.ANY
             )
-            mock_list.assert_called_once_with(mock.ANY)
+            mock_list.assert_called_once_with(mock.ANY, microversion=None)
 
     def test_find_result_name_in_query_parameters(self):
         self.assertEqual(
             self.result,
             self.one_result_with_qparams.find(self.cloud.compute, "name"),
+        )
+
+    def test_find_list_explicit_microversion(self):
+        with mock.patch.object(
+            self.one_result, 'list', return_value=[]
+        ) as listing:
+            self.assertEqual(
+                self.result,
+                self.one_result.find(
+                    self.cloud.compute, 'name', microversion='2.42'
+                ),
+            )
+        listing.assert_called_once_with(
+            self.cloud.compute, microversion='2.42'
         )
 
     def test_match_empty_results(self):
@@ -3656,7 +3700,7 @@ class TestResourceFind(base.TestCase):
         with mock.patch.object(self.Base, "list") as list_mock:
             self.Base.find(self.cloud.compute, "name")
 
-            list_mock.assert_called_with(self.cloud.compute)
+            list_mock.assert_called_with(self.cloud.compute, microversion=None)
 
     def test_list_base_path(self):
         with mock.patch.object(self.Base, "list") as list_mock:
@@ -3665,7 +3709,7 @@ class TestResourceFind(base.TestCase):
             )
 
             list_mock.assert_called_with(
-                self.cloud.compute, base_path='/dummy/list'
+                self.cloud.compute, microversion=None, base_path='/dummy/list'
             )
 
 
@@ -4030,6 +4074,18 @@ class TestWaitForDelete(TestWait):
 
 
 class TestGetMicroversion(base.TestCase):
+    @mock.patch.object(utils, 'select_microversion', return_value='1.42')
+    def test_select_microversion(self, select):
+        class Test(resource.Resource):
+            _min_microversion = '1.6'
+            _max_microversion = '1.42'
+
+        session = mock.Mock(spec=adapter.Adapter)
+        self.assertEqual('1.42', Test._get_microversion(session))
+        select.assert_called_once_with(
+            session, minimum='1.6', preferred='1.42'
+        )
+
     def test_get_microversion(self):
         cases = (
             # Resources without a minimum retain their existing behavior.
@@ -4100,7 +4156,7 @@ class TestGetMicroversion(base.TestCase):
 
                 self.assertRaisesRegex(
                     exceptions.NotSupported,
-                    'Test requires API microversion 1.6',
+                    'API microversion 1.6 is required',
                     Test._get_microversion,
                     session,
                 )

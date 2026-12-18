@@ -25,18 +25,17 @@ class TicketContextType0:
             ad_account_id (str | Unset):
             connection_id (str | Unset):
             finding_id (str | Unset):
-            server_id (str | Unset): The server the ticket is about, picked on the dashboard's "Which site or server"
-                (P2-145). Read by staff and the support AI; never a grant of access.
+            server_id (str | Unset): The server the ticket is about, picked on the dashboard's "Which site or server". Read
+                by staff and the support AI; never a grant of access.
             server_name (str | Unset):
             domain_id (str | Unset): The domain the ticket is about, picked on the New ticket form's per-topic picker for a
-                domain or aged-domain topic (P2b-040). Read by staff and the support AI; never a grant of access.
+                domain or aged-domain topic. Read by staff and the support AI; never a grant of access.
             domain_name (str | Unset):
-            invoice_id (str | Unset): The invoice a billing ticket is about, as picked on the form (P2b-040).
+            invoice_id (str | Unset): The invoice a billing ticket is about, as picked on the form.
             invoice_number (str | Unset):
-            migration_id (str | Unset): The site migration a migration ticket is about, as picked (P2b-040).
+            migration_id (str | Unset): The site migration a migration ticket is about, as picked.
             migration_name (str | Unset):
-            ad_account_name (str | Unset): The Zinn® Ads account's name, picked on the form beside its `connection_id`
-                (P2b-040).
+            ad_account_name (str | Unset): The Zinn® Ads account's name, picked on the form beside its `connection_id`.
             request_topic (TicketContextType0RequestTopic | Unset): A `feature_request` ticket's topic: an integration, a
                 new feature, an add-on, a bigger size of something we already sell, or something else.
             user_agent (str | Unset): A `bug_report` ticket's browser, as the dashboard read it.

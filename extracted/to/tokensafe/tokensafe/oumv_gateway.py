@@ -1411,115 +1411,6 @@ class OUMVGateway:
         except OSError as exc:
             raise OUMVRpcError(f"runtime connection lost at {endpoint_url}: {exc}", transport="lost") from exc
 
-    @classmethod
-    def call_rpc_batch(
-        cls,
-        calls: Sequence[Tuple[str, Optional[Dict[str, Any]]]],
-        *,
-        runtime: str = "auto",
-        target: Optional[str] = None,
-        workspace_dir: Optional[str] = None,
-        timeout: float = 5.0,
-    ) -> List[Any]:
-        """Dispatch multiple JSON-RPC calls in one batch HTTP POST (with parallel single-RPC fallback)."""
-        if not calls:
-            return []
-        url = cls._resolve_client_url(runtime=runtime, target=target, workspace_dir=workspace_dir)
-        token = None
-        for _key, st in cls._states_snapshot():
-            for slot in ("fe", "be"):
-                entry = st.get(slot)
-                if entry and entry.get("url") == url and (entry.get("authToken") or entry.get("sessionToken")):
-                    token = entry.get("authToken") or entry["sessionToken"]
-                    break
-            if token:
-                break
-
-        hs = cls._handshake(url, token) or {}
-        caps = hs.get("capabilities") if isinstance(hs.get("capabilities"), dict) else {}
-        supports_batch = bool(caps.get("batch")) or _wire_at_least(str(hs.get("protocolVersion") or "0.0.0"), "1.6.0")
-
-        def _fallback_parallel() -> List[Any]:
-            results: List[Any] = [None] * len(calls)
-            with ThreadPoolExecutor(max_workers=min(4, len(calls))) as ex:
-                futs = {
-                    ex.submit(cls._rpc_call, url, method, dict(params or {}), timeout, token): idx
-                    for idx, (method, params) in enumerate(calls)
-                }
-                for fut, idx in futs.items():
-                    results[idx] = fut.result()
-            return results
-
-        if not supports_batch or len(calls) == 1:
-            if len(calls) == 1:
-                m, p = calls[0]
-                return [cls._rpc_call(url, m, dict(p or {}), timeout=timeout, token=token)]
-            return _fallback_parallel()
-
-        headers = {"Content-Type": "application/json", "User-Agent": "TokenSafe-Gateway/1.0"}
-        if token:
-            headers["X-OUMV-Auth-Token"] = token
-            headers["X-OUMV-Session-Token"] = token
-        session_id = hs.get("sessionId") if isinstance(hs.get("sessionId"), str) else None
-
-        def _build_batch(sid: Optional[str]) -> Tuple[bytes, List[int]]:
-            batch = []
-            ids: List[int] = []
-            for method, params in calls:
-                rpc_id = next(_RPC_IDS)
-                ids.append(rpc_id)
-                p = dict(params or {})
-                if sid and method != "oumv/handshake":
-                    p.setdefault("sessionId", sid)
-                if method not in _NO_REQUEST_ID_METHODS:
-                    p.setdefault("requestId", _new_request_id())
-                batch.append({"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": p})
-            return json.dumps(batch).encode("utf-8"), ids
-
-        payload_bytes, ids = _build_batch(session_id)
-        try:
-            raw_reply = cls._send_raw_post(url, payload_bytes, headers, timeout)
-        except OUMVRpcError as exc:
-            if exc.code == -32600:
-                return _fallback_parallel()
-            raise
-
-        if not isinstance(raw_reply, list):
-            return _fallback_parallel()
-
-        by_id = {item.get("id"): item for item in raw_reply if isinstance(item, dict) and "id" in item}
-        if any(
-            isinstance(by_id.get(rid, {}).get("error"), dict)
-            and by_id[rid]["error"].get("code") == -32011
-            for rid in ids
-        ):
-            cls._handshake_cache.pop((url, token or ""), None)
-            new_hs = cls._handshake(url, token) or {}
-            new_sid = new_hs.get("sessionId") if isinstance(new_hs.get("sessionId"), str) else None
-            if new_sid:
-                payload_bytes, ids = _build_batch(new_sid)
-                raw_reply = cls._send_raw_post(url, payload_bytes, headers, timeout)
-                if not isinstance(raw_reply, list):
-                    return _fallback_parallel()
-                by_id = {item.get("id"): item for item in raw_reply if isinstance(item, dict) and "id" in item}
-
-        out: List[Any] = []
-        for rid in ids:
-            item = by_id.get(rid)
-            if item is None:
-                raise OUMVRpcError(f"missing batch response id={rid} from {url}")
-            if "error" in item and item["error"]:
-                err = item["error"]
-                if isinstance(err, dict):
-                    raise OUMVRpcError(
-                        f"JSON-RPC error ({err.get('code')}) from {url}: {err.get('message')}",
-                        code=err.get("code"),
-                        data=err.get("data") if isinstance(err.get("data"), dict) else None,
-                    )
-                raise OUMVRpcError(f"JSON-RPC error from {url}: {err}")
-            out.append(item.get("result"))
-        return out
-
     @staticmethod
     def _http_error_detail(exc: urllib.error.HTTPError) -> Tuple[Optional[int], str]:
         """Extracts (JSON-RPC code, message) from an HTTP error body (read once)."""
@@ -2310,10 +2201,6 @@ class OUMVGateway:
         return best.line_start, best.line_end
 
     @classmethod
-    def _file_symbol_names(cls, ws: str, rel_path: str) -> List[str]:
-        return [s.name for s in cls._file_symbols(ws, rel_path)]
-
-    @classmethod
     def _file_symbol_qualified_names(cls, ws: str, rel_path: str) -> List[str]:
         return [qual.replace("::", ".") for qual, _s in cls._file_symbol_items(ws, rel_path)]
 
@@ -2636,6 +2523,35 @@ class OUMVGateway:
             raise RuntimeError(denial)
 
     # 5. Tool: oumv_verify
+    @staticmethod
+    def _normalize_browser_telemetry(raw: Any) -> Dict[str, Any]:
+        """Bound ``browserTelemetry`` to the schema caps and summarise it in one line."""
+        if not isinstance(raw, dict):
+            return {}
+        errors = raw.get("errors")
+        network_errors = raw.get("networkErrors")
+        out: Dict[str, Any] = {
+            "errors": list(errors)[:10] if isinstance(errors, list) else [],
+            "networkErrors": list(network_errors)[:20] if isinstance(network_errors, list) else [],
+        }
+        if isinstance(raw.get("layoutShift"), dict):
+            out["layoutShift"] = raw["layoutShift"]
+        if isinstance(raw.get("aria"), dict):
+            out["aria"] = raw["aria"]
+        parts = [f"console errors: {len(out['errors'])}", f"network errors: {len(out['networkErrors'])}"]
+        ls = out.get("layoutShift") or {}
+        for key in ("cls", "score", "value"):
+            if key in ls:
+                parts.append(f"layoutShift {key}={ls[key]}")
+                break
+        aria = out.get("aria") or {}
+        if isinstance(aria.get("violations"), list):
+            parts.append(f"aria violations: {len(aria['violations'])}")
+        elif aria.get("ok") is not None:
+            parts.append(f"aria ok={bool(aria.get('ok'))}")
+        out["summary"] = ", ".join(parts)
+        return out
+
     @classmethod
     @_tracks_request
     def verify(cls, target: str, action: str = "invoke", payload: Optional[dict] = None, runtime: str = "auto", workspace_dir: Optional[str] = None, sandbox: Optional[dict] = None) -> Any:
@@ -2708,6 +2624,11 @@ class OUMVGateway:
                 queued = "queued/background work (HTTP 202 Accepted)"
                 if queued not in not_executed:
                     not_executed.insert(0, queued)
+            # Optional browser telemetry (OUMV 1.20+, wire 1.11.0): bound it to
+            # the schema caps and add a one-line summary so a noisy console cannot
+            # dominate the reply.
+            if res.get("browserTelemetry") is not None:
+                res["browserTelemetry"] = cls._normalize_browser_telemetry(res.get("browserTelemetry"))
         return res
 
     @classmethod

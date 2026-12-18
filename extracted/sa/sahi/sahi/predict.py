@@ -2,7 +2,7 @@
 
 import os
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from functools import cmp_to_key
 from typing import Any
 
@@ -13,7 +13,7 @@ from tqdm import tqdm
 from sahi.annotation import ObjectAnnotation
 from sahi.auto_model import AutoDetectionModel
 from sahi.logger import logger
-from sahi.models.base import DetectionModel
+from sahi.models.base import DetectionModel, predict_slice_batches
 from sahi.postprocess.combine import (
     GreedyNMMPostprocess,
     LSNMSPostprocess,
@@ -48,27 +48,40 @@ LOW_MODEL_CONFIDENCE = 0.1
 
 def filter_predictions(
     object_prediction_list: list[ObjectPrediction],
-    exclude_classes_by_name: list[str] | None,
-    exclude_classes_by_id: list[int] | None,
+    exclude_classes_by_name: Collection[str] | None,
+    exclude_classes_by_id: Collection[int] | None,
 ) -> list[ObjectPrediction]:
     """Filter out predictions whose category matches an exclusion list.
 
     Args:
         object_prediction_list: list[ObjectPrediction]
             Predictions to filter.
-        exclude_classes_by_name: list[str] or None
+        exclude_classes_by_name: Collection[str] or None
             Category names to exclude.
-        exclude_classes_by_id: list[int] or None
+        exclude_classes_by_id: Collection[int] or None
             Category IDs to exclude.
 
     Returns:
         list[ObjectPrediction]: Predictions not matching any exclusion criterion.
     """
+    if not object_prediction_list:
+        return []
+    if not exclude_classes_by_name and not exclude_classes_by_id:
+        return list(object_prediction_list)
+    excluded_names = (
+        exclude_classes_by_name
+        if isinstance(exclude_classes_by_name, (set, frozenset))
+        else set(exclude_classes_by_name or ())
+    )
+    excluded_ids = (
+        exclude_classes_by_id
+        if isinstance(exclude_classes_by_id, (set, frozenset))
+        else set(exclude_classes_by_id or ())
+    )
     return [
         obj_pred
         for obj_pred in object_prediction_list
-        if obj_pred.category.name not in (exclude_classes_by_name or [])
-        and obj_pred.category.id not in (exclude_classes_by_id or [])
+        if obj_pred.category.name not in excluded_names and obj_pred.category.id not in excluded_ids
     ]
 
 
@@ -121,8 +134,8 @@ def get_prediction(
         >>> print(model.confidence_threshold)  # still 0.3
 
     Returns:
-        A dict with fields:
-            object_prediction_list: a list of ObjectPrediction
+        PredictionResult: with the attributes
+            object_prediction_list: a list of sahi.prediction.ObjectPrediction
             durations_in_seconds: a dict containing elapsed times for profiling
     """
     original_confidence_threshold = detection_model.confidence_threshold
@@ -136,20 +149,21 @@ def get_prediction(
         if shift_amount is None:
             shift_amount = [0, 0]
         if full_shape is None:
-            if image_as_arr.ndim == 2:  # type: ignore[union-attr]
-                h, w = image_as_arr.shape  # type: ignore[misc]
-            else:
-                h, w = image_as_arr.shape[:2]  # type: ignore[union-attr]
+            h, w = image_as_arr.shape[:2]
             full_shape = [h, w]
 
         time_start = time.perf_counter()
-        detection_model.perform_inference(np.ascontiguousarray(image_as_arr))
+        detection_model.perform_inference(
+            np.ascontiguousarray(image_as_arr)
+            if getattr(detection_model, "requires_contiguous_input", True)
+            else image_as_arr
+        )
         durations_in_seconds["prediction"] = time.perf_counter() - time_start
 
         time_start = time.perf_counter()
         detection_model.convert_original_predictions(
-            shift_amount=shift_amount,  # type: ignore[arg-type]
-            full_shape=full_shape,  # type: ignore[arg-type]
+            shift_amount=shift_amount,
+            full_shape=full_shape,
         )
         object_prediction_list: list[ObjectPrediction] = detection_model.object_prediction_list
         object_prediction_list = filter_predictions(
@@ -283,7 +297,7 @@ def get_sliced_prediction(
         >>> print(model.confidence_threshold)  # still 0.3
 
     Returns:
-        A Dict with fields:
+        PredictionResult: with the attributes
             object_prediction_list: a list of sahi.prediction.ObjectPrediction
             durations_in_seconds: a dict containing elapsed times for profiling
     """
@@ -291,6 +305,12 @@ def get_sliced_prediction(
         raise ValueError(f"batch_size must be >= 1, got {batch_size}")
     if detection_model is None:
         raise ValueError("detection_model must be provided for sliced prediction")
+    # check the given type before slicing, and before the low confidence and OBB switches replace it
+    if postprocess_type not in POSTPROCESS_NAME_TO_CLASS.keys():
+        raise ValueError(
+            f"postprocess_type should be one of {list(POSTPROCESS_NAME_TO_CLASS.keys())} "
+            f"but given as {postprocess_type}"
+        )
 
     original_confidence_threshold = detection_model.confidence_threshold
     if confidence_threshold is not None:
@@ -333,11 +353,6 @@ def get_sliced_prediction(
             # Only NMS is supported for OBB model outputs
             postprocess_type = "NMS"
 
-        if postprocess_type not in POSTPROCESS_NAME_TO_CLASS.keys():
-            raise ValueError(
-                f"postprocess_type should be one of {list(POSTPROCESS_NAME_TO_CLASS.keys())} "
-                f"but given as {postprocess_type}"
-            )
         postprocess_constructor = POSTPROCESS_NAME_TO_CLASS[postprocess_type]
         postprocess = postprocess_constructor(
             match_threshold=postprocess_match_threshold,
@@ -362,26 +377,18 @@ def get_sliced_prediction(
         ]
         object_prediction_list = []
         slices_processed = 0
-        # These properties build a new list on each access, so read them once
-        slice_images = slice_image_result.images
-        slice_starting_pixels = slice_image_result.starting_pixels
-        for batch_ind in slice_iterator:
-            batch_start = batch_ind * batch_size
-            batch_end = min(batch_start + batch_size, num_slices)
-            batch_images = slice_images[batch_start:batch_end]
-            batch_shifts: list[list[int | float]] = [
-                list(starting_pixel) for starting_pixel in slice_starting_pixels[batch_start:batch_end]
-            ]
-            current_batch_size = len(batch_images)
-
-            detection_model.perform_batch_inference([np.ascontiguousarray(img) for img in batch_images])
+        excluded_names = set(exclude_classes_by_name) if exclude_classes_by_name else None
+        excluded_ids = set(exclude_classes_by_id) if exclude_classes_by_id else None
+        for slices in predict_slice_batches(detection_model, slice_image_result, batch_size, slice_iterator):
+            batch_shifts: list[list[int | float]] = [list(tile.starting_pixel) for tile in slices]
+            current_batch_size = len(slices)
             detection_model.convert_original_predictions(
                 shift_amount=batch_shifts,
                 full_shape=[full_shape] * current_batch_size,
             )
 
             for image_preds in detection_model.object_prediction_list_per_image:
-                filtered_preds = filter_predictions(image_preds, exclude_classes_by_name, exclude_classes_by_id)
+                filtered_preds = filter_predictions(image_preds, excluded_names, excluded_ids)
                 for object_prediction in filtered_preds:
                     if object_prediction:
                         object_prediction_list.append(object_prediction.get_shifted_object_prediction())
@@ -403,10 +410,7 @@ def get_sliced_prediction(
                 image=slice_image_result.original_image if slice_image_result.original_image is not None else image,
                 detection_model=detection_model,
                 shift_amount=[0, 0],
-                full_shape=[
-                    slice_image_result.original_image_height,
-                    slice_image_result.original_image_width,
-                ],
+                full_shape=[slice_image_result.original_image_height, slice_image_result.original_image_width],
                 postprocess=None,
                 exclude_classes_by_name=exclude_classes_by_name,
                 exclude_classes_by_id=exclude_classes_by_id,
@@ -560,7 +564,8 @@ def predict(
         model_category_mapping: dict
             Mapping from category id (str) to category name (str) e.g. {"1": "pedestrian"}
         model_category_remapping: dict: str to int
-            Remap category ids after performing inference
+            Remap category ids after performing inference. Keys are the model's category ids as strings, values the
+            new ids, e.g. {"0": 3}. Category names are kept. Every predicted id needs a key.
         source: str
             Folder directory that contains images or path of the image to be predicted. Also video to be predicted.
         no_standard_prediction: bool
@@ -721,21 +726,24 @@ def predict(
             raise RuntimeError("Source is not a video, but image is still an Image object ")
         # preserve source folder structure in export
         elif source and os.path.isdir(source):
-            relative_filepath = str(Path(image_path)).split(str(Path(source)))[-1]
-            relative_filepath = relative_filepath[1:] if relative_filepath[0] == os.sep else relative_filepath
+            # strip the source prefix as path parts, the folder name can also occur in a file name
+            try:
+                relative_filepath = str(Path(image_path).relative_to(source))
+            except ValueError:  # the image is not inside source, e.g. an absolute file_name in the dataset json
+                relative_filepath = Path(image_path).name
         else:  # no process if source is single file
             relative_filepath = Path(image_path).name
 
         filename_without_extension = Path(relative_filepath).stem
 
-        # load image
-        image_as_pil = read_image_as_pil(image_path)
+        # load image as an array once, slicing and the exports below all use it
+        image_as_arr = read_image_as_pil(image_path, return_arr=True)
 
         # perform prediction
         if not no_sliced_prediction:
             # get sliced prediction
             prediction_result = get_sliced_prediction(
-                image=image_as_pil,
+                image=image_as_arr,
                 detection_model=detection_model,
                 slice_height=slice_height,
                 slice_width=slice_width,
@@ -759,7 +767,7 @@ def predict(
         else:
             # get standard prediction
             prediction_result = get_prediction(
-                image=image_as_pil,
+                image=image_as_arr,
                 detection_model=detection_model,
                 shift_amount=[0, 0],
                 full_shape=None,
@@ -776,10 +784,6 @@ def predict(
             tqdm.write(
                 "Prediction time is: {:.2f} ms".format(prediction_result.durations_in_seconds["prediction"] * 1000)
             )
-
-        # The exports below copy what they draw on, so they can share one array of the image
-        if export_crop or not novisual or view_video:
-            image_as_arr = np.ascontiguousarray(image_as_pil)
 
         if dataset_json_path:
             if source_is_video is True:
@@ -960,7 +964,8 @@ def predict_fiftyone(
         model_category_mapping: dict
             Mapping from category id (str) to category name (str) e.g. {"1": "pedestrian"}
         model_category_remapping: dict: str to int
-            Remap category ids after performing inference
+            Remap category ids after performing inference. Keys are the model's category ids as strings, values the
+            new ids, e.g. {"0": 3}. Category names are kept. Every predicted id needs a key.
         dataset_json_path: str
             If coco file path is provided, detection results will be exported in coco json format.
         image_dir: str

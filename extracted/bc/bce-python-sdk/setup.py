@@ -80,6 +80,7 @@ setup(
               'baidubce.services.infinite',
               'baidubce.services.bcc',
               'baidubce.services.bbc',
+              'baidubce.services.bec',
               'baidubce.services.tsdb',
               'baidubce.services.bcm',
               'baidubce.services.kms',

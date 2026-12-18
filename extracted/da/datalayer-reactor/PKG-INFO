@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: datalayer_reactor
-Version: 1.5.4
+Version: 1.5.5
 Summary: FastAPI + pluggy extension reactor for modular SaaS applications
 License: BSD-3-Clause
 License-File: LICENSE
@@ -23,6 +23,9 @@ Requires-Dist: pytest-asyncio>=0.24.0; extra == 'dev'
 Requires-Dist: pytest>=8.3.0; extra == 'dev'
 Provides-Extra: repl
 Requires-Dist: prompt-toolkit>=3.0.0; extra == 'repl'
+Provides-Extra: sandbox
+Requires-Dist: code-sandboxes>=1.13.0; extra == 'sandbox'
+Requires-Dist: ipykernel>=6; extra == 'sandbox'
 Description-Content-Type: text/markdown
 
 [![Datalayer](https://images.datalayer.io/legacy/datalayer-25.svg)](https://datalayer.ai)

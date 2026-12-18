@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from chalk.ml.model_handler import CHALK_HANDLER_ARTIFACT_PATH
+from chalk.ml.model_hooks import load_torchscript
 from chalk.ml.utils import ModelEncoding, ModelType, model_encoding_from_proto, model_type_from_proto
 from chalk.utils._ast_extract import (
     find_relative_imports,
@@ -70,12 +71,6 @@ def generate_volume_name(model_name: str, model_version: int) -> str:
 
 def _sklearn_load_line(model_path: str) -> str:
     return f"    model = joblib.load({model_path!r})\n"
-
-
-def _pytorch_load_lines(model_path: str, encoding: ModelEncoding) -> str:
-    if encoding == ModelEncoding.SAFETENSOR:
-        return f"    model = torch.load({model_path!r}, weights_only=True)\n" + "    model.eval()\n"
-    return f"    model = torch.jit.load({model_path!r})\n" + "    model.eval()\n"
 
 
 _HANDLER_TEMPLATE = (
@@ -143,20 +138,26 @@ def generate_model_handler(
             + _HANDLER_TEMPLATE.format(predict_block=_PREDICT_SKLEARN)
         )
     elif model_type == ModelType.PYTORCH:
+        if model_encoding == ModelEncoding.SAFETENSOR:
+            loader_source = ""
+            load_expr = f"torch.load({model_path!r}, weights_only=True)"
+        else:
+            # Inferred images don't install chalkpy, so include the same loader used by PyTorchInference.
+            loader_source = "from typing import Any\n\n" + inspect.getsource(load_torchscript) + "\n"
+            load_expr = f"load_torchscript({model_path!r})"
         source = (
-            (
-                "import torch\n"
-                "import numpy as np\n"
-                "\n"
-                "model = None\n"
-                "\n"
-                "def on_startup():\n"
-                "    global model\n"
-            )
-            + _pytorch_load_lines(model_path, model_encoding)
-            + ("\n")
-            + _HANDLER_TEMPLATE.format(predict_block=_PREDICT_PYTORCH)
-        )
+            "import torch\n"
+            "import numpy as np\n"
+            "\n"
+            f"{loader_source}"
+            "model = None\n"
+            "\n"
+            "def on_startup():\n"
+            "    global model\n"
+            f"    model = {load_expr}\n"
+            "    model.eval()\n"
+            "\n"
+        ) + _HANDLER_TEMPLATE.format(predict_block=_PREDICT_PYTORCH)
     elif model_type == ModelType.ONNX:
         source = (
             (

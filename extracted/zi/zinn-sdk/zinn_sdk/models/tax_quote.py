@@ -29,9 +29,9 @@ class TaxQuote:
             `net` for a validated business and for any supply carrying no VAT. ⛔ Read it; do not re-derive it — the
             validation state behind it is not reachable from a frontend.
         notice (TaxQuoteNotice): A **key**, never rendered prose — every user-facing string goes through the frontend
-            i18n layer in all 58 locales (§2.7, §2.19), so a wording change is a translation change rather than an engine
-            deploy. A basket whose every line is net 0 (a free plan or a trial line) answers `no_vat`; `vat_at_checkout`
-            means a paid basket the engine could not rate here.
+            i18n layer in all 58 locales, so a wording change is a translation change rather than an engine deploy. A basket
+            whose every line is net 0 (a free plan or a trial line) answers `no_vat`; `vat_at_checkout` means a paid basket
+            the engine could not rate here.
         rate_bps (int): The single rate behind `notice`, or `0` where the basket carries more than one. A mixed basket
             (hosting at the buyer's rate, a website build at UK 20%) genuinely has no single rate, and naming one of them
             would be a false statement.
@@ -46,10 +46,10 @@ class TaxQuote:
         gross_total_minor (int): ⛔ Equal to net in the `indeterminate` fallback, **never 0** — a caller rendering this
             field unconditionally must show the price rather than a free product.
         lines (list[TaxQuoteLinesItem]):
-        prefill_country (str | Unset): COUNTRYFIELD (owner 2026-11-25): the billing country a purchase form should PRE-
-            FILL for the signed-in buyer: their saved billing country, else their primary card's issuing country, else `""`
-            (the field is then required). A suggestion for the form only, never the country this quote was rated on. Present
-            on the authenticated route only.
+        prefill_country (str | Unset): The billing country a purchase form should PRE-FILL for the signed-in buyer:
+            their saved billing country, else their primary card's issuing country, else `""` (the field is then required).
+            A suggestion for the form only, never the country this quote was rated on. Present on the authenticated route
+            only.
         vat_check (TaxQuoteVatCheck | Unset): Present only when the public request carried a `vat_number`. What the
             server's own registry check said, and the figures above are priced on it.
     """

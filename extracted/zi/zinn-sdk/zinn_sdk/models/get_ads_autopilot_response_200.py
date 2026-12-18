@@ -17,7 +17,7 @@ T = TypeVar("T", bound="GetAdsAutopilotResponse200")
 class GetAdsAutopilotResponse200:
     """
     Attributes:
-        data (AdsAutopilot): za-14 — what the autopilot does on one connected ad account.
+        data (AdsAutopilot): What the autopilot does on one connected ad account.
     """
 
     data: AdsAutopilot

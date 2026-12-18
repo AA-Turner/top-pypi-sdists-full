@@ -1,0 +1,1 @@
+import{t as e}from"./server-settings-CAlam_3O.js";var t=e;export{t as component};

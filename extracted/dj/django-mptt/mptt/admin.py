@@ -9,10 +9,12 @@ from django.contrib.admin import RelatedFieldListFilter
 from django.contrib.admin.actions import delete_selected
 from django.contrib.admin.models import CHANGE, DELETION, LogEntry
 from django.contrib.admin.options import (
+    IncorrectLookupParameters,
     ModelAdmin,
     get_content_type_for_model,
 )
 from django.contrib.admin.utils import get_model_from_relation
+from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
 from django.db.models.fields.related import ForeignObjectRel, ManyToManyField
@@ -83,8 +85,13 @@ class MPTTModelAdmin(ModelAdmin):
         recalculated properly. (Because merely doing a bulk delete doesn't
         trigger the post_delete hooks.)
         """
-        # If this is True, the confirmation page has been displayed
-        if request.POST.get("post"):
+        # If this is True, the confirmation page has been displayed. Leave
+        # missing permissions for cascaded objects (PermissionDenied) and
+        # protected objects (the confirmation page lists them) to Django's
+        # action.
+        if request.POST.get("post") and not any(
+            self.get_deleted_objects(queryset, request)[2:]
+        ):
             n = 0
             with queryset.model._tree_manager.tree_model._tree_manager.delay_mptt_updates():
                 for obj in queryset:
@@ -225,6 +232,14 @@ class DraggableMPTTAdmin(MPTTModelAdmin):
         ]
         return [{"changed": {"fields": changed_fields}}]
 
+    def move_node(self, request, cut_item, pasted_on, position):
+        """
+        Move ``cut_item`` relative to ``pasted_on``. Override this to validate
+        moves (raise ``InvalidMove`` with a message for the user) or to do
+        additional work after moving. Runs inside a transaction.
+        """
+        self.model._tree_manager.move_node(cut_item, pasted_on, position)
+
     @transaction.atomic
     def _move_node(self, request):
         position = request.POST.get("position")
@@ -246,14 +261,22 @@ class DraggableMPTTAdmin(MPTTModelAdmin):
             )
             return http.HttpResponse("FAIL, invalid objects.")
 
-        if not self.has_change_permission(request, cut_item):
+        new_parent = (
+            pasted_on
+            if position == "last-child"
+            else getattr(pasted_on, self.model._mptt_meta.parent_attr)
+        )
+        if not self.has_change_permission(request, cut_item) or (
+            new_parent is not None
+            and not self.has_change_permission(request, new_parent)
+        ):
             self.message_user(request, _("No permission"), level=messages.ERROR)
             return http.HttpResponse("FAIL, no permission.")
 
         data_before_update = self.get_data_before_update(request, cut_item, pasted_on)
 
         try:
-            self.model._tree_manager.move_node(cut_item, pasted_on, position)
+            self.move_node(request, cut_item, pasted_on, position)
         except InvalidMove as e:
             self.message_user(request, "%s" % e, level=messages.ERROR)
             return http.HttpResponse("FAIL, invalid move.")
@@ -371,16 +394,22 @@ class TreeRelatedFieldListFilter(RelatedFieldListFilter):
     # lookup name 'inhierarchy'
     def queryset(self, request, queryset):
         if self.lookup_val:
-            other_model = self.other_model.objects.get(
-                **{self.rel_name: self.lookup_val}
-            )
-            other_models = other_model.get_descendants(True)
-            del self.used_parameters[self.changed_lookup_kwarg]
-            self.used_parameters.update(
-                {
-                    f"{self.field_path}__{self.rel_name}__in": [
-                        str(pk) for pk in other_models.values_list("pk", flat=True)
-                    ]
+            try:
+                other_model = self.other_model._default_manager.get(
+                    **{self.rel_name: self.lookup_val}
+                )
+            except (
+                self.other_model.DoesNotExist,
+                ValueError,
+                ValidationError,
+            ) as e:
+                raise IncorrectLookupParameters(e) from e
+            self.used_parameters.pop(self.changed_lookup_kwarg, None)
+            queryset = queryset.filter(
+                **{
+                    f"{self.field_path}__{self.rel_name}__in": other_model.get_descendants(
+                        include_self=True
+                    ).values_list(self.rel_name, flat=True)
                 }
             )
         return super().queryset(request, queryset)

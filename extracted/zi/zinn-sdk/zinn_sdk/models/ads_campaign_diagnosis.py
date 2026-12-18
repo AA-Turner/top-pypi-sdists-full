@@ -16,7 +16,7 @@ T = TypeVar("T", bound="AdsCampaignDiagnosis")
 
 @_attrs_define
 class AdsCampaignDiagnosis:
-    """One campaign's "not showing — why" and budget pacing (za-76). Money in micros of the account currency.
+    """One campaign's "not showing — why" and budget pacing. Money in micros of the account currency.
 
     Attributes:
         campaign_id (str):

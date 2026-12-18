@@ -7,24 +7,18 @@ from trilogy.core.enums import (
     FunctionType,
     SourceType,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import (
     BoolExpr,
-    BuildConcept,
-    BuildConceptArgs,
     BuildConditional,
-    BuildDatasource,
-    BuildFilterItem,
-    BuildFunction,
     BuildParenthetical,
-    BuildRollupSelectLineage,
-    BuildRowsetItem,
 )
-from trilogy.core.models.execute import (
-    CTE,
-    Join,
-    QueryDatasource,
-    UnionCTE,
-)
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import BuildFilterItem, BuildFunction
+from trilogy.core.models.build.lineage import BuildRollupSelectLineage, BuildRowsetItem
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
 from trilogy.core.processing.condition_utility import merge_conditions_and_dedup
 from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,
@@ -417,7 +411,8 @@ def consumed_parent_column(
 
     renderer = BaseDialect()
     try:
-        rendered = renderer.render_concept_sql(column, cte, alias=False)
+        with renderer.one_render_per_concept():
+            rendered = renderer.render_concept_sql(column, cte, alias=False)
     except Exception:  # unrenderable: not a bare reference
         return None
     q = renderer.QUOTE_CHARACTER

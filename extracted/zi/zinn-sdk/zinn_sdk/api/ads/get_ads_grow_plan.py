@@ -72,7 +72,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsGrowPlan | Error]:
-    """The account's operating plan — this week's "Suggestions to grow" and the calendar (za-85).
+    """The account's operating plan — this week's "Suggestions to grow" and the calendar.
 
      Gated on `ads.view`. The week's 3 to 5 ideas for the account, best evidence first — `scale_test` (a
     campaign earning at least the account's ROAS target over 14 days and losing at least 20% of its
@@ -110,7 +110,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsGrowPlan | Error | None:
-    """The account's operating plan — this week's "Suggestions to grow" and the calendar (za-85).
+    """The account's operating plan — this week's "Suggestions to grow" and the calendar.
 
      Gated on `ads.view`. The week's 3 to 5 ideas for the account, best evidence first — `scale_test` (a
     campaign earning at least the account's ROAS target over 14 days and losing at least 20% of its
@@ -143,7 +143,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsGrowPlan | Error]:
-    """The account's operating plan — this week's "Suggestions to grow" and the calendar (za-85).
+    """The account's operating plan — this week's "Suggestions to grow" and the calendar.
 
      Gated on `ads.view`. The week's 3 to 5 ideas for the account, best evidence first — `scale_test` (a
     campaign earning at least the account's ROAS target over 14 days and losing at least 20% of its
@@ -179,7 +179,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsGrowPlan | Error | None:
-    """The account's operating plan — this week's "Suggestions to grow" and the calendar (za-85).
+    """The account's operating plan — this week's "Suggestions to grow" and the calendar.
 
      Gated on `ads.view`. The week's 3 to 5 ideas for the account, best evidence first — `scale_test` (a
     campaign earning at least the account's ROAS target over 14 days and losing at least 20% of its

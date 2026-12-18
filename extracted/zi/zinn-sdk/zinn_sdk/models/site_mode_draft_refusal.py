@@ -20,8 +20,8 @@ class SiteModeDraftRefusal:
     Attributes:
         code (str): `trial`, `mode`, `empty`, `unavailable`, or the meter's refusal code.
         detail (str): The authored sentence the customer reads.
-        failure (None | SiteModeDraftRefusalFailureType0 | Unset): The vendor-failure class when a provider failed
-            (§2.57), else null.
+        failure (None | SiteModeDraftRefusalFailureType0 | Unset): The vendor-failure class when a provider failed, else
+            null.
     """
 
     code: str

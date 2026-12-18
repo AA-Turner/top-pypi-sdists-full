@@ -46,12 +46,12 @@ def sync_detailed(
 ) -> Response[LaunchNetworkCard]:
     """The launch-network card — the newest launches and one network site to launch on.
 
-     s1006 slice 8 (owner). The owner's launch network, promoted in one small card in the dashboard and
-    in V1. `newest` is at most three launches from thelaunchdirectory.com, newest first, read server-
-    side and held for 900 seconds for every caller, so no customer's browser ever calls the network
-    itself. `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days
-    and the rest of the network takes turns on odd days. When the directory cannot be read, `newest` is
-    empty and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
+     slice 8 (owner). The owner's launch network, promoted in one small card in the dashboard and in V1.
+    `newest` is at most three launches from thelaunchdirectory.com, newest first, read server-side and
+    held for 900 seconds for every caller, so no customer's browser ever calls the network itself.
+    `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days and the
+    rest of the network takes turns on odd days. When the directory cannot be read, `newest` is empty
+    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -76,12 +76,12 @@ def sync(
 ) -> LaunchNetworkCard | None:
     """The launch-network card — the newest launches and one network site to launch on.
 
-     s1006 slice 8 (owner). The owner's launch network, promoted in one small card in the dashboard and
-    in V1. `newest` is at most three launches from thelaunchdirectory.com, newest first, read server-
-    side and held for 900 seconds for every caller, so no customer's browser ever calls the network
-    itself. `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days
-    and the rest of the network takes turns on odd days. When the directory cannot be read, `newest` is
-    empty and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
+     slice 8 (owner). The owner's launch network, promoted in one small card in the dashboard and in V1.
+    `newest` is at most three launches from thelaunchdirectory.com, newest first, read server-side and
+    held for 900 seconds for every caller, so no customer's browser ever calls the network itself.
+    `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days and the
+    rest of the network takes turns on odd days. When the directory cannot be read, `newest` is empty
+    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -102,12 +102,12 @@ async def asyncio_detailed(
 ) -> Response[LaunchNetworkCard]:
     """The launch-network card — the newest launches and one network site to launch on.
 
-     s1006 slice 8 (owner). The owner's launch network, promoted in one small card in the dashboard and
-    in V1. `newest` is at most three launches from thelaunchdirectory.com, newest first, read server-
-    side and held for 900 seconds for every caller, so no customer's browser ever calls the network
-    itself. `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days
-    and the rest of the network takes turns on odd days. When the directory cannot be read, `newest` is
-    empty and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
+     slice 8 (owner). The owner's launch network, promoted in one small card in the dashboard and in V1.
+    `newest` is at most three launches from thelaunchdirectory.com, newest first, read server-side and
+    held for 900 seconds for every caller, so no customer's browser ever calls the network itself.
+    `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days and the
+    rest of the network takes turns on odd days. When the directory cannot be read, `newest` is empty
+    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -130,12 +130,12 @@ async def asyncio(
 ) -> LaunchNetworkCard | None:
     """The launch-network card — the newest launches and one network site to launch on.
 
-     s1006 slice 8 (owner). The owner's launch network, promoted in one small card in the dashboard and
-    in V1. `newest` is at most three launches from thelaunchdirectory.com, newest first, read server-
-    side and held for 900 seconds for every caller, so no customer's browser ever calls the network
-    itself. `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days
-    and the rest of the network takes turns on odd days. When the directory cannot be read, `newest` is
-    empty and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
+     slice 8 (owner). The owner's launch network, promoted in one small card in the dashboard and in V1.
+    `newest` is at most three launches from thelaunchdirectory.com, newest first, read server-side and
+    held for 900 seconds for every caller, so no customer's browser ever calls the network itself.
+    `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days and the
+    rest of the network takes turns on odd days. When the directory cannot be read, `newest` is empty
+    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

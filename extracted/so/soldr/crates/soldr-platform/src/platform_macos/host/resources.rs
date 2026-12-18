@@ -20,11 +20,10 @@ pub fn physical_cores() -> Option<usize> {
 /// restricted CPU affinity.
 fn detect_cores() -> Option<usize> {
     let output = crate::platform::wait::output_for(
-        std::process::Command::new("/usr/sbin/sysctl")
-        .args(["-n", "hw.physicalcpu"]),
+        std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.physicalcpu"]),
         crate::platform::wait::PROBE,
     )
-        .ok()?;
+    .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -141,6 +140,21 @@ fn available_bytes(page_counts: [u64; 4], page_size: u64) -> Option<u64> {
     pages.checked_mul(page_size)
 }
 
+/// Per-process memory usage breakdown for `pid`, in bytes (soldr#5009).
+///
+/// macOS currently falls back to `ps -o rss=` for both `vm_rss_bytes` and
+/// `private_bytes` until Mach `task_vm_info` (`phys_footprint`) is wired.
+pub fn process_memory_usage(pid: u32) -> Option<crate::host::resources::ProcessMemoryUsage> {
+    let vm_rss_bytes = process_rss_bytes(pid)?;
+    Some(crate::host::resources::ProcessMemoryUsage {
+        vm_rss_bytes,
+        private_bytes: vm_rss_bytes,
+        rss_anon_bytes: None,
+        rss_file_bytes: None,
+        rss_shmem_bytes: None,
+    })
+}
+
 /// Resident set size for `pid`, in bytes.
 ///
 /// Shells out to `ps` rather than the `mach_task_self`/`task_info` FFI
@@ -151,11 +165,10 @@ fn available_bytes(page_counts: [u64; 4], page_size: u64) -> Option<u64> {
 /// subprocess could not be run.
 pub fn process_rss_bytes(pid: u32) -> Option<u64> {
     let output = crate::platform::wait::output_for(
-        std::process::Command::new("/bin/ps")
-        .args(["-o", "rss=", "-p", &pid.to_string()]),
+        std::process::Command::new("/bin/ps").args(["-o", "rss=", "-p", &pid.to_string()]),
         crate::platform::wait::PROBE,
     )
-        .ok()?;
+    .ok()?;
     if !output.status.success() {
         return None;
     }

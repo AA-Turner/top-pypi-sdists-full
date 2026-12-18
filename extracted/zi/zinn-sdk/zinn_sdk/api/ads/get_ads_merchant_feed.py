@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsMerchantFeedResponse200]:
-    """The account's Shopping + Merchant Center feed audit (za-188).
+    """The account's Shopping + Merchant Center feed audit.
 
      Gated on `ads.view`. The settings and the last daily audit of the product feed: products the network
     disapproved or limited (missing GTIN, price or availability mismatch, policy, landing page), our own
@@ -112,7 +112,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsMerchantFeedResponse200 | None:
-    """The account's Shopping + Merchant Center feed audit (za-188).
+    """The account's Shopping + Merchant Center feed audit.
 
      Gated on `ads.view`. The settings and the last daily audit of the product feed: products the network
     disapproved or limited (missing GTIN, price or availability mismatch, policy, landing page), our own
@@ -143,7 +143,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsMerchantFeedResponse200]:
-    """The account's Shopping + Merchant Center feed audit (za-188).
+    """The account's Shopping + Merchant Center feed audit.
 
      Gated on `ads.view`. The settings and the last daily audit of the product feed: products the network
     disapproved or limited (missing GTIN, price or availability mismatch, policy, landing page), our own
@@ -177,7 +177,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsMerchantFeedResponse200 | None:
-    """The account's Shopping + Merchant Center feed audit (za-188).
+    """The account's Shopping + Merchant Center feed audit.
 
      Gated on `ads.view`. The settings and the last daily audit of the product feed: products the network
     disapproved or limited (missing GTIN, price or availability mismatch, policy, landing page), our own

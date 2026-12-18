@@ -91,11 +91,11 @@ def sync_detailed(
 ) -> Response[AccountSearchResult | Error]:
     """Find the caller's own sites, servers, domains, tickets and invoices by name.
 
-     The dashboard command menu's search (P2-048). Returns at most five of each kind the caller may view
-    (sites, servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a
-    kind the caller cannot view is not searched. Fenced like each kind's own list and narrowed to the
-    selected org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter
-    than two characters returns no items.
+     The dashboard command menu's search. Returns at most five of each kind the caller may view (sites,
+    servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a kind the
+    caller cannot view is not searched. Fenced like each kind's own list and narrowed to the selected
+    org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter than two
+    characters returns no items.
 
     Args:
         q (str):
@@ -133,11 +133,11 @@ def sync(
 ) -> AccountSearchResult | Error | None:
     """Find the caller's own sites, servers, domains, tickets and invoices by name.
 
-     The dashboard command menu's search (P2-048). Returns at most five of each kind the caller may view
-    (sites, servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a
-    kind the caller cannot view is not searched. Fenced like each kind's own list and narrowed to the
-    selected org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter
-    than two characters returns no items.
+     The dashboard command menu's search. Returns at most five of each kind the caller may view (sites,
+    servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a kind the
+    caller cannot view is not searched. Fenced like each kind's own list and narrowed to the selected
+    org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter than two
+    characters returns no items.
 
     Args:
         q (str):
@@ -170,11 +170,11 @@ async def asyncio_detailed(
 ) -> Response[AccountSearchResult | Error]:
     """Find the caller's own sites, servers, domains, tickets and invoices by name.
 
-     The dashboard command menu's search (P2-048). Returns at most five of each kind the caller may view
-    (sites, servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a
-    kind the caller cannot view is not searched. Fenced like each kind's own list and narrowed to the
-    selected org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter
-    than two characters returns no items.
+     The dashboard command menu's search. Returns at most five of each kind the caller may view (sites,
+    servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a kind the
+    caller cannot view is not searched. Fenced like each kind's own list and narrowed to the selected
+    org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter than two
+    characters returns no items.
 
     Args:
         q (str):
@@ -210,11 +210,11 @@ async def asyncio(
 ) -> AccountSearchResult | Error | None:
     """Find the caller's own sites, servers, domains, tickets and invoices by name.
 
-     The dashboard command menu's search (P2-048). Returns at most five of each kind the caller may view
-    (sites, servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a
-    kind the caller cannot view is not searched. Fenced like each kind's own list and narrowed to the
-    selected org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter
-    than two characters returns no items.
+     The dashboard command menu's search. Returns at most five of each kind the caller may view (sites,
+    servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a kind the
+    caller cannot view is not searched. Fenced like each kind's own list and narrowed to the selected
+    org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter than two
+    characters returns no items.
 
     Args:
         q (str):

@@ -8,12 +8,10 @@ from dataclasses import replace
 
 from trilogy.core.enums import JoinType
 from trilogy.core.graph_models import address_node
-from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.processing import plan_trace
-from trilogy.core.processing.condition_utility import (
-    args_holding_on_absent,
-    non_null_proofs,
-)
+from trilogy.core.processing.condition_absence import args_holding_on_absent
+from trilogy.core.processing.condition_null_proofs import non_null_proofs
 
 from .join_facts import JoinFacts, SideFacts
 from .join_rows import _full_keys, _pads_for_different_members, _passed_all
@@ -638,4 +636,27 @@ def _decide_join_type(
     left_pads = bool(all_connecting_keys & left_facts.rollup_padded)
     if left_pads != bool(all_connecting_keys & right_facts.rollup_padded):
         return _preserving(left_pads), "rollup_padding"
+    if _guest_lookup(left, right, all_connecting_keys, facts, joined):
+        return JoinType.LEFT_OUTER, "guest_lookup"
     return _nullable_join(left, right, all_connecting_keys, facts, host), "nullable"
+
+
+def _guest_lookup(
+    left: str, right: str, keys: set[str], facts: JoinFacts, joined: Collection[str]
+) -> bool:
+    """`right`'s NULL group on `keys` is guest padding only, and the walk
+    joins it after a side holding the scoped join (`_unawaited`): the stream
+    holds the padded rows that group stands for, NULL on `left`'s key, so
+    `right` is a lookup of the stream (`sum(r.v1) by t.tag` beside the rows of
+    `r` that `t` lacks; 195572). Preserved, it reseeds the walk off itself."""
+    right_facts = facts.side(right)
+    return (
+        bool(keys)
+        and not keys & facts.side(left).nullables
+        and _guest_padding_only(keys, right_facts, facts)
+        and any(
+            facts.side(side).hosts or facts.side(side).columns & facts.scoped_keys
+            for side in joined
+            if side not in (left, right)
+        )
+    )

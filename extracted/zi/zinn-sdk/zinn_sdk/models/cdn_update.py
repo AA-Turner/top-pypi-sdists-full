@@ -27,17 +27,16 @@ class CdnUpdate:
             tier (CdnTier): `byo` runs the site CDN on a CDN account the customer has **connected** — we hold the credential
                 and drive it, so purge, TLS and zone state all work from the dashboard.
 
-                ⛔⛔ `passthrough` is **not the same thing** and the distinction is the point (⚖️ owner ruling AB-5, 2026-08-27).
-                There we hold nothing: the customer runs the CDN themselves, gives us the edge hostname, and we publish it as
-                the domain's answer and get out of the way. We cannot purge it, cannot report its TLS, and cannot check its
-                credential — because there is no credential. Collapsing the two would put a purge button on a screen that can
-                never purge.
+                ⛔⛔ `passthrough` is **not the same thing** and the distinction is the point. There we hold nothing: the customer
+                runs the CDN themselves, gives us the edge hostname, and we publish it as the domain's answer and get out of the
+                way. We cannot purge it, cannot report its TLS, and cannot check its credential — because there is no
+                credential. Collapsing the two would put a purge button on a screen that can never purge.
 
                 ⭐ It is the *"any CDN, no driver"* escape hatch spec'd: a customer on a ninth vendor is never turned away.
 
                 `premium` is the **platform-managed** tier: it is what a Footprint-Free site is provisioned onto and it is
                 included in that line's price. `enterprise` — "Enterprise edge" — is the **metered** upsell, charged per
-                gigabyte against prepaid credit (⚖️ owner ruling 2026-08-27).
+                gigabyte against prepaid credit.
 
                 ⛔ Those two are separate values because they are two products. Reusing `premium` for the metered tier would
                 place every managed-line site on a metered tier and begin billing bandwidth their plan already includes, with
@@ -45,8 +44,8 @@ class CdnUpdate:
             footprint_acknowledged (bool | Unset): The customer's explicit answer to "your own CDN account is a shared
                 footprint across every site you put on it".
 
-                **Required to move a Footprint-Free site to `byo`** (owner ruling G-3, 2026-08-14), and ignored on every other
-                product line. Without it the endpoint answers `FOOTPRINT_ACKNOWLEDGEMENT_REQUIRED`.
+                **Required to move a Footprint-Free site to `byo`**, and ignored on every other product line. Without it the
+                endpoint answers `FOOTPRINT_ACKNOWLEDGEMENT_REQUIRED`.
 
                 ⛔ The risk is specific, not boilerplate: one deanonymised account links every site on it, which is the exact
                 linkage the Footprint-Free line exists to prevent. The customer may accept that; they may not accept it by

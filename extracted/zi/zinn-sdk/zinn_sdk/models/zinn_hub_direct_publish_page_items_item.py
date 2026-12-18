@@ -29,9 +29,8 @@ T = TypeVar("T", bound="ZinnHubDirectPublishPageItemsItem")
 
 @_attrs_define
 class ZinnHubDirectPublishPageItemsItem:
-    """Masked (owner 2026-12-11): the real domain, the test post URL, the vendor contact, the access type and the vendor's
-    payment mode never leave us; Zinn Hub® shows `listing_label`. The price is the buyer price (our cost +20%), never
-    our cost.
+    """Masked: the real domain, the test post URL, the vendor contact, the access type and the vendor's payment mode never
+    leave us; Zinn Hub® shows `listing_label`. The price is the buyer price (our cost +20%), never our cost.
 
         Attributes:
             publisher_uid (UUID):

@@ -9,7 +9,8 @@ from bitfab.replay_registry import run_seed_cli
 
 USAGE = (
     "Usage: bitfab-seed --registry <path> <pipeline> --from-trace <id>[,<id>...]\n"
-    "       bitfab-seed --registry <path> <pipeline> --cases <cases.jsonl>"
+    "       bitfab-seed --registry <path> <pipeline> --cases <cases.jsonl>\n"
+    "       bitfab-seed --registry <path> <pipeline> --cases <scenarios.jsonl> --scenarios"
 )
 HELP = f"{USAGE}\nRun bitfab-seed --registry <path> <pipeline> --help for details."
 

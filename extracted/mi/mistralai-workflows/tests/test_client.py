@@ -243,3 +243,124 @@ class TestMetadataHeader:
             "task_id": "task-1",
             "attempt": "2",
         }
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_request_metadata_and_adds_workflow_keys(self, get_client, expected_hook):
+        session = {"call_source": "vibe_code", "session_id": "session-1", "call_type": "agent"}
+        request = httpx.Request("GET", "http://example.com", headers={"x-metadata": json.dumps(session)})
+        ctx = WorkflowContext(namespace="ns", execution_id="exec-abc-123")
+        with patch(_PATCH_RETRIEVE, return_value=ctx):
+            await _maybe_await(expected_hook(request))
+
+        metadata = json.loads(request.headers["x-metadata"])
+        assert metadata == {
+            "call_source": "vibe_code",
+            "session_id": "session-1",
+            "call_type": "workflows",
+            "execution_id": "exec-abc-123",
+        }
+
+    @pytest.mark.asyncio
+    async def test_keeps_its_workflow_keys_and_the_caller_entries_that_fit_the_api_key_limit(
+        self, get_client, expected_hook
+    ):
+        session = {f"key_{index}": "value" for index in range(15)}
+        request = httpx.Request("GET", "http://example.com", headers={"x-metadata": json.dumps(session)})
+        ctx = WorkflowContext(namespace="ns", execution_id="exec-abc-123")
+        with patch(_PATCH_RETRIEVE, return_value=ctx):
+            await _maybe_await(expected_hook(request))
+
+        metadata = json.loads(request.headers["x-metadata"])
+        assert metadata == {
+            **{f"key_{index}": "value" for index in range(14)},
+            "call_type": "workflows",
+            "execution_id": "exec-abc-123",
+        }
+
+    @pytest.mark.asyncio
+    async def test_at_the_key_limit_a_workflow_key_replaces_the_caller_key_with_its_name(
+        self, get_client, expected_hook
+    ):
+        session = {"execution_id": "old"} | {f"key_{index}": "value" for index in range(15)}
+        request = httpx.Request("GET", "http://example.com", headers={"x-metadata": json.dumps(session)})
+        ctx = WorkflowContext(namespace="ns", execution_id="exec-abc-123")
+        with patch(_PATCH_RETRIEVE, return_value=ctx):
+            await _maybe_await(expected_hook(request))
+
+        metadata = json.loads(request.headers["x-metadata"])
+        assert metadata == {
+            **{f"key_{index}": "value" for index in range(14)},
+            "call_type": "workflows",
+            "execution_id": "exec-abc-123",
+        }
+
+    @pytest.mark.asyncio
+    async def test_keeps_at_most_the_caller_entries_that_leave_room_for_its_keys(self, get_client, expected_hook):
+        session = {f"key_{index}": "value" for index in range(17)}
+        request = httpx.Request("GET", "http://example.com", headers={"x-metadata": json.dumps(session)})
+        with patch(_PATCH_RETRIEVE, return_value=None):
+            await _maybe_await(expected_hook(request))
+
+        metadata = json.loads(request.headers["x-metadata"])
+        assert metadata == {**{f"key_{index}": "value" for index in range(15)}, "call_type": "workflows"}
+
+    @pytest.mark.asyncio
+    async def test_drops_caller_entries_the_api_would_refuse_and_keeps_the_others(self, get_client, expected_hook):
+        session = {
+            "call_source": "vibe_code",
+            "CALL_TYPE": "agent",
+            "empty": "",
+            "": "x",
+            "number": 3,
+            "long_value": "v" * 513,
+            "k" * 65: "value",
+            "İ" * 64: "grows past the key limit once lowercased",
+            "grows": "İ" * 300,
+            "tag": "\ud800",
+            "k" * 64: "v",
+            "long_ok": "v" * 512,
+        }
+        request = httpx.Request("GET", "http://example.com", headers={"x-metadata": json.dumps(session)})
+        with patch(_PATCH_RETRIEVE, return_value=None):
+            await _maybe_await(expected_hook(request))
+
+        assert json.loads(request.headers["x-metadata"]) == {
+            "call_source": "vibe_code",
+            "k" * 64: "v",
+            "long_ok": "v" * 512,
+            "call_type": "workflows",
+        }
+
+    @pytest.mark.asyncio
+    async def test_merges_the_request_metadata_inside_an_activity(self, get_client, expected_hook):
+        request = httpx.Request(
+            "GET", "http://example.com", headers={"x-metadata": json.dumps({"call_source": "vibe_code"})}
+        )
+        activity_info = type(
+            "ActivityInfo",
+            (),
+            {"workflow_id": "exec-abc-123", "workflow_run_id": "run-1", "activity_id": "task-1", "attempt": 2},
+        )()
+        with (
+            patch.object(temporalio.activity, "in_activity", return_value=True),
+            patch.object(temporalio.activity, "info", return_value=activity_info),
+        ):
+            await _maybe_await(expected_hook(request))
+
+        assert json.loads(request.headers["x-metadata"]) == {
+            "call_source": "vibe_code",
+            "call_type": "workflows",
+            "execution_id": "exec-abc-123",
+            "run_id": "run-1",
+            "task_id": "task-1",
+            "attempt": "2",
+        }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("existing", ["not json", '["a list"]'])
+    async def test_replaces_metadata_that_is_not_a_json_object(self, get_client, expected_hook, existing):
+        request = httpx.Request("GET", "http://example.com", headers={"x-metadata": existing})
+        with patch(_PATCH_RETRIEVE, return_value=None):
+            await _maybe_await(expected_hook(request))
+
+        assert json.loads(request.headers["x-metadata"]) == {"call_type": "workflows"}

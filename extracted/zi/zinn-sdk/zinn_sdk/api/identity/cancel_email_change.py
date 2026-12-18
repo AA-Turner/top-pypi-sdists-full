@@ -72,9 +72,9 @@ def sync_detailed(
 ) -> Response[CancelEmailChangeResponse200 | Error]:
     """Cancel a pending e-mail change from the link mailed to the current address.
 
-     ANS-098 ("this wasn't me"). Unauthenticated: the token in the link is the credential, rate limited
-    per IP. The first use cancels the pending change, locks e-mail changes on the account (a stored lock
-    with an expiry, which staff can lift from the admin console) and opens a support ticket. Audited as
+     Unauthenticated: the token in the link is the credential, rate limited per IP. The first use cancels
+    the pending change, locks e-mail changes on the account (a stored lock with an expiry, which staff
+    can lift from the admin console) and opens a support ticket. Audited as
     `account.email_change_cancelled`. `status` is `cancelled` (also on a repeat use) or `invalid`
     (unknown or expired token).
 
@@ -107,9 +107,9 @@ def sync(
 ) -> CancelEmailChangeResponse200 | Error | None:
     """Cancel a pending e-mail change from the link mailed to the current address.
 
-     ANS-098 ("this wasn't me"). Unauthenticated: the token in the link is the credential, rate limited
-    per IP. The first use cancels the pending change, locks e-mail changes on the account (a stored lock
-    with an expiry, which staff can lift from the admin console) and opens a support ticket. Audited as
+     Unauthenticated: the token in the link is the credential, rate limited per IP. The first use cancels
+    the pending change, locks e-mail changes on the account (a stored lock with an expiry, which staff
+    can lift from the admin console) and opens a support ticket. Audited as
     `account.email_change_cancelled`. `status` is `cancelled` (also on a repeat use) or `invalid`
     (unknown or expired token).
 
@@ -137,9 +137,9 @@ async def asyncio_detailed(
 ) -> Response[CancelEmailChangeResponse200 | Error]:
     """Cancel a pending e-mail change from the link mailed to the current address.
 
-     ANS-098 ("this wasn't me"). Unauthenticated: the token in the link is the credential, rate limited
-    per IP. The first use cancels the pending change, locks e-mail changes on the account (a stored lock
-    with an expiry, which staff can lift from the admin console) and opens a support ticket. Audited as
+     Unauthenticated: the token in the link is the credential, rate limited per IP. The first use cancels
+    the pending change, locks e-mail changes on the account (a stored lock with an expiry, which staff
+    can lift from the admin console) and opens a support ticket. Audited as
     `account.email_change_cancelled`. `status` is `cancelled` (also on a repeat use) or `invalid`
     (unknown or expired token).
 
@@ -170,9 +170,9 @@ async def asyncio(
 ) -> CancelEmailChangeResponse200 | Error | None:
     """Cancel a pending e-mail change from the link mailed to the current address.
 
-     ANS-098 ("this wasn't me"). Unauthenticated: the token in the link is the credential, rate limited
-    per IP. The first use cancels the pending change, locks e-mail changes on the account (a stored lock
-    with an expiry, which staff can lift from the admin console) and opens a support ticket. Audited as
+     Unauthenticated: the token in the link is the credential, rate limited per IP. The first use cancels
+    the pending change, locks e-mail changes on the account (a stored lock with an expiry, which staff
+    can lift from the admin console) and opens a support ticket. Audited as
     `account.email_change_cancelled`. `status` is `cancelled` (also on a repeat use) or `invalid`
     (unknown or expired token).
 

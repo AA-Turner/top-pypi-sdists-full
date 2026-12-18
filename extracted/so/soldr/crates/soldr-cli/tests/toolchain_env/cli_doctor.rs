@@ -1,6 +1,7 @@
 #![allow(unused_imports)]
 
 use crate::common;
+use soldr_cli::core::CommandEnvExt as _;
 
 use crate::common::*;
 use serde_json::Value;
@@ -176,10 +177,10 @@ fn doctor_reports_drift_when_component_missing() {
     let output = Command::new(common::soldr_bin())
         .args(["doctor", "--json"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_CACHE_DIR", &workspace)
-        .env("HOME", &workspace)
-        .env("USERPROFILE", &workspace)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, &workspace)
+        .env_key(soldr_cli::core::EnvKey::Home, &workspace)
+        .env_key(soldr_cli::core::EnvKey::Userprofile, &workspace)
         .output()
         .expect("failed to run soldr doctor --json");
 
@@ -254,10 +255,10 @@ fn doctor_reports_no_drift_when_everything_installed() {
     let output = Command::new(common::soldr_bin())
         .args(["doctor", "--json"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_CACHE_DIR", &workspace)
-        .env("HOME", &workspace)
-        .env("USERPROFILE", &workspace)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, &workspace)
+        .env_key(soldr_cli::core::EnvKey::Home, &workspace)
+        .env_key(soldr_cli::core::EnvKey::Userprofile, &workspace)
         .output()
         .expect("failed to run soldr doctor --json");
 
@@ -291,7 +292,7 @@ fn doctor_handles_missing_manifest() {
     let output = Command::new(common::soldr_bin())
         .args(["doctor"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
         .output()
         .expect("failed to run soldr doctor");
 
@@ -325,13 +326,19 @@ fn issue_2476_doctor_json_reports_broker_deadline_provenance() {
     let output = command
         .args(["doctor", "--json"])
         .current_dir(&workspace)
-        .env("HOME", &workspace)
-        .env("USERPROFILE", &workspace)
-        .env("SOLDR_CACHE_DIR", &workspace)
-        .env("SOLDR_BROKER_BUSY_BUDGET_MS", "17")
-        .env("SOLDR_BROKER_FIRST_RESPONSE_MS", "0")
-        .env("SOLDR_BROKER_PROGRESS_SILENCE_MS", "23")
-        .env("SOLDR_ROUTE_ACQUIRE_CEILING_MS", "invalid")
+        .env_key(soldr_cli::core::EnvKey::Home, &workspace)
+        .env_key(soldr_cli::core::EnvKey::Userprofile, &workspace)
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, &workspace)
+        .env_remove_key(soldr_cli::core::EnvKey::ForgeCi)
+        .env_remove_key(soldr_cli::core::EnvKey::ForgeNodeCache)
+        .env_remove_key(soldr_cli::core::EnvKey::SoldrForgeWorkerBuild)
+        .env_key(soldr_cli::core::EnvKey::SoldrBrokerBusyBudgetMs, "17")
+        .env_key(soldr_cli::core::EnvKey::SoldrBrokerFirstResponseMs, "0")
+        .env_key(soldr_cli::core::EnvKey::SoldrBrokerProgressSilenceMs, "23")
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrRouteAcquireCeilingMs,
+            "invalid",
+        )
         .output()
         .expect("run doctor deadline report");
     let json: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
@@ -363,7 +370,7 @@ fn issue_2476_doctor_json_reports_broker_deadline_provenance() {
     assert_eq!(row("SOLDR_BROKER_PROGRESS_SILENCE_MS")["effective_ms"], 23);
     assert_eq!(
         row("SOLDR_ROUTE_ACQUIRE_CEILING_MS")["effective_ms"],
-        120_000
+        15_000
     );
     assert_eq!(json["broker_endpoint"]["resolution_error"], Value::Null);
     assert!(json["broker_endpoint"]["executable_path"]
@@ -378,8 +385,8 @@ fn issue_2476_doctor_json_reports_broker_deadline_provenance() {
 
     let _ = Command::new(common::soldr_bin())
         .args(["broker", "stop"])
-        .env("HOME", &workspace)
-        .env("USERPROFILE", &workspace)
+        .env_key(soldr_cli::core::EnvKey::Home, &workspace)
+        .env_key(soldr_cli::core::EnvKey::Userprofile, &workspace)
         .output();
 }
 
@@ -416,10 +423,10 @@ fn doctor_reports_missing_target() {
     let output = Command::new(common::soldr_bin())
         .args(["doctor", "--json"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_CACHE_DIR", &workspace)
-        .env("HOME", &workspace)
-        .env("USERPROFILE", &workspace)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, &workspace)
+        .env_key(soldr_cli::core::EnvKey::Home, &workspace)
+        .env_key(soldr_cli::core::EnvKey::Userprofile, &workspace)
         .output()
         .expect("failed to run soldr doctor --json");
 

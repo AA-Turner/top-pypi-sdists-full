@@ -25,7 +25,7 @@ class SiteCdnOffer:
             vendor (str | Unset): Machine key. Omitted wherever `label` is omitted.
             label (str | Unset): The customer-facing network name. Present only on Footprint-Free (where the customer picks
                 the network) and for the customer's own (BYO) account; omitted on every other line, where no supplier is named
-                (owner 2026-11-25) and the dashboard shows Premium CDN.
+                and the dashboard shows Premium CDN.
             price_per_gb_micros (int | Unset): Present only on a `metered` offer. Micros of USD per gigabyte — a millionth
                 of a dollar, because a per-GB rate does not fit in cents without rounding error.
             price_region (str | Unset): Which region band `price_per_gb_micros` is quoted for.

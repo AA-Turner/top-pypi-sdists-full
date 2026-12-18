@@ -53,7 +53,7 @@ def sync_detailed(
     This exists so the key is **rotatable from admin**. The dashboard used to read it from
     `VITE_STRIPE_PUBLISHABLE_KEY`, a build-time constant that was set in no build — so every deployed
     dashboard shipped an empty key and could only tell customers card payments were unavailable. A
-    build-time value also could not be changed by editing a row, which is what the owner asked for.
+    build-time value also could not be changed by editing a row, which is what for.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -85,7 +85,7 @@ def sync(
     This exists so the key is **rotatable from admin**. The dashboard used to read it from
     `VITE_STRIPE_PUBLISHABLE_KEY`, a build-time constant that was set in no build — so every deployed
     dashboard shipped an empty key and could only tell customers card payments were unavailable. A
-    build-time value also could not be changed by editing a row, which is what the owner asked for.
+    build-time value also could not be changed by editing a row, which is what for.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -113,7 +113,7 @@ async def asyncio_detailed(
     This exists so the key is **rotatable from admin**. The dashboard used to read it from
     `VITE_STRIPE_PUBLISHABLE_KEY`, a build-time constant that was set in no build — so every deployed
     dashboard shipped an empty key and could only tell customers card payments were unavailable. A
-    build-time value also could not be changed by editing a row, which is what the owner asked for.
+    build-time value also could not be changed by editing a row, which is what for.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -143,7 +143,7 @@ async def asyncio(
     This exists so the key is **rotatable from admin**. The dashboard used to read it from
     `VITE_STRIPE_PUBLISHABLE_KEY`, a build-time constant that was set in no build — so every deployed
     dashboard shipped an empty key and could only tell customers card payments were unavailable. A
-    build-time value also could not be changed by editing a row, which is what the owner asked for.
+    build-time value also could not be changed by editing a row, which is what for.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -49,7 +49,10 @@ class VoiceCloningConfigureConnectionDataParams(typing_extensions.TypedDict):
 
     speech_sample_rate: typing_extensions.NotRequired[int]
     """
-    Output sample rate in Hz.
+    Output sample rate in Hz. When omitted, audio is returned at
+    **22050 Hz**. An explicit value is resampled to that rate.
+    For headerless codecs (`linear16`, `mulaw`, `alaw`), decode at
+    this rate (or set the field explicitly).
     """
 
     enable_pretts: typing_extensions.NotRequired[bool]
@@ -68,8 +71,9 @@ class VoiceCloningConfigureConnectionDataParams(typing_extensions.TypedDict):
 
     output_audio_codec: typing_extensions.NotRequired[VoiceCloningConfigureConnectionDataOutputAudioCodec]
     """
-    Audio codec for streamed frames. Default is `mp3`.
-    Allowed: `mp3`, `wav`, `linear16`, `mulaw`, `alaw`.
+    Audio codec for streamed frames. Default is `wav`
+    (RIFF header + PCM). Allowed: `mp3`, `wav`, `linear16`, `mulaw`, `alaw`.
+    Use `linear16` for lower-latency backend-to-backend streaming.
     """
 
     output_audio_bitrate: typing_extensions.NotRequired[VoiceCloningConfigureConnectionDataOutputAudioBitrate]

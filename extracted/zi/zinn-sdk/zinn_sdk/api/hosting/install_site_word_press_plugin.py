@@ -134,10 +134,10 @@ def sync_detailed(
     Refused `422` when the package type does not carry `wp_plugins`, or when WordPress is not installed.
     `404` for a site with no vendor hosting package. Requires `sites.view` and `sites.panel_access`.
 
-    **A slug wordpress.org does not list (P3-086).** When a `slug` install fails and the directory
-    answers that it has no such plugin, the `422` carries the refusal key
-    `refusal.wordpress.pluginNotInDirectory` (params `slug`) instead of the generic "try again" failure.
-    A directory that cannot be reached leaves the original failure.
+    **A slug wordpress.org does not list.** When a `slug` install fails and the directory answers that
+    it has no such plugin, the `422` carries the refusal key `refusal.wordpress.pluginNotInDirectory`
+    (params `slug`) instead of the generic "try again" failure. A directory that cannot be reached
+    leaves the original failure.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -193,10 +193,10 @@ def sync(
     Refused `422` when the package type does not carry `wp_plugins`, or when WordPress is not installed.
     `404` for a site with no vendor hosting package. Requires `sites.view` and `sites.panel_access`.
 
-    **A slug wordpress.org does not list (P3-086).** When a `slug` install fails and the directory
-    answers that it has no such plugin, the `422` carries the refusal key
-    `refusal.wordpress.pluginNotInDirectory` (params `slug`) instead of the generic "try again" failure.
-    A directory that cannot be reached leaves the original failure.
+    **A slug wordpress.org does not list.** When a `slug` install fails and the directory answers that
+    it has no such plugin, the `422` carries the refusal key `refusal.wordpress.pluginNotInDirectory`
+    (params `slug`) instead of the generic "try again" failure. A directory that cannot be reached
+    leaves the original failure.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -247,10 +247,10 @@ async def asyncio_detailed(
     Refused `422` when the package type does not carry `wp_plugins`, or when WordPress is not installed.
     `404` for a site with no vendor hosting package. Requires `sites.view` and `sites.panel_access`.
 
-    **A slug wordpress.org does not list (P3-086).** When a `slug` install fails and the directory
-    answers that it has no such plugin, the `422` carries the refusal key
-    `refusal.wordpress.pluginNotInDirectory` (params `slug`) instead of the generic "try again" failure.
-    A directory that cannot be reached leaves the original failure.
+    **A slug wordpress.org does not list.** When a `slug` install fails and the directory answers that
+    it has no such plugin, the `422` carries the refusal key `refusal.wordpress.pluginNotInDirectory`
+    (params `slug`) instead of the generic "try again" failure. A directory that cannot be reached
+    leaves the original failure.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -304,10 +304,10 @@ async def asyncio(
     Refused `422` when the package type does not carry `wp_plugins`, or when WordPress is not installed.
     `404` for a site with no vendor hosting package. Requires `sites.view` and `sites.panel_access`.
 
-    **A slug wordpress.org does not list (P3-086).** When a `slug` install fails and the directory
-    answers that it has no such plugin, the `422` carries the refusal key
-    `refusal.wordpress.pluginNotInDirectory` (params `slug`) instead of the generic "try again" failure.
-    A directory that cannot be reached leaves the original failure.
+    **A slug wordpress.org does not list.** When a `slug` install fails and the directory answers that
+    it has no such plugin, the `422` carries the refusal key `refusal.wordpress.pluginNotInDirectory`
+    (params `slug`) instead of the generic "try again" failure. A directory that cannot be reached
+    leaves the original failure.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

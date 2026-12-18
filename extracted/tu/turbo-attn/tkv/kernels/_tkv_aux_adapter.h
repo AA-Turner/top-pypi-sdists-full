@@ -15,6 +15,7 @@
 #include <torch/csrc/utils/pybind.h>
 #include <cuda_runtime_api.h>
 
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -138,6 +139,86 @@ py::object bind_page_metadata(const std::string& path)
             tkv_aux::compute_decode_plan(mod->ready(), indptr, lpl, plan, batch_size, page_size,
                                          num_splits);
         }));
+    attrs["preload"] = tkv_devmod::preload_entry(mod);
+    return namespace_of(attrs);
+}
+
+// The compact kernel has one fatbin per (head dimension, page size).
+struct CompactMeta {
+    int abi, dim, page;
+};
+
+py::object bind_compact_verify(const std::string& path)
+{
+    auto mod = single<CompactMeta>(path, "_Z23tkv_compact_meta_kernelIJ", "compact_verify_strided");
+    py::dict attrs;
+    attrs["__file__"] = path;
+    attrs["compact_verify"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor q, torch::Tensor cache, torch::Tensor kt, torch::Tensor vt,
+              torch::Tensor table, torch::Tensor parts, torch::Tensor lse, torch::Tensor cu_k,
+              int splits, float sm, float k_unit, float v_unit, c10::optional<torch::Tensor> rq,
+              c10::optional<torch::Tensor> rs, c10::optional<torch::Tensor> tag, int w, int entries) {
+            const auto& v = mod->ready();
+            const int d = v.m.dim, page = v.m.page;
+            const auto stream = c10::cuda::getCurrentCUDAStream();
+            TORCH_CHECK(q.is_cuda() && q.get_device() == stream.device_index(),
+                        "compact verify requires Q on the current CUDA device");
+            auto check = [&](const torch::Tensor& x, torch::ScalarType dtype, const char* name) {
+                TORCH_CHECK(x.device() == q.device() && x.scalar_type() == dtype && x.is_contiguous(),
+                            "compact verify: expected contiguous ", name, " of type ", dtype,
+                            " on ", q.device());
+            };
+            check(q, torch::kBFloat16, "Q");
+            TORCH_CHECK(cache.device() == q.device() && cache.scalar_type() == torch::kUInt8,
+                        "compact verify: expected uint8 cache on the query device");
+            check(kt, torch::kInt16, "K lookup table");
+            check(vt, torch::kInt16, "V lookup table");
+            check(table, torch::kInt32, "page table");
+            check(parts, torch::kFloat32, "partials");
+            check(lse, torch::kFloat32, "LSE");
+            check(cu_k, torch::kInt32, "cumulative lengths");
+            TORCH_CHECK((d == 128 || d == 256) && (page == 4 || page == 128) &&
+                        q.dim() == 3 && (q.size(0) == 8 || q.size(0) == 16) &&
+                        q.size(1) == 4096 / d && q.size(2) == d,
+                        "compact verify: incompatible query shape for this variant");
+            const int t = q.size(0), heads = q.size(1);
+            TORCH_CHECK(kt.numel() == 256 && vt.numel() == 256 &&
+                        std::isfinite(sm) && std::isfinite(k_unit) && std::isfinite(v_unit) &&
+                        k_unit > 0 && v_unit > 0, "compact verify: invalid VQ2 tables or scales");
+            TORCH_CHECK(cache.dim() == 3 && cache.size(0) > 0 && cache.size(0) <= INT32_MAX / page &&
+                        cache.size(1) == page && cache.size(2) == 2 * d + (page == 4 ? 16 : 8) &&
+                        cache.stride(2) == 1 && cache.stride(1) == cache.size(2) &&
+                        cache.stride(0) >= page * cache.size(2) && cache.stride(0) <= INT32_MAX &&
+                        cache.stride(0) % 2 == 0 && uintptr_t(cache.data_ptr()) % 2 == 0,
+                        "compact verify: expected canonical TKV4 cache for this variant");
+            TORCH_CHECK(splits > 0 && splits <= 65535 && table.dim() == 2 && table.size(0) == 1 &&
+                        table.size(1) > 0 && table.size(1) <= splits * 64 / page &&
+                        table.stride(1) == 1 && table.stride(0) <= INT32_MAX &&
+                        cu_k.dim() == 1 && cu_k.numel() == 2,
+                        "compact verify: one sequence with at most 64 KV tokens per split");
+            TORCH_CHECK(parts.sizes() == at::IntArrayRef({splits, t, heads, d}) &&
+                        lse.sizes() == at::IntArrayRef({splits, t, heads}) &&
+                        parts.numel() <= INT32_MAX && uintptr_t(parts.data_ptr()) % 8 == 0,
+                        "compact verify: bad partial or LSE scratch");
+            TORCH_CHECK((w == 0 || page == 128) && w >= -1 && rq.has_value() == (w != 0) && rs.has_value() == (w != 0) &&
+                        tag.has_value() == (w != 0), "compact verify: incomplete ring");
+            if (w != 0) {
+                check(*rq, torch::kInt8, "ring values");
+                check(*rs, torch::kFloat32, "ring scales");
+                check(*tag, torch::kInt32, "ring tags");
+                TORCH_CHECK(entries > 0 && entries <= INT32_MAX / (4 * d) && entries % 16 == 0 &&
+                            rq->sizes() == at::IntArrayRef({2, entries, 2, d}) &&
+                            rs->sizes() == at::IntArrayRef({2, entries, 2}) &&
+                            tag->numel() >= entries + 65536 + (w < 0 ? 2048 : 0) &&
+                            uintptr_t(rq->data_ptr()) % 4 == 0, "compact verify: bad ring geometry");
+            }
+            v.launch(0, dim3(t * heads / 64, splits), dim3(128), 0, stream.stream(),
+                     q.data_ptr(), cache.data_ptr(), kt.data_ptr(), vt.data_ptr(), table.data_ptr(),
+                     parts.data_ptr(), lse.data_ptr(), cu_k.data_ptr(), int(cache.stride(0)), t,
+                     sm, k_unit, v_unit, rq ? rq->data_ptr() : nullptr, rs ? rs->data_ptr() : nullptr,
+                     tag ? tag->data_ptr() : nullptr, w, entries);
+        }));
+    attrs["meta"] = meta_of(mod, {"abi", "dim", "page"});
     attrs["preload"] = tkv_devmod::preload_entry(mod);
     return namespace_of(attrs);
 }
@@ -283,6 +364,8 @@ inline void tkv_register_aux(py::module_ m)
     m.attr("META_ABI") = TKV_AUX_META_ABI;
     m.def("bind_page_metadata", &tkv_aux_adapter::bind_page_metadata,
           "A page-metadata device module's entry points (loaded on first call).", py::arg("path"));
+    m.def("bind_compact_verify", &tkv_aux_adapter::bind_compact_verify,
+          "A compact verify device module's entry point.", py::arg("path"));
     m.def("bind_split_combine", &tkv_aux_adapter::bind_split_combine,
           "A prefill split-combine device module's entry point (loaded on first call).",
           py::arg("path"));

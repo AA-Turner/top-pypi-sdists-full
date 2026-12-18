@@ -1,5 +1,6 @@
 //! Reuse complete, Rustup-registered lower images for fresh scoped homes.
 
+use crate::core::CommandEnvExt as _;
 use crate::core::{scope, RustToolchainManifest, SoldrError, SoldrPaths};
 use crate::fetch::extract_cache::{self, rustup::RustupImage};
 use crate::toolchain::{effective_rustup_home, run_toolchain_command};
@@ -26,7 +27,7 @@ pub(crate) fn prepare(
     ) else {
         return Ok(None);
     };
-    if home != paths.root.join("rustup") {
+    if home != paths.managed_rustup_home() {
         return Ok(None);
     }
     let host = crate::fetch::rustup_init::rustup_init_host_triple()?;
@@ -74,13 +75,16 @@ fn pinned_release(channel: &str) -> bool {
 }
 
 fn public_dist_origin() -> Option<String> {
-    let origin = std::env::var("RUSTUP_DIST_SERVER").unwrap_or_else(|_| PUBLIC_DIST.into());
+    let origin = crate::core::toolchain_homes::ToolchainEnv::from_process()
+        .dist_server
+        .and_then(|value| value.into_string().ok())
+        .unwrap_or_else(|| PUBLIC_DIST.into());
     let origin = origin.trim_end_matches('/');
     if origin == PUBLIC_DIST {
         return Some(origin.to_owned());
     }
     // Opt into the same public distribution mirror as other Soldr downloads.
-    let mirror = std::env::var("SOLDR_DOWNLOAD_MIRROR").ok()?;
+    let mirror = crate::core::EnvKey::SoldrDownloadMirror.var().ok()?;
     let mirror = mirror.trim_end_matches('/');
     if !mirror.starts_with("http://") && !mirror.starts_with("https://")
         || mirror.contains(['@', '?', '#'])
@@ -113,7 +117,7 @@ fn install_image(
         command.arg("--target").arg(target);
     }
     crate::apply_implicit_toolchain_homes(&mut command);
-    command.env("RUSTUP_HOME", home);
+    command.env_key(crate::core::EnvKey::RustupHome, home);
     crate::core::suppress_windows_console_window(&mut command);
     let status =
         run_toolchain_command(&mut command, &format!("rustup toolchain install {channel}"))?;

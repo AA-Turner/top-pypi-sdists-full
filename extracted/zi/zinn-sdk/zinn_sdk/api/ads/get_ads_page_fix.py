@@ -79,7 +79,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsPageFixResponse200]:
-    """One landing-page fix (za-210).
+    """One landing-page fix.
 
      Gated on `ads.view`. Read from our own rows.
 
@@ -113,7 +113,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsPageFixResponse200 | None:
-    """One landing-page fix (za-210).
+    """One landing-page fix.
 
      Gated on `ads.view`. Read from our own rows.
 
@@ -142,7 +142,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsPageFixResponse200]:
-    """One landing-page fix (za-210).
+    """One landing-page fix.
 
      Gated on `ads.view`. Read from our own rows.
 
@@ -174,7 +174,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsPageFixResponse200 | None:
-    """One landing-page fix (za-210).
+    """One landing-page fix.
 
      Gated on `ads.view`. Read from our own rows.
 

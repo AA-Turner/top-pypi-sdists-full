@@ -12,6 +12,8 @@ import anyio.to_thread
 from ...foundation.mcp_sdk.mcp_sdk import BaseServer, TransportSecuritySettings
 from ...foundation.compat.compat import StrEnum
 from ...foundation.request_identity.request_identity import (
+    forward_device_from,
+    bind_forwarded_device,
     CLIENT_KIND_HEADER,
     CLIENT_VERSION_HEADER,
     client_headers_scope,
@@ -226,6 +228,9 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
         # The CALLER's key limit (`X-Probe-Key-Limit: daemon|read`), forwarded the same way, from the raw
         # pairs so two differing values are caught: dropping it would hand their machine key full power.
         forwarded_key_limit = key_limit.forward_from(raw_headers)
+        # The CALLER's machine id (F1 D21): a machine key is taken only from its own computer, so it goes on
+        # their token check and API calls as they sent it; a malformed one is dropped, and never ours instead.
+        forwarded_device = forward_device_from(raw_headers)
         client_headers_reset = _client_headers_var.set(client_headers)
         # Per-request accounting holder. Bound for EVERY hosted request, but only
         # emitted for ones that actually ran a tool (see accounting.emit) -- so
@@ -248,6 +253,7 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
             client_headers_scope(client_headers),
             workspace_limit.forwarded_scope(forwarded_limit),
             key_limit.bind_forwarded(forwarded_key_limit),
+            bind_forwarded_device(forwarded_device),
         ):
             try:
                 if path.startswith(mcp_path):

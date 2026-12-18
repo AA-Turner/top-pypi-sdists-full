@@ -32,13 +32,12 @@ class ClientWalletTopUpCreate:
         paypal_card (bool | Unset): You chose **Pay by card with PayPal** on the `paypal` rail: the PayPal page at
             `action_url` opens on its guest card form instead of the PayPal login. It changes which PayPal page opens, never
             what is charged. Ignored on any other rail and on a reseller's client wallet. Absent means `false`.
-        ai_pack (str | Unset): ONE wallet (owner ruling 2026-12-06): this top-up buys that AI credit pack (an
-            `ai_credits` extra code from `GET /v1/extras`). `amount_minor` must equal the pack's price in `currency` and the
-            credit goes into the general Zinn® wallet; the pack's bonus is added as a second wallet grant when the payment
-            settles, scaled to what was actually credited. Untaxed here like every top-up: VAT is charged when the credit is
-            spent. A 422 when the amount is not the pack's price or the code is not a pack; a 422
-            `refusal.wallet.aiPackNotOnClientWallet` on a reseller's client wallet (those accounts buy packs through `POST
-            /v1/extras/{code}/purchase`).
+        ai_pack (str | Unset): ONE wallet: this top-up buys that AI credit pack (an `ai_credits` extra code from `GET
+            /v1/extras`). `amount_minor` must equal the pack's price in `currency` and the credit goes into the general
+            Zinn® wallet; the pack's bonus is added as a second wallet grant when the payment settles, scaled to what was
+            actually credited. Untaxed here like every top-up: VAT is charged when the credit is spent. A 422 when the
+            amount is not the pack's price or the code is not a pack; a 422 `refusal.wallet.aiPackNotOnClientWallet` on a
+            reseller's client wallet (those accounts buy packs through `POST /v1/extras/{code}/purchase`).
     """
 
     amount_minor: int

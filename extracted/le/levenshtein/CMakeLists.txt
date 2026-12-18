@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15...3.26)
+cmake_minimum_required(VERSION 3.15...4.5)
 
 cmake_policy(SET CMP0054 NEW)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
@@ -24,6 +24,22 @@ if(CMAKE_VERSION VERSION_LESS 3.18)
   find_package(
     Python
     COMPONENTS Interpreter Development
+    REQUIRED)
+elseif(CMAKE_CROSSCOMPILING)
+  # Since CMake 4.1 (CMP0190) FindPython searches the target Python when
+  # Interpreter and Development are requested together, but cython has to run
+  # on the host. So find the host interpreter and the target development files
+  # separately.
+  find_package(
+    Python3
+    COMPONENTS Interpreter
+    REQUIRED)
+  add_executable(Python::Interpreter IMPORTED)
+  set_target_properties(Python::Interpreter PROPERTIES IMPORTED_LOCATION
+                                                       "${Python3_EXECUTABLE}")
+  find_package(
+    Python
+    COMPONENTS Development.Module
     REQUIRED)
 else()
   set(Python_ARTIFACTS_INTERACTIVE TRUE)
@@ -52,7 +68,7 @@ elseif("${Python_INTERPRETER_ID}" STREQUAL "PyPy")
   message(STATUS "Corrected SOABI: ${Python_SOABI}")
 endif()
 
-find_package(rapidfuzz 3.3.3 QUIET)
+find_package(rapidfuzz 4.0.0 QUIET)
 if(rapidfuzz_FOUND)
   message(STATUS "Using system supplied version of rapidfuzz-cpp")
 else()

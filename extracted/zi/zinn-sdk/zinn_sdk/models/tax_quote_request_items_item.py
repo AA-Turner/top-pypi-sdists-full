@@ -22,8 +22,8 @@ class TaxQuoteRequestItemsItem:
         kind (str): The `LineKind` value. Together with the ids below it resolves the line's `tax_service_type`, which
             decides **which country** taxes it: an electronically supplied service is taxed where the customer belongs, a
             service a human performs where we belong.
-        net_minor (int): The **net** amount, integer minor units (§2.8 — money is never a float). Display only; capped
-            at 10^12 minor units (a 422 above it).
+        net_minor (int): The **net** amount, integer minor units (— money is never a float). Display only; capped at
+            10^12 minor units (a 422 above it).
         plan_version_id (UUID | Unset):
         listing_package_id (UUID | Unset): `marketplace_package` lines need this or `listing_type_key` (the type decides
             the VAT treatment); with neither the request is refused with a `422`.

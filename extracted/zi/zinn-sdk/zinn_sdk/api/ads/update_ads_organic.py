@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsOrganicUpdate,
 ) -> Response[Error | UpdateAdsOrganicResponse200]:
-    """Pick the Search Console property and edit the paid-vs-organic saver (za-191, za-N3).
+    """Pick the Search Console property and edit the paid-vs-organic saver (za-N3).
 
      Gated on `ads.manage`; audit action `ads.organic_settings`. Every threshold is the customer's; each
     must sit inside its `bounds`. Where the site ranks at the top organically (`organic_top_position`,
@@ -135,7 +135,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsOrganicUpdate,
 ) -> Error | UpdateAdsOrganicResponse200 | None:
-    """Pick the Search Console property and edit the paid-vs-organic saver (za-191, za-N3).
+    """Pick the Search Console property and edit the paid-vs-organic saver (za-N3).
 
      Gated on `ads.manage`; audit action `ads.organic_settings`. Every threshold is the customer's; each
     must sit inside its `bounds`. Where the site ranks at the top organically (`organic_top_position`,
@@ -174,7 +174,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsOrganicUpdate,
 ) -> Response[Error | UpdateAdsOrganicResponse200]:
-    """Pick the Search Console property and edit the paid-vs-organic saver (za-191, za-N3).
+    """Pick the Search Console property and edit the paid-vs-organic saver (za-N3).
 
      Gated on `ads.manage`; audit action `ads.organic_settings`. Every threshold is the customer's; each
     must sit inside its `bounds`. Where the site ranks at the top organically (`organic_top_position`,
@@ -216,7 +216,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsOrganicUpdate,
 ) -> Error | UpdateAdsOrganicResponse200 | None:
-    """Pick the Search Console property and edit the paid-vs-organic saver (za-191, za-N3).
+    """Pick the Search Console property and edit the paid-vs-organic saver (za-N3).
 
      Gated on `ads.manage`; audit action `ads.organic_settings`. Every threshold is the customer's; each
     must sit inside its `bounds`. Where the site ranks at the top organically (`organic_top_position`,

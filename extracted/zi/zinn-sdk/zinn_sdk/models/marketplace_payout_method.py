@@ -32,7 +32,7 @@ class MarketplacePayoutMethod:
         state (MarketplacePayoutMethodState): Where one destination is in its own verification. `retired` rows are kept
             rather than deleted — a payout that went there is explained by them. `unsupported` is a destination on a method
             we no longer pay by (Payoneer; a bank account proved by a statement; a crypto wallet address) — kept, never paid
-            to, and the seller is asked to choose PayPal, bank (Stripe) or crypto (NOWPayments) instead (owner, 2026-10-25).
+            to, and the seller is asked to choose PayPal, bank (Stripe) or crypto (NOWPayments) instead.
         proof_kind (MarketplacePayoutProofKind): How ownership of the destination was shown. ⛔ Crypto is the honest
             exception and is recorded as one: states that *no document can prove wallet ownership*, so a signed message or a
             micro-transaction genuinely proves it, and a self-declared address is accepted as proportionate **given the
@@ -44,10 +44,9 @@ class MarketplacePayoutMethod:
         permitted_proof_kinds (list[MarketplacePayoutProofKind]):
         rejection_reason (str | Unset):
         verified_at (datetime.datetime | None | Unset):
-        hold_until (datetime.datetime | None | Unset): §7c's 48-hour cooling-off on the **first** payout to this
-            destination — long enough for the change notice to land, short enough that a seller who genuinely changed bank
-            barely notices. `null` once the hold has been spent by a payout, or for account credit, which never leaves the
-            platform.
+        hold_until (datetime.datetime | None | Unset): 48-hour cooling-off on the **first** payout to this destination —
+            long enough for the change notice to land, short enough that a seller who genuinely changed bank barely notices.
+            `null` once the hold has been spent by a payout, or for account credit, which never leaves the platform.
         country (str | Unset): The bank account's country (bank destinations set up through Stripe).
         awaiting_email_link (bool | Unset): True when the seller's next step is opening the link we e-mailed.
     """

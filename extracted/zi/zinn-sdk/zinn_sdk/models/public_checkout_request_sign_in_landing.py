@@ -11,9 +11,9 @@ T = TypeVar("T", bound="PublicCheckoutRequestSignInLanding")
 
 @_attrs_define
 class PublicCheckoutRequestSignInLanding:
-    """P1-040. Where a FREE order's one-use sign-in link (`sign_in_url`) lands: the app trial landing's own query. Only
-    `trial`, `plan`, `stack`, `promo` and `pw` with short code values (`[A-Za-z0-9._:-]{1,64}`) are kept, appended to
-    the fixed `/order/complete?order=…` path; anything else is dropped. Ignored on a paid order.
+    """Where a FREE order's one-use sign-in link (`sign_in_url`) lands: the app trial landing's own query. Only `trial`,
+    `plan`, `stack`, `promo` and `pw` with short code values (`[A-Za-z0-9._:-]{1,64}`) are kept, appended to the fixed
+    `/order/complete?order=…` path; anything else is dropped. Ignored on a paid order.
 
     """
 

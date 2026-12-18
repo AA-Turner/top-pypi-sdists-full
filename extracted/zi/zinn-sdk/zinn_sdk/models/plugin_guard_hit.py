@@ -29,7 +29,7 @@ class PluginGuardHit:
         kind (PluginGuardHitKind):
         verdict (PluginGuardHitVerdict):
         state (PluginGuardHitState):
-        path (str): Path relative to the site's public folder
+        path (str): Path relative to the site's public folder, or the refused plugin or file name.
         plugin (str): A blocked plugin's folder name (empty for a phishing finding).
         door (str): For a refusal: install, upload, theme-upload or rollout.
         first_seen_at (datetime.datetime):
@@ -42,7 +42,7 @@ class PluginGuardHit:
         domain (str | Unset): Staff list only.
         worker (str | Unset): Staff only.
         entries (list[PluginGuardHitEntriesItem] | Unset): Staff only - the blocklist entries that matched.
-        evidence (str | Unset): Staff only - marker names or the matching rule
+        evidence (str | Unset): Staff only - marker names or the matching rule, never file bytes.
         version (str | Unset): Staff only.
         quarantined_to (str | Unset): Staff only.
         notified_at (datetime.datetime | None | Unset): Staff only.

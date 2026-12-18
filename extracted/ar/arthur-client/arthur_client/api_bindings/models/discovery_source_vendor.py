@@ -47,6 +47,7 @@ class DiscoverySourceVendor(str, Enum):
     CLOUDFLARE = 'cloudflare'
     WIZ = 'wiz'
     LITELLM = 'litellm'
+    GOOGLE_CLOUD_TRACE = 'google_cloud_trace'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

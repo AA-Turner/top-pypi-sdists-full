@@ -17,6 +17,7 @@
 #![allow(unused_imports)]
 
 use crate::common;
+use soldr_cli::core::CommandEnvExt as _;
 
 use crate::common::*;
 use std::path::{Path, PathBuf};
@@ -143,7 +144,11 @@ impl Harness {
         }
     }
 
-    fn run(&self, args: &[&str], extra_env: &[(&str, &str)]) -> std::process::Output {
+    fn run(
+        &self,
+        args: &[&str],
+        extra_env: &[(soldr_cli::core::EnvKey, &str)],
+    ) -> std::process::Output {
         let bundle = self
             .cache_root
             .join("bin")
@@ -169,20 +174,20 @@ impl Harness {
         let mut cmd = common::isolated_soldr_command();
         cmd.args(args)
             .current_dir(&self.project)
-            .env("SOLDR_CACHE_DIR", &self.cache_root)
-            .env("SOLDR_TEST_CARGO_BIN", &self.cargo)
-            .env("SOLDR_TEST_RUSTC_BIN", &self.rustc)
+            .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, &self.cache_root)
+            .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &self.cargo)
+            .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, &self.rustc)
             // These tests cover Cargo prefetch ordering, not rustup. Avoid
             // depending on the target runner having a default toolchain.
-            .env("SOLDR_TEST_RUSTUP_BIN", &self.rustup)
+            .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &self.rustup)
             // Keep `blessed_build::prepare` fully offline/hermetic:
             // no *-sys catalogue probes, no managed cmake/ninja fetch.
-            .env("SOLDR_USE_LEGACY_VENDORED_SYS", "1")
-            .env("SOLDR_USE_SYSTEM_CMAKE", "1")
+            .env_key(soldr_cli::core::EnvKey::SoldrUseLegacyVendoredSys, "1")
+            .env_key(soldr_cli::core::EnvKey::SoldrUseSystemCmake, "1")
             // ...and the toolchain catalogue, which those two do not cover.
             // The GNU catalogue bundle is pre-seeded below so the build stays
             // hermetic while exercising only Cargo prefetch ordering.
-            .env("SOLDR_MANIFEST_DISABLE", "1")
+            .env_key(soldr_cli::core::EnvKey::SoldrManifestDisable, "1")
             // soldr#2159: these tests hit the 120s nextest budget
             // on CI while finishing in ~1.4s locally, and the child produces no
             // output at all, so three rounds of hypotheses have been guesswork.
@@ -193,32 +198,32 @@ impl Harness {
             // made the budget measure silence rather than total runtime, so
             // this only bites a child that is genuinely producing nothing --
             // which is exactly the stall being guarded against here.
-            .env("SOLDR_COMMAND_OUTPUT_TIMEOUT_SECS", "20")
+            .env_key(soldr_cli::core::EnvKey::SoldrCommandOutputTimeoutSecs, "20")
             // soldr#2159: and the invariant itself, rather than one more
             // opt-out. Four separate fetch paths have opened up under this
             // suite; each fix was locally right and globally incomplete
             // because nothing made a *new* one fail. This turns a fifth
             // into an immediate error naming the fetch, instead of a slow
             // suite that aborts at the 120s watchdog saying nothing.
-            .env("SOLDR_TEST_NO_NETWORK", "1")
+            .env_key(soldr_cli::core::EnvKey::SoldrTestNoNetwork, "1")
             // soldr#2437: these fixtures seed a FAKE Linux toolchain and run
             // on Windows lanes too; disable the host-cross guard so the
             // machinery under test stays reachable.
-            .env("SOLDR_WINDOWS_LINUX_CROSS_GUARD", "off")
+            .env_key(soldr_cli::core::EnvKey::SoldrWindowsLinuxCrossGuard, "off")
             // soldr#2319: the same reasoning applies to the Windows-host ->
             // Linux-GNU Docker delegation. This suite asserts the fetch/build
             // overlap ordering against a fake cargo on the host; handing the
             // build to a container would test nothing here (and Windows CI
             // runners have no Docker Desktop), so opt out of delegation.
-            .env("SOLDR_NO_DOCKER_CROSS", "1")
+            .env_key(soldr_cli::core::EnvKey::SoldrNoDockerCross, "1")
             // Isolate from any outer environment that would change the
             // overlap decision.
-            .env_remove("CARGO_NET_OFFLINE")
-            .env_remove("SOLDR_FETCH_OVERLAP")
-            .env_remove("SOLDR_TEST_BUILD_PREP_DELAY_MS")
-            .env_remove("SOLDR_TEST_FAKE_CARGO_EXIT");
+            .env_remove_key(soldr_cli::core::EnvKey::CargoNetOffline)
+            .env_remove_key(soldr_cli::core::EnvKey::SoldrFetchOverlap)
+            .env_remove_key(soldr_cli::core::EnvKey::SoldrTestBuildPrepDelayMs)
+            .env_remove_key(soldr_cli::core::EnvKey::SoldrTestFakeCargoExit);
         for (name, value) in extra_env {
-            cmd.env(name, value);
+            cmd.env_key(*name, value);
         }
         // soldr#2159: mark each invocation as it starts and finishes, flushed
         // immediately. A watchdog abort kills the process, so anything printed
@@ -350,7 +355,7 @@ fn kill_switch_skips_prefetch() {
     let harness = Harness::new("killswitch", true);
     let output = harness.run(
         &["--no-cache", "build", "--target", TARGET],
-        &[("SOLDR_FETCH_OVERLAP", "0")],
+        &[(soldr_cli::core::EnvKey::SoldrFetchOverlap, "0")],
     );
     assert_success(&output, "soldr build --target with SOLDR_FETCH_OVERLAP=0");
 
@@ -366,7 +371,7 @@ fn failing_prefetch_does_not_fail_the_build() {
     let harness = Harness::new("besteffort", true);
     let output = harness.run(
         &["--no-cache", "build", "--target", TARGET],
-        &[("SOLDR_TEST_FAKE_CARGO_EXIT", "101")],
+        &[(soldr_cli::core::EnvKey::SoldrTestFakeCargoExit, "101")],
     );
     assert_success(
         &output,

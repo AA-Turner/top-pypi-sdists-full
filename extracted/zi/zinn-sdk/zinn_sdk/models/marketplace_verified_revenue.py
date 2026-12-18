@@ -15,11 +15,11 @@ T = TypeVar("T", bound="MarketplaceVerifiedRevenue")
 
 @_attrs_define
 class MarketplaceVerifiedRevenue:
-    """s1014 L69 (Q6) — monthly recurring revenue of the business's ACTIVE Stripe subscriptions, read by Zinn® with the
-    seller's read-only key and normalised to a month. `mrr_minor` is in the Stripe account's own `currency`;
-    `mrr_usd_minor` is the same converted to US dollars at the marketplace's exchange rate (`rate` units of `currency`
-    per dollar), or null when no current rate exists. `kept_verified` is true while the seller keeps it refreshed
-    weekly. An empty object when there is no reading with a known MRR.
+    """Monthly recurring revenue of the business's ACTIVE Stripe subscriptions, read by Zinn® with the seller's read-only
+    key and normalised to a month. `mrr_minor` is in the Stripe account's own `currency`; `mrr_usd_minor` is the same
+    converted to US dollars at the marketplace's exchange rate (`rate` units of `currency` per dollar), or null when no
+    current rate exists. `kept_verified` is true while the seller keeps it refreshed weekly. An empty object when there
+    is no reading with a known MRR.
 
         Attributes:
             provider (MarketplaceVerifiedRevenueProvider | Unset):

@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[DismissAdsBidStrategySwitchResponse200 | Error]:
-    """Say no to the step a ladder row proposes (za-183).
+    """Say no to the step a ladder row proposes.
 
      Gated on `ads.manage`; audit action `ads.bid_ladder_dismiss`. The row is asked again only for a
     DIFFERENT step. `422 notPending` when the row proposes nothing.
@@ -119,7 +119,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> DismissAdsBidStrategySwitchResponse200 | Error | None:
-    """Say no to the step a ladder row proposes (za-183).
+    """Say no to the step a ladder row proposes.
 
      Gated on `ads.manage`; audit action `ads.bid_ladder_dismiss`. The row is asked again only for a
     DIFFERENT step. `422 notPending` when the row proposes nothing.
@@ -149,7 +149,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[DismissAdsBidStrategySwitchResponse200 | Error]:
-    """Say no to the step a ladder row proposes (za-183).
+    """Say no to the step a ladder row proposes.
 
      Gated on `ads.manage`; audit action `ads.bid_ladder_dismiss`. The row is asked again only for a
     DIFFERENT step. `422 notPending` when the row proposes nothing.
@@ -182,7 +182,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> DismissAdsBidStrategySwitchResponse200 | Error | None:
-    """Say no to the step a ladder row proposes (za-183).
+    """Say no to the step a ladder row proposes.
 
      Gated on `ads.manage`; audit action `ads.bid_ladder_dismiss`. The row is asked again only for a
     DIFFERENT step. `422 notPending` when the row proposes nothing.

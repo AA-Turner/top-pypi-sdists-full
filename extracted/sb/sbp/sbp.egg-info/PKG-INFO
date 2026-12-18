@@ -1,11 +1,10 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: sbp
-Version: 6.5.2
+Version: 7.0.0
 Summary: Python bindings for Swift Binary Protocol
 Home-page: https://github.com/swift-nav/libsbp
 Author: Swift Navigation
 Author-email: dev@swift-nav.com
-License: UNKNOWN
 Platform: linux
 Platform: osx
 Platform: win32
@@ -27,7 +26,23 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Python: >=2.7
+Requires-Dist: construct
+Requires-Dist: pylibftdi
+Requires-Dist: pyserial
+Requires-Dist: six
 Provides-Extra: sbp2json
+Requires-Dist: python-rapidjson~=1.0; extra == "sbp2json"
+Requires-Dist: pybase64~=1.1; extra == "sbp2json"
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: home-page
+Dynamic: platform
+Dynamic: provides-extra
+Dynamic: requires-dist
+Dynamic: requires-python
+Dynamic: summary
 
 SBP Bindings for Python
 =======================
@@ -114,5 +129,3 @@ Distributed under MIT.
 
 .. _simple.py: https://github.com/swift-nav/libsbp/blob/master/python/sbp/client/examples/simple.py
 .. _udp.py: https://github.com/swift-nav/libsbp/blob/master/python/sbp/client/examples/udp.py
-
-

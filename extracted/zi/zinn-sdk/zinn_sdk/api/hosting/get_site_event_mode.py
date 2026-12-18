@@ -76,8 +76,8 @@ def sync_detailed(
 ) -> Response[Error | SiteEventMode]:
     """Read a website's event mode offer, its booked window and its last reports.
 
-     Event mode (P7-261, [A269]): for a booked window the website gets two more rungs of CPU, memory, I/O
-    and entry processes on its server, then goes back to its plan by itself, and a report of the window
+     Event mode ([A269]): for a booked window the website gets two more rungs of CPU, memory, I/O and
+    entry processes on its server, then goes back to its plan by itself, and a report of the window
     (page views, peak daily visitors, response times, requests that met a limit) is sent afterwards.
     Three windows are sold: 24 hours (`event_mode_24h`, USD 2.99), 3 days (`event_mode_3d`, USD 5.99)
     and 7 days (`event_mode_7d`, USD 9.99), quoted in the caller's currency. Offered only for a live
@@ -115,8 +115,8 @@ def sync(
 ) -> Error | SiteEventMode | None:
     """Read a website's event mode offer, its booked window and its last reports.
 
-     Event mode (P7-261, [A269]): for a booked window the website gets two more rungs of CPU, memory, I/O
-    and entry processes on its server, then goes back to its plan by itself, and a report of the window
+     Event mode ([A269]): for a booked window the website gets two more rungs of CPU, memory, I/O and
+    entry processes on its server, then goes back to its plan by itself, and a report of the window
     (page views, peak daily visitors, response times, requests that met a limit) is sent afterwards.
     Three windows are sold: 24 hours (`event_mode_24h`, USD 2.99), 3 days (`event_mode_3d`, USD 5.99)
     and 7 days (`event_mode_7d`, USD 9.99), quoted in the caller's currency. Offered only for a live
@@ -149,8 +149,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteEventMode]:
     """Read a website's event mode offer, its booked window and its last reports.
 
-     Event mode (P7-261, [A269]): for a booked window the website gets two more rungs of CPU, memory, I/O
-    and entry processes on its server, then goes back to its plan by itself, and a report of the window
+     Event mode ([A269]): for a booked window the website gets two more rungs of CPU, memory, I/O and
+    entry processes on its server, then goes back to its plan by itself, and a report of the window
     (page views, peak daily visitors, response times, requests that met a limit) is sent afterwards.
     Three windows are sold: 24 hours (`event_mode_24h`, USD 2.99), 3 days (`event_mode_3d`, USD 5.99)
     and 7 days (`event_mode_7d`, USD 9.99), quoted in the caller's currency. Offered only for a live
@@ -186,8 +186,8 @@ async def asyncio(
 ) -> Error | SiteEventMode | None:
     """Read a website's event mode offer, its booked window and its last reports.
 
-     Event mode (P7-261, [A269]): for a booked window the website gets two more rungs of CPU, memory, I/O
-    and entry processes on its server, then goes back to its plan by itself, and a report of the window
+     Event mode ([A269]): for a booked window the website gets two more rungs of CPU, memory, I/O and
+    entry processes on its server, then goes back to its plan by itself, and a report of the window
     (page views, peak daily visitors, response times, requests that met a limit) is sent afterwards.
     Three windows are sold: 24 hours (`event_mode_24h`, USD 2.99), 3 days (`event_mode_3d`, USD 5.99)
     and 7 days (`event_mode_7d`, USD 9.99), quoted in the caller's currency. Offered only for a live

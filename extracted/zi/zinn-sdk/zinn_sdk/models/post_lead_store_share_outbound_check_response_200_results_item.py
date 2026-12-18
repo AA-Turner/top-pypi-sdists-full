@@ -15,8 +15,8 @@ class PostLeadStoreShareOutboundCheckResponse200ResultsItem:
     Attributes:
         index (int):
         request_id (str):
-        verdict (str): `ok`, or why V2 would refuse or not send it (`duplicate_person`, `in_v2_outreach`,
-            `not_importable`, `bad_campaign`, `invalid_syntax`, or a push-intake reason).
+        verdict (str): `ok`, or why V2 would refuse or not send it (`duplicate_person`, `not_importable`,
+            `bad_campaign`, `invalid_syntax`, or a push-intake reason).
     """
 
     index: int

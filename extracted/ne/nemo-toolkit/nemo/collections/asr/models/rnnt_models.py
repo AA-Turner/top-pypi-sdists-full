@@ -1,4 +1,5 @@
-# Copyright (c) 2020, NVIDIA CORPORATION.  All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2020, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -188,6 +189,11 @@ class EncDecRNNTModel(ASRModel, ASRModuleMixin, ExportableEncDecModel, ASRTransc
 
         # Setup normalized joint norm for model
         self._optim_normalize_joint_norm = self.cfg.get('normalize_joint_norm', False)
+
+    def on_train_start(self) -> None:
+        """Warm loss kernels before the first training batch."""
+        super().on_train_start()
+        self.loss.warmup(self.device)
 
     def extract_rnnt_loss_cfg(self, cfg: Optional[DictConfig]):
         """
@@ -943,24 +949,40 @@ class EncDecRNNTModel(ASRModel, ASRModuleMixin, ExportableEncDecModel, ASRTransc
     """ Transcription related methods """
 
     def _transcribe_forward(self, batch: Any, trcfg: TranscribeConfig):
-        encoded, encoded_len = self.forward(input_signal=batch[0], input_signal_length=batch[1])
-        output = dict(encoded=encoded, encoded_len=encoded_len)
-        return output
+        return self._transcribe_encode(batch[0], batch[1], trcfg)
+
+    def _transcribe_encode(self, signal: torch.Tensor, signal_len: torch.Tensor, trcfg: TranscribeConfig) -> dict:
+        """Encode audio for ``transcribe()``; with ``decoding.restart_after_tokens``, only extract features."""
+        if getattr(self, 'cur_decoder', 'rnnt') == 'rnnt' and getattr(self.decoding, 'restart_token_ids', None):
+            if trcfg.partial_hypothesis is not None:
+                raise NotImplementedError("`partial_hypothesis` is not supported with `restart_after_tokens`.")
+            processed_signal, processed_signal_length = self.preprocessor(input_signal=signal, length=signal_len)
+            return dict(processed_signal=processed_signal, processed_signal_length=processed_signal_length)
+        encoded, encoded_len = self.forward(input_signal=signal, input_signal_length=signal_len)
+        return dict(encoded=encoded, encoded_len=encoded_len)
 
     def _transcribe_output_processing(
         self, outputs, trcfg: TranscribeConfig
     ) -> Union[List['Hypothesis'], List[List['Hypothesis']]]:
-        encoded = outputs.pop('encoded')
-        encoded_len = outputs.pop('encoded_len')
-
-        hyp = self.decoding.rnnt_decoder_predictions_tensor(
-            encoded,
-            encoded_len,
-            return_hypotheses=trcfg.return_hypotheses,
-            partial_hypotheses=trcfg.partial_hypothesis,
-        )
-        # cleanup memory
-        del encoded, encoded_len
+        if 'processed_signal' in outputs:
+            with torch.inference_mode():
+                hyp = self.cache_aware_transcribe_with_restart(
+                    outputs.pop('processed_signal'),
+                    outputs.pop('processed_signal_length'),
+                    self.decoding.restart_token_ids,
+                )
+            hyp = self.decoding.postprocess_hypotheses(hyp, return_hypotheses=trcfg.return_hypotheses)
+        else:
+            encoded = outputs.pop('encoded')
+            encoded_len = outputs.pop('encoded_len')
+            hyp = self.decoding.rnnt_decoder_predictions_tensor(
+                encoded,
+                encoded_len,
+                return_hypotheses=trcfg.return_hypotheses,
+                partial_hypotheses=trcfg.partial_hypothesis,
+            )
+            # cleanup memory
+            del encoded, encoded_len
 
         if trcfg.timestamps:
             hyp = process_timestamp_outputs(

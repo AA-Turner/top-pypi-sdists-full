@@ -27,6 +27,7 @@ from .literals import (
     DomainStatusType,
     FieldNamespaceType,
     FieldTypeType,
+    IdentifierTypeType,
     MergeStatusType,
     OrderType,
     RelatedItemTypeType,
@@ -289,7 +290,8 @@ class ResponseMetadataTypeDef(TypedDict):
 CaseRuleIdentifierTypeDef = TypedDict(
     "CaseRuleIdentifierTypeDef",
     {
-        "id": str,
+        "id": NotRequired[str],
+        "name": NotRequired[str],
     },
 )
 CaseRuleErrorTypeDef = TypedDict(
@@ -303,7 +305,8 @@ CaseRuleErrorTypeDef = TypedDict(
 FieldIdentifierTypeDef = TypedDict(
     "FieldIdentifierTypeDef",
     {
-        "id": str,
+        "id": NotRequired[str],
+        "name": NotRequired[str],
     },
 )
 FieldErrorTypeDef = TypedDict(
@@ -391,9 +394,11 @@ class CreateDomainRequestTypeDef(TypedDict):
 
 class LayoutConfigurationTypeDef(TypedDict):
     defaultLayout: NotRequired[str]
+    defaultLayoutName: NotRequired[str]
 
 class RequiredFieldTypeDef(TypedDict):
-    fieldId: str
+    fieldId: NotRequired[str]
+    name: NotRequired[str]
 
 class TemplateRuleTypeDef(TypedDict):
     caseRuleId: str
@@ -402,10 +407,12 @@ class TemplateRuleTypeDef(TypedDict):
 class DeleteCaseRequestTypeDef(TypedDict):
     domainId: str
     caseId: str
+    identifierType: NotRequired[IdentifierTypeType]
 
 class DeleteCaseRuleRequestTypeDef(TypedDict):
     domainId: str
     caseRuleId: str
+    identifierType: NotRequired[IdentifierTypeType]
 
 class DeleteDomainRequestTypeDef(TypedDict):
     domainId: str
@@ -413,19 +420,23 @@ class DeleteDomainRequestTypeDef(TypedDict):
 class DeleteFieldRequestTypeDef(TypedDict):
     domainId: str
     fieldId: str
+    identifierType: NotRequired[IdentifierTypeType]
 
 class DeleteLayoutRequestTypeDef(TypedDict):
     domainId: str
     layoutId: str
+    identifierType: NotRequired[IdentifierTypeType]
 
 class DeleteRelatedItemRequestTypeDef(TypedDict):
     domainId: str
     caseId: str
     relatedItemId: str
+    identifierType: NotRequired[IdentifierTypeType]
 
 class DeleteTemplateRequestTypeDef(TypedDict):
     domainId: str
     templateId: str
+    identifierType: NotRequired[IdentifierTypeType]
 
 class DomainSummaryTypeDef(TypedDict):
     domainId: str
@@ -441,7 +452,8 @@ class TextAttributesTypeDef(TypedDict):
 FieldItemTypeDef = TypedDict(
     "FieldItemTypeDef",
     {
-        "id": str,
+        "id": NotRequired[str],
+        "name": NotRequired[str],
     },
 )
 FieldIdentifierUnionTypeDef = TypedDict(
@@ -495,6 +507,7 @@ class GetDomainRequestTypeDef(TypedDict):
 class GetLayoutRequestTypeDef(TypedDict):
     domainId: str
     layoutId: str
+    identifierType: NotRequired[IdentifierTypeType]
 
 class GetMergeCasesStatusRequestTypeDef(TypedDict):
     domainId: str
@@ -503,6 +516,7 @@ class GetMergeCasesStatusRequestTypeDef(TypedDict):
 class GetTemplateRequestTypeDef(TypedDict):
     domainId: str
     templateId: str
+    identifierType: NotRequired[IdentifierTypeType]
 
 class TagPropagationConfigurationOutputTypeDef(TypedDict):
     resourceType: Literal["Cases"]
@@ -710,8 +724,9 @@ class FieldsConfigurationTypeDef(TypedDict):
 class GetCaseRequestTypeDef(TypedDict):
     caseId: str
     domainId: str
-    fields: Sequence[FieldIdentifierTypeDef]
+    fields: NotRequired[Sequence[FieldIdentifierTypeDef]]
     nextToken: NotRequired[str]
+    identifierType: NotRequired[IdentifierTypeType]
 
 class BatchPutFieldOptionsRequestTypeDef(TypedDict):
     domainId: str
@@ -776,8 +791,9 @@ class FieldOptionsCaseRuleTypeDef(TypedDict):
 FieldValueOutputTypeDef = TypedDict(
     "FieldValueOutputTypeDef",
     {
-        "id": str,
         "value": FieldValueUnionOutputTypeDef,
+        "id": NotRequired[str],
+        "name": NotRequired[str],
     },
 )
 SlaConfigurationTypeDef = TypedDict(
@@ -930,6 +946,7 @@ class UpdateFieldRequestTypeDef(TypedDict):
     name: NotRequired[str]
     description: NotRequired[str]
     attributes: NotRequired[FieldAttributesTypeDef]
+    identifierType: NotRequired[IdentifierTypeType]
 
 class SectionOutputTypeDef(TypedDict):
     fieldGroup: NotRequired[FieldGroupOutputTypeDef]
@@ -963,8 +980,9 @@ class FieldValueInputTypeDef(TypedDict):
 FieldValueTypeDef = TypedDict(
     "FieldValueTypeDef",
     {
-        "id": str,
         "value": FieldValueUnionUnionTypeDef,
+        "id": NotRequired[str],
+        "name": NotRequired[str],
     },
 )
 SlaInputConfigurationTypeDef = TypedDict(
@@ -974,6 +992,7 @@ SlaInputConfigurationTypeDef = TypedDict(
         "type": Literal["CaseField"],
         "targetSlaMinutes": int,
         "fieldId": NotRequired[str],
+        "fieldName": NotRequired[str],
         "targetFieldValues": NotRequired[Sequence[FieldValueUnionUnionTypeDef]],
     },
 )
@@ -1003,6 +1022,7 @@ class UpdateTemplateRequestTypeDef(TypedDict):
     status: NotRequired[TemplateStatusType]
     rules: NotRequired[Sequence[TemplateRuleTypeDef]]
     tagPropagationConfigurations: NotRequired[Sequence[TagPropagationConfigurationUnionTypeDef]]
+    identifierType: NotRequired[IdentifierTypeType]
 
 class GetCaseAuditEventsResponseTypeDef(TypedDict):
     auditEvents: list[AuditEventTypeDef]
@@ -1144,11 +1164,15 @@ UpdateRelatedItemResponseTypeDef = TypedDict(
 
 class CreateCaseRequestTypeDef(TypedDict):
     domainId: str
-    templateId: str
-    fields: Sequence[FieldValueUnionExtraTypeDef]
+    templateId: NotRequired[str]
+    fields: NotRequired[Sequence[FieldValueUnionExtraTypeDef]]
     clientToken: NotRequired[str]
     performedBy: NotRequired[UserUnionTypeDef]
     tags: NotRequired[Mapping[str, str]]
+    customerId: NotRequired[str]
+    title: NotRequired[str]
+    status: NotRequired[str]
+    templateName: NotRequired[str]
 
 class CustomInputContentTypeDef(TypedDict):
     fields: Sequence[FieldValueUnionExtraTypeDef]
@@ -1167,8 +1191,12 @@ class FieldFilterTypeDef(TypedDict):
 class UpdateCaseRequestTypeDef(TypedDict):
     domainId: str
     caseId: str
-    fields: Sequence[FieldValueUnionExtraTypeDef]
+    fields: NotRequired[Sequence[FieldValueUnionExtraTypeDef]]
     performedBy: NotRequired[UserUnionTypeDef]
+    customerId: NotRequired[str]
+    title: NotRequired[str]
+    status: NotRequired[str]
+    identifierType: NotRequired[IdentifierTypeType]
 
 class PutCaseEventConfigurationRequestTypeDef(TypedDict):
     domainId: str
@@ -1273,6 +1301,7 @@ class UpdateCaseRuleRequestTypeDef(TypedDict):
     name: NotRequired[str]
     description: NotRequired[str]
     rule: NotRequired[CaseRuleDetailsUnionTypeDef]
+    identifierType: NotRequired[IdentifierTypeType]
 
 class GetLayoutResponseTypeDef(TypedDict):
     layoutId: str
@@ -1302,6 +1331,7 @@ CreateRelatedItemRequestTypeDef = TypedDict(
         "type": RelatedItemTypeType,
         "content": RelatedItemInputContentTypeDef,
         "performedBy": NotRequired[UserUnionTypeDef],
+        "identifierType": NotRequired[IdentifierTypeType],
     },
 )
 
@@ -1311,6 +1341,7 @@ class UpdateRelatedItemRequestTypeDef(TypedDict):
     relatedItemId: str
     content: RelatedItemUpdateContentTypeDef
     performedBy: NotRequired[UserUnionTypeDef]
+    identifierType: NotRequired[IdentifierTypeType]
 
 SearchCasesRequestPaginateTypeDef = TypedDict(
     "SearchCasesRequestPaginateTypeDef",
@@ -1352,6 +1383,7 @@ class UpdateLayoutRequestTypeDef(TypedDict):
     layoutId: str
     name: NotRequired[str]
     content: NotRequired[LayoutContentUnionTypeDef]
+    identifierType: NotRequired[IdentifierTypeType]
 
 class RelatedItemTypeFilterPaginatorTypeDef(TypedDict):
     contact: NotRequired[ContactFilterTypeDef]
@@ -1379,6 +1411,7 @@ class SearchRelatedItemsRequestPaginateTypeDef(TypedDict):
     domainId: str
     caseId: str
     filters: NotRequired[Sequence[RelatedItemTypeFilterPaginatorTypeDef]]
+    identifierType: NotRequired[IdentifierTypeType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class SearchAllRelatedItemsRequestTypeDef(TypedDict):
@@ -1394,3 +1427,4 @@ class SearchRelatedItemsRequestTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
     filters: NotRequired[Sequence[RelatedItemTypeFilterTypeDef]]
+    identifierType: NotRequired[IdentifierTypeType]

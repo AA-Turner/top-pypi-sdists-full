@@ -13,7 +13,7 @@ T = TypeVar("T", bound="ComputeServerGateLogin")
 
 @_attrs_define
 class ComputeServerGateLogin:
-    """A managed server's monitoring login (P3-004). Never carries a password.
+    """A managed server's monitoring login. Never carries a password.
 
     Attributes:
         state (ComputeServerGateLoginState):

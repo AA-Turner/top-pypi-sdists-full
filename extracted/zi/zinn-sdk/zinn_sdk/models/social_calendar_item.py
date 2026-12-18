@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.social_calendar_item_delete_status import SocialCalendarItemDeleteStatus
 from ..models.social_calendar_item_first_comment_status import SocialCalendarItemFirstCommentStatus
 from ..models.social_calendar_item_source import SocialCalendarItemSource
 from ..types import UNSET, Unset
@@ -42,12 +43,18 @@ class SocialCalendarItem:
         first_comment_url (str | Unset):
         first_comment_error (str | Unset): A machine code; the UI renders it in the reader's language.
         poll_options (list[str] | Unset): The poll's choices; empty when the post carries no poll.
-        poll_hours (int | Unset): How long the poll stays open
+        poll_hours (int | Unset): How long the poll stays open, in hours; 0 with no poll.
         thread (list[str] | Unset): A thread's follow-on parts, in order (row 9); the post text is part one.
         thread_posted (list[SocialCalendarItemThreadPostedItem] | Unset): Every part that went out, in order. Part one
             is the variant itself.
         thread_error (str | Unset): Why the thread stopped short (a machine code); empty when every part went out.
-        as_story (bool | Unset): Posted as a 24-hour Story (Instagram
+        as_story (bool | Unset): Posted as a 24-hour Story (Instagram, Facebook Pages, row 9).
+        delete_after_hours (int | Unset): Auto-delete delay in hours after the post went out (row 31); 0 keeps the post.
+        delete_at (datetime.datetime | None | Unset): When the post is due to be deleted from the channel; null when it
+            is kept or already handled.
+        delete_status (SocialCalendarItemDeleteStatus | Unset): Auto-delete outcome. Empty while the post is kept or the
+            delete is still due.
+        delete_error (str | Unset): Why the delete failed (a machine code); the UI renders it in the reader's language.
         cover (None | SocialCalendarItemCoverType0 | Unset): The first image or video the channel shows, for the feed
             preview (row 10); null with no media.
     """
@@ -74,6 +81,10 @@ class SocialCalendarItem:
     thread_posted: list[SocialCalendarItemThreadPostedItem] | Unset = UNSET
     thread_error: str | Unset = UNSET
     as_story: bool | Unset = UNSET
+    delete_after_hours: int | Unset = UNSET
+    delete_at: datetime.datetime | None | Unset = UNSET
+    delete_status: SocialCalendarItemDeleteStatus | Unset = UNSET
+    delete_error: str | Unset = UNSET
     cover: None | SocialCalendarItemCoverType0 | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -147,6 +158,22 @@ class SocialCalendarItem:
 
         as_story = self.as_story
 
+        delete_after_hours = self.delete_after_hours
+
+        delete_at: None | str | Unset
+        if isinstance(self.delete_at, Unset):
+            delete_at = UNSET
+        elif isinstance(self.delete_at, datetime.datetime):
+            delete_at = self.delete_at.isoformat()
+        else:
+            delete_at = self.delete_at
+
+        delete_status: str | Unset = UNSET
+        if not isinstance(self.delete_status, Unset):
+            delete_status = self.delete_status.value
+
+        delete_error = self.delete_error
+
         cover: dict[str, Any] | None | Unset
         if isinstance(self.cover, Unset):
             cover = UNSET
@@ -198,6 +225,14 @@ class SocialCalendarItem:
             field_dict["thread_error"] = thread_error
         if as_story is not UNSET:
             field_dict["as_story"] = as_story
+        if delete_after_hours is not UNSET:
+            field_dict["delete_after_hours"] = delete_after_hours
+        if delete_at is not UNSET:
+            field_dict["delete_at"] = delete_at
+        if delete_status is not UNSET:
+            field_dict["delete_status"] = delete_status
+        if delete_error is not UNSET:
+            field_dict["delete_error"] = delete_error
         if cover is not UNSET:
             field_dict["cover"] = cover
 
@@ -295,6 +330,34 @@ class SocialCalendarItem:
 
         as_story = d.pop("as_story", UNSET)
 
+        delete_after_hours = d.pop("delete_after_hours", UNSET)
+
+        def _parse_delete_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                delete_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return delete_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        delete_at = _parse_delete_at(d.pop("delete_at", UNSET))
+
+        _delete_status = d.pop("delete_status", UNSET)
+        delete_status: SocialCalendarItemDeleteStatus | Unset
+        if isinstance(_delete_status, Unset):
+            delete_status = UNSET
+        else:
+            delete_status = SocialCalendarItemDeleteStatus(_delete_status)
+
+        delete_error = d.pop("delete_error", UNSET)
+
         def _parse_cover(data: object) -> None | SocialCalendarItemCoverType0 | Unset:
             if data is None:
                 return data
@@ -335,6 +398,10 @@ class SocialCalendarItem:
             thread_posted=thread_posted,
             thread_error=thread_error,
             as_story=as_story,
+            delete_after_hours=delete_after_hours,
+            delete_at=delete_at,
+            delete_status=delete_status,
+            delete_error=delete_error,
             cover=cover,
         )
 

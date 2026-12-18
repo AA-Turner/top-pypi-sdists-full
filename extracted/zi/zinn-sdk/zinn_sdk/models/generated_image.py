@@ -37,7 +37,7 @@ class GeneratedImage:
             three may rewrite a prompt and xAI always does — a customer looking at an image that does not match their words
             needs to see what was really asked.
         alt_text (str | Unset): The alt text in the language it was authored in. Localised to the destination site's
-            language at publish time (§2.19), not here.
+            language at publish time, not here.
         alt_locale (str | Unset):
         filename (str | Unset): The filename the site stores it under. Derived from the post title, not the image id:
             WordPress uses it as the media slug and it appears in the public image URL.

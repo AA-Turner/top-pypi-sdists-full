@@ -20,7 +20,7 @@ class AdsOutcome:
     Attributes:
         id (UUID):
         source (str): `store`, `plugin`, `crm`, `events`, `checkout` (a checkout provider's webhook) or `product` (the
-            customer's product analytics, za-190: kinds `retained7`, `retained30`, `upgrade`).
+            customer's product analytics,: kinds `retained7`, `retained30`, `upgrade`).
         kind (str):
         external_ref (str):
         occurred_at (datetime.datetime):

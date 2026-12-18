@@ -11,7 +11,7 @@ Dict[str, Optional[float]] on MultiPeriodItem objects, not pandas DataFrames.
 
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import pandas as pd
@@ -23,7 +23,7 @@ from rich.text import Text
 
 from edgar.core import log
 from edgar.dates import calculate_fiscal_year_for_label, fiscal_year_end_month
-from edgar.ttm.calculator import QUARTER_MAX_DAYS, QUARTER_MIN_DAYS
+from edgar.display import SYMBOLS, get_statement_styles
 from edgar.entity.mappings_loader import (
     get_all_statements_for_concept,
     get_industry,
@@ -34,9 +34,8 @@ from edgar.entity.mappings_loader import (
 )
 from edgar.entity.models import FinancialFact
 from edgar.entity.utils import is_consolidated_total_over, normalize_period_to_statement
-
-from edgar.display import get_statement_styles, SYMBOLS, get_style
 from edgar.richtools import repr_rich
+from edgar.ttm.calculator import QUARTER_MAX_DAYS, QUARTER_MIN_DAYS
 
 
 def _is_statement_abstract(label: str, depth: int) -> bool:
@@ -1377,6 +1376,110 @@ def detect_fiscal_year_end(facts: List[FinancialFact]) -> int:
     return most_common[0][0] if most_common else 12
 
 
+@dataclass(frozen=True)
+class FiscalYearEnds:
+    """A company's fiscal year-end month over time.
+
+    Most companies keep one year end, and then this holds the single month
+    `detect_fiscal_year_end` returns. A company that changes its year end has one
+    entry per calendar, each with the first day its fiscal years start: L3Harris
+    ran June years until 2019 and December years from 2020-01-04 (GH #2107).
+    """
+    changes: Tuple[Tuple[date, int], ...]  # (first day in force, month), ascending
+
+    @property
+    def current(self) -> int:
+        """The month in force now."""
+        return self.changes[-1][1]
+
+    def month_for(self, period_end: date) -> int:
+        """The year-end month of the fiscal year a period ending on `period_end` belongs to."""
+        from bisect import bisect_right
+        index = bisect_right([start for start, _ in self.changes], period_end) - 1
+        return self.changes[max(index, 0)][1]
+
+    def label_year(self, period_end: date) -> int:
+        """The fiscal year to label a period ending on `period_end` with."""
+        return calculate_fiscal_year_for_label(period_end, self.month_for(period_end))
+
+
+def detect_fiscal_year_ends(facts: List[FinancialFact]) -> FiscalYearEnds:
+    """Detect a company's fiscal year-end month over time from its annual facts.
+
+    Counting the most common year-end month, as `detect_fiscal_year_end` does,
+    picks the old month for a company that changed its year end, because its
+    older years outnumber the newer ones, and every period on the new calendar is
+    then labelled with the wrong fiscal year (GH #2107).
+
+    A change is recognized only from original full-year 10-K periods: 350-380 days
+    (52/53-week years included) and filed within 120 days of the year end, so a
+    re-filed comparative or a short transition period is not taken as a year.
+    The month changes where a year starts with a different month than the one
+    before it, and the new month applies from that year's first day. Two annual
+    periods that overlap across a change, or a calendar that switches back, are
+    not clear evidence of a change, and the single most common month is kept.
+    """
+    annual_spans = set()
+    for fact in facts:
+        start, end, filed = fact.period_start, fact.period_end, fact.filing_date
+        if fact.form_type != "10-K" or fact.fiscal_period != "FY" or fact.is_dimensioned:
+            continue
+        if not (start and end and filed):
+            continue
+        if 350 <= (end - start).days <= 380 and 0 <= (filed - end).days <= 120:
+            annual_spans.add((start, end))
+
+    changes: List[Tuple[date, int]] = []
+    previous_end = date.min
+    for start, end in sorted(annual_spans):
+        month = fiscal_year_end_month(end.month, end.day)
+        if not changes or month != changes[-1][1]:
+            if start <= previous_end or any(month == m for _, m in changes):
+                return FiscalYearEnds(((date.min, detect_fiscal_year_end(facts)),))
+            changes.append((start, month))
+        previous_end = max(previous_end, end)
+
+    if len(changes) < 2:
+        return FiscalYearEnds(((date.min, detect_fiscal_year_end(facts)),))
+    # Periods before the first full year seen belong to the first calendar
+    return FiscalYearEnds(((date.min, changes[0][1]), *changes[1:]))
+
+
+def _transition_spans(facts: List[FinancialFact],
+                      fiscal_year_ends: FiscalYearEnds) -> List[Tuple[date, date]]:
+    """Return the transition periods that bridge a company's year-end changes.
+
+    A quarter inside a transition period is a stub, not a regular quarter on
+    either calendar (GH #2107). A span counts only when an original 10-KT
+    covers the whole gap: it starts the day after an annual 10-K year end and
+    ends the day before the new calendar starts. A short fact in a regular
+    10-K does not establish a transition period.
+    """
+    change_starts = {start for start, _ in fiscal_year_ends.changes[1:]}
+    if not change_starts:
+        return []
+
+    annual_ends = set()
+    transition_spans = set()
+    for fact in facts:
+        start, end, filed = fact.period_start, fact.period_end, fact.filing_date
+        if fact.form_type not in ("10-K", "10-KT") or fact.fiscal_period != "FY" or fact.is_dimensioned:
+            continue
+        if not (start and end and filed) or not 0 <= (filed - end).days <= 120:
+            continue
+        span_days = (end - start).days
+        if fact.form_type == "10-K" and 350 <= span_days <= 380:
+            annual_ends.add(end)
+        elif fact.form_type == "10-KT" and 0 < span_days < 350:
+            transition_spans.add((start, end))
+
+    return sorted(
+        (start, end) for start, end in transition_spans
+        if end + timedelta(days=1) in change_starts and start - timedelta(days=1) in annual_ends
+    )
+
+
+
 def is_forward_looking_schedule(fiscal_year: Optional[int],
                                period_end: Optional[date],
                                fiscal_year_end_month: int = 12) -> bool:
@@ -1802,9 +1905,11 @@ class EnhancedStatementBuilder:
             sorted_periods = sorted(annual_by_period_year.items(), key=lambda x: x[0], reverse=True)
             selected_period_info = [period_info for year, period_info in sorted_periods[:periods]]
         else:
-            # Quarterly mode: Filter out comparative data by validating period_end
-            # fiscal_year_end_month was already calculated at line 1223 and is in scope here
-
+            # Prefer the calendar in effect for each quarter when there is clear
+            # evidence of a year-end change (GH #2107).
+            fiscal_year_ends = detect_fiscal_year_ends(facts)
+            year_end_changed = len(fiscal_year_ends.changes) > 1
+            transitions = _transition_spans(facts, fiscal_year_ends)
             valid_quarterly_periods = []
 
             for pk, info in period_list:
@@ -1819,6 +1924,12 @@ class EnhancedStatementBuilder:
                 if fiscal_period == 'FY':
                     continue
 
+                # A stub quarter is not a regular quarter in either calendar.
+                # Exclude it before grouping, where its label could collide
+                # with (and supply facts to) a different economic period.
+                if any(start <= period_end_date <= end for start, end in transitions):
+                    continue
+
                 # Validate fiscal_year is consistent with period_end (Issues #781, #779)
                 # Catches forward-looking schedule data (e.g., intangible amortization)
                 # tagged with real fp values but future end dates (fy=2021, end=2027).
@@ -1828,8 +1939,8 @@ class EnhancedStatementBuilder:
                 # also fails the plain consistency check, and dropping those loses real
                 # reported quarters (GH #1180). See is_forward_looking_schedule.
                 fiscal_year = pk[0]
-                if is_forward_looking_schedule(fiscal_year, period_end_date,
-                                               fiscal_year_end_month):
+                month = fiscal_year_ends.month_for(period_end_date) if year_end_changed else fiscal_year_end_month
+                if is_forward_looking_schedule(fiscal_year, period_end_date, month):
                     log.debug(
                         f"Skipping fiscal_year={fiscal_year} for quarterly period_end={period_end_date} "
                         f"(forward-looking schedule data - Issue #781)"
@@ -1837,8 +1948,8 @@ class EnhancedStatementBuilder:
                     continue
 
                 # Validate period_end matches expected month for fiscal_period
-                if validate_quarterly_period_end(fiscal_period, period_end_date, fiscal_year_end_month):
-                    valid_quarterly_periods.append((pk, info))
+                if validate_quarterly_period_end(fiscal_period, period_end_date, month):
+                    valid_quarterly_periods.append((pk, info, month))
                 else:
                     log.debug(
                         f"Skipping invalid period_end={period_end_date} for fiscal_period={fiscal_period} "
@@ -1849,17 +1960,14 @@ class EnhancedStatementBuilder:
             # FIX for Issue #460: Calculate fiscal_year from period_end for quarterly labels
             quarterly_by_period = {}
             quarterly_pks_by_label: Dict[str, List[tuple]] = {}
-            for pk, info in valid_quarterly_periods:
+            for pk, info, month in valid_quarterly_periods:
                 fiscal_period = pk[1]
                 period_end_date = pk[2]
 
                 # Calculate correct fiscal year for label based on period_end
                 # This fixes Issue #460 where SEC's forward-looking fiscal_year caused
                 # quarterly labels to show 1 year ahead (Q3 2025 instead of Q3 2024)
-                calculated_fiscal_year = calculate_fiscal_year_for_label(
-                    period_end_date,
-                    fiscal_year_end_month
-                )
+                calculated_fiscal_year = calculate_fiscal_year_for_label(period_end_date, month)
                 period_label = f"{fiscal_period} {calculated_fiscal_year}"
 
                 # Store the calculated fiscal year in info for later use

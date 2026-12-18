@@ -37,7 +37,11 @@ class AgencyBoardDetail:
             surface must say so rather than render a blank or fall back to the id.
         description (str | Unset):
         archived_at (datetime.datetime | None | Unset):
+        deleted_at (datetime.datetime | None | Unset): Set only on a deleted board; restorable until `purge_at`.
+        purge_at (datetime.datetime | None | Unset): When a deleted board is permanently removed (deleted_at + 30 days).
         open_question_count (int | Unset):
+        card_count (int | Unset): Open (not archived) cards on the board. Sent on the board list only.
+        member_count (int | Unset): People on the board. Sent on the board list only.
         locked (AgencyBoardLockedType0 | None | Unset): Why this board cannot be opened right now — the owning
             organisation's plan no longer includes project boards — as the same MACHINE CODE and plan name `create_blocked`
             carries, or `null` when it can be opened. ⛔ The list does not gate (an org invited to somebody else's board must
@@ -62,7 +66,11 @@ class AgencyBoardDetail:
     client_org_name: None | str | Unset = UNSET
     description: str | Unset = UNSET
     archived_at: datetime.datetime | None | Unset = UNSET
+    deleted_at: datetime.datetime | None | Unset = UNSET
+    purge_at: datetime.datetime | None | Unset = UNSET
     open_question_count: int | Unset = UNSET
+    card_count: int | Unset = UNSET
+    member_count: int | Unset = UNSET
     locked: AgencyBoardLockedType0 | None | Unset = UNSET
     updated_at: datetime.datetime | Unset = UNSET
     created_by: AgencyBoardActor | None | Unset = UNSET
@@ -108,7 +116,27 @@ class AgencyBoardDetail:
         else:
             archived_at = self.archived_at
 
+        deleted_at: None | str | Unset
+        if isinstance(self.deleted_at, Unset):
+            deleted_at = UNSET
+        elif isinstance(self.deleted_at, datetime.datetime):
+            deleted_at = self.deleted_at.isoformat()
+        else:
+            deleted_at = self.deleted_at
+
+        purge_at: None | str | Unset
+        if isinstance(self.purge_at, Unset):
+            purge_at = UNSET
+        elif isinstance(self.purge_at, datetime.datetime):
+            purge_at = self.purge_at.isoformat()
+        else:
+            purge_at = self.purge_at
+
         open_question_count = self.open_question_count
+
+        card_count = self.card_count
+
+        member_count = self.member_count
 
         locked: dict[str, Any] | None | Unset
         if isinstance(self.locked, Unset):
@@ -177,8 +205,16 @@ class AgencyBoardDetail:
             field_dict["description"] = description
         if archived_at is not UNSET:
             field_dict["archived_at"] = archived_at
+        if deleted_at is not UNSET:
+            field_dict["deleted_at"] = deleted_at
+        if purge_at is not UNSET:
+            field_dict["purge_at"] = purge_at
         if open_question_count is not UNSET:
             field_dict["open_question_count"] = open_question_count
+        if card_count is not UNSET:
+            field_dict["card_count"] = card_count
+        if member_count is not UNSET:
+            field_dict["member_count"] = member_count
         if locked is not UNSET:
             field_dict["locked"] = locked
         if updated_at is not UNSET:
@@ -258,7 +294,45 @@ class AgencyBoardDetail:
 
         archived_at = _parse_archived_at(d.pop("archived_at", UNSET))
 
+        def _parse_deleted_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                deleted_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return deleted_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        deleted_at = _parse_deleted_at(d.pop("deleted_at", UNSET))
+
+        def _parse_purge_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                purge_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return purge_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        purge_at = _parse_purge_at(d.pop("purge_at", UNSET))
+
         open_question_count = d.pop("open_question_count", UNSET)
+
+        card_count = d.pop("card_count", UNSET)
+
+        member_count = d.pop("member_count", UNSET)
 
         def _parse_locked(data: object) -> AgencyBoardLockedType0 | None | Unset:
             if data is None:
@@ -354,7 +428,11 @@ class AgencyBoardDetail:
             client_org_name=client_org_name,
             description=description,
             archived_at=archived_at,
+            deleted_at=deleted_at,
+            purge_at=purge_at,
             open_question_count=open_question_count,
+            card_count=card_count,
+            member_count=member_count,
             locked=locked,
             updated_at=updated_at,
             created_by=created_by,

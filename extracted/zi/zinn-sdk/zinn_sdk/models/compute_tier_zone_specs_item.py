@@ -12,7 +12,7 @@ T = TypeVar("T", bound="ComputeTierZoneSpecsItem")
 class ComputeTierZoneSpecsItem:
     """
     Attributes:
-        zone (str): The data centre
+        zone (str): The data centre, as in `zone_prices`.
         spec (str): The supplier machine built there now.
         traffic_tb (float | None): Terabytes of traffic that machine includes per month there: the customer's allowance,
             90 % of the provider's figure (gap 13).

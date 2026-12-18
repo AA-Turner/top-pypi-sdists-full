@@ -12,7 +12,7 @@ T = TypeVar("T", bound="SiteWordPressCapabilities")
 @_attrs_define
 class SiteWordPressCapabilities:
     """Which of the eleven WordPress operations this package type permits, keyed by our **stable machine identifiers** —
-    never a vendor string and never display text, so they are usable as i18n key suffixes (§2.7). One read gates eleven
+    never a vendor string and never display text, so they are usable as i18n key suffixes. One read gates eleven
     buttons, so a customer never learns their plan's shape by pressing one and reading a refusal. A map rather than
     eleven fields because a twelfth capability then costs a catalogue entry rather than a change to this shape, the SDK
     and every client that parses it.

@@ -30,7 +30,7 @@ class EmailMarketingContact:
         status (EmailMarketingContactStatus):
         attributes (EmailMarketingContactAttributes):
         created_at (datetime.datetime):
-        tags (list[EmailMarketingTagRef] | Unset): The tags on this contact (P5-007), by name.
+        tags (list[EmailMarketingTagRef] | Unset): The tags on this contact, by name.
     """
 
     id: UUID

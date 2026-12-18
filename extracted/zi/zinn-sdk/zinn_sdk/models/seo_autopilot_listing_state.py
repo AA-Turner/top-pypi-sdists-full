@@ -12,6 +12,7 @@ class SeoAutopilotListingState(StrEnum):
     REMOVED = "removed"
     SKIPPED = "skipped"
     SUBMITTING = "submitting"
+    VERIFIED = "verified"
 
     def __str__(self) -> str:
         return str(self.value)

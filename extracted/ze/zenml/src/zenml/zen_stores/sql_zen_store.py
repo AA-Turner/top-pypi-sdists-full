@@ -34,7 +34,6 @@ except ImportError:
         "* If you want to connect to a server, run `zenml login`"
     ) from None
 
-import base64
 import gzip
 import inspect
 import json
@@ -136,7 +135,10 @@ from zenml.config.pipeline_run_configuration import (
     ReplayRunConfiguration,
 )
 from zenml.config.secrets_store_config import SecretsStoreConfiguration
-from zenml.config.server_config import ServerConfiguration
+from zenml.config.server_config import (
+    ServerConfiguration,
+    ServerProConfiguration,
+)
 from zenml.config.source import Source
 from zenml.config.step_configurations import StepConfiguration, StepSpec
 from zenml.config.store_config import StoreConfiguration
@@ -267,6 +269,8 @@ from zenml.models import (
     ModelVersionPipelineRunResponse,
     ModelVersionRequest,
     ModelVersionResponse,
+    ModelVersionStageTransitionFilter,
+    ModelVersionStageTransitionResponse,
     ModelVersionUpdate,
     OAuthDeviceFilter,
     OAuthDeviceInternalRequest,
@@ -301,6 +305,7 @@ from zenml.models import (
     ProjectScopedFilter,
     ProjectScopedRequest,
     ProjectUpdate,
+    ProWorkspaceIdentity,
     ResourceRequestFilter,
     ResourceRequestRequest,
     ResourceRequestResponse,
@@ -393,6 +398,7 @@ from zenml.service_connectors.service_connector_registry import (
 from zenml.stack.flavor_registry import FlavorRegistry
 from zenml.stack_deployments.utils import get_stack_deployment_class
 from zenml.utils import source_utils, tag_utils, uuid_utils, yaml_utils
+from zenml.utils.dict_utils import dict_to_bytes
 from zenml.utils.enum_utils import StrEnum
 from zenml.utils.networking_utils import (
     replace_localhost_with_internal_hostname,
@@ -442,6 +448,7 @@ from zenml.zen_stores.schemas import (
     ModelVersionArtifactSchema,
     ModelVersionPipelineRunSchema,
     ModelVersionSchema,
+    ModelVersionStageTransitionSchema,
     NamedSchema,
     OAuthDeviceSchema,
     PipelineBuildSchema,
@@ -1973,6 +1980,70 @@ class SqlZenStore(BaseZenStore):
 
         return settings
 
+    def get_pro_organization_id(self) -> Optional[UUID]:
+        """Get the ZenML Pro organization this server belongs to.
+
+        Returns:
+            The organization from the environment or the learned one, or None
+            if this server has not learned it yet.
+        """
+        return self.get_pro_config().organization_id
+
+    def get_pro_config(self) -> ServerProConfiguration:
+        """Get the ZenML Pro configuration of this server.
+
+        A server deployed without an organization reads the learned identity
+        from the database on every call, because any process of the workspace
+        can change it.
+
+        Returns:
+            The ZenML Pro configuration, with the learned identity if the
+            environment has none.
+        """
+        pro_config = ServerProConfiguration.get_server_config()
+        if pro_config.organization_id is not None:
+            return pro_config
+
+        with Session(self.engine) as session:
+            identity = self._get_server_settings(
+                session=session
+            ).get_pro_identity(workspace_id=pro_config.workspace_id)
+        if identity is None:
+            return pro_config
+        return pro_config.model_copy(update=identity.model_dump())
+
+    def learn_pro_identity(self, identity: ProWorkspaceIdentity) -> None:
+        """Store the ZenML Pro identity reported for this server's workspace.
+
+        Only a server deployed without an organization stores one, whenever
+        its organization ID, organization name or workspace name changed. The
+        caller checks that the identity is for this server's workspace.
+
+        Args:
+            identity: The identity the ZenML Pro API reported.
+        """
+        pro_config = ServerProConfiguration.get_server_config()
+        if pro_config.organization_id is not None:
+            return
+
+        with Session(self.engine) as session:
+            settings = self._get_server_settings(session=session)
+            if (
+                settings.get_pro_identity(workspace_id=pro_config.workspace_id)
+                == identity
+            ):
+                return
+            session.execute(
+                update(ServerSettingsSchema).values(
+                    pro_workspace_id=pro_config.workspace_id,
+                    pro_organization_id=identity.organization_id,
+                    pro_organization_name=identity.organization_name,
+                    pro_workspace_name=identity.workspace_name,
+                    updated=utc_now(),
+                )
+            )
+            session.commit()
+
     def get_server_settings(
         self, hydrate: bool = True
     ) -> ServerSettingsResponse:
@@ -2798,13 +2869,7 @@ class SqlZenStore(BaseZenStore):
         # already exists
         existing_domain_service = session.exec(
             select(ServiceSchema).where(
-                ServiceSchema.config
-                == base64.b64encode(
-                    json.dumps(
-                        service_request.config,
-                        sort_keys=False,
-                    ).encode("utf-8")
-                )
+                ServiceSchema.config == dict_to_bytes(service_request.config)
             )
         ).first()
 
@@ -5003,6 +5068,25 @@ class SqlZenStore(BaseZenStore):
                 session=session,
             )
 
+            session.execute(
+                update(ModelVersionSchema)
+                .where(
+                    col(ModelVersionSchema.producer_run_id).in_(
+                        select(PipelineRunSchema.id)
+                        .join(
+                            PipelineSnapshotSchema,
+                            col(PipelineSnapshotSchema.id)
+                            == col(PipelineRunSchema.snapshot_id),
+                        )
+                        .where(
+                            col(PipelineSnapshotSchema.pipeline_id)
+                            == pipeline_id
+                        )
+                    )
+                )
+                .values(producer_run_id=None)
+            )
+
             session.delete(pipeline)
             session.commit()
 
@@ -5704,6 +5788,18 @@ class SqlZenStore(BaseZenStore):
                 resource_id=snapshot_id,
                 schema_class=PipelineSnapshotSchema,
                 session=session,
+            )
+
+            session.execute(
+                update(ModelVersionSchema)
+                .where(
+                    col(ModelVersionSchema.producer_run_id).in_(
+                        select(PipelineRunSchema.id).where(
+                            col(PipelineRunSchema.snapshot_id) == snapshot_id
+                        )
+                    )
+                )
+                .values(producer_run_id=None)
             )
 
             session.delete(snapshot)
@@ -7063,15 +7159,21 @@ class SqlZenStore(BaseZenStore):
             )
             root_run_id = parent_run.root_run_id or parent_run.id
 
+        # Read these before `_get_next_run_index` commits: reading the expired
+        # snapshot afterwards would open a read view before the insert, and
+        # with snapshot isolation (MariaDB) the insert's foreign key check on
+        # the pipeline row then fails because concurrent runs updated it.
+        pipeline_id = snapshot.pipeline_id
+        enable_heartbeat = snapshot.get_enable_heartbeat()
         index = self._get_next_run_index(
-            pipeline_id=snapshot.pipeline_id, session=session
+            pipeline_id=pipeline_id, session=session
         )
 
         new_run = PipelineRunSchema.from_request(
             pipeline_run,
-            pipeline_id=snapshot.pipeline_id,
+            pipeline_id=pipeline_id,
             index=index,
-            enable_heartbeat=snapshot.get_enable_heartbeat(),
+            enable_heartbeat=enable_heartbeat,
             root_run_id=root_run_id,
         )
 
@@ -7680,6 +7782,12 @@ class SqlZenStore(BaseZenStore):
                 resource_id=run_id,
                 schema_class=PipelineRunSchema,
                 session=session,
+            )
+
+            session.execute(
+                update(ModelVersionSchema)
+                .where(col(ModelVersionSchema.producer_run_id) == run_id)
+                .values(producer_run_id=None)
             )
 
             # Delete the pipeline run
@@ -13479,7 +13587,7 @@ class SqlZenStore(BaseZenStore):
         session: Session,
         requested_status: Optional[ExecutionStatus] = None,
         status_reason: Optional[str] = None,
-    ) -> Tuple[bool, PipelineRunSchema, ExecutionStatus]:
+    ) -> Tuple[bool, PipelineRunSchema, ExecutionStatus, bool]:
         """Update a pipeline run status without committing the transaction.
 
         Args:
@@ -13490,7 +13598,8 @@ class SqlZenStore(BaseZenStore):
 
         Returns:
             A tuple containing whether the schema was updated, the updated
-            pipeline run schema and the previous status.
+            pipeline run schema, the previous status and whether the run was
+            in progress before the update.
         """
         pipeline_run = session.exec(
             select(PipelineRunSchema).where(
@@ -13498,11 +13607,12 @@ class SqlZenStore(BaseZenStore):
             )
         ).one()
         previous_status = ExecutionStatus(pipeline_run.status)
+        previous_in_progress = pipeline_run.in_progress
         did_update = pipeline_run.update_status(
             requested_status=requested_status, status_reason=status_reason
         )
         session.add(pipeline_run)
-        return did_update, pipeline_run, previous_status
+        return did_update, pipeline_run, previous_status, previous_in_progress
 
     def _update_pipeline_run_status(
         self,
@@ -13522,7 +13632,7 @@ class SqlZenStore(BaseZenStore):
         # Make sure we start with a fresh transaction before locking the
         # pipeline run
         session.commit()
-        did_update, pipeline_run, previous_status = (
+        did_update, pipeline_run, previous_status, previous_in_progress = (
             self._update_pipeline_run_status_no_commit(
                 pipeline_run_id=pipeline_run_id,
                 session=session,
@@ -13569,24 +13679,28 @@ class SqlZenStore(BaseZenStore):
                 str(component.type): component.flavor
                 for component in stack.components
             }
-            with track_handler(
-                AnalyticsEvent.RUN_PIPELINE_ENDED
-            ) as analytics_handler:
-                analytics_handler.metadata = {
-                    "project_id": pipeline_run.project_id,
-                    "pipeline_run_id": pipeline_run_id,
-                    "source_snapshot_id": pipeline_run.snapshot.source_snapshot_id,
-                    "status": new_status,
-                    "num_steps": pipeline_run.snapshot.step_count,
-                    "start_time": start_time_str,
-                    "end_time": pipeline_run.end_time.strftime(
-                        "%Y-%m-%dT%H:%M:%S.%fZ"
-                    ),
-                    "duration_seconds": duration_seconds,
-                    "dynamic": pipeline_run.snapshot.is_dynamic,
-                    "trigger_execution": pipeline_run.trigger is not None,
-                    **stack_metadata,
-                }
+            # Finished runs can keep receiving status updates, for example
+            # from steps that report after the run failed, so only the update
+            # that took the run out of progress sends the event.
+            if previous_in_progress and not pipeline_run.in_progress:
+                with track_handler(
+                    AnalyticsEvent.RUN_PIPELINE_ENDED
+                ) as analytics_handler:
+                    analytics_handler.metadata = {
+                        "project_id": pipeline_run.project_id,
+                        "pipeline_run_id": pipeline_run_id,
+                        "source_snapshot_id": pipeline_run.snapshot.source_snapshot_id,
+                        "status": new_status,
+                        "num_steps": pipeline_run.snapshot.step_count,
+                        "start_time": start_time_str,
+                        "end_time": pipeline_run.end_time.strftime(
+                            "%Y-%m-%dT%H:%M:%S.%fZ"
+                        ),
+                        "duration_seconds": duration_seconds,
+                        "dynamic": pipeline_run.snapshot.is_dynamic,
+                        "trigger_execution": pipeline_run.trigger is not None,
+                        **stack_metadata,
+                    }
 
             completed_onboarding_steps: Set[str] = {
                 OnboardingStep.PIPELINE_RUN,
@@ -14012,8 +14126,8 @@ class SqlZenStore(BaseZenStore):
             The updated user.
 
         Raises:
-            IllegalOperationError: If the request tries to update the username
-                for the default user account.
+            IllegalOperationError: If the request would demote the only admin
+                in a store without external authentication.
             EntityExistsError: If the request tries to update the username to
                 a name that is already taken by another user or service account.
         """
@@ -14022,11 +14136,17 @@ class SqlZenStore(BaseZenStore):
                 user_id, session=session, service_account=False
             )
 
+            # External authentication supplies the admin role, so the workspace
+            # can have zero local admins when no external admins have logged in.
             if (
                 existing_user.is_admin is True
                 and user_update.is_admin is False
+                and not (
+                    handle_bool_env_var(ENV_ZENML_SERVER)
+                    and ServerConfiguration.get_server_config().auth_scheme
+                    == AuthScheme.EXTERNAL
+                )
             ):
-                # There must be at least one admin account configured
                 admin_accounts_count = session.scalar(
                     select(func.count(UserSchema.id)).where(  # type: ignore[arg-type]
                         UserSchema.is_admin == True  # noqa: E712
@@ -15037,6 +15157,17 @@ class SqlZenStore(BaseZenStore):
 
         Returns:
             The newly created model.
+        """
+        return self._create_model(model)
+
+    def _create_model(self, model: ModelRequest) -> ModelResponse:
+        """Creates a new model without tracking an analytics event.
+
+        Args:
+            model: the Model to be created.
+
+        Returns:
+            The newly created model.
 
         Raises:
             EntityExistsError: If a model with the given name already exists.
@@ -15247,7 +15378,12 @@ class SqlZenStore(BaseZenStore):
             A boolean whether the model was created or not, and the model.
         """
         try:
-            return True, self.create_model(model_request)
+            model = self._create_model(model_request)
+            track(
+                event=AnalyticsEvent.CREATED_MODEL,
+                metadata=model.get_analytics_metadata(),
+            )
+            return True, model
         except EntityExistsError:
             return False, self.get_model_by_name_or_id(
                 model_name_or_id=model_request.name,
@@ -15584,6 +15720,13 @@ class SqlZenStore(BaseZenStore):
                         producer_run_id=producer_run_id,
                     )
                     session.add(model_version_schema)
+                    if model_version_schema.stage is not None:
+                        self._add_model_version_stage_transition(
+                            model_version=model_version_schema,
+                            from_stage=None,
+                            to_stage=model_version_schema.stage,
+                            session=session,
+                        )
                     session.commit()
                     break
                 except IntegrityError:
@@ -15777,6 +15920,8 @@ class SqlZenStore(BaseZenStore):
             if not existing_model_version:
                 raise KeyError(f"Model version {model_version_id} not found.")
 
+            previous_stage = existing_model_version.stage
+            replaced_model_version_id = None
             stage = None
             if (stage_ := model_version_update_model.stage) is not None:
                 stage = getattr(stage_, "value", stage_)
@@ -15805,6 +15950,16 @@ class SqlZenStore(BaseZenStore):
                             target_stage=ModelStages.ARCHIVED.value
                         )
                         session.add(existing_model_version_in_target_stage)
+                        if stage != ModelStages.ARCHIVED.value:
+                            self._add_model_version_stage_transition(
+                                model_version=existing_model_version_in_target_stage,
+                                from_stage=stage,
+                                to_stage=ModelStages.ARCHIVED.value,
+                                session=session,
+                            )
+                            replaced_model_version_id = (
+                                existing_model_version_in_target_stage.id
+                            )
 
                         logger.info(
                             f"Model version {existing_model_version_in_target_stage.name} has been set to {ModelStages.ARCHIVED.value}."
@@ -15816,6 +15971,14 @@ class SqlZenStore(BaseZenStore):
                 target_description=model_version_update_model.description,
             )
             session.add(existing_model_version)
+            if stage is not None and stage != previous_stage:
+                self._add_model_version_stage_transition(
+                    model_version=existing_model_version,
+                    from_stage=previous_stage,
+                    to_stage=stage,
+                    replaced_model_version_id=replaced_model_version_id,
+                    session=session,
+                )
             session.commit()
             session.refresh(existing_model_version)
 
@@ -15832,6 +15995,68 @@ class SqlZenStore(BaseZenStore):
             session.refresh(existing_model_version)
             return existing_model_version.to_model(
                 include_metadata=True, include_resources=True
+            )
+
+    def _add_model_version_stage_transition(
+        self,
+        model_version: ModelVersionSchema,
+        from_stage: Optional[str],
+        to_stage: Optional[str],
+        session: Session,
+        replaced_model_version_id: Optional[UUID] = None,
+    ) -> None:
+        """Add a model version stage transition to the session.
+
+        Args:
+            model_version: The model version that changed stage.
+            from_stage: The stage before the transition.
+            to_stage: The stage after the transition.
+            session: The DB session to use.
+            replaced_model_version_id: The ID of the model version that was in
+                the target stage before the transition.
+        """
+        session.add(
+            ModelVersionStageTransitionSchema(
+                project_id=model_version.project_id,
+                user_id=self._get_active_user(session).id,
+                model_id=model_version.model_id,
+                model_version_id=model_version.id,
+                from_stage=from_stage,
+                to_stage=to_stage,
+                replaced_model_version_id=replaced_model_version_id,
+            )
+        )
+
+    def list_model_version_stage_transitions(
+        self,
+        model_version_stage_transition_filter_model: ModelVersionStageTransitionFilter,
+        hydrate: bool = False,
+    ) -> Page[ModelVersionStageTransitionResponse]:
+        """List all model version stage transitions matching the given filter criteria.
+
+        Args:
+            model_version_stage_transition_filter_model: All filter parameters
+                including pagination params.
+            hydrate: Flag deciding whether to hydrate the output model(s)
+                by including metadata fields in the response.
+
+        Returns:
+            A page of all model version stage transitions matching the filter
+            criteria.
+        """
+        with Session(self.engine) as session:
+            self._set_filter_project_id(
+                filter_model=model_version_stage_transition_filter_model,
+                session=session,
+            )
+            query = select(ModelVersionStageTransitionSchema)
+            return self.filter_and_paginate(
+                session=session,
+                query=query,
+                table=ModelVersionStageTransitionSchema,
+                filter_model=model_version_stage_transition_filter_model,
+                hydrate=hydrate,
+                apply_query_options_from_schema=True,
             )
 
     # ------------------------ Model Versions Artifacts ------------------------
@@ -16456,7 +16681,6 @@ class SqlZenStore(BaseZenStore):
             )
         return tag_schema
 
-    @track_decorator(AnalyticsEvent.CREATED_TAG)
     def create_tag(self, tag: TagRequest) -> TagResponse:
         """Creates a new tag.
 

@@ -128,8 +128,8 @@ class SpeechToTextStreamingClient:
             - **verbatim**: Exact word-for-word transcription without normalization, preserving filler words and spoken numbers as-is.
               - Output: `मेरा फोन नंबर है नौ आठ चार zero नौ पांच zero नौ पांच zero`
 
-            - **translit**: Romanization - Transliterates speech to Latin/Roman script only.
-              - Output: `mera phone number hai 9840950950`
+            - **translit**: Romanization - Transliterates speech to Latin/Roman script only. Spoken numbers stay as words.
+              - Output: `Mera phone number hai nau aath chaar zero nau paanch zero nau paanch zero`
 
             - **codemix**: Code-mixed text with English words in English and Indic words in native script.
               - Output: `मेरा phone number है 9840950950`
@@ -370,8 +370,8 @@ class AsyncSpeechToTextStreamingClient:
             - **verbatim**: Exact word-for-word transcription without normalization, preserving filler words and spoken numbers as-is.
               - Output: `मेरा फोन नंबर है नौ आठ चार zero नौ पांच zero नौ पांच zero`
 
-            - **translit**: Romanization - Transliterates speech to Latin/Roman script only.
-              - Output: `mera phone number hai 9840950950`
+            - **translit**: Romanization - Transliterates speech to Latin/Roman script only. Spoken numbers stay as words.
+              - Output: `Mera phone number hai nau aath chaar zero nau paanch zero nau paanch zero`
 
             - **codemix**: Code-mixed text with English words in English and Indic words in native script.
               - Output: `मेरा phone number है 9840950950`

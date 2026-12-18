@@ -20,10 +20,10 @@ class DomainSearchRequest:
             expands to the catalogue's most popular extensions — the top ten on the public endpoint and the top twenty-five
             on this one — and NOT to every offered extension, which is 2,000+ and exceeds the per-request candidate cap.
             Example: ['com', 'net', 'io'].
-        include_alternatives (bool | Unset): P2b-020: for a full FQDN (`acme.com`) also check the same name on up to ten
-            other common endings (`acme.net`, `acme.org`, … in the catalogue's ranking), listed after the typed name. No
-            effect on a bare name, on a subdomain, or when `tlds` is given. Off by default so a caller re-checking one name
-            before paying waits on one answer. Default: False.
+        include_alternatives (bool | Unset): For a full FQDN (`acme.com`) also check the same name on up to ten other
+            common endings (`acme.net`, `acme.org`, … in the catalogue's ranking), listed after the typed name. No effect on
+            a bare name, on a subdomain, or when `tlds` is given. Off by default so a caller re-checking one name before
+            paying waits on one answer. Default: False.
     """
 
     query: str

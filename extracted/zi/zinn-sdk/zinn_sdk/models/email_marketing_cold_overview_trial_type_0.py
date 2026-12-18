@@ -12,9 +12,9 @@ T = TypeVar("T", bound="EmailMarketingColdOverviewTrialType0")
 
 @_attrs_define
 class EmailMarketingColdOverviewTrialType0:
-    """The running free 7-day Cold Outreach trial (P7-271), or null when the organisation has none (a cold plan always wins
-    over a trial). Past a limit the action is refused with `refusal.campaigns.coldTrialLimit`; nothing is deleted when
-    the trial ends.
+    """The running free 7-day Cold Outreach trial, or null when the organisation has none (a cold plan always wins over a
+    trial). Past a limit the action is refused with `refusal.campaigns.coldTrialLimit`; nothing is deleted when the
+    trial ends.
 
         Attributes:
             ends_at (datetime.datetime):

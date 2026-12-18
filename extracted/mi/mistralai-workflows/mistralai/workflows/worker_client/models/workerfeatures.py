@@ -26,6 +26,7 @@ class WorkerFeaturesTypedDict(TypedDict):
 
     upload_graph: NotRequired[Nullable[bool]]
     events_api_version: NotRequired[Nullable[str]]
+    sequence_remote_storage_enabled: NotRequired[Nullable[bool]]
 
 
 class WorkerFeatures(BaseModel):
@@ -41,13 +42,19 @@ class WorkerFeatures(BaseModel):
 
     events_api_version: OptionalNullable[str] = UNSET
 
+    sequence_remote_storage_enabled: OptionalNullable[bool] = UNSET
+
     @model_serializer(mode="wrap")
     def _serialize_model_with_info(self, handler, info):
         return serialize_with_info(self.serialize_model, handler, info)
 
     def serialize_model(self, handler):
-        optional_fields = set(["upload_graph", "events_api_version"])
-        nullable_fields = set(["upload_graph", "events_api_version"])
+        optional_fields = set(
+            ["upload_graph", "events_api_version", "sequence_remote_storage_enabled"]
+        )
+        nullable_fields = set(
+            ["upload_graph", "events_api_version", "sequence_remote_storage_enabled"]
+        )
         exclude_none = current_exclude_none()
         skip_filtered = exclude_none is False or current_filtered_dump()
         serialized = handler(self)

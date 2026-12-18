@@ -41,12 +41,12 @@ class ComputeServerBackups:
                 figure when it is present and say plainly that it cannot quote when it is `null`; showing `0` or omitting the
                 line both tell the customer their bill will not change, which is a promise this field does not make.
             price_currency (str): ISO-4217 code for `price_minor`, or `""` exactly when that is `null`.
-            included (bool | Unset): Staff ticked free backups on this server (DAY-0157): they are included at no charge,
-                `price_minor` is `null`, and a client says "included" rather than a price. Default: False.
-            restore_points (list[ComputeServerSnapshot] | Unset): DAY-0170: the automatic backups that exist right now,
-                newest first. Each one is restored through `restoreComputeServerSnapshot` with its `id`, which overwrites the
-                live disk. Empty when backups are off or the provider cannot list them; a backup's storage is covered by the
-                backup charge, so `price_minor` is `null` on each.
+            included (bool | Unset): Staff ticked free backups on this server: they are included at no charge, `price_minor`
+                is `null`, and a client says "included" rather than a price. Default: False.
+            restore_points (list[ComputeServerSnapshot] | Unset): The automatic backups that exist right now, newest first.
+                Each one is restored through `restoreComputeServerSnapshot` with its `id`, which overwrites the live disk. Empty
+                when backups are off or the provider cannot list them; a backup's storage is covered by the backup charge, so
+                `price_minor` is `null` on each.
     """
 
     enabled: bool

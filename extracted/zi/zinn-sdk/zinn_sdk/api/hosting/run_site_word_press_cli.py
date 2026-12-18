@@ -106,9 +106,8 @@ def sync_detailed(
     --require=/tmp/x.php` loads code the caller chose before WP-CLI decides what to do. Reads and
     idempotent cache operations run at once; a listed set of changes (plugin, theme, option, user,
     transient, cron…) runs only with `allow_write: true`, which the console sends after the customer
-    confirms (P3-097). Both lists come from `listWordPressCliCommands`. A change sent without
-    `allow_write` answers `422` saying it needs a confirm; anything on neither list answers `422` naming
-    both lists.
+    confirms. Both lists come from `listWordPressCliCommands`. A change sent without `allow_write`
+    answers `422` saying it needs a confirm; anything on neither list answers `422` naming both lists.
 
     ⛔ `config get` and `config list` are **deliberately absent** — they read `wp-config.php`, whose
     constants include the database password and the authentication salts.
@@ -164,9 +163,8 @@ def sync(
     --require=/tmp/x.php` loads code the caller chose before WP-CLI decides what to do. Reads and
     idempotent cache operations run at once; a listed set of changes (plugin, theme, option, user,
     transient, cron…) runs only with `allow_write: true`, which the console sends after the customer
-    confirms (P3-097). Both lists come from `listWordPressCliCommands`. A change sent without
-    `allow_write` answers `422` saying it needs a confirm; anything on neither list answers `422` naming
-    both lists.
+    confirms. Both lists come from `listWordPressCliCommands`. A change sent without `allow_write`
+    answers `422` saying it needs a confirm; anything on neither list answers `422` naming both lists.
 
     ⛔ `config get` and `config list` are **deliberately absent** — they read `wp-config.php`, whose
     constants include the database password and the authentication salts.
@@ -217,9 +215,8 @@ async def asyncio_detailed(
     --require=/tmp/x.php` loads code the caller chose before WP-CLI decides what to do. Reads and
     idempotent cache operations run at once; a listed set of changes (plugin, theme, option, user,
     transient, cron…) runs only with `allow_write: true`, which the console sends after the customer
-    confirms (P3-097). Both lists come from `listWordPressCliCommands`. A change sent without
-    `allow_write` answers `422` saying it needs a confirm; anything on neither list answers `422` naming
-    both lists.
+    confirms. Both lists come from `listWordPressCliCommands`. A change sent without `allow_write`
+    answers `422` saying it needs a confirm; anything on neither list answers `422` naming both lists.
 
     ⛔ `config get` and `config list` are **deliberately absent** — they read `wp-config.php`, whose
     constants include the database password and the authentication salts.
@@ -273,9 +270,8 @@ async def asyncio(
     --require=/tmp/x.php` loads code the caller chose before WP-CLI decides what to do. Reads and
     idempotent cache operations run at once; a listed set of changes (plugin, theme, option, user,
     transient, cron…) runs only with `allow_write: true`, which the console sends after the customer
-    confirms (P3-097). Both lists come from `listWordPressCliCommands`. A change sent without
-    `allow_write` answers `422` saying it needs a confirm; anything on neither list answers `422` naming
-    both lists.
+    confirms. Both lists come from `listWordPressCliCommands`. A change sent without `allow_write`
+    answers `422` saying it needs a confirm; anything on neither list answers `422` naming both lists.
 
     ⛔ `config get` and `config list` are **deliberately absent** — they read `wp-config.php`, whose
     constants include the database password and the authentication salts.

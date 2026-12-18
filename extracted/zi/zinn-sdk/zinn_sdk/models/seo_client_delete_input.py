@@ -14,7 +14,7 @@ T = TypeVar("T", bound="SeoClientDeleteInput")
 class SeoClientDeleteInput:
     """
     Attributes:
-        confirm_name (str): The client's name
+        confirm_name (str): The client's name, typed exactly.
         confirm_paid (bool | Unset): Required (true) when any month is marked paid; its payment records are deleted too.
     """
 

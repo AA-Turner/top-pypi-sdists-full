@@ -85,7 +85,7 @@ def sync_detailed(
 
      Opens a gateway SetupIntent and returns its short-lived `client_secret` for the browser SDK to
     confirm, completing 3-D Secure there. **No payment method is created by this call** — a mandate is
-    consent, and the row is written only when the gateway confirms it on its webhook (ADR 0011 §3).
+    consent, and the row is written only when the gateway confirms it on its webhook (ADR 0011).
     Requires `billing.payment.manage` in the target organization.
 
     Args:
@@ -120,7 +120,7 @@ def sync(
 
      Opens a gateway SetupIntent and returns its short-lived `client_secret` for the browser SDK to
     confirm, completing 3-D Secure there. **No payment method is created by this call** — a mandate is
-    consent, and the row is written only when the gateway confirms it on its webhook (ADR 0011 §3).
+    consent, and the row is written only when the gateway confirms it on its webhook (ADR 0011).
     Requires `billing.payment.manage` in the target organization.
 
     Args:
@@ -150,7 +150,7 @@ async def asyncio_detailed(
 
      Opens a gateway SetupIntent and returns its short-lived `client_secret` for the browser SDK to
     confirm, completing 3-D Secure there. **No payment method is created by this call** — a mandate is
-    consent, and the row is written only when the gateway confirms it on its webhook (ADR 0011 §3).
+    consent, and the row is written only when the gateway confirms it on its webhook (ADR 0011).
     Requires `billing.payment.manage` in the target organization.
 
     Args:
@@ -183,7 +183,7 @@ async def asyncio(
 
      Opens a gateway SetupIntent and returns its short-lived `client_secret` for the browser SDK to
     confirm, completing 3-D Secure there. **No payment method is created by this call** — a mandate is
-    consent, and the row is written only when the gateway confirms it on its webhook (ADR 0011 §3).
+    consent, and the row is written only when the gateway confirms it on its webhook (ADR 0011).
     Requires `billing.payment.manage` in the target organization.
 
     Args:

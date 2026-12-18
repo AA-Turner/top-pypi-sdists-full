@@ -1,6 +1,7 @@
 #![allow(unused_imports)]
 
 use crate::common::*;
+use soldr_cli::core::CommandEnvExt as _;
 use std::{
     fs,
     io::Read,
@@ -114,9 +115,9 @@ fn lint_deps_runs_all_tools_without_compiler_cache() {
 
     let output = isolated_soldr_command()
         .args(["lint", "deps"])
-        .env("SOLDR_CACHE_DIR", root.join("cache"))
-        .env("SOLDR_TEST_CARGO_BIN", cargo)
-        .env("PATH", prepend_to_path(&tools))
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, cargo)
+        .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(&tools))
         .output()
         .expect("run soldr lint deps");
 
@@ -266,9 +267,9 @@ fn lint_rust_uses_canonical_commands_without_a_redundant_check() {
         soldr_platform::host::facts::os(),
         soldr_platform::host::facts::HostOs::Windows
     ) {
-        "@echo off\necho dylint-driver 6.2.0\nexit /b 0\n"
+        "@echo off\necho dylint-driver 6.6.0\nexit /b 0\n"
     } else {
-        "#!/bin/sh\nprintf 'dylint-driver 6.2.0\\n'\n"
+        "#!/bin/sh\nprintf 'dylint-driver 6.6.0\\n'\n"
     };
     write_fake_script(&driver, driver_script);
     write_fake_script(
@@ -288,19 +289,31 @@ fn lint_rust_uses_canonical_commands_without_a_redundant_check() {
             "--package",
             "soldr-cli",
         ])
-        .env("SOLDR_CACHE_DIR", root.join("cache"))
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
         // soldr#3203: a no-cache run prepares the target directory Cargo will
         // use, which from this crate is the repository's own `target/` -- the
         // tree this test suite is running out of. Give the fake build its own.
-        .env("CARGO_TARGET_DIR", root.join("target"))
-        .env("SOLDR_TEST_CARGO_BIN", cargo)
-        .env("SOLDR_TEST_RUSTC_BIN", rustc)
-        .env("SOLDR_DYLINT_CONFIGURED_TOOLCHAIN", dylint_channel)
-        .env("SOLDR_DYLINT_CONFIGURED_RUSTC_RELEASE", dylint_release)
-        .env("SOLDR_DYLINT_CONFIGURED_RUSTC_COMMIT_HASH", dylint_commit)
-        .env("SOLDR_DYLINT_PREPARED_IDENTITY", dylint_identity)
-        .env("DYLINT_DRIVER_PATH", driver_root)
-        .env("PATH", prepend_to_path(&tools))
+        .env_key(soldr_cli::core::EnvKey::CargoTargetDir, root.join("target"))
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, rustc)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintConfiguredToolchain,
+            dylint_channel,
+        )
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintConfiguredRustcRelease,
+            dylint_release,
+        )
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintConfiguredRustcCommitHash,
+            dylint_commit,
+        )
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintPreparedIdentity,
+            dylint_identity,
+        )
+        .env_key(soldr_cli::core::EnvKey::DylintDriverPath, driver_root)
+        .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(&tools))
         .output()
         .expect("run soldr lint rust");
 
@@ -375,13 +388,13 @@ fn dependency_failure_cancels_sibling_lint_children() {
 
     let mut child = isolated_soldr_command()
         .args(["lint", "deps"])
-        .env("SOLDR_CACHE_DIR", root.join("cache"))
-        .env("SOLDR_TEST_CARGO_BIN", cargo)
-        .env("PATH", prepend_to_path(&tools))
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, cargo)
+        .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(&tools))
         // soldr#2605: lets the assertions below subtract startup from
         // the measured window. Same mechanism cli_daemon_lifecycle.rs
         // already uses; costs a few stderr lines this test captures anyway.
-        .env(soldr_cli::startup_trace::STARTUP_TRACE_ENV_VAR, "1")
+        .env_key(soldr_cli::core::EnvKey::SoldrStartupTrace, "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -513,11 +526,15 @@ fn run_porcelain_lint(
         .args(["--no-cache", "lint", "rust"])
         .args(extra)
         .current_dir(&workspace)
-        .env_remove("CI")
-        .env("SOLDR_PORCELAIN", "1")
-        .env("SOLDR_CACHE_DIR", root.join("cache"))
-        .env("CARGO_TARGET_DIR", root.join("target"))
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
+        .env_remove_key(soldr_cli::core::EnvKey::Ci)
+        // The fixture runs outside CI mode, where a build volume under 5 GiB
+        // free blocks the build; a runner's small workspace pool must not
+        // decide what a lint-output test sees.
+        .env_key(soldr_cli::core::EnvKey::SoldrTargetBlockFreeGb, "0")
+        .env_key(soldr_cli::core::EnvKey::SoldrPorcelain, "1")
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
+        .env_key(soldr_cli::core::EnvKey::CargoTargetDir, root.join("target"))
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
         .output()
         .expect("run soldr lint");
     (output, root)
@@ -617,10 +634,10 @@ fn declared_lint_extra_runs_soldr_cargo_in_strict_mode() {
         let output = isolated_soldr_command()
             .args(["--no-cache", "lint", "rust", "--check"])
             .current_dir(&root)
-            .env("SOLDR_PORCELAIN", porcelain)
-            .env("SOLDR_REENTRANCY_GUARD", "strict")
-            .env("SOLDR_CACHE_DIR", root.join("cache"))
-            .env("SOLDR_TEST_CARGO_BIN", &cargo)
+            .env_key(soldr_cli::core::EnvKey::SoldrPorcelain, porcelain)
+            .env_key(soldr_cli::core::EnvKey::SoldrReentrancyGuard, "strict")
+            .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
+            .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
             .output()
             .expect("run soldr lint");
         assert!(
@@ -649,7 +666,7 @@ fn python_lint_checks_and_repairs_real_fixtures() {
             .args(["--no-cache", "lint"])
             .args(args)
             .current_dir(root.path())
-            .env_remove("CI")
+            .env_remove_key(soldr_cli::core::EnvKey::Ci)
             .output()
             .expect("run Python lint")
     };
@@ -722,7 +739,7 @@ fn python_lint_detects_the_root_and_honors_opt_outs() {
             .args(["--no-cache", "lint"])
             .args(args)
             .current_dir(&nested)
-            .env("PATH", prepend_to_path(root.path()))
+            .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(root.path()))
             .output()
             .expect("run Python lint")
     };
@@ -758,4 +775,104 @@ fn python_lint_detects_the_root_and_honors_opt_outs() {
     .expect("nested manifest");
     let output = lint(&["--manifest-path", "Cargo.toml"]);
     assert_eq!(output.status.code(), Some(27), "{output:?}");
+}
+
+#[test]
+fn declared_lint_extra_reports_quiet_exit_signal_and_stderr_tail() {
+    if soldr_platform::host::facts::os() == soldr_platform::host::facts::HostOs::Windows {
+        return;
+    }
+    for (script, expected, code) in [
+        ("exit 7", "exit code 7", 7),
+        ("kill -TERM $$", "signal: 15", 1),
+        (
+            "echo fixture-detail >&2; exit 2",
+            "stderr tail:\nfixture-detail",
+            2,
+        ),
+    ] {
+        let output = run_lint_extra_fixture("sh", &["-c", script], None, false);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{stderr}");
+        assert!(stderr.contains("step `sh -c"), "{stderr}");
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+    let output = run_lint_extra_fixture("sh", &["-c", "echo ok"], None, false);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"ok\n");
+}
+
+#[test]
+fn silent_uvx_lint_retries_with_fresh_cache_in_both_modes() {
+    if soldr_platform::host::facts::os() == soldr_platform::host::facts::HostOs::Windows {
+        return;
+    }
+    let fixture = kernal_api::fs::TemporaryDirectory::new().expect("tool fixture");
+    let broken = fixture.path().join("shared");
+    fs::create_dir_all(&broken).expect("shared cache");
+    fs::write(broken.join("broken"), "").expect("broken cache marker");
+    let tool = fixture.path().join("uvx");
+    write_fake_script(
+        &tool,
+        "#!/bin/sh\n[ ! -e \"$UV_CACHE_DIR/broken\" ] || exit 1\n[ -d \"$UV_CACHE_DIR\" ] || exit 8\n",
+    );
+    for porcelain in [false, true] {
+        let output = run_lint_extra_fixture(
+            tool.to_str().expect("tool path"),
+            &["ruff==0.12.10", "check", "."],
+            Some(&broken),
+            porcelain,
+        );
+        assert!(output.status.success(), "{output:?}");
+        let evidence = if porcelain {
+            let summary: serde_json::Value =
+                serde_json::from_slice(&output.stdout).expect("porcelain JSON");
+            fs::read_to_string(summary["log_path"].as_str().expect("log path")).expect("lint log")
+        } else {
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        };
+        assert!(
+            evidence.contains("retrying once with a fresh uv cache"),
+            "{evidence}"
+        );
+        assert!(broken.join("broken").exists());
+    }
+}
+
+fn run_lint_extra_fixture(
+    tool: &str,
+    args: &[&str],
+    cache: Option<&Path>,
+    porcelain: bool,
+) -> std::process::Output {
+    use soldr_cli::core::EnvKey;
+
+    let root = unique_temp_dir("lint-external-diagnostic");
+    fs::create_dir_all(root.join("src")).expect("workspace source dir");
+    let extra = [tool]
+        .into_iter()
+        .chain(args.iter().copied())
+        .map(|arg| toml::Value::String(arg.to_string()))
+        .collect();
+    let extra = toml::Value::Array(extra);
+    fs::write(
+        root.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"lint_fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [workspace]\n[workspace.metadata.soldr.lint]\nsteps = [\"fmt\"]\nextra = [{extra}]\n"
+        ),
+    )
+    .expect("manifest");
+    fs::write(root.join("src/lib.rs"), "").expect("source");
+    let fake_cargo = install_logging_fake_cargo(&root.join("cargo.log"));
+    let mut lint = isolated_soldr_command();
+    lint.args(["--no-cache", "lint", "rust", "--check"])
+        .current_dir(&root)
+        .env_key(EnvKey::SoldrCacheDir, root.join("cache"))
+        .env_key(EnvKey::SoldrTestCargoBin, fake_cargo)
+        .env_key(EnvKey::SoldrPorcelain, if porcelain { "1" } else { "0" });
+    if let Some(cache) = cache {
+        lint.env_key(EnvKey::UvCacheDir, cache);
+    }
+    lint.output().expect("run external lint")
 }

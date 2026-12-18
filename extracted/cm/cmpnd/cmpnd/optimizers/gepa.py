@@ -6,7 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from .. import _gepa_patch, callback, identity, program_naming
-from . import gepa_callback, tracker
+from . import gepa_callback, gepa_settings, tracker
 
 if TYPE_CHECKING:
     from dspy import Example, Module
@@ -248,17 +248,8 @@ class TrackedGEPA:
             self._gepa.gepa_kwargs["callbacks"] = [cb for cb in cbs if cb is not gcb]
 
     def _build_config(self, student: Module) -> dict[str, Any]:
-        """Build config dict for tracking."""
-        config = {}
-
-        # Extract key GEPA parameters
-        for key in ["auto", "max_full_evals", "max_metric_calls", "seed", "log_dir"]:
-            if key in self._gepa_kwargs:
-                config[key] = self._gepa_kwargs[key]
-            elif hasattr(self._gepa, key):
-                value = getattr(self._gepa, key)
-                if value is not None:
-                    config[key] = value
+        """Build config dict for tracking: the optimizer's settings, then its components."""
+        config = gepa_settings.recorded_settings(self._gepa)
 
         # Extract component/predictor names and signatures from the student module
         components = []

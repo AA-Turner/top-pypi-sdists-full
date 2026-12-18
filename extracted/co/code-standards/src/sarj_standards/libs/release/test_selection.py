@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import re
 import sys
 import time
 import tomllib
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, ClassVar
 
 from pydantic import BaseModel, ConfigDict, JsonValue, RootModel
@@ -26,6 +28,39 @@ _SOURCE = f"{_PACKAGE}/src/sarj_standards/"
 _LOCAL_NAMES = frozenset(
     {"code-standards", "sarj-standards", "sarj-python-lint", "sarj-sql-lint", "sarj-iac-lint", "sarj-rule-contracts"}
 )
+_BASELINE = "diagnostic-baseline.json"
+_FORMATTED_CODE = "apps/docs/src/generated/formatted-code.v1.json"
+_PEERS = f"{_SOURCE}configs/typescript.peers.json"
+_OXLINT_PRESET = f"{_SOURCE}configs/oxlint.strict.mts"
+_PLUGIN = "@sarj/eslint-plugin"
+_PRESET_RULE_LINE = re.compile(r'\s*"@sarj/[a-z0-9-]+": "(?:off|warn|error)",?')
+_PLUGIN_MANIFESTS = frozenset({"packages/typescript/package.json", "packages/typescript/package-lock.json"})
+_VERSION_LINE = re.compile(r'\s*"version": "[0-9]+(?:\.[0-9]+)*",?')
+_STAGED_RULES = "packages/typescript/scripts/oxlint/stage2-rule-additions.json"
+_PLUGIN_INDEXES = frozenset({"packages/typescript/src/index.ts", "packages/typescript/src/docs/index.ts"})
+_RULE_REGISTRATION_LINE = re.compile(
+    r'import (?:\w+|\{ \w+ \}) from "\./(?:rules/)?[a-z0-9-]+\.js";|\s*"[a-z0-9-]+": \w+,'
+)
+_PLUGIN_DOCS = "packages/typescript/src/docs/"
+_RESTAMPED_JSON_KEYS = MappingProxyType({_BASELINE: "provenance", _FORMATTED_CODE: "cliSha256"})
+_RESTAMPED_LINES = MappingProxyType(
+    {
+        _OXLINT_PRESET: _PRESET_RULE_LINE,
+        **dict.fromkeys(_PLUGIN_MANIFESTS, _VERSION_LINE),
+        **dict.fromkeys(_PLUGIN_INDEXES, _RULE_REGISTRATION_LINE),
+    }
+)
+_RESTAMPED_KINDS = MappingProxyType(
+    {
+        **dict.fromkeys((*_RESTAMPED_JSON_KEYS, *_PLUGIN_MANIFESTS, _PEERS), "metadata"),
+        **dict.fromkeys((_OXLINT_PRESET, *_PLUGIN_INDEXES), "rules"),
+    }
+)
+_LANGUAGE_SOURCES = tuple(
+    f"packages/{name}/{part}/" for name in ("python", "sql", "iac", "typescript") for part in ("src", "tests")
+)
+_PULL_REQUEST_LOCAL_KINDS = frozenset({"rules", "metadata", "docs", "artifacts", "cli-artifact"})
+_GITHUB = ".github/"
 _SMOKE = frozenset({"test_smoke.py", "test_cli_startup.py", "test_architecture.py", "test_supply_chain.py"})
 _RULE_INTEGRATION = frozenset(
     {
@@ -97,6 +132,48 @@ def _metadata_only(root: Path, base: str, path: str, runner: ProcessRunner) -> b
     try:
         previous = runner(("git", "show", f"{base}:{path}"), cwd=root, capture_output=True).stdout
         return _metadata(previous, path) == _metadata((root / path).read_text(), path)
+    except OSError, ValueError, ProcessFailureError:
+        return False
+
+
+def _json_without(source: str, *keys: str) -> _Document:
+    document = _Document.model_validate(json.loads(source))
+    for key in keys:
+        document.root.pop(key, None)
+    return document
+
+
+def _peers_without_plugin(source: str) -> _Document:
+    document = _Document.model_validate(json.loads(source))
+    for section in ("peers", "ageGatePreapprovals"):
+        if isinstance(table := document.root.get(section), dict):
+            table.pop(_PLUGIN, None)
+    return document
+
+
+def _plugin_peer_only(root: Path, base: str, runner: ProcessRunner) -> bool:
+    try:
+        previous = runner(("git", "show", f"{base}:{_PEERS}"), cwd=root, capture_output=True).stdout
+        return _peers_without_plugin(previous) == _peers_without_plugin((root / _PEERS).read_text())
+    except OSError, ValueError, ProcessFailureError:
+        return False
+
+
+def _changed_lines_match(root: Path, base: str, path: str, pattern: re.Pattern[str], runner: ProcessRunner) -> bool:
+    try:
+        diff = runner(("git", "diff", "--no-renames", "-U0", base, "--", path), cwd=root, capture_output=True).stdout
+    except OSError, ProcessFailureError:
+        return False
+    changed = [
+        line[1:] for line in diff.splitlines() if line.startswith(("+", "-")) and not line.startswith(("+++ ", "--- "))
+    ]
+    return bool(changed) and all(pattern.fullmatch(line) for line in changed)
+
+
+def _json_metadata_only(root: Path, base: str, path: str, runner: ProcessRunner, *keys: str) -> bool:
+    try:
+        previous = runner(("git", "show", f"{base}:{path}"), cwd=root, capture_output=True).stdout
+        return _json_without(previous, *keys) == _json_without((root / path).read_text(), *keys)
     except OSError, ValueError, ProcessFailureError:
         return False
 
@@ -211,6 +288,16 @@ def select_tests(
     try:
         comparison = _comparison(root, base, head, event, runner)
         changed = comparison.changed
+        if event == "pull_request" and all(
+            _pull_request_local(root, comparison.base, path, runner) for path in changed
+        ):
+            return TestPlan(
+                full=False,
+                reason="rule-local pull request; its language package job tests it and main pushes run wheel integration",
+                changed_files=changed,
+                tests=(),
+                total_files=len(tests),
+            )
         selected = _focused_tests(root, comparison, tests, runner)
     except OSError, ProcessFailureError:
         return full("comparison unavailable; full fallback")
@@ -232,7 +319,39 @@ def _focused_tests(root: Path, comparison: _Comparison, tests: Sequence[Path], r
     selected.update(path for path in tests if _cohort_match(path, kinds))
     if "release" in kinds:
         selected.update(_release_dependents(root, comparison.changed, tests))
+    if "github" in kinds:
+        selected.update(_referencing_tests(root, comparison.changed, tests))
     return selected
+
+
+def _referencing_tests(root: Path, changed: Sequence[str], tests: Sequence[Path]) -> set[Path]:
+    paths = [Path(path) for path in changed if path.startswith(_GITHUB)]
+    names = _callers(root, {path.name for path in paths} | {path.stem for path in paths if path.suffix == ".py"})
+    names |= {str(path.parent) for path in paths} | {f'"{path.parent.name}"' for path in paths}
+    return {path for path in tests if any(name in _text(path) for name in names)}
+
+
+def _callers(root: Path, names: set[str]) -> set[str]:
+    scripts = [path for path in (*(root / _GITHUB).rglob("*"), root / "Makefile") if path.is_file()]
+    callers = [path for path in scripts if "workflows" not in path.relative_to(root).parts]
+    while additional := {
+        path.name for path in callers if path.name not in names and any(name in _text(path) for name in names)
+    }:
+        names |= additional
+    return names
+
+
+def _text(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _pull_request_local(root: Path, base: str, path: str, runner: ProcessRunner) -> bool:
+    if path == _BASELINE or path.startswith(_LANGUAGE_SOURCES):
+        return True
+    try:
+        return _path_kind(root, base, path, runner) in _PULL_REQUEST_LOCAL_KINDS
+    except ValueError:
+        return False
 
 
 def _cohort_match(path: Path, kinds: set[str]) -> bool:
@@ -256,6 +375,22 @@ def _is_test_path(path: str) -> bool:
     return path.startswith(f"{_PACKAGE}/tests/") and Path(path).name.startswith("test_") and path.endswith(".py")
 
 
+def _restamp_only(root: Path, base: str, path: str, runner: ProcessRunner) -> bool:
+    if (key := _RESTAMPED_JSON_KEYS.get(path)) is not None:
+        return _json_metadata_only(root, base, path, runner, key)
+    if (pattern := _RESTAMPED_LINES.get(path)) is not None:
+        return _changed_lines_match(root, base, path, pattern, runner)
+    return path == _PEERS and _plugin_peer_only(root, base, runner)
+
+
+def _generated_kind(root: Path, base: str, path: str, runner: ProcessRunner) -> str | None:
+    if path == _STAGED_RULES or (path.startswith(_PLUGIN_DOCS) and path not in _PLUGIN_INDEXES):
+        return "rules"
+    if path in _RESTAMPED_KINDS and _restamp_only(root, base, path, runner):
+        return _RESTAMPED_KINDS[path]
+    return None
+
+
 def _path_kind(root: Path, base: str, path: str, runner: ProcessRunner) -> str:
     if path.startswith(f"{_PACKAGE}/tests/"):
         return _test_kind(path)
@@ -268,6 +403,8 @@ def _path_kind(root: Path, base: str, path: str, runner: ProcessRunner) -> str:
             msg = f"dependencies or shared metadata: {path}"
             raise ValueError(msg)
         return "metadata"
+    if (kind := _generated_kind(root, base, path, runner)) is not None:
+        return kind
     if any(
         path.startswith((f"packages/{name}/src/", f"packages/{name}/tests/"))
         for name in ("python", "sql", "iac", "typescript")
@@ -277,8 +414,10 @@ def _path_kind(root: Path, base: str, path: str, runner: ProcessRunner) -> str:
         return "cli-artifact"
     if path.startswith(f"{_SOURCE}configs/rule-") or path == f"{_SOURCE}schemas/rule-catalog.v1.json":
         return "artifacts"
-    if path.startswith("apps/docs/") or path == "README.md" or path.endswith("/README.md"):
+    if path.startswith("apps/docs/") or (path.endswith(".md") and not path.startswith("packages/standards/src/")):
         return "docs"
+    if path.startswith(_GITHUB):
+        return "github"
     msg = f"shared or unknown path: {path}"
     raise ValueError(msg)
 

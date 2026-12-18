@@ -22,15 +22,15 @@ class SiteDnsMoveChoice:
     """
     Attributes:
         vendor (str):  Example: route53.
-        own_source (bool): P6e-035: true when the site runs on the customer's own DNS account and this choice moves it
-            onto Zinn® DNS. Records are copied, the customer sets `nameservers` at their registrar, and their own zone is
-            never deleted.
+        own_source (bool): True when the site runs on the customer's own DNS account and this choice moves it onto Zinn®
+            DNS. Records are copied, the customer sets `nameservers` at their registrar, and their own zone is never
+            deleted.
         refused (None | SiteDnsMoveChoiceRefusedType1 | SiteDnsMoveChoiceRefusedType2Type1 |
             SiteDnsMoveChoiceRefusedType3Type1): Why the CDN in front of this site cannot work with this DNS provider, or
-            null when it can. Shown disabled with the reason, never hidden (DAY-0900). `cdn_runs_dns`: the CDN is the
-            authoritative zone itself (Cloudflare), so DNS must stay with it; `incompatible`: a named vendor pair that
-            cannot work; `no_apex`: the bare domain could not resolve (no ALIAS record at that DNS, and no fixed edge
-            address to point an A record at). A POST to such a provider is refused.
+            null when it can. Shown disabled with the reason, never hidden. `cdn_runs_dns`: the CDN is the authoritative
+            zone itself (Cloudflare), so DNS must stay with it; `incompatible`: a named vendor pair that cannot work;
+            `no_apex`: the bare domain could not resolve (no ALIAS record at that DNS, and no fixed edge address to point an
+            A record at). A POST to such a provider is refused.
         cdn (str): The CDN vendor the `refused` answer was computed for; empty when the site has no CDN. Example:
             cloudflare.
         paid (bool): True: bought as the add-on `code`, never POSTed.

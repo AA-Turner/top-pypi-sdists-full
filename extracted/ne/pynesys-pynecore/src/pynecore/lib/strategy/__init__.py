@@ -1509,18 +1509,32 @@ class SimPosition(PositionBase):
         return sum(1 for left in bound.values() if _size_round(left) > 0.0)
 
     def _close_group_spent(self, order: Order) -> bool:
-        """True if a ``strategy.close()`` sized from two or more entries lost them all.
+        """True if a ``strategy.close()`` sized from two or more entries dies with them.
 
-        Such a close dies once every entry it was sized from is spent before it
-        fills; a close sized from a single entry closes whatever is open under its
-        id. MEASURED on CAPITALCOM:BTCUSD 30m (pyramiding=5, 1000 cycles per probe):
-        with the id's entries closed by a reversal or by a ``strategy.order`` and
-        the id re-entered ahead of the close in the same body, the close sheds the
-        new entry when it was sized from ONE entry (one qty=2 entry included), and
-        leaves it open when it was sized from TWO (a binding whose trade row an
+        Such a close, once every entry it was sized from is spent before it fills,
+        dies unless the position it meets holds at least as many entries as it was
+        sized from; a close sized from a single entry closes whatever is open under
+        its id. MEASURED on CAPITALCOM:BTCUSD 30m (pyramiding=5, 1000 cycles per
+        probe): with the id's entries closed by a reversal or by a ``strategy.order``
+        and the id re-entered ahead of the close in the same body, the close sheds
+        the new entry when it was sized from ONE entry (one qty=2 entry included),
+        and leaves it open when it was sized from TWO (a binding whose trade row an
         earlier FIFO close consumed counts as one); with only one of two spent, it
-        sheds its full quantity, the new entry included. The wild `20 years old
-        Turtles strategy` reference (BINANCE:BTCUSDT 30m) hits it on two bars.
+        sheds its full quantity, the new entry included.
+
+        A spent close that meets at least as many open entries as it was sized from
+        lives on like a close that outlived its position (see
+        :meth:`_close_outlives_position`): it closes its sized quantity of whatever is
+        open, oldest first, at most the position. MEASURED on CAPITALCOM:EURUSD 60
+        (2026-12-16): ``slowS`` entered 2, 3 or 4 times, then one body of long
+        ``fastL`` 1 (the reversal spends them all), 0-3 short entries under other ids
+        and short ``slowS`` 30, then ``close("slowS")``: sized from 2 it closes against
+        2 and against 3 open entries, sized from 3 against 3, from 4 against 4, and
+        dies against fewer; an earlier FIFO close eating the bound rows and the pyramiding
+        limit change nothing. The wild `20 years old Turtles strategy` reference
+        (CAPITALCOM:EURUSD 30m) closes on 2026-05-20 14:30 (2 entries, 2 open) and
+        not on 2026-01-09 14:00 (3 entries, 2 open), and BINANCE:BTCUSDT 30m hits
+        the dying case on two bars.
         """
         group = order.close_group
         if group is None:
@@ -1528,6 +1542,9 @@ class SimPosition(PositionBase):
         for seq in group:
             if self._binding(seq) is not None:
                 return False
+        if len(self._entry_book) >= len(group):
+            order.outlived_position = True
+            return False
         return True
 
     def _close_outlives_position(self, order: Order) -> bool:
@@ -1549,14 +1566,15 @@ class SimPosition(PositionBase):
         The wild `PPO Bull/Bear Divergence to High/Low Strategy` reference
         (BINANCE:BTCUSDT 30m, 2026-09-17 15:00) hits it.
 
-        A close sized from two or more entries is not kept: it dies with them
-        (see :meth:`_close_group_spent`).
+        A close sized from two or more entries is kept the same way, but at its turn
+        it still dies when the position it meets holds fewer entries than it was
+        sized from (see :meth:`_close_group_spent`).
 
         :return: True if ``order`` is such a close; it is then marked
             :attr:`~Order.outlived_position` and must not be cancelled.
         """
         if (id(order) not in self._batch_waiting or order.order_type is not _order_type_close
-                or not order.is_market_order or order.book_seq is None or order.close_group is not None
+                or not order.is_market_order or order.book_seq is None
                 or order.consumed or order.cancelled):
             return False
         order.outlived_position = True
@@ -3061,7 +3079,13 @@ class SimPosition(PositionBase):
             if o.cancelled or o.limit is None or (o.size > 0) != falling:
                 continue
             trigger = self._limit_trigger(o)
-            if (end < trigger <= start) if falling else (start <= trigger < end):
+            # A verified limit reached right at the open is reached on the way
+            # back, at its level: the walk from the open would take it for a gap.
+            if self._limit_pass(o):
+                reached = (end <= trigger <= start) if falling else (start <= trigger <= end)
+            else:
+                reached = (end < trigger <= start) if falling else (start <= trigger < end)
+            if reached:
                 hits.append((trigger, o))
         self._triggered_stop_limits.clear()
         # Chronological: the level nearest the extreme the stretch starts at.
@@ -3070,7 +3094,7 @@ class SimPosition(PositionBase):
             if order.cancelled:
                 continue
             order.filled_by_type = 'profit'
-            self.fill_order(order, trigger)
+            self.fill_order(order, self._limit_level(order))
             activated: list[Order] = []
             self._resolve_filled_entry_exits()
             self._activate_brackets_on_fill(order.order_id, activated)
@@ -3429,7 +3453,13 @@ class SimPosition(PositionBase):
             if hit is None:
                 continue
             level, leg = hit
-            if (end < level <= start) if falling else (start <= level < end):
+            # A verified limit reached right at the open is reached on the way
+            # back, at its level: the walk from the open would take it for a gap.
+            if leg == 'profit' and self._limit_pass(order):
+                reached = (end <= level <= start) if falling else (start <= level <= end)
+            else:
+                reached = (end < level <= start) if falling else (start <= level < end)
+            if reached:
                 hits.append((level, order, leg))
         if not hits:
             return
@@ -3440,7 +3470,7 @@ class SimPosition(PositionBase):
                 continue
             if not self._has_bound(order.order_id):
                 continue
-            p = level
+            p = level if leg == 'loss' else self._limit_level(order)
             if slippage > 0:
                 p += syminfo.mintick * slippage * order.sign
             order.filled_by_type = leg
@@ -3462,24 +3492,34 @@ class SimPosition(PositionBase):
         :return: ``(trigger price, orders)`` pairs in the order the leg reaches them
         """
         book = self.orderbook
-        if self._spread_nodes is None:
+        verify_ticks = lib._script.backtest_fill_limits_assumption
+        # One tick of slack: the range bounds are float sums, the triggers below
+        # are checked exactly
+        verify = syminfo.mintick * (verify_ticks + 1) if verify_ticks else 0.0
+        if self._spread_nodes is None and not verify:
             if rising:
                 return book.iter_levels(min_price=start, max_price=end)
             return book.iter_levels(max_price=start, min_price=end, desc=True)
         low, high = (start, end) if rising else (end, start)
         grouped: dict[float, list[tuple[float, Order]]] = {}
         # A shift only lowers a trigger, by at most the bar's widest spread, so the
-        # levels that far above the range can still trigger inside it.
-        for price, orders in book.iter_levels(min_price=low,
-                                              max_price=high + max(self._spread_nodes)):
+        # levels that far above the range can still trigger inside it. A verified
+        # limit triggers past its level (see :meth:`_limit_pass`), so the levels
+        # up to that far outside the range can trigger inside it too.
+        widest = max(self._spread_nodes) if self._spread_nodes is not None else 0.0
+        for price, orders in book.iter_levels(min_price=low - verify,
+                                              max_price=high + widest + verify):
             for order in orders:
-                shift = self._trigger_shift(order, price == order.stop)
+                is_stop = price == order.stop
+                shift = self._trigger_shift(order, is_stop)
                 trigger = price - shift
                 if shift > 0.0:
                     # The shift is the spread of the node the leg runs to. When the
                     # spread changes along the leg, a level the ask crosses can shift
                     # behind the leg start: it is reached right there.
                     trigger = max(trigger, low) if rising else min(trigger, high)
+                if not is_stop:
+                    trigger = self._verified(order, trigger)
                 if low <= trigger <= high:
                     grouped.setdefault(trigger, []).append((price, order))
         return self._iter_grouped_levels(grouped, rising)
@@ -3648,7 +3688,7 @@ class SimPosition(PositionBase):
                 return False
             # Short limit order (size < 0) triggers when price rises to limit level
             if order.size < 0 and (trigger := self._limit_trigger(order)) <= self.h:
-                p = max(trigger, self._leg_start)
+                p = self._limit_fill_from(order, self._leg_start, trigger)
                 order.filled_by_type = 'profit'
                 self.fill_order(order, p)
                 return True
@@ -3659,16 +3699,17 @@ class SimPosition(PositionBase):
 
         Only an order that became active mid-bar can still be pending here — an
         exit whose entry filled on an earlier leg. The segment starts at the
-        bar's low, so fills land exactly at the trigger price (no open-gap
+        bar's low, so fills land exactly at the level (no open-gap
         clamp like :meth:`_check_high` applies).
         """
         if self._exit_awaits_entry(order):
             return False
         # Short limit (sell back) triggers when price rises to the limit level
         if (order.limit is not None and order.size < 0
-                and (trigger := self._close_leg_trigger(order, False, True)) <= self.c):
+                and self._verified(order, level := self._close_leg_trigger(order, False, True))
+                <= self.c):
             order.filled_by_type = 'profit'
-            self.fill_order(order, trigger)
+            self.fill_order(order, level)
             return True
         # Buy stop triggers when price rises to the stop level
         if (order.stop is not None and order.size > 0
@@ -3759,7 +3800,7 @@ class SimPosition(PositionBase):
             return _trail_deferred
         if self._exit_awaits_entry(order):
             return _trail_deferred
-        round_to_mintick = lib.math.round_to_mintick
+        round_to_tick = lib.math._round_to_tick_grid
         offset_price = syminfo.mintick * order.trail_offset
         slippage = lib._script.slippage
         # The walk's first tick: the bar open, or the fill price that activated
@@ -3768,6 +3809,8 @@ class SimPosition(PositionBase):
         # spread above it: its prices below are on that side, and ``shift`` takes
         # one back to the bid the walk fills at, per node.
         shift, limit_shift = self._trail_shifts(order)
+        # The take-profit leg is reached where it is verified (see _limit_pass)
+        limit_at = self._verified(order, order.limit) if order.limit is not None else 0.0
         # The bar open is the open node; a mid-bar activation stands where the walk does
         node = 0 if start is None else (self._walk_node if 0 <= self._walk_node <= 3 else 0)
         if start is None:
@@ -3796,7 +3839,7 @@ class SimPosition(PositionBase):
                     return _trail_filled
                 # The first tick advances the water mark; with trail_offset == 0
                 # the stop lands on that tick itself and fills there.
-                new_stop = round_to_mintick(start_tick - offset_price)
+                new_stop = round_to_tick(start_tick - offset_price)
                 if new_stop > stop:
                     stop = new_stop
                     if start_tick <= stop:
@@ -3810,7 +3853,7 @@ class SimPosition(PositionBase):
                 # The walk starts beyond the activation level: the trail arms on
                 # its first tick with that tick as its water mark.
                 armed = True
-                stop = round_to_mintick(start_tick - offset_price)
+                stop = round_to_tick(start_tick - offset_price)
                 if start_tick <= stop:
                     p = stop
                     if slippage > 0:
@@ -3847,7 +3890,7 @@ class SimPosition(PositionBase):
                 self._walk_node = nxt_node
                 if nxt > prev:
                     if order.limit is not None and nxt >= (
-                            order.limit + shift[nxt_node] - limit_shift[nxt_node]) and not (
+                            limit_at + shift[nxt_node] - limit_shift[nxt_node]) and not (
                             not armed and offset_price <= 0
                             and order.trail_price <= order.limit
                             and nxt >= order.trail_price):
@@ -3863,7 +3906,7 @@ class SimPosition(PositionBase):
                         return _trail_deferred
                     if not armed and nxt >= order.trail_price:
                         armed = True
-                        stop = round_to_mintick(order.trail_price - offset_price)
+                        stop = round_to_tick(order.trail_price - offset_price)
                         if order.trail_price <= stop:
                             # trail_offset == 0: the stop sits on the activation
                             # level and the arming tick itself fills it.
@@ -3874,12 +3917,12 @@ class SimPosition(PositionBase):
                             self.fill_order(order, p - shift[nxt_node])
                             return _trail_filled
                     if armed:
-                        new_stop = round_to_mintick(nxt - offset_price)
+                        new_stop = round_to_tick(nxt - offset_price)
                         if stop is None or new_stop > stop:
                             stop = new_stop
                 else:
                     if order.limit is not None and prev >= (
-                            order.limit + shift[prev_node] - limit_shift[prev_node]):
+                            limit_at + shift[prev_node] - limit_shift[prev_node]):
                         # The take-profit limit became marketable earlier on
                         # the path (at the open tick or on a prior rising
                         # segment): defer to the price walk so the limit wins.
@@ -3929,7 +3972,7 @@ class SimPosition(PositionBase):
                     return _trail_filled
                 # The first tick advances the water mark; with trail_offset == 0
                 # the stop lands on that tick itself and fills there.
-                new_stop = round_to_mintick(start_tick + offset_price)
+                new_stop = round_to_tick(start_tick + offset_price)
                 if new_stop < stop:
                     stop = new_stop
                     if start_tick >= stop:
@@ -3943,7 +3986,7 @@ class SimPosition(PositionBase):
                 # The walk starts beyond the activation level: the trail arms on
                 # its first tick with that tick as its water mark.
                 armed = True
-                stop = round_to_mintick(start_tick + offset_price)
+                stop = round_to_tick(start_tick + offset_price)
                 if start_tick >= stop:
                     p = stop
                     if slippage > 0:
@@ -3974,7 +4017,7 @@ class SimPosition(PositionBase):
                 self._walk_node = nxt_node
                 if nxt < prev:
                     if order.limit is not None and nxt <= (
-                            order.limit + shift[nxt_node] - limit_shift[nxt_node]) and not (
+                            limit_at + shift[nxt_node] - limit_shift[nxt_node]) and not (
                             not armed and offset_price <= 0
                             and order.trail_price >= order.limit
                             and nxt <= order.trail_price):
@@ -3990,7 +4033,7 @@ class SimPosition(PositionBase):
                         return _trail_deferred
                     if not armed and nxt <= order.trail_price:
                         armed = True
-                        stop = round_to_mintick(order.trail_price + offset_price)
+                        stop = round_to_tick(order.trail_price + offset_price)
                         if order.trail_price >= stop:
                             # trail_offset == 0: the stop sits on the activation
                             # level and the arming tick itself fills it.
@@ -4001,12 +4044,12 @@ class SimPosition(PositionBase):
                             self.fill_order(order, p - shift[nxt_node])
                             return _trail_filled
                     if armed:
-                        new_stop = round_to_mintick(nxt + offset_price)
+                        new_stop = round_to_tick(nxt + offset_price)
                         if stop is None or new_stop < stop:
                             stop = new_stop
                 else:
                     if order.limit is not None and prev <= (
-                            order.limit + shift[prev_node] - limit_shift[prev_node]):
+                            limit_at + shift[prev_node] - limit_shift[prev_node]):
                         # The take-profit limit became marketable earlier on
                         # the path (at the open tick or on a prior falling
                         # segment): defer to the price walk so the limit wins.
@@ -4112,7 +4155,7 @@ class SimPosition(PositionBase):
         if trail_price is None:
             return
 
-        round_to_mintick = lib.math.round_to_mintick
+        round_to_tick = lib.math._round_to_tick_grid
         offset_price = syminfo.mintick * order.trail_offset
         # The water mark is on the side that triggers the stop (see _trail_shifts)
         shift = self._trail_shifts(order)[0]
@@ -4143,8 +4186,8 @@ class SimPosition(PositionBase):
                 if close < trail_price:
                     return
                 order.trail_triggered = True
-                order.trail_stop = round_to_mintick(trail_price - offset_price)
-            new_stop = round_to_mintick((high if fold_extreme else close) - offset_price)
+                order.trail_stop = round_to_tick(trail_price - offset_price)
+            new_stop = round_to_tick((high if fold_extreme else close) - offset_price)
             if order.trail_stop is None or new_stop > order.trail_stop:
                 order.trail_stop = new_stop
         elif order.sign > 0:
@@ -4153,8 +4196,8 @@ class SimPosition(PositionBase):
                 if close > trail_price:
                     return
                 order.trail_triggered = True
-                order.trail_stop = round_to_mintick(trail_price + offset_price)
-            new_stop = round_to_mintick((low if fold_extreme else close) + offset_price)
+                order.trail_stop = round_to_tick(trail_price + offset_price)
+            new_stop = round_to_tick((low if fold_extreme else close) + offset_price)
             if order.trail_stop is None or new_stop < order.trail_stop:
                 order.trail_stop = new_stop
 
@@ -4316,7 +4359,7 @@ class SimPosition(PositionBase):
         margin = mvs * margin_ratio
         available_funds = equity - margin
 
-        # From 1e7 account-currency units of equity upward the margin-call
+        # From 1e9 equity ticks upward (see _in_tick_regime) the margin-call
         # trigger is an integer-tick comparison on the STRICT side: it fires
         # once the truncated equity tick-count no longer covers the required
         # margin rounded half-up to a tick, even while the float difference
@@ -4329,9 +4372,13 @@ class SimPosition(PositionBase):
         # available funds +0.0132 USD at the bar low, yet TV liquidated one
         # whole contract — the margin rounded up to the next multiple of 10
         # ticks while the equity truncated 4 ticks below it; the open and
-        # high of the same bar stayed on grid and passed).
+        # high of the same bar stayed on grid and passed). The cover is sized
+        # from the same tick shadow on CAPITALCOM:EURUSD 30m, where 1e5 USD is
+        # already 1e10 ticks: Trailing Take Profit Trailing Stop Loss
+        # 2025-12-22 08:00 UTC liquidated 13 x 4 lots (1.64204 USD tick shortfall
+        # / 1.17289), where the float shortfall gives 14.00025 lots.
         mintick = syminfo.mintick
-        big_equity = equity >= 1e7 and mintick and mintick > 0
+        big_equity = _in_tick_regime(equity, mintick)
         big_margin = False
         equity_ticks = 0.0
         margin_ticks = 0.0
@@ -4808,16 +4855,20 @@ class SimPosition(PositionBase):
 
         equity = self.equity if base_equity is None else base_equity
         margin_needed = new_qty * fill_price * pv * margin_ratio
-        # From 1e7 account-currency units of equity upward TV decides the fill
-        # with an integer-tick comparison on the PERMISSIVE side: the entry
-        # fills while the equity rounded half-up to a tick still covers the
-        # truncated tick-count of the required margin — a sub-tick shortfall
-        # fills and the bar-open margin-call path then trims the position (a
-        # sub-lot shortfall liquidates one whole contract). Measured on
-        # BINANCE:BTCUSDT 30m: Hybrid 2025-06-12 22:30 (shortfall 0.0076 USD,
-        # 0.76 tick) FILLED + 1-contract MC at the open, while one-shot
-        # initial_capital replicas 1.00 and 1.81 ticks short both REJECTED.
-        # Below the 1e7 gate TV rejects on a strict "margin exceeds equity":
+        # In the tick regime (see _in_tick_regime) TV decides the fill on the
+        # 10-significant-digit money grid, on the PERMISSIVE side (see
+        # _fill_margin_refused): a shortfall inside the grid fills and the
+        # margin-call path then trims the position (a sub-lot shortfall
+        # liquidates one whole contract). Measured on BINANCE:BTCUSDT 30m, where
+        # the grid unit is one tick from 1e7 USD: Hybrid 2025-06-12 22:30
+        # (shortfall 0.0076 USD, 0.76 tick) FILLED + 1-contract MC at the open,
+        # while one-shot initial_capital replicas 1.00 and 1.81 ticks short both
+        # REJECTED. Measured on BYBIT:WIFUSDT.P 30m (mintick 1e-4, equity 1e6
+        # USD = 1e10 ticks, grid unit 10 ticks): all ten entries the
+        # creation-time gate admitted with the equity 0.1 to 1.9 ticks under the
+        # cost filled at an open equal to the close; a one-tick comparison
+        # refuses the 1.9-tick one, the float comparison all ten.
+        # Below the tick regime TV rejects on a strict "margin exceeds equity":
         # a percent_of_equity entry sized at the signal close fills at the next
         # open, so a positive shortfall means the fill price rose above the
         # sizing price and the position no longer fits — TV rejects it (there is
@@ -4830,8 +4881,8 @@ class SimPosition(PositionBase):
         # error over a full run stays ~1e-13 relative, so 1e-11 separates real
         # overages from noise.
         mintick = syminfo.mintick
-        if equity >= 1e7 and mintick and mintick > 0:
-            return math.floor(equity / mintick + 0.5) < math.floor(margin_needed / mintick)
+        if _in_tick_regime(equity, mintick):
+            return _fill_margin_refused(equity, margin_needed)
         return margin_needed - equity > abs(equity) * 1e-11
 
     def _cancel_same_bar_reversal_closes(self, entry_order: Order) -> None:
@@ -4964,7 +5015,7 @@ class SimPosition(PositionBase):
                 return False
             # Long limit order (size > 0) triggers when price falls to limit level
             if order.size > 0 and (trigger := self._limit_trigger(order)) >= self.l:
-                p = min(self._leg_start, trigger)
+                p = self._limit_fill_from(order, self._leg_start, trigger)
                 order.filled_by_type = 'profit'
                 self.fill_order(order, p)
                 return True
@@ -4975,16 +5026,17 @@ class SimPosition(PositionBase):
 
         Only an order that became active mid-bar can still be pending here — an
         exit whose entry filled on an earlier leg. The segment starts at the
-        bar's high, so fills land exactly at the trigger price (no open-gap
+        bar's high, so fills land exactly at the level (no open-gap
         clamp like :meth:`_check_low` applies).
         """
         if self._exit_awaits_entry(order):
             return False
         # Long limit (buy back) triggers when price falls to the limit level
         if (order.limit is not None and order.size > 0
-                and (trigger := self._close_leg_trigger(order, False, False)) >= self.c):
+                and self._verified(order, level := self._close_leg_trigger(order, False, False))
+                >= self.c):
             order.filled_by_type = 'profit'
-            self.fill_order(order, trigger)
+            self.fill_order(order, level)
             return True
         # Sell stop triggers when price falls to the stop level
         if (order.stop is not None and order.size < 0
@@ -5075,11 +5127,78 @@ class SimPosition(PositionBase):
         assert stop is not None
         return stop - self._trigger_shift(order, True)
 
-    def _limit_trigger(self, order: Order) -> float:
-        """Bid-side price at which the limit level of ``order`` triggers."""
+    @staticmethod
+    def _limit_pass(order: Order) -> float:
+        """How far the price must trade past a limit level before the limit fills.
+
+        ``backtest_fill_limits_assumption = N`` makes a limit fill only once the
+        market moved N ticks past its level in the favourable direction.
+        MEASURED on TradingView (CAPITALCOM:EURUSD 30m, 2026-12-16, N = 0..3,
+        8122 one-bar limit orders each, entries and ``strategy.exit`` take-profits,
+        no exception): with T the level moved N ticks in the favourable direction,
+        an open at or past T fills at the open, a path reaching T (T included)
+        fills at the limit level, and a price past the level by fewer than N
+        ticks fills nothing -- an open 1..N-1 ticks past the level is no gap
+        fill, the path must still reach T.
+
+        :param order: A limit order (or an order with a limit leg).
+        :return: The signed offset from the level to T: negative for a buy limit,
+            positive for a sell limit, zero when the assumption is off.
+        """
+        ticks = lib._script.backtest_fill_limits_assumption
+        if not ticks:
+            return 0.0
+        offset = syminfo.mintick * ticks
+        return -offset if order.size > 0.0 else offset
+
+    def _verified(self, order: Order, price: float) -> float:
+        """The price at which a limit whose level sits at ``price`` is verified.
+
+        The level moved by :meth:`_limit_pass`, back on the tick grid when it
+        lands within 1e-4 tick of it (the bar prices are grid prices, so a level
+        exactly N ticks from the low is reached, as TradingView reaches it in
+        every measured case; see :func:`_price_round` for the 1e-4 width).
+
+        :param order: The limit order.
+        :param price: Its bid-side level (or a price in the same space).
+        :return: The verification threshold, ``price`` itself when the
+            assumption is off.
+        """
+        offset = self._limit_pass(order)
+        if not offset:
+            return price
+        return _snap_to_tick(price + offset)
+
+    def _limit_level(self, order: Order) -> float:
+        """Bid-side price a limit fills at when the path reaches its trigger."""
         limit = order.limit
         assert limit is not None
         return limit - self._trigger_shift(order, False)
+
+    def _limit_trigger(self, order: Order) -> float:
+        """Bid-side price at which the limit level of ``order`` triggers.
+
+        It is the level itself unless ``backtest_fill_limits_assumption`` asks
+        for verification (see :meth:`_limit_pass`); the fill price stays the
+        level (:meth:`_limit_level`) or a gapping open (:meth:`_limit_fill_from`).
+        """
+        return self._verified(order, self._limit_level(order))
+
+    def _limit_fill_from(self, order: Order, start: float, trigger: float) -> float:
+        """Fill price of a limit the leg starting at ``start`` reached at ``trigger``.
+
+        A leg that starts at or past the trigger (the bar or sub-bar open gapped
+        through it) fills at its start; otherwise the limit fills at its level.
+        Without verification this is the start clamped to the level.
+
+        :param order: The limit order that triggered.
+        :param start: Price the leg started at.
+        :param trigger: The order's :meth:`_limit_trigger`.
+        :return: The bid-side fill price.
+        """
+        if (start <= trigger) if order.size > 0.0 else (start >= trigger):
+            return start
+        return self._limit_level(order)
 
     def _close_leg_trigger(self, order: Order, stop: bool, rising: bool) -> float:
         """Bid-side trigger price of an order on the closing leg of the walk.
@@ -5178,8 +5297,8 @@ class SimPosition(PositionBase):
             so the next pass stands where TradingView's re-execution does.
         """
         # We need to round to the nearest tick to get the same results as in TradingView.
-        # ``lib.math.round_to_mintick`` is inlined here (this preamble runs every bar):
-        # OHLC are always plain floats at this point, so its NA branch is dead code.
+        # ``lib.math._round_to_tick_grid`` is inlined here (this preamble runs every bar):
+        # OHLC are always plain floats at this point.
         # The expression shape must stay ``int(x / mintick + 0.5) * minmove / pricescale``
         # (left to right) — see the bit-parity note in ``lib/math.py``.
         mintick = syminfo.mintick
@@ -5496,7 +5615,7 @@ class SimPosition(PositionBase):
             # notion, so that branch keeps reading the open itself.
             fill_price = self._market_fill_price
             if gap_trigger == 'limit' and order.limit is not None:
-                limit = self._limit_trigger(order)
+                limit = self._limit_level(order)
                 fill_price = (max(limit, self._market_fill_price) if order.size < 0
                               else min(limit, self._market_fill_price))
             elif script.slippage > 0:
@@ -5936,7 +6055,7 @@ class SimPosition(PositionBase):
                 # The checkpoint at the position's FAVORABLE extreme runs
                 # before this leg's fills. Under the float trigger it is a
                 # no-op (available funds only improve toward the favorable
-                # side at margin <= 100%), but the >=1e7 integer-tick trigger
+                # side at margin <= 100%), but the tick-regime integer trigger
                 # can trip there: TV liquidated one contract of a LONG at
                 # H=120300 (Hybrid 2025-10-02 16:00) before the exit limit at
                 # 120290.7 — lower on the same leg — filled the rest.
@@ -6527,7 +6646,7 @@ class SimPosition(PositionBase):
             that index — the same bookkeeping the assumed path uses for its own
             nodes, over sub-bar indexes here.
         """
-        # ``lib.math.round_to_mintick`` inlined — sub-bar OHLC are plain floats, and
+        # ``lib.math._round_to_tick_grid`` inlined — sub-bar OHLC are plain floats, and
         # this runs per sub-bar. Expression shape must stay left-to-right (see the
         # bit-parity note in ``lib/math.py``).
         mintick = syminfo.mintick
@@ -6791,6 +6910,8 @@ def _book_commission(booking: list, qty: float, price: float,
         # ``price * fx * pct / 100`` misses four.
         # Without conversion the rate is the double of the exact decimal
         # price*pct product and takes no rounding of its own (CommProbe1/3/4).
+        # The price in that product is the fill's TICK COUNT in decimal (see
+        # _commission_price), not the materialized double's repr.
         # The caller sampled pv on this bar, but a non-converting run takes the
         # identity latch in _account_point_value and never refreshes _conv_safe --
         # in a process running several scripts that global can still hold the rate
@@ -6801,7 +6922,8 @@ def _book_commission(booking: list, qty: float, price: float,
             rate = price * fx * (commission_value / 100.0)
         else:
             try:
-                rate = float(Decimal(repr(price)) * Decimal(repr(commission_value)) * _DEC_CENT)
+                rate = float(_commission_price(price) * Decimal(repr(commission_value))
+                             * _DEC_CENT)
             except _InvalidOperation:
                 raise _decimal_error('_book_commission', _WHY_INFINITY_TIMES_ZERO) from None
         pointvalue = syminfo.pointvalue
@@ -6813,6 +6935,36 @@ def _book_commission(booking: list, qty: float, price: float,
     else:
         total = _round_cash(commission_value * qty_total)
     return _apply_booking(booking, total, qty_total)
+
+
+def _commission_price(price: float) -> Decimal:
+    """
+    The decimal value of a fill price that a percent commission rate is taken of.
+
+    :param price: The fill price
+    :return: The price's tick count times the mintick, in decimal, when the price is a
+             snapped tick price; otherwise the double's shortest repr
+    """
+    # TV books a fill as a tick count (see _tick_snap) and prices its percent
+    # commission on that count's decimal value. A snapped double can sit an ULP
+    # off its shortest decimal: CAPITALCOM:EURUSD 1.0509 plus one tick of
+    # slippage is 105093 * 0.00001 = 1.0509300000000001, whose repr carries the
+    # dirt into the rate (0.0007881975000000001). Measured on the wild "Acrypto
+    # - Weighted Strategy" (CAPITALCOM:EURUSD 30m, percent commission 0.075,
+    # one tick of slippage): its 2025-02-26 08:30 reversal of 1881 contracts at
+    # that price books 0.0007881975 * 1881 = 1.4825994974999999 -> 1.482599497
+    # on TV, while the dirty rate lands on the tie 1.4825994975 and rounds up
+    # to 1.482599498. With the tick decimal and the double split of
+    # _apply_booking, TV's plotted netprofit, grossprofit and grossloss reproduce
+    # on 24381 of 24381 bars (1893, 3041 and 1893 with the repr; the split alone
+    # does not move them). A price read straight from the bars is already its
+    # shortest decimal, and an off-grid price keeps its repr.
+    mintick = syminfo.mintick
+    if mintick > 0.0 and math.isfinite(price):
+        ticks = math.floor(price / mintick + 0.5)
+        if ticks * mintick == price:
+            return Decimal(ticks) * Decimal(repr(mintick))
+    return Decimal(repr(price))
 
 
 def _book_flat_commission(booking: list, qty: float, commission_value: float) -> float:
@@ -6882,24 +7034,28 @@ def _apply_booking(booking: list, total: float, qty_total: float) -> float:
     if len(booking[2]) == 1 and booking[2][0] == qty_total:
         target = total
     else:
-        # The split is decimal division rounded straight to the cash grid, over
-        # the legs' exact lot counts (see _split_lots): a double quotient falls a
-        # hair short of a split-half tie and misrounds it down (Acrypto -
-        # Weighted Strategy 2026-06-30, a perfect half-half reversal; no probe
-        # order distinguishes the two).
-        total_dec = Decimal(repr(total))
+        # A leg's share is the DOUBLE ``total * (leg_lots / total_lots)`` over the
+        # legs' exact lot counts (see _split_lots), rounded to the cash grid; the
+        # shares add up in decimal. The lot ratio comes first, so a half-half
+        # reversal scales by exactly 0.5 and keeps a split-half tie a tie (Acrypto
+        # - Weighted Strategy on BINANCE:BTCUSDT 30m, 2026-06-30). Measured on the
+        # same script on CAPITALCOM:EURUSD 30m: the 2025-03-20 09:30 reversal of
+        # 8753 + 8831 lots splits 1.429671516 into the exact decimal ties
+        # 0.71166485325 and 0.71800666275, and TV books 0.7116648533 and
+        # 0.7180066627, which is what the doubles 0.7116648532500001 and
+        # 0.7180066627499999 round to. A decimal split rounds both up and leaves
+        # grossloss 1e-10 high for the rest of the run; ``total * leg / total``
+        # misses the BTC half-half tie and breaks from 2025-01-29.
         legs_dec, qty_dec = _split_lots(booking[2], qty_total)
+        if qty_dec.is_zero():
+            raise _decimal_error('_apply_booking', _WHY_DIVISION_BY_ZERO)
+        total_lots = float(qty_dec)
         target_dec = Decimal(0)
         for leg_dec in legs_dec:
-            try:
-                share = _SPLIT_CTX.multiply(total_dec, leg_dec)
-            except _InvalidOperation:
-                raise _decimal_error('_apply_booking', _WHY_INFINITY_TIMES_ZERO) from None
-            try:
-                target_dec += _CASH_CTX.divide(share, qty_dec)
-            except (_DivisionByZero, _InvalidOperation):
-                raise _decimal_error('_apply_booking', _WHY_DIVISION_BY_ZERO if qty_dec.is_zero()
-                                     else _WHY_SPECIAL) from None
+            share = total * (float(leg_dec) / total_lots)
+            if share != share and total == total:
+                raise _decimal_error('_apply_booking', _WHY_INFINITY_TIMES_ZERO)
+            target_dec += Decimal(repr(_round_cash(share)))
         target = float(target_dec)
     # The increment is a decimal difference: a double one leaves dirt past the
     # cash grid (0.7487854999000001) that the next share rounding trips over.
@@ -6966,7 +7122,7 @@ def _tick_snap(price: float) -> float:
     # and 2840 of 2840 closedtrades.exit_price values reproduce with
     # `round(price / mintick) * mintick`, and closedtrades.profit is exactly
     # `size * (exit - entry)` on those snapped prices. The algebraically equal
-    # `ticks * minmove / pricescale` form (what round_to_mintick uses) misses
+    # `ticks * minmove / pricescale` form (what `lib.math._round_to_tick_grid` uses) misses
     # 438 of the 3408.
     if not (price == price):  # is_na_arg
         return price
@@ -7172,11 +7328,30 @@ def _qty_percent_round(qty: float, cap: float) -> float:
 
 
 # noinspection PyShadowingNames
+def _snap_to_tick(price: float) -> float:
+    """Put a price that lies within 1e-4 tick of the tick grid exactly on it.
+
+    The grid price is built as ``ticks * minmove / pricescale``, the form the bar
+    prices are rounded to, so the two compare equal; a price farther off the grid
+    is returned unchanged.
+
+    :param price: The price to snap.
+    :return: The grid price, or ``price`` itself.
+    """
+    pricescale = syminfo.pricescale
+    minmove = syminfo.minmove
+    tick_count = price * pricescale / minmove
+    ticks = round(tick_count)
+    if abs(tick_count - ticks) < 1e-4:
+        return ticks * minmove / pricescale
+    return price
+
+
 def _price_round(price: PyneFloat, direction: int | float) -> PyneFloat:
     """
     Round price to the nearest tick (floor if direction < 0, ceil otherwise)
 
-    Uses `minmove / pricescale` (matches `lib.math.round_to_mintick`), so symbols
+    Uses `minmove / pricescale` (matches `lib.math._round_to_tick_grid`), so symbols
     with `minmove != 1` (e.g. QM1!: pricescale=1000, minmove=25, tick=0.025) snap
     to the actual tick grid instead of `1 / pricescale`.
 
@@ -7776,6 +7951,38 @@ def _price_f32_offset_k(price: float) -> int:
     return 0
 
 
+def _in_tick_regime(money: float, mintick: float) -> bool:
+    """Tell whether TV judges an account-currency amount on the integer tick grid.
+
+    TV's big-money checks switch from float comparisons to integer tick counts
+    at an equity of 1e9 ticks or 1e7 account units; on BINANCE:BTCUSDT 30m
+    (mintick 0.01), where the switch was bracketed in (9.0e8, 1.01e9] ticks, the
+    two readings coincide. CAPITALCOM:EURUSD 30m (mintick 1e-5, 1e5 USD is
+    already 1e10 ticks) separates them for two checks, both of which switch on
+    TICKS:
+
+    - the creation-time margin check: UT Bot v2 - ATR Trailing Stop,
+      2026-02-19 15:00 UTC, refused a reversal's opening leg whose float cost
+      stayed 3.7e-5 USD inside the equity (cost 10909734336 ticks, rounded to
+      10909734340 on the 10-tick grid, equity 10909734339.7 ticks; see
+      :func:`_tick_gate_admits`);
+    - the margin-call trigger and cover: Trailing Take Profit Trailing Stop
+      Loss, 2025-12-22 08:00 UTC, liquidated 13 x 4 lots from the tick
+      shortfall where the float shortfall gives 14.
+
+    The money-sized entry gate (:func:`_judge_money_entry`) stays on its money
+    threshold: switched to ticks it lifts a 20% percent_of_equity entry of
+    Nadaraya-Watson Envelope Strategy (Non-Repainting) Log Scale (2025-11-27
+    19:30 UTC) to 173560.0 contracts where TV sizes 173559.9. The fill-time
+    check has no EURUSD witness either way and stays as measured on BTC.
+
+    :param money: The amount in account currency
+    :param mintick: The instrument's tick size
+    :return: True when the amount reaches 1e9 ticks
+    """
+    return mintick > 0.0 and money / mintick >= 1e9
+
+
 def _gate_entry_lots(equity_ticks: float, lots: int, rfactor: float,
                      unit_cost: float, mintick: float, price: float) -> int | None:
     """Judge an entry of ``lots`` lots against TV's big-money margin gate.
@@ -7808,6 +8015,16 @@ def _gate_entry_lots(equity_ticks: float, lots: int, rfactor: float,
     k=5 close 69,826..69,980 and k=7 close 97,849..97,912; per-contract
     inflation windows intersect in (4.9975e-6, 5.0555e-6]).
 
+    The sub-1e5 constant is applied only at mintick 0.01, where it was
+    measured and where a USD and a tick constant coincide: on
+    CAPITALCOM:EURUSD 30m (mintick 1e-5) 5e-6 USD per contract is 0.5 tick,
+    which would reject the 2025-01-03 first entry of UT Bot v2 - ATR Trailing
+    Stop that TV fills.
+
+    This is the gate of the money-sized entry (:func:`_judge_money_entry`).
+    The creation-time check of an order runs :func:`_tick_gate_admits`, whose
+    probes this law reproduces only in part.
+
     :param equity_ticks: Raw equity tick count (equity / mintick)
     :param lots: Entry size in lot units
     :param rfactor: Lots per contract (``syminfo._size_round_factor``)
@@ -7828,8 +8045,10 @@ def _gate_entry_lots(equity_ticks: float, lots: int, rfactor: float,
     # 8 * k < 75 * frac, where price = frac * 2^exp (frac in [0.5, 1)).
     # Magnitude: 2^-31 relative for closes >= 1e5; below 1e5 an absolute
     # 5e-6 account currency per contract instead, and the down-step loses
-    # its delta guard (probe census 2026-07-30/31, 378/378 reproduced).
-    if k_off and 8.0 * k_off < 75.0 * math.frexp(price)[0]:
+    # its delta guard (probe census 2026-07-30/31, 378/378 reproduced). The
+    # sub-1e5 constant is only applied at the mintick it was measured on.
+    if (k_off and 8.0 * k_off < 75.0 * math.frexp(price)[0]
+            and (price >= 1e5 or mintick == 0.01)):
         if price >= 1e5:
             inflated = cost * (1.0 + 2.0 ** -31)
             delta = _GATE_DOWN_STEP_DELTA
@@ -7850,7 +8069,118 @@ def _gate_entry_lots(equity_ticks: float, lots: int, rfactor: float,
     return lots - 1
 
 
-# noinspection PyProtectedMember
+# noinspection PyShadowingNames
+def _tick_gate_admits(equity: float, lots: int, rfactor: float, point_value: float,
+                      margin_ratio: float, mintick: float, close: float,
+                      exec_price: float) -> bool:
+    """Judge an entry against TV's creation-time margin gate of the tick regime.
+
+    TV works on 10 significant decimal digits (the grid of
+    :func:`_sig10_money`) and admits the entry when the raw equity reaches the
+    larger of two thresholds, both inclusive:
+
+    - the required margin at the CLOSE, rounded half-up to its grid unit;
+    - the position value at the EXECUTION price (the close plus the slippage
+      of a market order), moved by half of that price's own
+      10-significant-digit unit per contract, floored to its grid, plus half a
+      grid unit, and only then multiplied by the margin ratio.
+
+    The move is upward when the execution price is not the double of its own
+    tick product (``round(price / mintick) * mintick != price``) and downward
+    when it is. So without slippage, on a tick-product close an entry fills
+    with an equity below its cost whenever the cost's grid residue is under
+    half a unit and under the move, and needs half a unit more when the
+    residue lies between the move and half a unit. With slippage a long is
+    judged by the second threshold alone, and a short by the first, which the
+    equity of a short sized for its own execution price never reaches.
+
+    Measured on TradingView with market entries of an explicit qty, 4697 of
+    4697 attempts over fourteen probes:
+
+    - CAPITALCOM:EURUSD 30m (mintick 1e-5, prices 1.02 to 1.18), 100% margin:
+      2530 attempts over value decades 1e9, 1e10 and 1e11 ticks, the last 375
+      predicted before they ran;
+    - the same chart at 50% margin, longs and shorts (329), and with a
+      slippage of 3 ticks (336: the execution price is the correctly rounded
+      decimal of close plus slippage, not their float sum);
+    - BINANCE:DOGEUSDT 30m (mintick 1e-5, prices 0.05 to 0.25, two price
+      decades, 0.001 lots): 288;
+    - BINANCE:BTCUSDT 30m (mintick 0.01): 284 below 1e5 and 313 above it;
+    - predicted before they ran: BYBIT:WIFUSDT.P 30m (mintick 1e-4, prices
+      0.1 to 0.27) 212, BINANCE:LTCUSDT 30m (prices 31 to 75) 191 and
+      BINANCE:ETHUSDT 30m (prices 1280 to 2800) 214.
+
+    The float32 membership and the 2^-31 inflation the money-sized gate
+    (:func:`_gate_entry_lots`) was fitted with score 222 of 284 and 266 of 313
+    on the two BTC probes. Not measured: a point value other than 1 (taken as
+    part of the value), margin ratios other than 1 and 0.5, and resting
+    orders.
+
+    :param equity: The raw equity in account currency
+    :param lots: Entry size in lot units
+    :param rfactor: Lots per contract (``syminfo._size_round_factor``)
+    :param point_value: Account-currency value of one contract per unit of price
+    :param margin_ratio: Required margin as a fraction of the position value
+    :param mintick: Tick size
+    :param close: The bar close the order is placed on
+    :param exec_price: The price the order would execute at now
+    :return: True when the entry may open
+    """
+    qty = lots / rfactor
+    exec_tick = round(exec_price / mintick) * mintick
+    margin = qty * (round(close / mintick) * mintick * (point_value * margin_ratio))
+    value = qty * (exec_tick * point_value)
+    if not (0.0 < margin < math.inf and 0.0 < value < math.inf):
+        return equity >= margin
+    cost = Decimal(repr(margin))
+    rounded = cost.quantize(Decimal(1).scaleb(cost.adjusted() - 9), rounding=ROUND_HALF_UP)
+    worth = Decimal(repr(value))
+    grid_exp = worth.adjusted() - 9
+    move = (Decimal(repr(qty)) * Decimal(repr(point_value))
+            * Decimal(5).scaleb(Decimal(repr(exec_tick)).adjusted() - 10))
+    moved = worth + move if exec_tick != exec_price else worth - move
+    raised = ((moved.quantize(Decimal(1).scaleb(grid_exp), rounding=ROUND_FLOOR)
+               + Decimal(5).scaleb(grid_exp - 1)) * Decimal(repr(margin_ratio)))
+    return equity >= max(float(rounded), float(raised))
+
+
+# noinspection PyShadowingNames
+def _gate_exec_price(close: float, slippage_ticks: float, mintick: float) -> float:
+    """Price a market order would execute at now, for :func:`_tick_gate_admits`.
+
+    It is the DECIMAL sum of the close and the slippage. Their float sum can
+    sit one ulp off the double TV holds, which flips the gate's tick-product
+    test: on CAPITALCOM:EURUSD 30m with a slippage of 3 ticks the float sum
+    misjudges 9 of 168 long attempts the decimal sum gets right.
+
+    :param close: The bar close
+    :param slippage_ticks: Signed slippage in ticks (positive for a long)
+    :param mintick: Tick size
+    :return: The correctly rounded double of the decimal sum
+    """
+    return float(Decimal(repr(close)) + Decimal(repr(slippage_ticks)) * Decimal(repr(mintick)))
+
+
+# noinspection PyShadowingNames
+def _fill_margin_refused(equity: float, margin: float) -> bool:
+    """Whether TradingView refuses a fill whose position needs ``margin``, in the tick regime.
+
+    Both sides go to the grid of the margin's 10th significant digit, the equity
+    rounded half up and the margin floored: the fill is refused only when the
+    equity is a whole grid unit short.
+
+    :param equity: The equity the fill is margined against
+    :param margin: The margin the position needs after the fill
+    :return: True when the fill is refused
+    """
+    if not (0.0 < equity < margin < math.inf):
+        return margin > equity
+    need = Decimal(repr(margin))
+    unit = Decimal(1).scaleb(need.adjusted() - 9)
+    return (Decimal(repr(equity)).quantize(unit, rounding=ROUND_HALF_UP)
+            < need.quantize(unit, rounding=ROUND_FLOOR))
+
+
 def _judge_money_entry(size: float, price: float, market: bool = False,
                        money: float | None = None) -> float:
     """Apply TV's big-money sizing and margin gate to a money-sized entry.
@@ -7886,8 +8216,9 @@ def _judge_money_entry(size: float, price: float, market: bool = False,
     entry cancels at placement even when the fill open would fit (measured:
     the Gaussian Channel razor cancel and the 2025-01-02 19:30 flat100 probe
     cancel, where the open HAD gapped down far enough) — which is how the
-    Gaussian Channel corpus divergence resolves. Above 1e7 that check is the
-    big-money gate itself, and a reversal it rejects keeps its closing leg
+    Gaussian Channel corpus divergence resolves. In the tick regime
+    (:func:`_in_tick_regime`) that check is the big-money gate itself, and a
+    reversal it rejects keeps its closing leg
     (see :func:`_suppress_opening_leg`).
 
     :param size: Signed floor-sized quantity in contracts
@@ -8166,14 +8497,15 @@ def entry(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
             # Margin/equity are in account currency — convert via pointvalue.
             pv = _account_point_value()
             margin_needed = abs(size) * check_price * pv * margin_ratio
-            # From 1e7 account-currency units of equity upward TV runs this
-            # creation-time check as the quantized big-money gate (see
-            # _gate_entry_lots): the order is cancelled unless the equity tick
-            # count reaches the grid threshold of the required margin. A
-            # money-sized market entry already passed _judge_money_entry, and
-            # its granted cost always clears this equity-side gate at 100%
-            # margin; explicit-qty and resting orders are judged here (the
-            # placement estimate — price-based orders re-size at fill).
+            # From 1e9 equity ticks upward (see _in_tick_regime) TV runs this
+            # creation-time check as a quantized gate (see _tick_gate_admits):
+            # the order is cancelled unless the equity reaches the grid
+            # threshold of the required margin. A money-sized market entry
+            # already passed _judge_money_entry and is judged here once more;
+            # the two gates were measured apart, and no corpus row shows this
+            # one refusing a size the other granted. Explicit-qty and resting
+            # orders are judged only here (the placement estimate —
+            # price-based orders re-size at fill).
             # Measured on BINANCE:BTCUSDT 30m: Hybrid 2025-08-25 05:00
             # (equity 18.58M, surplus 0.19 tick) was rejected on TV and
             # refilled one bar later; MAB corpus entries at 1.06M/1.32M
@@ -8182,17 +8514,19 @@ def entry(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
             # The tick grid below divides an account-currency equity by the SYMBOL's
             # mintick. That was measured on a chart whose quote currency is the account
             # currency, so the mismatch never showed; with an account rate != 1 the grid's
-            # unit is undefined. The gate only engages above 1e7 equity, so this is left
-            # as measured rather than guessed at.
+            # unit is undefined. Converted accounts are left as measured rather than
+            # guessed at.
             mintick = syminfo.mintick
-            if equity >= 1e7 and mintick and mintick > 0:
+            if _in_tick_regime(equity, mintick):
                 rfactor = syminfo._size_round_factor  # noqa
                 lots = round(abs(size) * rfactor)
-                unit_margin = check_price * pv * margin_ratio
                 if lots > 0:
-                    granted = _gate_entry_lots(equity / mintick, lots, rfactor,
-                                               unit_margin, mintick, check_price)
-                    if granted != lots:
+                    gate_price = position.c
+                    if script.slippage and limit is None and stop is None:
+                        gate_price = _gate_exec_price(
+                            position.c, script.slippage * direction_sign, mintick)
+                    if not _tick_gate_admits(equity, lots, rfactor, pv, margin_ratio,
+                                             mintick, position.c, gate_price):
                         # The gate refuses to OPEN, which for a reversal is not
                         # the same as cancelling: the closing leg lives on.
                         _suppress_opening_leg(position, id, direction_sign,

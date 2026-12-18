@@ -92,7 +92,7 @@ def sync_detailed(
     days: GetAdsReportPdfDays | Unset = GetAdsReportPdfDays.VALUE_30,
     locale: str | Unset = "en",
 ) -> Response[Error]:
-    """One client's white-label advertising report as a PDF (za-200).
+    """One client's white-label advertising report as a PDF.
 
      Gated on `ads.view`. The same document a scheduled report e-mails: the client organisation's figures
     (and its sub-organisations') over the last `days` days, under the brand that organisation renders
@@ -133,7 +133,7 @@ def sync(
     days: GetAdsReportPdfDays | Unset = GetAdsReportPdfDays.VALUE_30,
     locale: str | Unset = "en",
 ) -> Error | None:
-    """One client's white-label advertising report as a PDF (za-200).
+    """One client's white-label advertising report as a PDF.
 
      Gated on `ads.view`. The same document a scheduled report e-mails: the client organisation's figures
     (and its sub-organisations') over the last `days` days, under the brand that organisation renders
@@ -169,7 +169,7 @@ async def asyncio_detailed(
     days: GetAdsReportPdfDays | Unset = GetAdsReportPdfDays.VALUE_30,
     locale: str | Unset = "en",
 ) -> Response[Error]:
-    """One client's white-label advertising report as a PDF (za-200).
+    """One client's white-label advertising report as a PDF.
 
      Gated on `ads.view`. The same document a scheduled report e-mails: the client organisation's figures
     (and its sub-organisations') over the last `days` days, under the brand that organisation renders
@@ -208,7 +208,7 @@ async def asyncio(
     days: GetAdsReportPdfDays | Unset = GetAdsReportPdfDays.VALUE_30,
     locale: str | Unset = "en",
 ) -> Error | None:
-    """One client's white-label advertising report as a PDF (za-200).
+    """One client's white-label advertising report as a PDF.
 
      Gated on `ads.view`. The same document a scheduled report e-mails: the client organisation's figures
     (and its sub-organisations') over the last `days` days, under the brand that organisation renders

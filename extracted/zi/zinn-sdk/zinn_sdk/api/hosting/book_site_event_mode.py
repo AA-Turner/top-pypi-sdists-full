@@ -95,10 +95,10 @@ def sync_detailed(
     slot is held first, so a server with no room for the window at that time is refused before anything
     is charged; then the window is bought as the extra of the same code (wallet credit first, then the
     saved method on `gateway`), VAT and invoice included. A website that already holds a live window, a
-    website that is not live or not on our servers, an account not in good standing (§2.46), a bad
-    start, a full server or a declined charge is `422` with a `refusal.eventMode.*` key and the slot is
-    released; a missing payment method is `422 PAYMENT_METHOD_REQUIRED` with the payment step, and the
-    slot is kept for that payment. Requires `sites.view` and `billing.payment.manage`.
+    website that is not live or not on our servers, an account not in good standing, a bad start, a full
+    server or a declined charge is `422` with a `refusal.eventMode.*` key and the slot is released; a
+    missing payment method is `422 PAYMENT_METHOD_REQUIRED` with the payment step, and the slot is kept
+    for that payment. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -137,10 +137,10 @@ def sync(
     slot is held first, so a server with no room for the window at that time is refused before anything
     is charged; then the window is bought as the extra of the same code (wallet credit first, then the
     saved method on `gateway`), VAT and invoice included. A website that already holds a live window, a
-    website that is not live or not on our servers, an account not in good standing (§2.46), a bad
-    start, a full server or a declined charge is `422` with a `refusal.eventMode.*` key and the slot is
-    released; a missing payment method is `422 PAYMENT_METHOD_REQUIRED` with the payment step, and the
-    slot is kept for that payment. Requires `sites.view` and `billing.payment.manage`.
+    website that is not live or not on our servers, an account not in good standing, a bad start, a full
+    server or a declined charge is `422` with a `refusal.eventMode.*` key and the slot is released; a
+    missing payment method is `422 PAYMENT_METHOD_REQUIRED` with the payment step, and the slot is kept
+    for that payment. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -174,10 +174,10 @@ async def asyncio_detailed(
     slot is held first, so a server with no room for the window at that time is refused before anything
     is charged; then the window is bought as the extra of the same code (wallet credit first, then the
     saved method on `gateway`), VAT and invoice included. A website that already holds a live window, a
-    website that is not live or not on our servers, an account not in good standing (§2.46), a bad
-    start, a full server or a declined charge is `422` with a `refusal.eventMode.*` key and the slot is
-    released; a missing payment method is `422 PAYMENT_METHOD_REQUIRED` with the payment step, and the
-    slot is kept for that payment. Requires `sites.view` and `billing.payment.manage`.
+    website that is not live or not on our servers, an account not in good standing, a bad start, a full
+    server or a declined charge is `422` with a `refusal.eventMode.*` key and the slot is released; a
+    missing payment method is `422 PAYMENT_METHOD_REQUIRED` with the payment step, and the slot is kept
+    for that payment. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -214,10 +214,10 @@ async def asyncio(
     slot is held first, so a server with no room for the window at that time is refused before anything
     is charged; then the window is bought as the extra of the same code (wallet credit first, then the
     saved method on `gateway`), VAT and invoice included. A website that already holds a live window, a
-    website that is not live or not on our servers, an account not in good standing (§2.46), a bad
-    start, a full server or a declined charge is `422` with a `refusal.eventMode.*` key and the slot is
-    released; a missing payment method is `422 PAYMENT_METHOD_REQUIRED` with the payment step, and the
-    slot is kept for that payment. Requires `sites.view` and `billing.payment.manage`.
+    website that is not live or not on our servers, an account not in good standing, a bad start, a full
+    server or a declined charge is `422` with a `refusal.eventMode.*` key and the slot is released; a
+    missing payment method is `422 PAYMENT_METHOD_REQUIRED` with the payment step, and the slot is kept
+    for that payment. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

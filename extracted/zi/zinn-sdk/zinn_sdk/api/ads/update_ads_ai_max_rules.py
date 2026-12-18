@@ -87,7 +87,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsAiMaxRulesBody,
 ) -> Response[AdsAiMax | Error]:
-    """Set the customer's own AI Max guard rules; a rule sent as null is Reset to recommended (za-204).
+    """Set the customer's own AI Max guard rules; a rule sent as null is Reset to recommended.
 
      Gated on `ads.manage` and written to the organisation's activity log. `rules` is merged over the
     stored rules; a key sent as `null` returns to its Recommended value and `"rules": null` resets every
@@ -123,7 +123,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UpdateAdsAiMaxRulesBody,
 ) -> AdsAiMax | Error | None:
-    """Set the customer's own AI Max guard rules; a rule sent as null is Reset to recommended (za-204).
+    """Set the customer's own AI Max guard rules; a rule sent as null is Reset to recommended.
 
      Gated on `ads.manage` and written to the organisation's activity log. `rules` is merged over the
     stored rules; a key sent as `null` returns to its Recommended value and `"rules": null` resets every
@@ -154,7 +154,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsAiMaxRulesBody,
 ) -> Response[AdsAiMax | Error]:
-    """Set the customer's own AI Max guard rules; a rule sent as null is Reset to recommended (za-204).
+    """Set the customer's own AI Max guard rules; a rule sent as null is Reset to recommended.
 
      Gated on `ads.manage` and written to the organisation's activity log. `rules` is merged over the
     stored rules; a key sent as `null` returns to its Recommended value and `"rules": null` resets every
@@ -188,7 +188,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UpdateAdsAiMaxRulesBody,
 ) -> AdsAiMax | Error | None:
-    """Set the customer's own AI Max guard rules; a rule sent as null is Reset to recommended (za-204).
+    """Set the customer's own AI Max guard rules; a rule sent as null is Reset to recommended.
 
      Gated on `ads.manage` and written to the organisation's activity log. `rules` is merged over the
     stored rules; a key sent as `null` returns to its Recommended value and `"rules": null` resets every

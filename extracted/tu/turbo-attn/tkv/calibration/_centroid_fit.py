@@ -82,41 +82,134 @@ from tkv.calibration._scale_policy import (  # noqa: E402,F401
 )
 from tkv.calibration._score import quantize_mse  # noqa: E402,F401
 
+#: Capture samples moved to the fit device and transformed per step. Bounds the
+#: transient beside the pool to a few MiB whatever the capture size; the sort
+#: that follows reserves more than this (``_SORT_TRANSIENT_BYTES``).
+_STREAM_CHUNK_SAMPLES = 1 << 20
 
-def _pool_for_fit_on(
-    per_run_data: list[torch.Tensor],
-    per_run_weights: list[torch.Tensor] | None,
+
+def _token_chunks(run: torch.Tensor, pd: int):
+    "Yield token slices of one (S, H, D) run of about ``_STREAM_CHUNK_SAMPLES`` padded samples."
+    step = max(1, _STREAM_CHUNK_SAMPLES // (int(run.shape[1]) * pd))
+    for start in range(0, int(run.shape[0]), step):
+        yield run[start : start + step]
+
+
+def _device_rows(chunk: torch.Tensor, pd: int, device: torch.device) -> torch.Tensor:
+    "One capture chunk as zero-padded fp32 (rows, pd) on the fit device."
+    x = chunk.to(device).float()
+    if x.shape[-1] != pd:
+        x = torch.nn.functional.pad(x, (0, pd - x.shape[-1]))
+    return x.reshape(-1, pd)
+
+
+def _channel_sqsum(runs: list[torch.Tensor], pd: int, device: torch.device) -> torch.Tensor:
+    "Per-channel sum of squares over every (token, head) row, accumulated on the fit device."
+    sq = torch.zeros(pd, dtype=torch.float64, device=device)
+    for run in runs:
+        for chunk in _token_chunks(run, pd):
+            x = _device_rows(chunk, pd, device)
+            sq += (x * x).sum(dim=0, dtype=torch.float64)
+    return sq.float().cpu()
+
+
+def _pool_samples(runs: list[torch.Tensor], pd: int) -> int:
+    return sum(int(r.shape[0]) * int(r.shape[1]) for r in runs) * pd
+
+
+def _rotated_stream(
+    runs: list[torch.Tensor],
+    *,
+    pd: int,
+    inv_s: torch.Tensor | None,
+    R: torch.Tensor,
+    num_heads: int,
+    device: torch.device,
+) -> tuple[torch.Tensor, list[torch.Tensor]]:
+    """Scale, L2-normalise and rotate (S, H, D) runs into one fp32 stream on ``device``.
+
+    The capture moves to the device a chunk at a time from wherever it lives (a
+    file mapping, host or device memory) and all arithmetic runs there: the
+    stream is the only full-size allocation, so neither host copies nor host
+    CPU time scale with the capture. Returns the stream and a view per run.
+    """
+    out = torch.empty(_pool_samples(runs, pd), dtype=torch.float32, device=device)
+    R = R.to(device)
+    scale = None if inv_s is None else inv_s.to(device).view(1, pd)
+    per_run, at = [], 0
+    for run in runs:
+        start = at
+        for chunk in _token_chunks(run, pd):
+            x = _device_rows(chunk, pd, device)
+            if scale is not None:
+                x = x * scale
+            x = x / x.norm(dim=-1, keepdim=True).clamp_min(1e-10)
+            n = x.numel()
+            out[at : at + n] = _oscar_rot(x, R, num_heads).reshape(-1)
+            at += n
+        per_run.append(out[start:at])
+    return out, per_run
+
+
+def _layer_pool(
+    runs: list[torch.Tensor],
+    weight_runs: list[torch.Tensor] | None,
+    device: torch.device,
+    **transform,
+) -> _LloydPool:
+    "Stream one (layer, side) capture onto ``device`` and pool it for the fits."
+    values, per_run = _rotated_stream(runs, device=device, **transform)
+    weights = None
+    if weight_runs:
+        # Per-(position, head) Fisher weights broadcast over the padded dim.
+        pd = transform["pd"]
+        weights = torch.cat(
+            [w.to(device).unsqueeze(-1).expand(*w.shape[:2], pd).reshape(-1) for w in weight_runs]
+        )
+        assert weights.numel() == values.numel()
+    # A weighted fit seeds off the weight CDF and has no plain per-run sums, so
+    # it sorts inside Lloyd's and skips the prefix sum.
+    presorted, presum = (None, None) if weights is not None else lloyd_presort(values)
+    return _LloydPool(per_run, values, weights, presorted, presum)
+
+
+def _layer_pool_on(
+    runs: list[torch.Tensor],
+    weight_runs: list[torch.Tensor] | None,
     fit_device: _FitDevice,
-) -> "_LloydPool":
-    "Pool fit inputs, retrying on CPU after a CUDA out-of-memory error."
+    **transform,
+) -> _LloydPool:
+    "Pool one (layer, side) on the fit device, finishing on CPU after a CUDA out-of-memory error."
     try:
-        return _pool_for_fit(per_run_data, per_run_weights, fit_device.device)
+        return _layer_pool(runs, weight_runs, fit_device.device, **transform)
     except torch.OutOfMemoryError:
         if fit_device.device.type != "cuda":
             raise
         torch.cuda.empty_cache()
-        fit_device.downgrade(sum(int(t.numel()) for t in per_run_data))
-        return _pool_for_fit(per_run_data, per_run_weights, fit_device.device)
+        fit_device.downgrade(_pool_samples(runs, transform["pd"]))
+        return _layer_pool(runs, weight_runs, fit_device.device, **transform)
 
 
-def _pool_for_fit(
-    per_run_data: list[torch.Tensor],
-    per_run_weights: list[torch.Tensor] | None,
-    device: torch.device,
-) -> _LloydPool:
-    """Pool one (layer, side)'s per-run streams onto the fit device."""
-    # ONE conversion, not two. ``.to(device).to(float32)`` lands the captured
-    # bf16 on the card and THEN allocates the fp32 beside it, so the peak is
-    # 2 B + 4 B per element to end up holding 4. Fusing device+dtype into a
-    # single ``to`` skips the bf16 device tensor entirely: same result, and the
-    # transient stops being 1.5x the thing it produces. Measured on a 27B
-    # capture: 576 MiB peak -> 384 MiB for one (layer, side) pool.
-    values = torch.cat(per_run_data, dim=0).to(device=device, dtype=torch.float32).contiguous()
-    weights = torch.cat(per_run_weights, dim=0).to(device) if per_run_weights else None
-    # A weighted fit seeds off the weight CDF and has no plain per-run sums, so
-    # it sorts inside Lloyd's and skips the prefix sum.
-    presorted, presum = (None, None) if weights is not None else lloyd_presort(values)
-    return _LloydPool(per_run_data, values, weights, presorted, presum)
+def _resolve_fit_device(captured_k, captured_v, kv_layers, as_run_list) -> torch.device:
+    """The device every layer's stream, scales and Lloyd fits run on.
+
+    The card whenever CUDA is available, so a fit's speed never depends on the
+    host CPU share it was given; CPU only when the widest pool does not fit
+    beside a serving engine that already holds the card. An explicit
+    TKV_LLOYD_DEVICE is an operator's decision and is obeyed.
+    """
+    forced = tkv_flags().lloyd_device
+    if forced:
+        return torch.device(forced)
+    if not torch.cuda.is_available():
+        return torch.device("cpu")
+    widest = 0
+    for captured in (captured_k, captured_v):
+        for layer_idx, _ in kv_layers:
+            runs = [r for r in as_run_list(captured, layer_idx) if r is not None]
+            if runs:
+                widest = max(widest, _pool_samples(runs, padded_dim(int(runs[0].shape[-1]))))
+    return resolve_fit_device(torch.device("cuda"), widest)
 
 
 def _extract_kv(past_kv) -> tuple[dict[int, torch.Tensor], dict[int, torch.Tensor]]:
@@ -210,6 +303,8 @@ def fit_centroids_from_captured_kv(
             codec_by_dim[d] = TkvCodec(head_dim=d, bit_width=4, seed=42, device="cpu")
         return codec_by_dim[d]
 
+    fit_device = _FitDevice(_resolve_fit_device(captured_k, captured_v, kv_layers, _as_run_list))
+
     for layer_idx, _ in kv_layers:
         k_runs = _as_run_list(captured_k, layer_idx)
         if not k_runs:
@@ -217,57 +312,38 @@ def fit_centroids_from_captured_kv(
         v_runs = _as_run_list(captured_v, layer_idx)
         wk_runs = _as_run_list(captured_wk, layer_idx)
         wv_runs = _as_run_list(captured_wv, layer_idx)
+        # Runs stay where the caller holds them, (S, H_kv, D) half or fp32;
+        # padding, the exact half->fp32 upcast and every reduction happen on
+        # the fit device.
+        D = int(k_runs[0].shape[-1])
+        per_layer_dim.setdefault(layer_idx, D)
+        _ = _codec_for_dim(D)  # prime rotation-matrix cache
+        pd = padded_dim(D)
+        per_layer_k_sqsum[layer_idx] = _channel_sqsum(k_runs, pd, fit_device.device)
+        per_layer_k_count[layer_idx] = sum(int(k.shape[0]) * int(k.shape[1]) for k in k_runs)
+        per_layer_k_raw[layer_idx] = k_runs
         for run_i, k in enumerate(k_runs):
-            # k shape: (S, H_kv, D) — half or fp32. (squeeze/permute/cpu was
-            # done by the caller per the captured-KV contract.)
-            S = k.shape[0]
-            D = k.shape[-1]
-            per_layer_dim.setdefault(layer_idx, D)
-            _ = _codec_for_dim(D)  # prime rotation-matrix cache
-            pd = padded_dim(D)
-            xk = k
-            if pd != D:
-                xk = torch.nn.functional.pad(xk, (0, pd - D))
-            # Per-channel sum-of-squares over (tokens x heads), in fp32 (the
-            # half->fp32 upcast is exact).
-            xk_f = xk.float()
-            sq = (xk_f * xk_f).sum(dim=(0, 1))  # (pd,)
-            del xk_f
-            cnt = int(xk.shape[0] * xk.shape[1])
-            if layer_idx in per_layer_k_sqsum:
-                per_layer_k_sqsum[layer_idx] += sq
-            else:
-                per_layer_k_sqsum[layer_idx] = sq.clone()
-            per_layer_k_count[layer_idx] = per_layer_k_count.get(layer_idx, 0) + cnt
-            per_layer_k_raw[layer_idx].append(xk.reshape(-1, pd).contiguous())
-
             # Fisher weights (K-side): per-(position, head), shape (S, H_kv).
             if run_i < len(wk_runs):
                 fisher_k = wk_runs[run_i]
-                assert fisher_k.shape[0] == S, f"fisher_k S={fisher_k.shape[0]} vs key S={S}"
-                per_layer_wk_raw[layer_idx].append(fisher_k.contiguous())
-
-            if run_i < len(v_runs) and v_runs[run_i] is not None:
-                v = v_runs[run_i]
-                xv = v
-                if pd != D:
-                    xv = torch.nn.functional.pad(xv, (0, pd - D))
-                xv_f = xv.float()
-                sq_v = (xv_f * xv_f).sum(dim=(0, 1))
-                del xv_f
-                cnt_v = int(xv.shape[0] * xv.shape[1])
-                if layer_idx in per_layer_v_sqsum:
-                    per_layer_v_sqsum[layer_idx] += sq_v
-                else:
-                    per_layer_v_sqsum[layer_idx] = sq_v.clone()
-                per_layer_v_count[layer_idx] = per_layer_v_count.get(layer_idx, 0) + cnt_v
-                per_layer_v_raw[layer_idx].append(xv.reshape(-1, pd).contiguous())
-
+                assert fisher_k.shape[0] == k.shape[0], (
+                    f"fisher_k S={fisher_k.shape[0]} vs key S={k.shape[0]}"
+                )
+                per_layer_wk_raw[layer_idx].append(fisher_k)
+        v_pairs = [(i, v) for i, v in enumerate(v_runs[: len(k_runs)]) if v is not None]
+        if v_pairs:
+            v_kept = [v for _, v in v_pairs]
+            per_layer_v_sqsum[layer_idx] = _channel_sqsum(v_kept, pd, fit_device.device)
+            per_layer_v_count[layer_idx] = sum(int(v.shape[0]) * int(v.shape[1]) for v in v_kept)
+            per_layer_v_raw[layer_idx] = v_kept
+            for run_i, v in v_pairs:
                 # V-side Fisher (mirrors K-side above).
                 if run_i < len(wv_runs):
                     fisher_v = wv_runs[run_i]
-                    assert fisher_v.shape[0] == S, f"fisher_v S={fisher_v.shape[0]} vs key S={S}"
-                    per_layer_wv_raw[layer_idx].append(fisher_v.contiguous())
+                    assert fisher_v.shape[0] == v.shape[0], (
+                        f"fisher_v S={fisher_v.shape[0]} vs value S={v.shape[0]}"
+                    )
+                    per_layer_wv_raw[layer_idx].append(fisher_v)
 
     return _fit_centroids_core(
         per_layer_k_raw=per_layer_k_raw,
@@ -281,6 +357,7 @@ def fit_centroids_from_captured_kv(
         per_layer_k_count=per_layer_k_count,
         per_layer_v_count=per_layer_v_count,
         codec_for_dim=_codec_for_dim,
+        fit_device=fit_device,
         kv_layers=kv_layers,
         num_kv_heads=num_kv_heads,
         model_name=model_name,
@@ -314,6 +391,7 @@ def _fit_centroids_core(
     per_layer_k_count: dict[int, int],
     per_layer_v_count: dict[int, int],
     codec_for_dim,
+    fit_device: _FitDevice,
     kv_layers: list[tuple[int, str]],
     num_kv_heads: int,
     model_name: str,
@@ -341,77 +419,6 @@ def _fit_centroids_core(
         per_layer_q_sqsum=per_layer_q_sqsum,
     )
 
-    # Materialise scaled+rotated per-scalar streams that downstream Lloyd's
-    # expects. Scaling BEFORE norm+rotate so centroids fit the distribution
-    # the kernel sees at decode time (compress stores x/s_c, decompress
-    # folds s_c back into R_inv).
-    per_layer_k: dict[int, list[torch.Tensor]] = {i: [] for i, _ in kv_layers}
-    per_layer_v: dict[int, list[torch.Tensor]] = {i: [] for i, _ in kv_layers}
-    per_layer_wk: dict[int, list[torch.Tensor]] = {i: [] for i, _ in kv_layers}
-    per_layer_wv: dict[int, list[torch.Tensor]] = {i: [] for i, _ in kv_layers}
-    for layer_idx, _ in kv_layers:
-        if not per_layer_k_raw.get(layer_idx):
-            continue
-        D = per_layer_dim[layer_idx]
-        pd = padded_dim(D)
-        codec = _codec_for_dim(D)
-        # An installed OSCAR table (``--rotation``) swaps the shipped Hadamard
-        # for a per-(layer, head) data-driven rotation. Nothing else in the fit
-        # changes, so the rotation is the only variable under test. NOTE the
-        # bit-reversal permutation folded into that rotation is provably INERT
-        # for this scalar codec (an elementwise quantizer with a shared
-        # codebook commutes with a coordinate permutation, and both norm modes
-        # are permutation-invariant) -- scalar therefore tests U . H.
-        _osc = installed_table()
-        _Rk = codec.k_R_fwd
-        _Rv = codec.v_R_fwd
-        if _osc is not None:
-            if _osc.has(layer_idx, "k"):
-                _Rk = _osc.r_fwd(layer_idx, "k", "cpu")
-            if _osc.has(layer_idx, "v"):
-                _Rv = _osc.r_fwd(layer_idx, "v", "cpu")
-        s_k = per_layer_k_scale.get(layer_idx)
-        s_v = per_layer_v_scale.get(layer_idx)
-        inv_sk = (1.0 / s_k) if s_k is not None else None
-        inv_sv = (1.0 / s_v) if s_v is not None else None
-        for run_idx, xk_flat in enumerate(per_layer_k_raw[layer_idx]):
-            # Upcast the stored half pool to fp32 (exact) for the arithmetic.
-            xk_pd = xk_flat.float()  # (N, pd)
-            if inv_sk is not None:
-                xk_pd = xk_pd * inv_sk.view(1, pd)
-            kn = xk_pd.norm(dim=-1, keepdim=True).clamp_min(1e-10)
-            k_rot = _oscar_rot(xk_pd / kn, _Rk, num_kv_heads).reshape(-1)
-            per_layer_k[layer_idx].append(k_rot)
-            # Per-scalar weights: Fisher K-side (if weighted mode).
-            w_k = None
-            if per_layer_wk_raw.get(layer_idx) and run_idx < len(per_layer_wk_raw[layer_idx]):
-                wp = per_layer_wk_raw[layer_idx][run_idx]  # (S, H_kv) Fisher-K
-                # Broadcast per-(position,head) to (S, H_kv, pd) → (-1,)
-                w_k = wp.unsqueeze(-1).expand(wp.shape[0], wp.shape[1], pd).reshape(-1).contiguous()
-                assert w_k.numel() == k_rot.numel()
-            if w_k is not None:
-                per_layer_wk[layer_idx].append(w_k)
-        if per_layer_v_raw.get(layer_idx):
-            for run_idx, xv_flat in enumerate(per_layer_v_raw[layer_idx]):
-                xv_pd = xv_flat.float()  # exact half->fp32 (see K-side note)
-                if inv_sv is not None:
-                    xv_pd = xv_pd * inv_sv.view(1, pd)
-                vn = xv_pd.norm(dim=-1, keepdim=True).clamp_min(1e-10)
-                v_rot = _oscar_rot(xv_pd / vn, _Rv, num_kv_heads).reshape(-1)
-                per_layer_v[layer_idx].append(v_rot)
-                # Per-scalar weights: Fisher V-side (if weighted mode).
-                w_v = None
-                if per_layer_wv_raw.get(layer_idx) and run_idx < len(per_layer_wv_raw[layer_idx]):
-                    wp = per_layer_wv_raw[layer_idx][run_idx]  # (S, H_kv) Fisher-V
-                    w_v = (
-                        wp.unsqueeze(-1)
-                        .expand(wp.shape[0], wp.shape[1], pd)
-                        .reshape(-1)
-                        .contiguous()
-                    )
-                if w_v is not None:
-                    per_layer_wv[layer_idx].append(w_v)
-
     # --- Calibrate per layer ---
     warmstart = tkv_flags().lloyd_warmstart
     print()
@@ -436,33 +443,6 @@ def _fit_centroids_core(
         "centroid_grid": CENTROID_GRID,
     }
     layer_blocks: dict[str, dict] = {}
-
-    # Lloyd's runs on whatever device the data is on. Push to GPU whenever
-    # CUDA is available — the sort, the prefix sum and the MSE scoring passes
-    # over the pooled stream are all far faster there than on single-thread
-    # CPU. This
-    # is purely the *fitting* device for Lloyd-Max; it is independent of where
-    # the model weights live (under device_map="auto", args.device is "cpu" but
-    # a GPU is present and should still host the Lloyd reductions). Centroids
-    # come back as Python lists so downstream device handling is unaffected.
-    # The device is not assumed: at high pooled token counts a per-side pool
-    # (fp32 values + fp32 sort + fp64 prefix sum) is hundreds of MiB, and an
-    # IN-PROCESS fit runs against a serving engine that has already locked the
-    # card. ``resolve_fit_device`` sizes the widest pool against the free
-    # reading and picks once; ``_pool_for_fit_on`` catches an OOM and finishes
-    # on CPU. TKV_LLOYD_DEVICE overrides both — an operator's explicit choice
-    # is obeyed, not second-guessed.
-    _ld_env = tkv_flags().lloyd_device
-    _requested = (
-        torch.device(_ld_env)
-        if _ld_env
-        else (torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu"))
-    )
-    # An explicit TKV_LLOYD_DEVICE is an operator's decision and is obeyed;
-    # otherwise the device is the one the pools actually fit on.
-    _fit = _FitDevice(
-        _requested if _ld_env else resolve_fit_device(_requested, per_layer_k, per_layer_v)
-    )
 
     def _aslist(x):
         return x.tolist() if hasattr(x, "tolist") else list(x)
@@ -526,7 +506,7 @@ def _fit_centroids_core(
         per_run_mse: list[float] = []
         if diagnostics:
             for r in pool.per_run:
-                cc, cb = _lloyd_from_data(r.to(_fit.device), n_cent)
+                cc, cb = _lloyd_from_data(r.to(fit_device.device), n_cent)
                 per_run_centroids.append(cc)
                 per_run_mse.append(quantize_mse(r, cc, cb))
 
@@ -558,21 +538,56 @@ def _fit_centroids_core(
         }
 
     for layer_idx, layer_type in kv_layers:
-        if not per_layer_k.get(layer_idx):
+        if not per_layer_k_raw.get(layer_idx):
             print(f"  Layer {layer_idx} ({layer_type}) not in cache, skipping")
             continue
 
         D = per_layer_dim[layer_idx]
+        pd = padded_dim(D)
+        codec = _codec_for_dim(D)
+        # An installed OSCAR table (``--rotation``) swaps the shipped Hadamard
+        # for a per-(layer, head) data-driven rotation. Nothing else in the fit
+        # changes, so the rotation is the only variable under test. NOTE the
+        # bit-reversal permutation folded into that rotation is provably INERT
+        # for this scalar codec (an elementwise quantizer with a shared
+        # codebook commutes with a coordinate permutation, and both norm modes
+        # are permutation-invariant) -- scalar therefore tests U . H.
+        _osc = installed_table()
+        _Rk = codec.k_R_fwd
+        _Rv = codec.v_R_fwd
+        if _osc is not None:
+            if _osc.has(layer_idx, "k"):
+                _Rk = _osc.r_fwd(layer_idx, "k", "cpu")
+            if _osc.has(layer_idx, "v"):
+                _Rv = _osc.r_fwd(layer_idx, "v", "cpu")
+        s_k = per_layer_k_scale.get(layer_idx)
+        s_v = per_layer_v_scale.get(layer_idx)
 
         layer_cent = {}
-        # Weights dict is populated whenever --weighted wrote into it;
-        # passing a non-empty list switches Lloyd's to weighted.
-        wk = per_layer_wk.get(layer_idx) or None
-        wv = per_layer_wv.get(layer_idx) or None
-        k_pool = _pool_for_fit_on(per_layer_k[layer_idx], wk, _fit)
+        # Scaling BEFORE norm+rotate so centroids fit the distribution the
+        # kernel sees at decode time (compress stores x/s_c, decompress folds
+        # s_c back into R_inv). Weights are populated whenever --weighted wrote
+        # into them; a non-empty list switches Lloyd's to weighted.
+        k_pool = _layer_pool_on(
+            per_layer_k_raw[layer_idx],
+            per_layer_wk_raw.get(layer_idx),
+            fit_device,
+            pd=pd,
+            inv_s=None if s_k is None else 1.0 / s_k,
+            R=_Rk,
+            num_heads=num_kv_heads,
+        )
         v_pool = (
-            _pool_for_fit_on(per_layer_v[layer_idx], wv, _fit)
-            if per_layer_v.get(layer_idx)
+            _layer_pool_on(
+                per_layer_v_raw[layer_idx],
+                per_layer_wv_raw.get(layer_idx),
+                fit_device,
+                pd=pd,
+                inv_s=None if s_v is None else 1.0 / s_v,
+                R=_Rv,
+                num_heads=num_kv_heads,
+            )
+            if per_layer_v_raw.get(layer_idx)
             else None
         )
         # WARM START: each side's last (width, fitted centroids), so the
@@ -646,8 +661,8 @@ def _fit_centroids_core(
         # Free this layer's materialised streams + any GPU Lloyd
         # temporaries before moving on, so fragmentation doesn't build
         # up across the layers of a deep stack.
-        per_layer_k[layer_idx] = []
-        per_layer_v[layer_idx] = []
+        per_layer_k_raw[layer_idx] = []
+        per_layer_v_raw[layer_idx] = []
         k_pool = v_pool = None
         if torch.cuda.is_available():
             torch.cuda.empty_cache()

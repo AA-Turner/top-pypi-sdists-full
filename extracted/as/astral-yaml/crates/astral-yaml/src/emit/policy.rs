@@ -1,10 +1,11 @@
-use super::FlowWrite;
+use super::flow::FlowWrite;
+use super::scalar::{needs_scan, requires_double_quotes};
 use crate::CollectionStyle;
 use crate::schema::{ScalarType, classify};
 
 /// Presentation of serialized YAML documents.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SerializationPolicy {
+pub struct EmitOptions {
     /// Style of nonempty collections.
     pub collection_style: CollectionStyle,
     /// When to double-quote string keys and values.
@@ -13,7 +14,7 @@ pub struct SerializationPolicy {
     pub list_indentation: ListIndentation,
 }
 
-impl Default for SerializationPolicy {
+impl Default for EmitOptions {
     fn default() -> Self {
         Self {
             collection_style: CollectionStyle::Block,
@@ -43,13 +44,14 @@ pub enum ListIndentation {
     MatchParent,
 }
 
-impl SerializationPolicy {
+impl EmitOptions {
     /// Write a string in the current collection context.
     ///
     /// # Errors
     /// Propagates writer errors.
+    #[doc(hidden)]
     #[inline]
-    pub fn string<E>(
+    pub fn write_string<E>(
         self,
         output: &mut impl FlowWrite<E>,
         value: &str,
@@ -89,8 +91,10 @@ const CLASSES: [u8; 256] = {
     classes
 };
 
+/// Whether the default quoting policy emits this string in plain style.
 #[inline]
-fn plain(value: &str, style: CollectionStyle, key: bool) -> bool {
+#[must_use]
+pub fn plain(value: &str, style: CollectionStyle, key: bool) -> bool {
     let bytes = value.as_bytes();
     let Some(&first) = bytes.first() else {
         return false;
@@ -104,7 +108,7 @@ fn plain(value: &str, style: CollectionStyle, key: bool) -> bool {
     if bytes.last().is_some_and(|b| *b <= b' ' || *b == b':') {
         return false;
     }
-    if style == CollectionStyle::Block && !super::needs_scan::<b':', b'#'>(value) {
+    if style == CollectionStyle::Block && !needs_scan::<b':', b'#'>(value) {
         return true;
     }
     plain_tail(value, style)
@@ -191,7 +195,7 @@ fn plain_tail(value: &str, style: CollectionStyle) -> bool {
 
 fn printable(value: &str) -> bool {
     let c = value.chars().next().expect("UTF-8 leading byte");
-    !super::requires_double_quotes(c) && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
+    !requires_double_quotes(c) && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
 // Protect strings from implicit resolution by YAML 1.1 readers. These
@@ -228,7 +232,8 @@ fn legacy_scalar(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emit::{Collection, Position};
+    use crate::Collection;
+    use crate::emit::layout::{Layout, Position};
     use test_case::test_case;
 
     /// [Plain style](https://yaml.org/spec/1.2.2/#733-plain-style)
@@ -289,24 +294,24 @@ mod tests {
     #[test_case(CollectionStyle::Flow, "a,b", r#""a,b""#)]
     #[test_case(CollectionStyle::Flow, "?key", r#""?key""#)]
     fn key_spelling(collection_style: CollectionStyle, key: &str, expected: &str) {
-        let policy = SerializationPolicy {
+        let options = EmitOptions {
             collection_style,
             ..Default::default()
         };
         let mut output = String::new();
-        policy
-            .string::<std::fmt::Error>(&mut output, key, true)
+        options
+            .write_string::<std::fmt::Error>(&mut output, key, true)
             .unwrap();
         assert_eq!(output, expected);
     }
 
     #[test]
     fn indentless_sequence() {
-        let policy = SerializationPolicy {
+        let options = EmitOptions {
             list_indentation: ListIndentation::MatchParent,
-            ..SerializationPolicy::default()
+            ..EmitOptions::default()
         };
-        let layout = Collection::Sequence.layout(Position::AfterKey(2), policy, false);
+        let layout = Layout::new(Collection::Sequence, Position::AfterKey(2), options, false);
         assert_eq!(layout.indent(), Some(2));
     }
 }

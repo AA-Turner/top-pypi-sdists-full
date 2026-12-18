@@ -99,8 +99,8 @@ def sync_detailed(
     """Tell us where the customer pays an order of yours on your own site.
 
      Sets (or, with an empty `pay_url`, clears) the stable page on **your** site where the customer can
-    pay an order you placed (ANS-029). While the order is unpaid we link it as "Pay on your partner's
-    site" in our unpaid-order reminder and in the customer's billing. Requires `partner.domains`.
+    pay an order you placed. While the order is unpaid we link it as "Pay on your partner's site" in our
+    unpaid-order reminder and in the customer's billing. Requires `partner.domains`.
 
     `pay_url` must be `https`, on a host allowlisted for your programme (the same exact-host check as
     `return_url`), at most 2048 characters, and a page that keeps working — never an expiring payment
@@ -144,8 +144,8 @@ def sync(
     """Tell us where the customer pays an order of yours on your own site.
 
      Sets (or, with an empty `pay_url`, clears) the stable page on **your** site where the customer can
-    pay an order you placed (ANS-029). While the order is unpaid we link it as "Pay on your partner's
-    site" in our unpaid-order reminder and in the customer's billing. Requires `partner.domains`.
+    pay an order you placed. While the order is unpaid we link it as "Pay on your partner's site" in our
+    unpaid-order reminder and in the customer's billing. Requires `partner.domains`.
 
     `pay_url` must be `https`, on a host allowlisted for your programme (the same exact-host check as
     `return_url`), at most 2048 characters, and a page that keeps working — never an expiring payment
@@ -184,8 +184,8 @@ async def asyncio_detailed(
     """Tell us where the customer pays an order of yours on your own site.
 
      Sets (or, with an empty `pay_url`, clears) the stable page on **your** site where the customer can
-    pay an order you placed (ANS-029). While the order is unpaid we link it as "Pay on your partner's
-    site" in our unpaid-order reminder and in the customer's billing. Requires `partner.domains`.
+    pay an order you placed. While the order is unpaid we link it as "Pay on your partner's site" in our
+    unpaid-order reminder and in the customer's billing. Requires `partner.domains`.
 
     `pay_url` must be `https`, on a host allowlisted for your programme (the same exact-host check as
     `return_url`), at most 2048 characters, and a page that keeps working — never an expiring payment
@@ -227,8 +227,8 @@ async def asyncio(
     """Tell us where the customer pays an order of yours on your own site.
 
      Sets (or, with an empty `pay_url`, clears) the stable page on **your** site where the customer can
-    pay an order you placed (ANS-029). While the order is unpaid we link it as "Pay on your partner's
-    site" in our unpaid-order reminder and in the customer's billing. Requires `partner.domains`.
+    pay an order you placed. While the order is unpaid we link it as "Pay on your partner's site" in our
+    unpaid-order reminder and in the customer's billing. Requires `partner.domains`.
 
     `pay_url` must be `https`, on a host allowlisted for your programme (the same exact-host check as
     `return_url`), at most 2048 characters, and a page that keeps working — never an expiring payment

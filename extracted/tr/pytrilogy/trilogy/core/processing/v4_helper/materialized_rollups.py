@@ -4,17 +4,15 @@ finer-filter rollups."""
 from collections.abc import Collection, Sequence
 
 from trilogy.core.enums import Derivation, Granularity, Purpose
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
+from trilogy.core.models.build.concept import (
     BuildConcept,
-    BuildDatasource,
-    BuildFilterItem,
     BuildGrain,
-    BuildUnionDatasource,
-    BuildWhereClause,
     get_concept_row_arguments,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     _concepts_reachable,
     _datasource_has_matching_rollup_aggregate,
@@ -29,10 +27,8 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
     total_gate_beside_rows,
 )
-from trilogy.core.processing.condition_utility import (
-    decompose_condition,
-    is_scalar_condition,
-)
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_utility import is_scalar_condition
 from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
     strict_fd_determines_all,
@@ -564,7 +560,9 @@ def _nested_rollup_roots(
     mandatory = {c.address for c in mandatory_list}
     exact: set[str] = set()
     out: dict[str, list[BuildDatasource]] = {}
-    rows = _nested_row_grains(mandatory_list, roots, environment)
+    # read only for an aggregate some summary stores: a walk of the whole
+    # demand, with a grain per set of columns a concept is read beside
+    rows: dict[str, list[BuildGrain]] | None = None
     finer = _filtered_at_finer_rows(mandatory_list, environment)
     for concept in walk_lineage(
         mandatory_list,
@@ -577,21 +575,36 @@ def _nested_rollup_roots(
             or concept.address in finer
             or concept.derivation != Derivation.AGGREGATE
             or not _is_rollable_aggregate(concept)
-            or not all(
-                at_own_grain(concept, grain, environment.concepts)
-                for grain in rows[concept.address]
-            )
         ):
             continue
-        if _exactly_materialized(
+        stored = _exactly_materialized(
             concept, concept.grain, where, environment, datasources, unions
-        ):
-            exact.add(concept.address)
-            continue
-        sources = _rollup_sources(
-            concept, [concept], concept.grain, where, environment, datasources, unions
         )
-        if sources:
+        sources = (
+            []
+            if stored
+            else _rollup_sources(
+                concept,
+                [concept],
+                concept.grain,
+                where,
+                environment,
+                datasources,
+                unions,
+            )
+        )
+        if not stored and not sources:
+            continue
+        if rows is None:
+            rows = _nested_row_grains(mandatory_list, roots, environment)
+        if not all(
+            at_own_grain(concept, grain, environment.concepts)
+            for grain in rows[concept.address]
+        ):
+            continue
+        if stored:
+            exact.add(concept.address)
+        else:
             out[concept.address] = sources
     return exact, out
 

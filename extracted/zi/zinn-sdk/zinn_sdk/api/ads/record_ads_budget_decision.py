@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: RecordAdsBudgetDecisionBody,
 ) -> Response[Error | RecordAdsBudgetDecisionResponse201]:
-    """Record the customer's own budget for one campaign (za-84).
+    """Record the customer's own budget for one campaign.
 
      Gated on `ads.manage`; audit action `ads.own_budget_record`. The campaign is read from Google Ads
     now: it must exist and have a budget of its own. `kind` `budget` stays until the customer changes it
@@ -136,7 +136,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: RecordAdsBudgetDecisionBody,
 ) -> Error | RecordAdsBudgetDecisionResponse201 | None:
-    """Record the customer's own budget for one campaign (za-84).
+    """Record the customer's own budget for one campaign.
 
      Gated on `ads.manage`; audit action `ads.own_budget_record`. The campaign is read from Google Ads
     now: it must exist and have a budget of its own. `kind` `budget` stays until the customer changes it
@@ -176,7 +176,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: RecordAdsBudgetDecisionBody,
 ) -> Response[Error | RecordAdsBudgetDecisionResponse201]:
-    """Record the customer's own budget for one campaign (za-84).
+    """Record the customer's own budget for one campaign.
 
      Gated on `ads.manage`; audit action `ads.own_budget_record`. The campaign is read from Google Ads
     now: it must exist and have a budget of its own. `kind` `budget` stays until the customer changes it
@@ -219,7 +219,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: RecordAdsBudgetDecisionBody,
 ) -> Error | RecordAdsBudgetDecisionResponse201 | None:
-    """Record the customer's own budget for one campaign (za-84).
+    """Record the customer's own budget for one campaign.
 
      Gated on `ads.manage`; audit action `ads.own_budget_record`. The campaign is read from Google Ads
     now: it must exist and have a budget of its own. `kind` `budget` stays until the customer changes it

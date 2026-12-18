@@ -74,7 +74,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsClientApprovalLinksResponse200]:
-    """The client approval links the caller made (za-104).
+    """The client approval links the caller made.
 
      Gated on `ads.manage`, over every org the caller holds it in (an agency holds it on its clients
     through the reseller tree); narrowed by `?org_id=`. Newest first, at most 200. Never carries a
@@ -107,7 +107,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsClientApprovalLinksResponse200 | None:
-    """The client approval links the caller made (za-104).
+    """The client approval links the caller made.
 
      Gated on `ads.manage`, over every org the caller holds it in (an agency holds it on its clients
     through the reseller tree); narrowed by `?org_id=`. Newest first, at most 200. Never carries a
@@ -135,7 +135,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsClientApprovalLinksResponse200]:
-    """The client approval links the caller made (za-104).
+    """The client approval links the caller made.
 
      Gated on `ads.manage`, over every org the caller holds it in (an agency holds it on its clients
     through the reseller tree); narrowed by `?org_id=`. Newest first, at most 200. Never carries a
@@ -166,7 +166,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsClientApprovalLinksResponse200 | None:
-    """The client approval links the caller made (za-104).
+    """The client approval links the caller made.
 
      Gated on `ads.manage`, over every org the caller holds it in (an agency holds it on its clients
     through the reseller tree); narrowed by `?org_id=`. Newest first, at most 200. Never carries a

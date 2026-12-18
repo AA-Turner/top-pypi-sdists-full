@@ -72,9 +72,7 @@ def sync_detailed(
 ) -> Response[AlertList | Error]:
     """Every open alert for this customer, most urgent first.
 
-     What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an alerts bit
-    somewhere like the other hosting platfroms do that has like an ! when something is open and then a
-    list of them, like in other enterprise apps type of thing."*
+     What the bell in the dashboard header reads.
 
     Unions seven sources: the customer's live **notices** (maintenance, DNS drift, a lost delegation, a
     paused posting run, a stranded card, a new PHP build, a certificate lapsing), an **expired or
@@ -95,13 +93,12 @@ def sync_detailed(
 
     ⛔⛔ **This shipped in the same change that stopped platform notices bannering on every page.**
     Landing that alone would have made maintenance *unreachable* from `/sites` rather than merely
-    quieter — a false all-clear with nothing red (§2.44). A banner policy without a bell is not a
-    smaller feature, it is a worse one.
+    quieter — a false all-clear with nothing red. A banner policy without a bell is not a smaller
+    feature, it is a worse one.
 
     ⛔ The header calls this on every page, so it is seven bounded queries against indexed columns and
-    reaches no vendor (§2.16). Every count that could be per-site is a grouped aggregate returning ONE
-    row, so an estate with 40,000 suspended or infected sites produces one alert saying so rather than
-    40,000.
+    reaches no vendor. Every count that could be per-site is a grouped aggregate returning ONE row, so
+    an estate with 40,000 suspended or infected sites produces one alert saying so rather than 40,000.
 
     Args:
         org_id (UUID | Unset):
@@ -132,9 +129,7 @@ def sync(
 ) -> AlertList | Error | None:
     """Every open alert for this customer, most urgent first.
 
-     What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an alerts bit
-    somewhere like the other hosting platfroms do that has like an ! when something is open and then a
-    list of them, like in other enterprise apps type of thing."*
+     What the bell in the dashboard header reads.
 
     Unions seven sources: the customer's live **notices** (maintenance, DNS drift, a lost delegation, a
     paused posting run, a stranded card, a new PHP build, a certificate lapsing), an **expired or
@@ -155,13 +150,12 @@ def sync(
 
     ⛔⛔ **This shipped in the same change that stopped platform notices bannering on every page.**
     Landing that alone would have made maintenance *unreachable* from `/sites` rather than merely
-    quieter — a false all-clear with nothing red (§2.44). A banner policy without a bell is not a
-    smaller feature, it is a worse one.
+    quieter — a false all-clear with nothing red. A banner policy without a bell is not a smaller
+    feature, it is a worse one.
 
     ⛔ The header calls this on every page, so it is seven bounded queries against indexed columns and
-    reaches no vendor (§2.16). Every count that could be per-site is a grouped aggregate returning ONE
-    row, so an estate with 40,000 suspended or infected sites produces one alert saying so rather than
-    40,000.
+    reaches no vendor. Every count that could be per-site is a grouped aggregate returning ONE row, so
+    an estate with 40,000 suspended or infected sites produces one alert saying so rather than 40,000.
 
     Args:
         org_id (UUID | Unset):
@@ -187,9 +181,7 @@ async def asyncio_detailed(
 ) -> Response[AlertList | Error]:
     """Every open alert for this customer, most urgent first.
 
-     What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an alerts bit
-    somewhere like the other hosting platfroms do that has like an ! when something is open and then a
-    list of them, like in other enterprise apps type of thing."*
+     What the bell in the dashboard header reads.
 
     Unions seven sources: the customer's live **notices** (maintenance, DNS drift, a lost delegation, a
     paused posting run, a stranded card, a new PHP build, a certificate lapsing), an **expired or
@@ -210,13 +202,12 @@ async def asyncio_detailed(
 
     ⛔⛔ **This shipped in the same change that stopped platform notices bannering on every page.**
     Landing that alone would have made maintenance *unreachable* from `/sites` rather than merely
-    quieter — a false all-clear with nothing red (§2.44). A banner policy without a bell is not a
-    smaller feature, it is a worse one.
+    quieter — a false all-clear with nothing red. A banner policy without a bell is not a smaller
+    feature, it is a worse one.
 
     ⛔ The header calls this on every page, so it is seven bounded queries against indexed columns and
-    reaches no vendor (§2.16). Every count that could be per-site is a grouped aggregate returning ONE
-    row, so an estate with 40,000 suspended or infected sites produces one alert saying so rather than
-    40,000.
+    reaches no vendor. Every count that could be per-site is a grouped aggregate returning ONE row, so
+    an estate with 40,000 suspended or infected sites produces one alert saying so rather than 40,000.
 
     Args:
         org_id (UUID | Unset):
@@ -245,9 +236,7 @@ async def asyncio(
 ) -> AlertList | Error | None:
     """Every open alert for this customer, most urgent first.
 
-     What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an alerts bit
-    somewhere like the other hosting platfroms do that has like an ! when something is open and then a
-    list of them, like in other enterprise apps type of thing."*
+     What the bell in the dashboard header reads.
 
     Unions seven sources: the customer's live **notices** (maintenance, DNS drift, a lost delegation, a
     paused posting run, a stranded card, a new PHP build, a certificate lapsing), an **expired or
@@ -268,13 +257,12 @@ async def asyncio(
 
     ⛔⛔ **This shipped in the same change that stopped platform notices bannering on every page.**
     Landing that alone would have made maintenance *unreachable* from `/sites` rather than merely
-    quieter — a false all-clear with nothing red (§2.44). A banner policy without a bell is not a
-    smaller feature, it is a worse one.
+    quieter — a false all-clear with nothing red. A banner policy without a bell is not a smaller
+    feature, it is a worse one.
 
     ⛔ The header calls this on every page, so it is seven bounded queries against indexed columns and
-    reaches no vendor (§2.16). Every count that could be per-site is a grouped aggregate returning ONE
-    row, so an estate with 40,000 suspended or infected sites produces one alert saying so rather than
-    40,000.
+    reaches no vendor. Every count that could be per-site is a grouped aggregate returning ONE row, so
+    an estate with 40,000 suspended or infected sites produces one alert saying so rather than 40,000.
 
     Args:
         org_id (UUID | Unset):

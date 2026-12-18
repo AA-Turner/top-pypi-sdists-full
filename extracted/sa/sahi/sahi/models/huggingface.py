@@ -5,9 +5,11 @@ and instance segmentation models like DETR variants.
 """
 
 import os
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
+from PIL import Image
 
 from sahi.models.base import DetectionModel
 from sahi.prediction import ObjectPrediction
@@ -41,7 +43,7 @@ class HuggingfaceDetectionModel(DetectionModel):
     ) -> None:
         """Initialize HuggingFace detection model."""
         self._processor = processor
-        self._original_shapes: list[tuple[int, ...]] = []
+        self._original_shapes = []
         self._token = token
         self.text_prompt = text_prompt
         self.text_labels = text_labels
@@ -74,14 +76,15 @@ class HuggingfaceDetectionModel(DetectionModel):
     def image_shapes(self) -> list:
         """Return original image shapes."""
         # TODO: remove this property in a future release; use _original_shapes directly
-        return self._original_shapes
+        return self._original_shapes or []
 
     @property
     def num_categories(self) -> int:
         """Returns number of categories."""
         if self._is_zero_shot_model:
+            assert self.category_mapping is not None
             return len(self.category_mapping)
-        return self.model.config.num_labels  # type: ignore[attr-defined]
+        return self.model.config.num_labels
 
     def load_model(self) -> None:
         """Load model from HuggingFace."""
@@ -124,13 +127,13 @@ class HuggingfaceDetectionModel(DetectionModel):
                 "Given 'model' is not an ObjectDetectionModel or 'processor' is not a valid ImageProcessor."
             )
         self.model = model
-        self.model.to(self.device)  # type: ignore[attr-defined]
+        self.model.to(self.device)
         self._processor = processor
         if self._is_zero_shot_model:
             self.category_mapping = {i: name for i, name in enumerate(self.text_labels or [])}
             self._category_name_to_id = {name: i for i, name in self.category_mapping.items()}
         else:
-            self.category_mapping = self.model.config.id2label  # type: ignore[attr-defined]
+            self.category_mapping = self.model.config.id2label
 
     def perform_inference(self, image: list | np.ndarray) -> None:
         """Prediction is performed using self.model and the prediction result is set to self._original_predictions.
@@ -159,6 +162,17 @@ class HuggingfaceDetectionModel(DetectionModel):
         self._original_shapes = [img.shape for img in images]
         self._original_predictions = outputs
 
+    def _tensor_slice_predictor(self, tile_shape: tuple[int, ...]) -> Callable | None:
+        """Use device inputs for the bilinear torchvision processor."""
+        if (
+            type(self) is HuggingfaceDetectionModel
+            and not self._is_zero_shot_model
+            and getattr(self.processor, "backend", None) == "torchvision"
+            and getattr(self.processor, "resample", None) == Image.Resampling.BILINEAR
+        ):
+            return lambda tiles, _: self.perform_batch_inference(tiles)
+        return None
+
     def perform_batch_inference(self, images: list[np.ndarray]) -> None:
         """Native batch inference: process all images in a single processor + model call.
 
@@ -177,7 +191,19 @@ class HuggingfaceDetectionModel(DetectionModel):
         self.perform_inference(images)
 
     # Models using per-class sigmoid (no background class in logits)
-    _SIGMOID_CLS_PREFIXES = ("RTDetr", "ConditionalDetr", "DeformableDetr", "Deta", "GroundingDino")
+    _SIGMOID_CLS_PREFIXES = (
+        "RTDetr",
+        "ConditionalDetr",
+        "DeformableDetr",
+        "Deta",
+        "GroundingDino",
+        "DFine",
+        "RfDetr",
+        "DabDetr",
+        "LwDetr",
+        "Deimv2",
+        "PPDocLayout",
+    )
 
     @property
     def _uses_sigmoid_cls(self) -> bool:
@@ -219,6 +245,7 @@ class HuggingfaceDetectionModel(DetectionModel):
     def _get_zero_shot_category_id(self, category_name: str) -> int:
         """Return a stable category id for a zero-shot label, assigning a new one for unseen phrases."""
         if category_name not in self._category_name_to_id:
+            assert self.category_mapping is not None
             new_id = len(self.category_mapping)
             self._category_name_to_id[category_name] = new_id
             self.category_mapping[new_id] = category_name
@@ -236,21 +263,12 @@ class HuggingfaceDetectionModel(DetectionModel):
             cat_ids: torch.Tensor
             boxes: torch.Tensor
         """
-        import torch
-
-        if self._uses_sigmoid_cls:
-            # RT-DETR family: per-class sigmoid, logits shape (Q, num_classes) -- no background class
-            probs = logits.sigmoid()
-            scores, cat_ids = probs.max(-1)
-            valid_mask = scores >= self.confidence_threshold
-        else:
-            # DETR family: softmax over (num_classes + 1), last index is no-object/background
-            probs = logits.softmax(-1)
-            scores = probs.max(-1).values
-            cat_ids = probs.argmax(-1)
-            valid_detections = torch.where(cat_ids < self.num_categories, 1, 0)
-            valid_confidences = torch.where(scores >= self.confidence_threshold, 1, 0)
-            valid_mask = valid_detections.logical_and(valid_confidences).bool()
+        sigmoid = self._uses_sigmoid_cls
+        probs = logits.sigmoid() if sigmoid else logits.softmax(-1)
+        scores, cat_ids = probs.max(-1)
+        valid_mask = scores >= self.confidence_threshold
+        if not sigmoid:
+            valid_mask &= cat_ids < self.num_categories  # DETR puts its background class last
 
         scores = scores[valid_mask]
         cat_ids = cat_ids[valid_mask]
@@ -307,18 +325,17 @@ class HuggingfaceDetectionModel(DetectionModel):
                 shift_amount_list_typed, full_shape_list_typed, image_ind
             )
 
-            for ind in range(len(boxes)):
-                category_id = cat_ids[ind].item()
-                bbox = yolo_bbox_to_voc_bbox(boxes[ind].tolist(), image_width=image_width, image_height=image_height)
+            for box, category_id, score in zip(boxes.tolist(), cat_ids.tolist(), scores.tolist()):
+                bbox = yolo_bbox_to_voc_bbox(box, image_width=image_width, image_height=image_height)
                 bbox = self._clamp_bbox(bbox, image_width, image_height)
 
                 object_prediction = ObjectPrediction(
                     bbox=bbox,
                     segmentation=None,
                     category_id=category_id,
-                    category_name=self.category_mapping[category_id] if self.category_mapping else "",  # type: ignore[index]
+                    category_name=self.category_mapping[category_id] if self.category_mapping else "",
                     shift_amount=shift_amount,
-                    score=scores[ind].item(),
+                    score=score,
                     full_shape=full_shape,
                 )
                 object_prediction_list.append(object_prediction)

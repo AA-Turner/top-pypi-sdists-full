@@ -18,7 +18,7 @@ T = TypeVar("T", bound="AgedDomainPageFacets")
 @_attrs_define
 class AgedDomainPageFacets:
     """EVERY TLD, language and category on sale, each with the number of domains carrying it, sorted A-Z (case-folded).
-    Never truncated (s1014: a 400-value cap cut the 2,281 live categories at "Ch"). Cached 15 minutes.
+    Never truncated (: a 400-value cap cut the 2, 281 live categories at "Ch"). Cached 15 minutes.
 
         Attributes:
             tlds (list[AgedDomainFacetCount] | Unset):

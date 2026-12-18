@@ -23,10 +23,10 @@ class AgedDomainPublicSummary:
     """
     Attributes:
         total (int): Aged domains on sale now.
-        as_of (datetime.datetime | None): When the stock on sale was last confirmed against the source (hourly since
-            s1014 — a complete pass or an unchanged 304).
+        as_of (datetime.datetime | None): When the stock on sale was last confirmed against the source (hourly — a
+            complete pass or an unchanged 304).
         currency (AgedDomainPublicSummaryCurrency):
-        price_from_minor (int | None): The lowest list price on sale
+        price_from_minor (int | None): The lowest list price on sale, USD minor units.
         priced_under_100 (int): Domains on sale at or under USD 100.00.
         with_wiki (int):
         indexed (int):

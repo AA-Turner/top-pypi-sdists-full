@@ -113,12 +113,11 @@ def sync_detailed(
     to a third party's production server, and a principal holding one of those powers must not acquire
     the other by coming through this door.
 
-    ⚖️ **A full plan does not refuse a migration** (row 1107#13, owner 2026-11-07: *"better that than
-    refusing the migration in"*). With no free site slot the site is still created and migrated, then
-    **frozen** (served, but read-only, no cron, no mail) with the `site_slots_frozen` notice; an upgrade
-    or a deleted site unfreezes it within about ten minutes. The oldest such sites get any free room
-    first. The slot refusal stands only past the hard cap of `max(10 × the plan's sites, sites + 9)`,
-    and an organization with no plan on the line is still refused.
+    ⚖️ **A full plan does not refuse a migration** (row 1107#13,). With no free site slot the site is
+    still created and migrated, then **frozen** (served, but read-only, no cron, no mail) with the
+    `site_slots_frozen` notice; an upgrade or a deleted site unfreezes it within about ten minutes. The
+    oldest such sites get any free room first. The slot refusal stands only past the hard cap of `max(10
+    × the plan's sites, sites + 9)`, and an organization with no plan on the line is still refused.
 
     Args:
         body (DeployAndMigrate):
@@ -172,12 +171,11 @@ def sync(
     to a third party's production server, and a principal holding one of those powers must not acquire
     the other by coming through this door.
 
-    ⚖️ **A full plan does not refuse a migration** (row 1107#13, owner 2026-11-07: *"better that than
-    refusing the migration in"*). With no free site slot the site is still created and migrated, then
-    **frozen** (served, but read-only, no cron, no mail) with the `site_slots_frozen` notice; an upgrade
-    or a deleted site unfreezes it within about ten minutes. The oldest such sites get any free room
-    first. The slot refusal stands only past the hard cap of `max(10 × the plan's sites, sites + 9)`,
-    and an organization with no plan on the line is still refused.
+    ⚖️ **A full plan does not refuse a migration** (row 1107#13,). With no free site slot the site is
+    still created and migrated, then **frozen** (served, but read-only, no cron, no mail) with the
+    `site_slots_frozen` notice; an upgrade or a deleted site unfreezes it within about ten minutes. The
+    oldest such sites get any free room first. The slot refusal stands only past the hard cap of `max(10
+    × the plan's sites, sites + 9)`, and an organization with no plan on the line is still refused.
 
     Args:
         body (DeployAndMigrate):
@@ -226,12 +224,11 @@ async def asyncio_detailed(
     to a third party's production server, and a principal holding one of those powers must not acquire
     the other by coming through this door.
 
-    ⚖️ **A full plan does not refuse a migration** (row 1107#13, owner 2026-11-07: *"better that than
-    refusing the migration in"*). With no free site slot the site is still created and migrated, then
-    **frozen** (served, but read-only, no cron, no mail) with the `site_slots_frozen` notice; an upgrade
-    or a deleted site unfreezes it within about ten minutes. The oldest such sites get any free room
-    first. The slot refusal stands only past the hard cap of `max(10 × the plan's sites, sites + 9)`,
-    and an organization with no plan on the line is still refused.
+    ⚖️ **A full plan does not refuse a migration** (row 1107#13,). With no free site slot the site is
+    still created and migrated, then **frozen** (served, but read-only, no cron, no mail) with the
+    `site_slots_frozen` notice; an upgrade or a deleted site unfreezes it within about ten minutes. The
+    oldest such sites get any free room first. The slot refusal stands only past the hard cap of `max(10
+    × the plan's sites, sites + 9)`, and an organization with no plan on the line is still refused.
 
     Args:
         body (DeployAndMigrate):
@@ -283,12 +280,11 @@ async def asyncio(
     to a third party's production server, and a principal holding one of those powers must not acquire
     the other by coming through this door.
 
-    ⚖️ **A full plan does not refuse a migration** (row 1107#13, owner 2026-11-07: *"better that than
-    refusing the migration in"*). With no free site slot the site is still created and migrated, then
-    **frozen** (served, but read-only, no cron, no mail) with the `site_slots_frozen` notice; an upgrade
-    or a deleted site unfreezes it within about ten minutes. The oldest such sites get any free room
-    first. The slot refusal stands only past the hard cap of `max(10 × the plan's sites, sites + 9)`,
-    and an organization with no plan on the line is still refused.
+    ⚖️ **A full plan does not refuse a migration** (row 1107#13,). With no free site slot the site is
+    still created and migrated, then **frozen** (served, but read-only, no cron, no mail) with the
+    `site_slots_frozen` notice; an upgrade or a deleted site unfreezes it within about ten minutes. The
+    oldest such sites get any free room first. The slot refusal stands only past the hard cap of `max(10
+    × the plan's sites, sites + 9)`, and an organization with no plan on the line is still refused.
 
     Args:
         body (DeployAndMigrate):

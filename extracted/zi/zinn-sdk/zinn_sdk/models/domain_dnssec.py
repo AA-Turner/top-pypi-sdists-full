@@ -18,7 +18,7 @@ T = TypeVar("T", bound="DomainDnssec")
 
 @_attrs_define
 class DomainDnssec:
-    """DNSSEC for one zone at its DNS network (P6e-017).
+    """DNSSEC for one zone at its DNS network.
 
     Attributes:
         status (DomainDnssecStatus):

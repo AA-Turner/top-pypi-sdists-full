@@ -16,7 +16,7 @@ class ConvertedPurse:
 
         Attributes:
             purpose (str): The purse (`general`, `ai`). Example: general.
-            from_amount_minor (int): What was debited, in minor units of `from_currency` (§2.8).
+            from_amount_minor (int): What was debited, in minor units of `from_currency`.
             from_currency (str):
             to_amount_minor (int): What was granted, in minor units of `to_currency`.
             to_currency (str):

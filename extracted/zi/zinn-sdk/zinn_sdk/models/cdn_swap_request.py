@@ -25,16 +25,15 @@ class CdnSwapRequest:
             to_account_id (None | Unset | UUID): Required when `to_kind` is `own`. ⛔ Must be one of **your own** connected
                 accounts: an id naming a platform pool account is refused rather than honoured, because which pool account a
                 site sits on is the footprint balancer's decision.
-            footprint_acknowledged (bool | Unset): Required to move a Footprint-Free site off our pool (owner ruling G-3).
+            footprint_acknowledged (bool | Unset): Required to move a Footprint-Free site off our pool.
             passthrough_target (str | Unset): Required when `to_kind` is `passthrough` — the edge hostname your own CDN
                 serves this site from. ⛔ Refused together with `to_account_id`: those are opposite operations and guessing which
                 was meant is how a site ends up somewhere nobody chose.
             passthrough_label (str | Unset):
-            to_vendor (CdnSwapRequestToVendor | Unset): DAY-0891. Footprint-Free line, `to_kind: platform` only: the pool
-                network to move onto, one of the `vendor`s of a `pins_vendor` row from `…/cdn/targets`. Omitted, we choose. A
-                network this site cannot be placed on is refused (`refusal.cdn.networkNotOffered`); on a platform preview
-                address, a network that cannot be given its certificate is refused
-                (`refusal.cdn.networkCannotCarryCertificate`).
+            to_vendor (CdnSwapRequestToVendor | Unset): Footprint-Free line, `to_kind: platform` only: the pool network to
+                move onto, one of the `vendor`s of a `pins_vendor` row from `…/cdn/targets`. Omitted, we choose. A network this
+                site cannot be placed on is refused (`refusal.cdn.networkNotOffered`); on a platform preview address, a network
+                that cannot be given its certificate is refused (`refusal.cdn.networkCannotCarryCertificate`).
     """
 
     to_kind: CdnSwapRequestToKind

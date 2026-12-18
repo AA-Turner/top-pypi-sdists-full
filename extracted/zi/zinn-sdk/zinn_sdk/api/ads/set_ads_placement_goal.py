@@ -94,7 +94,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsPlacementGoalInput,
 ) -> Response[Error | SetAdsPlacementGoalResponse200]:
-    """Set a campaign's top-of-page goal — it sends nothing to the ad account (za-187).
+    """Set a campaign's top-of-page goal — it sends nothing to the ad account.
 
      Gated on `ads.manage`; audit action `ads.placement_goal_set`. Replaces the campaign's goal; the
     account's audit starts at once so it is measured today. A goal is a target, never a change: below
@@ -106,8 +106,8 @@ def sync_detailed(
         connection_id (UUID):
         campaign_id (str):
         body (AdsPlacementGoalInput): A campaign's top-of-page goal. Money is integer micros of
-            the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from the network's own
-            top-of-page bid estimates.
+            the account's currency; 0 leaves it to Zinn® Ads to price from the network's own top-of-
+            page bid estimates.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -137,7 +137,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsPlacementGoalInput,
 ) -> Error | SetAdsPlacementGoalResponse200 | None:
-    """Set a campaign's top-of-page goal — it sends nothing to the ad account (za-187).
+    """Set a campaign's top-of-page goal — it sends nothing to the ad account.
 
      Gated on `ads.manage`; audit action `ads.placement_goal_set`. Replaces the campaign's goal; the
     account's audit starts at once so it is measured today. A goal is a target, never a change: below
@@ -149,8 +149,8 @@ def sync(
         connection_id (UUID):
         campaign_id (str):
         body (AdsPlacementGoalInput): A campaign's top-of-page goal. Money is integer micros of
-            the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from the network's own
-            top-of-page bid estimates.
+            the account's currency; 0 leaves it to Zinn® Ads to price from the network's own top-of-
+            page bid estimates.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -175,7 +175,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsPlacementGoalInput,
 ) -> Response[Error | SetAdsPlacementGoalResponse200]:
-    """Set a campaign's top-of-page goal — it sends nothing to the ad account (za-187).
+    """Set a campaign's top-of-page goal — it sends nothing to the ad account.
 
      Gated on `ads.manage`; audit action `ads.placement_goal_set`. Replaces the campaign's goal; the
     account's audit starts at once so it is measured today. A goal is a target, never a change: below
@@ -187,8 +187,8 @@ async def asyncio_detailed(
         connection_id (UUID):
         campaign_id (str):
         body (AdsPlacementGoalInput): A campaign's top-of-page goal. Money is integer micros of
-            the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from the network's own
-            top-of-page bid estimates.
+            the account's currency; 0 leaves it to Zinn® Ads to price from the network's own top-of-
+            page bid estimates.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -216,7 +216,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsPlacementGoalInput,
 ) -> Error | SetAdsPlacementGoalResponse200 | None:
-    """Set a campaign's top-of-page goal — it sends nothing to the ad account (za-187).
+    """Set a campaign's top-of-page goal — it sends nothing to the ad account.
 
      Gated on `ads.manage`; audit action `ads.placement_goal_set`. Replaces the campaign's goal; the
     account's audit starts at once so it is measured today. A goal is a target, never a change: below
@@ -228,8 +228,8 @@ async def asyncio(
         connection_id (UUID):
         campaign_id (str):
         body (AdsPlacementGoalInput): A campaign's top-of-page goal. Money is integer micros of
-            the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from the network's own
-            top-of-page bid estimates.
+            the account's currency; 0 leaves it to Zinn® Ads to price from the network's own top-of-
+            page bid estimates.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

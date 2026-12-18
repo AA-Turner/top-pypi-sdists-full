@@ -100,7 +100,7 @@ def sync_detailed(
      Converts an anonymous cart into a real tenant: it **creates the organization and the user at this
     point**, captures the billing details, and places an immutable order. Availability is **re-verified
     live** against the registrar first, so a name taken while the customer was typing aborts the whole
-    call (`409`) with nothing created. Tax is computed against `billing.country` (§2.8).
+    call (`409`) with nothing created. Tax is computed against `billing.country`.
 
     **It never takes a card, and what it does next depends entirely on the total.** The response is
     `{order_id, org_id, next}` plus the order's own `currency`, `subtotal_minor`, `tax_minor` and
@@ -114,7 +114,7 @@ def sync_detailed(
      discount), so the order is **settled and provisioned inside this call**: a zero
      `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
      starts. No gateway is contacted — a brand-new organization has none to resolve,
-     and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
+     and there is nothing to charge. *a free trial takes no
      card and starts immediately.*
 
 
@@ -168,7 +168,7 @@ def sync(
      Converts an anonymous cart into a real tenant: it **creates the organization and the user at this
     point**, captures the billing details, and places an immutable order. Availability is **re-verified
     live** against the registrar first, so a name taken while the customer was typing aborts the whole
-    call (`409`) with nothing created. Tax is computed against `billing.country` (§2.8).
+    call (`409`) with nothing created. Tax is computed against `billing.country`.
 
     **It never takes a card, and what it does next depends entirely on the total.** The response is
     `{order_id, org_id, next}` plus the order's own `currency`, `subtotal_minor`, `tax_minor` and
@@ -182,7 +182,7 @@ def sync(
      discount), so the order is **settled and provisioned inside this call**: a zero
      `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
      starts. No gateway is contacted — a brand-new organization has none to resolve,
-     and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
+     and there is nothing to charge. *a free trial takes no
      card and starts immediately.*
 
 
@@ -231,7 +231,7 @@ async def asyncio_detailed(
      Converts an anonymous cart into a real tenant: it **creates the organization and the user at this
     point**, captures the billing details, and places an immutable order. Availability is **re-verified
     live** against the registrar first, so a name taken while the customer was typing aborts the whole
-    call (`409`) with nothing created. Tax is computed against `billing.country` (§2.8).
+    call (`409`) with nothing created. Tax is computed against `billing.country`.
 
     **It never takes a card, and what it does next depends entirely on the total.** The response is
     `{order_id, org_id, next}` plus the order's own `currency`, `subtotal_minor`, `tax_minor` and
@@ -245,7 +245,7 @@ async def asyncio_detailed(
      discount), so the order is **settled and provisioned inside this call**: a zero
      `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
      starts. No gateway is contacted — a brand-new organization has none to resolve,
-     and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
+     and there is nothing to charge. *a free trial takes no
      card and starts immediately.*
 
 
@@ -297,7 +297,7 @@ async def asyncio(
      Converts an anonymous cart into a real tenant: it **creates the organization and the user at this
     point**, captures the billing details, and places an immutable order. Availability is **re-verified
     live** against the registrar first, so a name taken while the customer was typing aborts the whole
-    call (`409`) with nothing created. Tax is computed against `billing.country` (§2.8).
+    call (`409`) with nothing created. Tax is computed against `billing.country`.
 
     **It never takes a card, and what it does next depends entirely on the total.** The response is
     `{order_id, org_id, next}` plus the order's own `currency`, `subtotal_minor`, `tax_minor` and
@@ -311,7 +311,7 @@ async def asyncio(
      discount), so the order is **settled and provisioned inside this call**: a zero
      `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
      starts. No gateway is contacted — a brand-new organization has none to resolve,
-     and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
+     and there is nothing to charge. *a free trial takes no
      card and starts immediately.*
 
 

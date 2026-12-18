@@ -18,7 +18,7 @@ T = TypeVar("T", bound="MarketplaceDealOffer")
 
 @_attrs_define
 class MarketplaceDealOffer:
-    """one offer or counter-offer in a buyer org's negotiation. `amount_minor` is integer minor units of `currency` (the
+    """One offer or counter-offer in a buyer org's negotiation. `amount_minor` is integer minor units of `currency` (the
     listing's own; never converted). `terms` is the maker's words (Class B). `state` reads `expired` as soon as
     `expires_at` passes, even before the expiry timer relabels the row. `can` lists what the reader may do now. Nothing
     here moves money.

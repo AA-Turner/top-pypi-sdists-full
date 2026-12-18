@@ -28,7 +28,7 @@ class SeoAccount:
     Attributes:
         org_id (UUID):
         currency (SeoAccountCurrency):
-        balance_micros (int): Zinn® credit balance
+        balance_micros (int): Zinn® credit balance, USD micros.
         is_low (bool):
         is_empty (bool):
         forecast (SeoAccountForecast):
@@ -39,8 +39,8 @@ class SeoAccount:
         packs (list[SeoAccountPacksItem]): The Zinn® credit packs on sale (as `getAiCredits` returns them).
         buy_url (str): Where "Buy credits" opens — in a new tab. It names the organisation the site spends from
             (`?org=<org_id>`), so the app opens on that account even when the person last used another one.
-        related_keywords_price_micros (int | Unset): P5-058 / A101: what the related-searches add-on on keyword research
-            costs, USD micros, from the one price table the dashboard's quote reads.
+        related_keywords_price_micros (int | Unset): / A101: what the related-searches add-on on keyword research costs,
+            USD micros, from the one price table the dashboard's quote reads.
     """
 
     org_id: UUID

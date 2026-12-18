@@ -65,13 +65,12 @@ def sync_detailed(
 
      **Unauthenticated by design** — NOWPayments holds no Zinn® credential, so the `x-nowpayments-sig`
     HMAC-SHA512 over the raw request body *is* the authentication. Crypto holds no mandate, so this path
-    only ever **confirms an async (invoice-ahead) payment** (ADR 0011 §6) — it never creates a
-    chargeable mandate. The tenant is recovered from the `order_id` Zinn® packed on the outbound
-    invoice, since the IPN carries no principal. Replays are expected and converge; a status Zinn® does
-    not act on (still pending, or terminally failed) is acknowledged with 200 (a non-2xx would make
-    NOWPayments retry it for days). An `expired` invoice on a checkout order arms the customer's one-
-    hour payment-help e-mail (`order.payment_help`, sent only if nothing is paid by then); the order's
-    state is not changed.
+    only ever **confirms an async (invoice-ahead) payment** (ADR 0011) — it never creates a chargeable
+    mandate. The tenant is recovered from the `order_id` Zinn® packed on the outbound invoice, since the
+    IPN carries no principal. Replays are expected and converge; a status Zinn® does not act on (still
+    pending, or terminally failed) is acknowledged with 200 (a non-2xx would make NOWPayments retry it
+    for days). An `expired` invoice on a checkout order arms the customer's one-hour payment-help e-mail
+    (`order.payment_help`, sent only if nothing is paid by then); the order's state is not changed.
 
     Args:
         body (ReceiveNowPaymentsWebhookBody):
@@ -104,13 +103,12 @@ def sync(
 
      **Unauthenticated by design** — NOWPayments holds no Zinn® credential, so the `x-nowpayments-sig`
     HMAC-SHA512 over the raw request body *is* the authentication. Crypto holds no mandate, so this path
-    only ever **confirms an async (invoice-ahead) payment** (ADR 0011 §6) — it never creates a
-    chargeable mandate. The tenant is recovered from the `order_id` Zinn® packed on the outbound
-    invoice, since the IPN carries no principal. Replays are expected and converge; a status Zinn® does
-    not act on (still pending, or terminally failed) is acknowledged with 200 (a non-2xx would make
-    NOWPayments retry it for days). An `expired` invoice on a checkout order arms the customer's one-
-    hour payment-help e-mail (`order.payment_help`, sent only if nothing is paid by then); the order's
-    state is not changed.
+    only ever **confirms an async (invoice-ahead) payment** (ADR 0011) — it never creates a chargeable
+    mandate. The tenant is recovered from the `order_id` Zinn® packed on the outbound invoice, since the
+    IPN carries no principal. Replays are expected and converge; a status Zinn® does not act on (still
+    pending, or terminally failed) is acknowledged with 200 (a non-2xx would make NOWPayments retry it
+    for days). An `expired` invoice on a checkout order arms the customer's one-hour payment-help e-mail
+    (`order.payment_help`, sent only if nothing is paid by then); the order's state is not changed.
 
     Args:
         body (ReceiveNowPaymentsWebhookBody):
@@ -138,13 +136,12 @@ async def asyncio_detailed(
 
      **Unauthenticated by design** — NOWPayments holds no Zinn® credential, so the `x-nowpayments-sig`
     HMAC-SHA512 over the raw request body *is* the authentication. Crypto holds no mandate, so this path
-    only ever **confirms an async (invoice-ahead) payment** (ADR 0011 §6) — it never creates a
-    chargeable mandate. The tenant is recovered from the `order_id` Zinn® packed on the outbound
-    invoice, since the IPN carries no principal. Replays are expected and converge; a status Zinn® does
-    not act on (still pending, or terminally failed) is acknowledged with 200 (a non-2xx would make
-    NOWPayments retry it for days). An `expired` invoice on a checkout order arms the customer's one-
-    hour payment-help e-mail (`order.payment_help`, sent only if nothing is paid by then); the order's
-    state is not changed.
+    only ever **confirms an async (invoice-ahead) payment** (ADR 0011) — it never creates a chargeable
+    mandate. The tenant is recovered from the `order_id` Zinn® packed on the outbound invoice, since the
+    IPN carries no principal. Replays are expected and converge; a status Zinn® does not act on (still
+    pending, or terminally failed) is acknowledged with 200 (a non-2xx would make NOWPayments retry it
+    for days). An `expired` invoice on a checkout order arms the customer's one-hour payment-help e-mail
+    (`order.payment_help`, sent only if nothing is paid by then); the order's state is not changed.
 
     Args:
         body (ReceiveNowPaymentsWebhookBody):
@@ -175,13 +172,12 @@ async def asyncio(
 
      **Unauthenticated by design** — NOWPayments holds no Zinn® credential, so the `x-nowpayments-sig`
     HMAC-SHA512 over the raw request body *is* the authentication. Crypto holds no mandate, so this path
-    only ever **confirms an async (invoice-ahead) payment** (ADR 0011 §6) — it never creates a
-    chargeable mandate. The tenant is recovered from the `order_id` Zinn® packed on the outbound
-    invoice, since the IPN carries no principal. Replays are expected and converge; a status Zinn® does
-    not act on (still pending, or terminally failed) is acknowledged with 200 (a non-2xx would make
-    NOWPayments retry it for days). An `expired` invoice on a checkout order arms the customer's one-
-    hour payment-help e-mail (`order.payment_help`, sent only if nothing is paid by then); the order's
-    state is not changed.
+    only ever **confirms an async (invoice-ahead) payment** (ADR 0011) — it never creates a chargeable
+    mandate. The tenant is recovered from the `order_id` Zinn® packed on the outbound invoice, since the
+    IPN carries no principal. Replays are expected and converge; a status Zinn® does not act on (still
+    pending, or terminally failed) is acknowledged with 200 (a non-2xx would make NOWPayments retry it
+    for days). An `expired` invoice on a checkout order arms the customer's one-hour payment-help e-mail
+    (`order.payment_help`, sent only if nothing is paid by then); the order's state is not changed.
 
     Args:
         body (ReceiveNowPaymentsWebhookBody):

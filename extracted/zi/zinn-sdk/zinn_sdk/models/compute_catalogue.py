@@ -32,9 +32,9 @@ class ComputeCatalogue:
                 derived from the platform's provider-account pool, never listed by hand. An order screen offers only these. A
                 range NOT in this list is answered with empty `data` and `can_order: false` rather than a `503`, so the screen
                 is never left with nothing to switch to (W43-45).
-            panel (ComputeCataloguePanel | Unset): CLOUD-U2 (P3-007): whether "With the Zinn® panel" can be ordered on this
-                range. The machine half — an image in `images` and at least `min_ram_mb` of memory — is judged per size with
-                these numbers by the screen and again by the order, which refuses `422`.
+            panel (ComputeCataloguePanel | Unset): Whether "With the Zinn® panel" can be ordered on this range. The machine
+                half — an image in `images` and at least `min_ram_mb` of memory — is judged per size with these numbers by the
+                screen and again by the order, which refuses `422`.
     """
 
     data: list[ComputeProvider]

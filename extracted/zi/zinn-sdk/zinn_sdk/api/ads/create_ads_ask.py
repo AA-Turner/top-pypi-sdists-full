@@ -95,12 +95,12 @@ def sync_detailed(
     failed — `error.failure` names the class: outage with its status page, a customer key problem, or
     ours). Who pays is the one meter's decision: the organisation's own AI key, else its Zinn® AI
     credit. At most ONE `fix` is offered, built from a fact (never by the model): `pause_campaign` or
-    `pause_keyword` for a Google campaign or keyword that spends with no conversion. `focus_day`
-    (za-285, "Ask your ads" from a chart point on /ads/analytics): the day the person clicked; that
-    day's spend per account is always a fact, however far back inside `days`. `422` codes: `askQuestion`
-    (1 to 500 characters), `askDays` (1 to 90), `askNoAccounts`, `askHourly` (60 asks per organisation
-    per hour), `askFocusDay` (`focus_day` not a date inside the last `days` days). `404` for a
-    `connection_id` that is not the organisation's.
+    `pause_keyword` for a Google campaign or keyword that spends with no conversion. `focus_day` ("Ask
+    your ads" from a chart point on /ads/analytics): the day the person clicked; that day's spend per
+    account is always a fact, however far back inside `days`. `422` codes: `askQuestion` (1 to 500
+    characters), `askDays` (1 to 90), `askNoAccounts`, `askHourly` (60 asks per organisation per hour),
+    `askFocusDay` (`focus_day` not a date inside the last `days` days). `404` for a `connection_id` that
+    is not the organisation's.
 
     Args:
         body (CreateAdsAskBody):
@@ -143,12 +143,12 @@ def sync(
     failed — `error.failure` names the class: outage with its status page, a customer key problem, or
     ours). Who pays is the one meter's decision: the organisation's own AI key, else its Zinn® AI
     credit. At most ONE `fix` is offered, built from a fact (never by the model): `pause_campaign` or
-    `pause_keyword` for a Google campaign or keyword that spends with no conversion. `focus_day`
-    (za-285, "Ask your ads" from a chart point on /ads/analytics): the day the person clicked; that
-    day's spend per account is always a fact, however far back inside `days`. `422` codes: `askQuestion`
-    (1 to 500 characters), `askDays` (1 to 90), `askNoAccounts`, `askHourly` (60 asks per organisation
-    per hour), `askFocusDay` (`focus_day` not a date inside the last `days` days). `404` for a
-    `connection_id` that is not the organisation's.
+    `pause_keyword` for a Google campaign or keyword that spends with no conversion. `focus_day` ("Ask
+    your ads" from a chart point on /ads/analytics): the day the person clicked; that day's spend per
+    account is always a fact, however far back inside `days`. `422` codes: `askQuestion` (1 to 500
+    characters), `askDays` (1 to 90), `askNoAccounts`, `askHourly` (60 asks per organisation per hour),
+    `askFocusDay` (`focus_day` not a date inside the last `days` days). `404` for a `connection_id` that
+    is not the organisation's.
 
     Args:
         body (CreateAdsAskBody):
@@ -186,12 +186,12 @@ async def asyncio_detailed(
     failed — `error.failure` names the class: outage with its status page, a customer key problem, or
     ours). Who pays is the one meter's decision: the organisation's own AI key, else its Zinn® AI
     credit. At most ONE `fix` is offered, built from a fact (never by the model): `pause_campaign` or
-    `pause_keyword` for a Google campaign or keyword that spends with no conversion. `focus_day`
-    (za-285, "Ask your ads" from a chart point on /ads/analytics): the day the person clicked; that
-    day's spend per account is always a fact, however far back inside `days`. `422` codes: `askQuestion`
-    (1 to 500 characters), `askDays` (1 to 90), `askNoAccounts`, `askHourly` (60 asks per organisation
-    per hour), `askFocusDay` (`focus_day` not a date inside the last `days` days). `404` for a
-    `connection_id` that is not the organisation's.
+    `pause_keyword` for a Google campaign or keyword that spends with no conversion. `focus_day` ("Ask
+    your ads" from a chart point on /ads/analytics): the day the person clicked; that day's spend per
+    account is always a fact, however far back inside `days`. `422` codes: `askQuestion` (1 to 500
+    characters), `askDays` (1 to 90), `askNoAccounts`, `askHourly` (60 asks per organisation per hour),
+    `askFocusDay` (`focus_day` not a date inside the last `days` days). `404` for a `connection_id` that
+    is not the organisation's.
 
     Args:
         body (CreateAdsAskBody):
@@ -232,12 +232,12 @@ async def asyncio(
     failed — `error.failure` names the class: outage with its status page, a customer key problem, or
     ours). Who pays is the one meter's decision: the organisation's own AI key, else its Zinn® AI
     credit. At most ONE `fix` is offered, built from a fact (never by the model): `pause_campaign` or
-    `pause_keyword` for a Google campaign or keyword that spends with no conversion. `focus_day`
-    (za-285, "Ask your ads" from a chart point on /ads/analytics): the day the person clicked; that
-    day's spend per account is always a fact, however far back inside `days`. `422` codes: `askQuestion`
-    (1 to 500 characters), `askDays` (1 to 90), `askNoAccounts`, `askHourly` (60 asks per organisation
-    per hour), `askFocusDay` (`focus_day` not a date inside the last `days` days). `404` for a
-    `connection_id` that is not the organisation's.
+    `pause_keyword` for a Google campaign or keyword that spends with no conversion. `focus_day` ("Ask
+    your ads" from a chart point on /ads/analytics): the day the person clicked; that day's spend per
+    account is always a fact, however far back inside `days`. `422` codes: `askQuestion` (1 to 500
+    characters), `askDays` (1 to 90), `askNoAccounts`, `askHourly` (60 asks per organisation per hour),
+    `askFocusDay` (`focus_day` not a date inside the last `days` days). `404` for a `connection_id` that
+    is not the organisation's.
 
     Args:
         body (CreateAdsAskBody):

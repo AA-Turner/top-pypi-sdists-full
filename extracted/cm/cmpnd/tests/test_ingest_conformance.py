@@ -80,9 +80,6 @@ NOT_EXERCISED_BY_THE_SDK = {
     ("PATCH", "/api/v1/traces/{trace_id}/metadata"): (
         "the SDK sends a trace's metadata only as labels; serve keeps the route for releases that predate labels"
     ),
-    ("POST", "/api/v1/traces/batch"): (
-        "the SDK posts a list of traces to /traces; serve keeps the route for older SDKs, which posted lists there"
-    ),
     ("PATCH", "/api/v1/traces/{trace_id}/labels"): (
         "the exporter has no method for it; `cmpnd traces update` calls it through the "
         "CLI's own client, out-of-band, to stamp a correlation id learned after the run"

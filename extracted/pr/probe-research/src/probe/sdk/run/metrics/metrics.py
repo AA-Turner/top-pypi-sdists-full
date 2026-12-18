@@ -19,6 +19,7 @@ from ...values.unstorable import STEP_MIN as _STEP_MIN
 from ...values.unstorable import key_too_long as _key_too_long
 from ....models import MetricPointIn
 from probe.sdk.run.handle import _UNSET
+from ..losses import BLIND_RESUME_DROP_DETAIL, LossKind
 from probe.sdk.run.media import send_media, split_media
 from probe.sdk.run.metrics.values import (
     _FLATTEN_MAX_DEPTH,
@@ -73,7 +74,10 @@ class MetricsMixin:
         the auto sequence at 0 and stack a second set of points on steps the loop
         already used."""
         with self._steps_lock:
-            self._steps[kind] = max(self._steps.get(kind, 0), step + 1)
+            # From the resume floor, as `_next_step` counts: a kept key below it (an eval that lagged) never pulls
+            # bare logs back into the first execution's steps.
+            floor = 0 if kind == "hardware" else self._auto_step_floor
+            self._steps[kind] = max(self._steps.get(kind, floor), step + 1)
 
     # -- metrics ------------------------------------------------------------
     def log(
@@ -184,14 +188,16 @@ class MetricsMixin:
         # A safe point once this call's row is written (agentic W&B W17): a pause then holds with that step sent (D23).
         with self._run_commands_after_write(kind):
             # Resume guard (research-os#364): a step at or below the resume point is a retry (DESIGN.md).
+            # A bare call joins a row pending for this kind at that row's step (plan (f)): the guard judges that step.
+            guard_step = step
+            if step is _UNSET and (pending := self._pending_rows.get(kind)) is not None:
+                guard_step = pending.step
             guarded = (
                 kind != "hardware"
                 and self._resume_from_step is not None
-                and step is not _UNSET
-                and step is not None
+                and guard_step is not _UNSET
+                and guard_step is not None
             )
-            if guarded and self._resume_key_floors is None and step <= self._resume_from_step:
-                return self._drop_below_resume(step, strict=strict)
             # Plan (d): only a Mapping value (and any DictConfig) flattens to `/` keys (DESIGN.md).
             if _is_omegaconf(metrics) or any(isinstance(value, Mapping) for value in metrics.values()):
                 metrics = self._flatten_metrics(metrics)
@@ -205,12 +211,19 @@ class MetricsMixin:
                     other[key] = _json_safe(key, value)
                 else:
                     numeric[key] = as_number
+            if guarded and self._resume_key_floors is None and guard_step <= self._resume_from_step:
+                dropped = self._drop_below_resume(guard_step, strict=strict)
+                # Blind: the catalog was unread, so a key the first execution never logged may be here (N19).
+                lost = len(numeric) + len(other) + len(media)
+                self.losses.add(LossKind.METRIC_POINTS, lost, BLIND_RESUME_DROP_DETAIL)
+                return dropped
             if guarded and self._resume_key_floors is not None:
                 # Per key (#364, D18): only the keys the first execution reached at this step drop.
                 numeric, other, dropped = self._keep_above_key_floors(
-                    kind, int(step), numeric, other, is_strict=strict
+                    kind, int(guard_step), numeric, other, is_strict=strict
                 )
-                if dropped and not numeric and not other:
+                # A call that commits a pending row still writes it (its own keys dropped, the row's kept).
+                if dropped and not numeric and not other and not (commit is not False and kind in self._pending_rows):
                     return None
 
             # Plan (f): `commit=False`, or a row pending for this kind, takes the buffered path.

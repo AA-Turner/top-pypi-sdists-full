@@ -128,9 +128,15 @@ struct FindArgs {
         conflicts_with_all = ["query", "exact", "code", "similar_to", "kind", "category", "role", "check", "write_vectors"]
     )]
     duplicates: Option<index::DuplicateScope>,
-    /// Minimum cosine similarity in (0.0, 1.0] for `--duplicates` (default: 0.85).
+    /// Minimum score in (0.0, 1.0] for `--duplicates` (default: 0.85): the code-vector cosine, lifted when both bodies share rare NumPy/SciPy calls, equal return values or a rare recursion.
     #[arg(long, requires = "duplicates")]
     min_similarity: Option<f32>,
+    /// Keep `--duplicates` pairs where either side is this dotted module or lies below it. Repeat to name several.
+    #[arg(long = "module", value_name = "MODULE", requires = "duplicates")]
+    modules: Vec<String>,
+    /// Skip this many ranked `--duplicates` pairs, to read the page after one that reported `truncated`.
+    #[arg(long, requires = "duplicates")]
+    offset: Option<usize>,
     /// Maximum results per kind (defaults to 5 symbols, 3 rules and 3 recipes).
     #[arg(long)]
     limit: Option<usize>,
@@ -667,6 +673,8 @@ fn find(args: FindArgs, default_format: Format) -> Result<()> {
         similar_to,
         duplicates,
         min_similarity,
+        modules,
+        offset,
         limit,
         format,
         index,
@@ -693,14 +701,15 @@ fn find(args: FindArgs, default_format: Format) -> Result<()> {
         return print_matches(found, Some(Kind::Symbol), format);
     }
     if let Some(scope) = duplicates {
-        let pairs = index::find_duplicate_symbols(
-            &entries,
-            package.as_deref(),
-            scope,
+        let query = index::DuplicateQuery {
+            package: package.as_deref(),
+            modules: &modules,
             min_similarity,
             limit,
-        )?;
-        return print_similar_pairs(&pairs, format);
+            offset: offset.unwrap_or(0),
+        };
+        let page = index::find_duplicate_symbols(&entries, scope, &query)?;
+        return print_similar_pairs(&page, query.offset, format);
     }
     let try_exact = exact
         || (package.is_none()
@@ -809,6 +818,9 @@ fn print_matches(mut found: index::Matches, kind: Option<Kind>, format: Format) 
             entry.keywords.clear();
             entry.members.clear();
             entry.parameters_written.clear();
+            entry.calls.clear();
+            entry.return_expression = None;
+            entry.recursions.clear();
             entry.summary = first_paragraph(&entry.summary);
         }
     }
@@ -1351,11 +1363,11 @@ fn category_list(categories: &std::collections::BTreeSet<Category>) -> String {
         .join(", ")
 }
 
-fn print_similar_pairs(pairs: &[index::SimilarPair], format: Format) -> Result<()> {
+fn print_similar_pairs(page: &index::DuplicatePage, offset: usize, format: Format) -> Result<()> {
+    let pairs = &page.pairs;
     match format {
         Format::Json => {
-            let payload = serde_json::json!({ "pairs": pairs });
-            println!("{}", serde_json::to_string_pretty(&payload)?);
+            println!("{}", serde_json::to_string_pretty(page)?);
         }
         Format::Text => {
             if pairs.is_empty() {
@@ -1367,11 +1379,34 @@ fn print_similar_pairs(pairs: &[index::SimilarPair], format: Format) -> Result<(
                     Some(loc) if !loc.is_empty() => format!("{} ({loc})", entry.name),
                     _ => entry.name.clone(),
                 };
+                let evidence = pair.code_similarity.map_or_else(String::new, |cosine| {
+                    let mut parts = vec![format!("code {cosine:.4}")];
+                    if !pair.shared_calls.is_empty() {
+                        parts.push(format!("shared calls: {}", pair.shared_calls.join(", ")));
+                    }
+                    if pair.equal_return {
+                        parts.push("equal return values".to_owned());
+                    }
+                    if !pair.shared_recursions.is_empty() {
+                        parts.push(format!(
+                            "shared recursions: {}",
+                            pair.shared_recursions.join(", ")
+                        ));
+                    }
+                    format!("  ({})", parts.join("; "))
+                });
                 println!(
-                    "{:.4}  {}  <->  {}",
+                    "{:.4}  {}  <->  {}{evidence}",
                     pair.similarity,
                     format_side(&pair.left),
                     format_side(&pair.right)
+                );
+            }
+            if let Some(next) = page.next_offset {
+                println!(
+                    "Showing pairs {}-{next} of {}. Rerun with --offset {next} for more.",
+                    offset + 1,
+                    page.total
                 );
             }
         }
@@ -1590,7 +1625,7 @@ fn check_ranking_match(
 /// Asks each question of `path` and fails when its expected entry misses the top five. It also
 /// fails when the code of a playbook has an issue under the strict style. A
 /// question is asked with keyword search, which is what runs without the embedding model, and
-/// again with the model when it is there. A question with `"needs_model": true` is asked only
+/// again with the required model. A question with `"needs_model": true` is asked only
 /// with the model.
 fn check_ranking(indexes: &[PathBuf], path: &std::path::Path) -> Result<()> {
     let questions: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
@@ -1598,8 +1633,10 @@ fn check_ranking(indexes: &[PathBuf], path: &std::path::Path) -> Result<()> {
     let (open, questions): (Vec<_>, Vec<_>) = questions
         .into_iter()
         .partition(|question| question["open"] == true);
-    let has_model = library.ensure_model();
     let parsed = parse_ranking_questions(&library, &questions)?;
+    let model = library
+        .model()
+        .context("find --check requires the embedding model")?;
     let keyword_indices: Vec<usize> = parsed
         .iter()
         .enumerate()
@@ -1611,27 +1648,13 @@ fn check_ranking(indexes: &[PathBuf], path: &std::path::Path) -> Result<()> {
         .map(|&idx| (parsed[idx].query, parsed[idx].kind))
         .collect();
     let (keyword_results, (model_results, playbooks_result)) = rayon::join(
-        || {
-            index::find_batch(
-                &library,
-                &keyword_requests,
-                5,
-                index::BatchSearchMode::KeywordsOnly,
-            )
-        },
+        || index::find_batch(&library, &keyword_requests, 5, None),
         || {
             rayon::join(
                 || {
-                    has_model.then(|| {
-                        let model_requests: Vec<(&str, Kind)> =
-                            parsed.iter().map(|q| (q.query, q.kind)).collect();
-                        index::find_batch(
-                            &library,
-                            &model_requests,
-                            5,
-                            index::BatchSearchMode::WithModel,
-                        )
-                    })
+                    let model_requests: Vec<(&str, Kind)> =
+                        parsed.iter().map(|q| (q.query, q.kind)).collect();
+                    index::find_batch(&library, &model_requests, 5, Some(model))
                 },
                 check_playbooks_parallel,
             )
@@ -1640,33 +1663,27 @@ fn check_ranking(indexes: &[PathBuf], path: &std::path::Path) -> Result<()> {
 
     let mut asked = [0; 2];
     let mut failed = [0; 2];
-    let mut keyword_iter = keyword_indices.into_iter().zip(keyword_results).peekable();
-    let mut model_iter = model_results.map(Vec::into_iter);
-    for (idx, q) in parsed.iter().enumerate() {
+    let mut keyword_iter = keyword_indices.into_iter().zip(keyword_results?).peekable();
+    let model_results = model_results?;
+    for (idx, (q, matches)) in parsed.iter().zip(model_results).enumerate() {
         if let Some((_, matches)) = keyword_iter.next_if(|(ki, _)| *ki == idx) {
             check_ranking_match(0, "keywords", q, matches, &mut asked, &mut failed);
         }
-        if let Some(matches) = model_iter.as_mut().and_then(Iterator::next) {
-            check_ranking_match(
-                1,
-                "keywords and the embedding model",
-                q,
-                matches,
-                &mut asked,
-                &mut failed,
-            );
-        }
+        check_ranking_match(
+            1,
+            "keywords and the embedding model",
+            q,
+            matches,
+            &mut asked,
+            &mut failed,
+        );
     }
     for (search, name) in [(0, "keywords"), (1, "keywords and the embedding model")] {
-        if search == 1 && !has_model {
-            println!("The embedding model is absent, so search with it is not checked");
-        } else {
-            println!(
-                "{} of {} questions passed with {name}",
-                asked[search] - failed[search],
-                asked[search]
-            );
-        }
+        println!(
+            "{} of {} questions passed with {name}",
+            asked[search] - failed[search],
+            asked[search]
+        );
     }
     let (playbooks, per_playbook) = playbooks_result?;
     let unclean = report_playbooks(&playbooks, per_playbook);

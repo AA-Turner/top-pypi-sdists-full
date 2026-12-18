@@ -84,14 +84,12 @@ def sync_detailed(
 ) -> Response[Error | Trial]:
     """Switch a running free trial to another product, keeping its end date.
 
-     s1014 L58. ⚖️ Owner 2026-10-16: *"within the first 3 days a trial can be switched to a different
-    product keeping the remaining days"*. Allowed once per trial, in its first three days, to a product
-    this account never trialled and has no plan on. The product it leaves counts as trialled (it cannot
-    be trialled again). Refused while the trial has a live site (`refusal.trial.switch.liveSite`) —
-    remove the site, then switch. The new trial does not carry an auto-convert consent. Each refusal
-    names its reason as `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto
-    our `reseller` line (a sub-reseller and a direct customer may), refused with
-    `refusal.cart.planNotFromProvider`.
+     Allowed once per trial, in its first three days, to a product this account never trialled and has no
+    plan on. The product it leaves counts as trialled (it cannot be trialled again). Refused while the
+    trial has a live site (`refusal.trial.switch.liveSite`) — remove the site, then switch. The new
+    trial does not carry an auto-convert consent. Each refusal names its reason as
+    `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto our `reseller` line (a
+    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`.
 
     Args:
         trial_id (UUID):
@@ -125,14 +123,12 @@ def sync(
 ) -> Error | Trial | None:
     """Switch a running free trial to another product, keeping its end date.
 
-     s1014 L58. ⚖️ Owner 2026-10-16: *"within the first 3 days a trial can be switched to a different
-    product keeping the remaining days"*. Allowed once per trial, in its first three days, to a product
-    this account never trialled and has no plan on. The product it leaves counts as trialled (it cannot
-    be trialled again). Refused while the trial has a live site (`refusal.trial.switch.liveSite`) —
-    remove the site, then switch. The new trial does not carry an auto-convert consent. Each refusal
-    names its reason as `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto
-    our `reseller` line (a sub-reseller and a direct customer may), refused with
-    `refusal.cart.planNotFromProvider`.
+     Allowed once per trial, in its first three days, to a product this account never trialled and has no
+    plan on. The product it leaves counts as trialled (it cannot be trialled again). Refused while the
+    trial has a live site (`refusal.trial.switch.liveSite`) — remove the site, then switch. The new
+    trial does not carry an auto-convert consent. Each refusal names its reason as
+    `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto our `reseller` line (a
+    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`.
 
     Args:
         trial_id (UUID):
@@ -161,14 +157,12 @@ async def asyncio_detailed(
 ) -> Response[Error | Trial]:
     """Switch a running free trial to another product, keeping its end date.
 
-     s1014 L58. ⚖️ Owner 2026-10-16: *"within the first 3 days a trial can be switched to a different
-    product keeping the remaining days"*. Allowed once per trial, in its first three days, to a product
-    this account never trialled and has no plan on. The product it leaves counts as trialled (it cannot
-    be trialled again). Refused while the trial has a live site (`refusal.trial.switch.liveSite`) —
-    remove the site, then switch. The new trial does not carry an auto-convert consent. Each refusal
-    names its reason as `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto
-    our `reseller` line (a sub-reseller and a direct customer may), refused with
-    `refusal.cart.planNotFromProvider`.
+     Allowed once per trial, in its first three days, to a product this account never trialled and has no
+    plan on. The product it leaves counts as trialled (it cannot be trialled again). Refused while the
+    trial has a live site (`refusal.trial.switch.liveSite`) — remove the site, then switch. The new
+    trial does not carry an auto-convert consent. Each refusal names its reason as
+    `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto our `reseller` line (a
+    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`.
 
     Args:
         trial_id (UUID):
@@ -200,14 +194,12 @@ async def asyncio(
 ) -> Error | Trial | None:
     """Switch a running free trial to another product, keeping its end date.
 
-     s1014 L58. ⚖️ Owner 2026-10-16: *"within the first 3 days a trial can be switched to a different
-    product keeping the remaining days"*. Allowed once per trial, in its first three days, to a product
-    this account never trialled and has no plan on. The product it leaves counts as trialled (it cannot
-    be trialled again). Refused while the trial has a live site (`refusal.trial.switch.liveSite`) —
-    remove the site, then switch. The new trial does not carry an auto-convert consent. Each refusal
-    names its reason as `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto
-    our `reseller` line (a sub-reseller and a direct customer may), refused with
-    `refusal.cart.planNotFromProvider`.
+     Allowed once per trial, in its first three days, to a product this account never trialled and has no
+    plan on. The product it leaves counts as trialled (it cannot be trialled again). Refused while the
+    trial has a live site (`refusal.trial.switch.liveSite`) — remove the site, then switch. The new
+    trial does not carry an auto-convert consent. Each refusal names its reason as
+    `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto our `reseller` line (a
+    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`.
 
     Args:
         trial_id (UUID):

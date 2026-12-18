@@ -17,7 +17,7 @@ T = TypeVar("T", bound="SetAdsCrossBudgetBody")
 class SetAdsCrossBudgetBody:
     """
     Attributes:
-        ceiling_minor (int | None): Integer minor units of `currency` (§2.8).
+        ceiling_minor (int | None): Integer minor units of `currency`.
         org_id (UUID | Unset):
         currency (str | Unset): ISO 4217
         mode (SetAdsCrossBudgetBodyMode | Unset):

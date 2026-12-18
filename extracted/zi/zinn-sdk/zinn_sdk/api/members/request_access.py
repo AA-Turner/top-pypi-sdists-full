@@ -87,12 +87,12 @@ def sync_detailed(
 ) -> Response[AccessRequestResult | Error]:
     """Ask the people who manage the team for access to a screen.
 
-     P2-011 (owner answer A088): the "Ask the owner for access" action. Any member of the organization
-    may call it. It e-mails every member whose role may change roles (`members.role.assign`), other than
-    the caller, naming the dashboard `path` the caller was refused, the caller's e-mail and role, and a
-    link to the team page. **It never grants anything**: the caller's role is unchanged whatever this
-    returns. The org is the body `org_id`, else the `X-Zinn-Org` header, else the caller's only org. An
-    API key has no person to ask for and receives 403. Throttled per user.
+     The "Ask the owner for access" action. Any member of the organization may call it. It e-mails every
+    member whose role may change roles (`members.role.assign`), other than the caller, naming the
+    dashboard `path` the caller was refused, the caller's e-mail and role, and a link to the team page.
+    **It never grants anything**: the caller's role is unchanged whatever this returns. The org is the
+    body `org_id`, else the `X-Zinn-Org` header, else the caller's only org. An API key has no person to
+    ask for and receives 403. Throttled per user.
 
     Args:
         body (AccessRequestCreate): The screen a member was refused, as a dashboard path.
@@ -123,12 +123,12 @@ def sync(
 ) -> AccessRequestResult | Error | None:
     """Ask the people who manage the team for access to a screen.
 
-     P2-011 (owner answer A088): the "Ask the owner for access" action. Any member of the organization
-    may call it. It e-mails every member whose role may change roles (`members.role.assign`), other than
-    the caller, naming the dashboard `path` the caller was refused, the caller's e-mail and role, and a
-    link to the team page. **It never grants anything**: the caller's role is unchanged whatever this
-    returns. The org is the body `org_id`, else the `X-Zinn-Org` header, else the caller's only org. An
-    API key has no person to ask for and receives 403. Throttled per user.
+     The "Ask the owner for access" action. Any member of the organization may call it. It e-mails every
+    member whose role may change roles (`members.role.assign`), other than the caller, naming the
+    dashboard `path` the caller was refused, the caller's e-mail and role, and a link to the team page.
+    **It never grants anything**: the caller's role is unchanged whatever this returns. The org is the
+    body `org_id`, else the `X-Zinn-Org` header, else the caller's only org. An API key has no person to
+    ask for and receives 403. Throttled per user.
 
     Args:
         body (AccessRequestCreate): The screen a member was refused, as a dashboard path.
@@ -154,12 +154,12 @@ async def asyncio_detailed(
 ) -> Response[AccessRequestResult | Error]:
     """Ask the people who manage the team for access to a screen.
 
-     P2-011 (owner answer A088): the "Ask the owner for access" action. Any member of the organization
-    may call it. It e-mails every member whose role may change roles (`members.role.assign`), other than
-    the caller, naming the dashboard `path` the caller was refused, the caller's e-mail and role, and a
-    link to the team page. **It never grants anything**: the caller's role is unchanged whatever this
-    returns. The org is the body `org_id`, else the `X-Zinn-Org` header, else the caller's only org. An
-    API key has no person to ask for and receives 403. Throttled per user.
+     The "Ask the owner for access" action. Any member of the organization may call it. It e-mails every
+    member whose role may change roles (`members.role.assign`), other than the caller, naming the
+    dashboard `path` the caller was refused, the caller's e-mail and role, and a link to the team page.
+    **It never grants anything**: the caller's role is unchanged whatever this returns. The org is the
+    body `org_id`, else the `X-Zinn-Org` header, else the caller's only org. An API key has no person to
+    ask for and receives 403. Throttled per user.
 
     Args:
         body (AccessRequestCreate): The screen a member was refused, as a dashboard path.
@@ -188,12 +188,12 @@ async def asyncio(
 ) -> AccessRequestResult | Error | None:
     """Ask the people who manage the team for access to a screen.
 
-     P2-011 (owner answer A088): the "Ask the owner for access" action. Any member of the organization
-    may call it. It e-mails every member whose role may change roles (`members.role.assign`), other than
-    the caller, naming the dashboard `path` the caller was refused, the caller's e-mail and role, and a
-    link to the team page. **It never grants anything**: the caller's role is unchanged whatever this
-    returns. The org is the body `org_id`, else the `X-Zinn-Org` header, else the caller's only org. An
-    API key has no person to ask for and receives 403. Throttled per user.
+     The "Ask the owner for access" action. Any member of the organization may call it. It e-mails every
+    member whose role may change roles (`members.role.assign`), other than the caller, naming the
+    dashboard `path` the caller was refused, the caller's e-mail and role, and a link to the team page.
+    **It never grants anything**: the caller's role is unchanged whatever this returns. The org is the
+    body `org_id`, else the `X-Zinn-Org` header, else the caller's only org. An API key has no person to
+    ask for and receives 403. Throttled per user.
 
     Args:
         body (AccessRequestCreate): The screen a member was refused, as a dashboard path.

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: newrelic
-Version: 14.4.0
+Version: 14.5.0
 Summary: New Relic Python Agent
 Author-email: New Relic <support@newrelic.com>
 Maintainer-email: New Relic <support@newrelic.com>
@@ -14,6 +14,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: System :: Monitoring

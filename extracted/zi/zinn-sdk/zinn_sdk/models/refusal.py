@@ -21,7 +21,7 @@ class Refusal:
     """A refusal's message KEY and the values its sentence interpolates, so the surface that has the reader's locale
     renders it.19 ("no hardcoded user-facing strings", "no English-only anything ever ships").
 
-    ⭐ The seam is §57's, reused rather than reinvented: the engine decides a key plus parameters and the client renders
+    ⭐ The seam is, reused rather than reinvented: the engine decides a key plus parameters and the client renders
     `t(key, params)` from its own catalogue, exactly as it already does for `VendorFailure.message_key`. The engine does
     not know the reader's locale — a refusal is raised deep in a service, sometimes inside a Temporal activity with no
     request at all — so it must not try to translate.
@@ -35,13 +35,12 @@ class Refusal:
             params (RefusalParams): The values the template interpolates, already stringified. ⛔ Strings, never numbers or
                 dates: a value a customer must read AS a number or a date belongs in a key the surface formats for their locale,
                 not in a parameter Python has already rendered one way for everybody. Example: {'label': 'web-01'}.
-            action (RefusalAction | Unset): P1-122: the way forward a limit, quota, allowance or not-on-plan refusal offers,
-                present only on such a refusal and never for a reseller's client (whose panel must not show our pages).
-                `label_key` is a catalogue key the client renders like `key`; `target` is an in-app dashboard path (always
-                starts with `/`) where the limit is lifted. MCP and the CLI may show it as a link into the dashboard. A target
-                may name the subject of the refusal (r62: `/sites/<site id>/plan` for a plan on another product line or
-                infrastructure, where the site move is offered), always filled in; with no subject known it falls back to a
-                general page (`/sites`).
+            action (RefusalAction | Unset): The way forward a limit, quota, allowance or not-on-plan refusal offers, present
+                only on such a refusal and never for a reseller's client (whose panel must not show our pages). `label_key` is a
+                catalogue key the client renders like `key`; `target` is an in-app dashboard path (always starts with `/`) where
+                the limit is lifted. MCP and the CLI may show it as a link into the dashboard. A target may name the subject of
+                the refusal (r62: `/sites/<site id>/plan` for a plan on another product line or infrastructure, where the site
+                move is offered), always filled in; with no subject known it falls back to a general page (`/sites`).
     """
 
     key: str

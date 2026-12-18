@@ -20,7 +20,7 @@ class CreateAdsAudienceBody:
         name (str):
         consent_ad_user_data (CreateAdsAudienceBodyConsentAdUserData):
         consent_ad_personalization (CreateAdsAudienceBodyConsentAdPersonalization):
-        consent_basis (str): How the consent was collected
+        consent_basis (str): How the consent was collected, in the customer's words.
         accept_terms (bool): The customer accepts Google's Customer Match terms for this account.
         description (str | Unset):
     """

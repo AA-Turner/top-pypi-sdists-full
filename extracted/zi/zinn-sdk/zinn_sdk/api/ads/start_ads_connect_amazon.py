@@ -86,7 +86,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectAmazonBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectAmazonResponse200]:
-    """Login with Amazon's authorize URL to connect Amazon Ads profiles (za-45).
+    """Login with Amazon's authorize URL to connect Amazon Ads profiles.
 
      Gated on `ads.manage`. The same flow as Meta's, over Login with Amazon (scope
     `advertising::campaign_management`): the browser goes to `authorize_url` (`www.amazon.com/ap/oa`)
@@ -126,7 +126,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectAmazonBody | Unset = UNSET,
 ) -> Error | StartAdsConnectAmazonResponse200 | None:
-    """Login with Amazon's authorize URL to connect Amazon Ads profiles (za-45).
+    """Login with Amazon's authorize URL to connect Amazon Ads profiles.
 
      Gated on `ads.manage`. The same flow as Meta's, over Login with Amazon (scope
     `advertising::campaign_management`): the browser goes to `authorize_url` (`www.amazon.com/ap/oa`)
@@ -161,7 +161,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectAmazonBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectAmazonResponse200]:
-    """Login with Amazon's authorize URL to connect Amazon Ads profiles (za-45).
+    """Login with Amazon's authorize URL to connect Amazon Ads profiles.
 
      Gated on `ads.manage`. The same flow as Meta's, over Login with Amazon (scope
     `advertising::campaign_management`): the browser goes to `authorize_url` (`www.amazon.com/ap/oa`)
@@ -199,7 +199,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectAmazonBody | Unset = UNSET,
 ) -> Error | StartAdsConnectAmazonResponse200 | None:
-    """Login with Amazon's authorize URL to connect Amazon Ads profiles (za-45).
+    """Login with Amazon's authorize URL to connect Amazon Ads profiles.
 
      Gated on `ads.manage`. The same flow as Meta's, over Login with Amazon (scope
     `advertising::campaign_management`): the browser goes to `authorize_url` (`www.amazon.com/ap/oa`)

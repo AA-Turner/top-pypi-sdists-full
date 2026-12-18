@@ -17,10 +17,10 @@ class CreateSiteSubdomainBody:
     Attributes:
         name (str): The subdomain to add. What the vendor actually created comes back in `SiteSubdomain.name`, and that
             — never this — is what the client shows. Example: blog.example.com.
-        stack_type (CreateSiteSubdomainBodyStackType | Unset): What the subdomain should run. ⚖️ Owner ruling 2026-09-01
-            — a new subdomain *"will start as whatever they select"*. `static` and `php` give an empty document root to
-            upload or deploy into, which is what a subdomain is on every panel; `wordpress`/`woocommerce` install WordPress
-            into it, sharing the account's database under its own table prefix.
+        stack_type (CreateSiteSubdomainBodyStackType | Unset): What the subdomain should run. A new subdomain *"will
+            start as whatever they select"*. `static` and `php` give an empty document root to upload or deploy into, which
+            is what a subdomain is on every panel; `wordpress`/`woocommerce` install WordPress into it, sharing the
+            account's database under its own table prefix.
 
             ⛔ **Own fleet only.** Sent for a site on a resold package it is a `422`, never ignored — there is no stack we
             install there, and silently dropping the choice would tell a customer their subdomain runs WordPress when it is

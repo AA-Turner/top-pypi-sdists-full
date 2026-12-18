@@ -1,7 +1,9 @@
 void
 ImagingResampleHorizontalConvolution8u4x(
-    UINT32 *lineOut0, UINT32 *lineOut1, UINT32 *lineOut2, UINT32 *lineOut3,
-    UINT32 *lineIn0, UINT32 *lineIn1, UINT32 *lineIn2, UINT32 *lineIn3,
+    UINT32 *restrict lineOut0, UINT32 *restrict lineOut1,
+    UINT32 *restrict lineOut2, UINT32 *restrict lineOut3,
+    UINT32 *restrict lineIn0, UINT32 *restrict lineIn1,
+    UINT32 *restrict lineIn2, UINT32 *restrict lineIn3,
     int xsize, int *xbounds, INT16 *kk, int kmax, int coefs_precision)
 {
     int xmin, xmax, xx, x;
@@ -215,7 +217,8 @@ ImagingResampleHorizontalConvolution8u4x(
 
 
 void
-ImagingResampleHorizontalConvolution8u(UINT32 *lineOut, UINT32 *lineIn,
+ImagingResampleHorizontalConvolution8u(UINT32 *restrict lineOut,
+    UINT32 *restrict lineIn,
     int xsize, int *xbounds, INT16 *kk, int kmax, int coefs_precision)
 {
     int xmin, xmax, xx, x;

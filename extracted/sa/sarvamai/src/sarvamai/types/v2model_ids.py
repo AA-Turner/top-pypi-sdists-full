@@ -11,6 +11,7 @@ V2ModelIds = typing.Union[
         "gemma4",
         "deepseekv4.1-flash-1017",
         "deepseekv4.1-flash-1017-interactive",
+        "deepseekv4.1-flash-1214",
         "deepseekv4-pro",
         "kimi-k3.1-pro",
         "qwen38-27b",

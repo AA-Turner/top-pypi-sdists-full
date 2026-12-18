@@ -15,8 +15,8 @@ class SeoOriginalityQuote:
     Attributes:
         unit (str):  Example: originality_phrase.
         units (int):
-        price_micros (int): One sentence
-        cost_micros (int): The whole check
+        price_micros (int): One sentence, USD micros.
+        cost_micros (int): The whole check, USD micros.
         currency (str):  Example: USD.
     """
 

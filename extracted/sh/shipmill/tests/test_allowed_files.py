@@ -6,6 +6,9 @@ from typing import Any
 
 import pytest
 
+from shipmill import question_family
+
+from . import items
 from .conftest import Repo
 from .test_app_gh_merge import FakeGate
 from .test_merge_gate import run as merge
@@ -137,9 +140,12 @@ def test_s085_1_a_counting_comment_without_a_files_line_declares_no_allowance(tm
     ready(gated(tmp_path, ("src/a.py", CI), {12: thread(verdict("src/a.py"), newer)}))
 
 
-def proposed_plan(lead: str = "<!-- shipmill:needs-decision -->\n<!-- shipmill:zone fix -->\n") -> dict[str, Any]:
-    """The App's `Proposed plan:` under fix = "propose", as autonomy.md writes it: the marker and the
-    zone line first, then the plan, its `Files:` line, and the ask to reply `apply`"""
+PLAN_PAIR = question_family.pair("needs-decision", zone="fix", to="romamo")
+
+
+def proposed_plan(lead: str = f"{PLAN_PAIR}\n") -> dict[str, Any]:
+    """The App's `Proposed plan:` under fix = "propose", as `shipmill triage verdict plan` writes
+    it: the needs-decision pair first, then the plan, its `Files:` line, and the ask to reply `apply`"""
     body = (
         f"{lead}Proposed plan: read the flag before the merge.\n\n"
         "- Serves: quality bar\n- Files: `src/a.py`\n- Order: the test first\n- Proof: a new test\n\n"
@@ -159,7 +165,7 @@ def test_s085_1_a_proposed_plan_under_its_markers_gives_the_allowance(tmp_path: 
     "lead",
     [
         pytest.param("<!-- a note -->\n", id="an html comment that isn't shipmill's"),
-        pytest.param("Note:\n<!-- shipmill:zone fix -->\n", id="a marker after text"),
+        pytest.param(f"Note:\n{PLAN_PAIR}\n", id="a marker after text"),
     ],
 )
 def test_s085_1_only_leading_shipmill_markers_are_skipped(tmp_path: Path, lead: str) -> None:
@@ -267,7 +273,9 @@ def test_s085_5_two_issues_allowances_add_up_and_one_declaring_none_adds_nothing
         14: thread(allowing("Triage: **implement**.\n")),
     }
     files = ("src/a.py", "docs/x.md", CI)
-    proc = gated(tmp_path, files, issues, body="Fixes #12\n\nPart of #13\nPart of #14\n")
+    # the App's body building part of #13 by its `item part_of=` pair (spec 160 E1)
+    body = items.body("Fixes #12\n\nFixes #14\n", part_of="#13", repo="demo/app")
+    proc = gated(tmp_path, files, issues, body=body)
     assert held(proc) == [outside(CI, "#12, #13", "allow")]
 
 
@@ -327,17 +335,28 @@ def test_s085_8_a_files_line_that_cant_be_read_holds_the_pr(tmp_path: Path, line
 CUT_OFF = "  files: the thread of #12 is cut off at 100 comments: its allowed files can't be read, so a person looks"
 
 
+# S-160-13: a cut-off thread also holds the pull request BLOCKED on the comments it didn't read
+UNREAD_CUT = "  unread: #12 has more than 100 comments; only the newest 100 were read"
+
+
+def blocked(proc: Any) -> list[str]:
+    assert proc.returncode == gate.BLOCKED == 4, proc.stdout + proc.stderr
+    assert proc.stdout.splitlines()[0] == MAIN_READY.replace("READY", "BLOCKED").rstrip("\n"), proc.stdout
+    return list(proc.stdout.splitlines()[1:])
+
+
 def test_s085_8_a_thread_cut_off_with_no_counting_comment_in_its_newest_100_holds_the_pr(tmp_path: Path) -> None:
     note = allowing("a note", at(9, 30))
-    assert held(gated(tmp_path, ("src/a.py",), {12: thread(note, whole=False)})) == [CUT_OFF]
+    assert blocked(gated(tmp_path, ("src/a.py",), {12: thread(note, whole=False)})) == [CUT_OFF, UNREAD_CUT]
     # one created after the PR opened doesn't count, so it doesn't stand in for the cut-off part
     late = verdict("src/a.py", when=at(11))
-    assert held(gated(tmp_path, ("src/a.py",), {12: thread(late, whole=False)})) == [CUT_OFF]
+    assert blocked(gated(tmp_path, ("src/a.py",), {12: thread(late, whole=False)})) == [CUT_OFF, UNREAD_CUT]
 
 
 def test_s085_8_a_cut_off_thread_with_a_counting_comment_reads_it(tmp_path: Path) -> None:
-    ready(gated(tmp_path, ("src/a.py",), {12: thread(verdict("src/a.py"), whole=False)}))
-    assert held(gated(tmp_path, ("src/a.py", CI), {12: thread(verdict("src/a.py"), whole=False)})) == [outside(CI)]
+    assert blocked(gated(tmp_path, ("src/a.py",), {12: thread(verdict("src/a.py"), whole=False)})) == [UNREAD_CUT]
+    found = blocked(gated(tmp_path, ("src/a.py", CI), {12: thread(verdict("src/a.py"), whole=False)}))
+    assert found == [outside(CI), UNREAD_CUT]
 
 
 # S-085-9

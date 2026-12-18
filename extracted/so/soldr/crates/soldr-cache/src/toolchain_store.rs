@@ -13,9 +13,15 @@
 //! away. A file on another filesystem cannot be hardlinked and is left as it
 //! is, and counted.
 //!
-//! Hardlinks are safe here because rustup never edits an installed file
-//! in place: install, update and uninstall each create or remove whole
-//! files, which leaves the other links untouched.
+//! Hardlinks are safe for a toolchain's payload: install, update and
+//! uninstall create or remove those files whole, which leaves the other
+//! links untouched. rustup's own records are the exception (soldr#4848):
+//! `components`, `multirust-config.toml`, `multirust-channel-manifest.toml`
+//! and `rust-installer-version`, directly under `lib/rustlib/`, are
+//! rewritten through the existing inode by `target add` and `component add`.
+//! A hardlinked copy would carry one home's component list into another, so
+//! every file directly under `lib/rustlib/` stays a private copy, and one
+//! that an earlier soldr linked is given its own inode again.
 //!
 //! The store also keeps a last-use stamp per toolchain under
 //! `<store>/used/<name>`, which
@@ -58,6 +64,12 @@ pub struct LinkStats {
     pub new_objects: u64,
     /// Files that could not be linked (another filesystem, a file in use).
     pub skipped_files: u64,
+    /// Toolchain directories left untouched because a rustup mutation held
+    /// their home's lock (soldr#4839). They are linked on a later pass.
+    pub busy_toolchains: u64,
+    /// rustup record files that shared an inode with another home and were
+    /// given a private copy again (soldr#4848).
+    pub detached_records: u64,
 }
 
 impl LinkStats {
@@ -67,6 +79,8 @@ impl LinkStats {
         self.deduplicated_bytes += other.deduplicated_bytes;
         self.new_objects += other.new_objects;
         self.skipped_files += other.skipped_files;
+        self.busy_toolchains += other.busy_toolchains;
+        self.detached_records += other.detached_records;
     }
 }
 
@@ -172,6 +186,42 @@ where
     {
         return (stats, true);
     }
+    // soldr#4839: never relink files under a running rustup mutation. A
+    // directory outside a `<home>/toolchains/` layout has no home to lock.
+    let home = toolchain_dir
+        .parent()
+        .filter(|parent| parent.file_name().is_some_and(|name| name == "toolchains"))
+        .and_then(Path::parent);
+    let Some(home) = home else {
+        return walk_toolchain_dir(store, toolchain_dir, known_inodes, hasher, should_stop);
+    };
+    let walked = crate::core::rustup_home_lock::try_with_rustup_home_shared_lock(home, || {
+        walk_toolchain_dir(store, toolchain_dir, known_inodes, hasher, should_stop)
+    });
+    match walked {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!(
+                "soldr: toolchain store: skipping {}: {error}",
+                toolchain_dir.display()
+            );
+            stats.busy_toolchains += 1;
+            (stats, true)
+        }
+    }
+}
+
+fn walk_toolchain_dir<F>(
+    store: &Path,
+    toolchain_dir: &Path,
+    known_inodes: &mut HashSet<InodeKey>,
+    hasher: &mut F,
+    should_stop: &dyn Fn() -> bool,
+) -> (LinkStats, bool)
+where
+    F: FnMut(&Path) -> io::Result<String>,
+{
+    let mut stats = LinkStats::default();
     let mut pending = vec![toolchain_dir.to_path_buf()];
     while let Some(dir) = pending.pop() {
         if should_stop() {
@@ -190,6 +240,10 @@ where
             let path = entry.path();
             if kind.is_dir() {
                 pending.push(path);
+            } else if kind.is_file() && is_rustup_record(toolchain_dir, &path) {
+                if detach_shared_record(&path).unwrap_or(false) {
+                    stats.detached_records += 1;
+                }
             } else if kind.is_file() {
                 stats.files += 1;
                 match link_file_with_hasher(store, &path, known_inodes, hasher) {
@@ -333,6 +387,38 @@ where
 
 /// Link `object` next to `file`, then rename over `file` so the path is never
 /// missing.
+/// rustup's own records: the files directly under `<toolchain>/lib/rustlib/`
+/// (`components`, `manifest-*`, `multirust-*`, `rust-installer-version`).
+/// rustup rewrites several of them in place, so they are never hardlinked
+/// (soldr#4848). Matched by location rather than by name so a record a
+/// later rustup adds is covered too.
+fn is_rustup_record(toolchain_dir: &Path, file: &Path) -> bool {
+    file.parent() == Some(toolchain_dir.join("lib").join("rustlib").as_path())
+}
+
+/// Give `file` an inode of its own when it shares one (an earlier soldr
+/// hardlinked it into the store). Returns whether it was shared. The copy is
+/// renamed over the original, so a reader sees the old or the new file.
+fn detach_shared_record(file: &Path) -> io::Result<bool> {
+    if link_count(file).unwrap_or(1) <= 1 {
+        return Ok(false);
+    }
+    let temp = file.with_file_name(format!(
+        ".{}.soldr-detach-{}",
+        file.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&temp);
+    std::fs::copy(file, &temp)?;
+    if let Err(error) = std::fs::rename(&temp, file) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    Ok(true)
+}
+
 fn replace_with_hardlink(object: &Path, file: &Path) -> io::Result<()> {
     let temp = file.with_file_name(format!(
         ".{}.soldr-store-{}",
@@ -445,8 +531,45 @@ pub fn record_use(store: &Path, toolchain: &str) {
     if toolchain.is_empty() {
         return;
     }
-    let stamp = store.join("used").join(stamp_name(toolchain));
-    let fresh = std::fs::metadata(&stamp)
+    touch_stamp(&store.join("used").join(stamp_name(toolchain)));
+}
+
+/// Directory inside a rustup home holding its toolchains' use stamps.
+pub const HOME_USE_DIR: &str = ".soldr-used";
+
+/// Record, **inside `rustup_home`**, that `toolchain` was used now
+/// (soldr#4849). The store's stamps belong to one soldr root; a home shared
+/// by several roots, worktrees or soldr versions needs a record all of them
+/// see, or one root's purge deletes a toolchain another used an hour ago.
+/// Best effort: a read-only home is simply not stamped.
+pub fn record_home_use(rustup_home: &Path, toolchain: &str) {
+    if toolchain.is_empty() || !rustup_home.join("toolchains").is_dir() {
+        return;
+    }
+    touch_stamp(&rustup_home.join(HOME_USE_DIR).join(stamp_name(toolchain)));
+}
+
+/// When any soldr sharing `rustup_home` last used `toolchain`, if recorded.
+pub fn home_last_used(rustup_home: &Path, toolchain: &str) -> Option<SystemTime> {
+    std::fs::metadata(rustup_home.join(HOME_USE_DIR).join(stamp_name(toolchain)))
+        .and_then(|metadata| metadata.modified())
+        .ok()
+}
+
+/// Whether `toolchain` in `rustup_home` was used within `min_idle` of `now`
+/// by any soldr sharing the home. Purge keeps such a toolchain.
+pub fn home_used_within(
+    rustup_home: &Path,
+    toolchain: &str,
+    min_idle: Duration,
+    now: SystemTime,
+) -> bool {
+    home_last_used(rustup_home, toolchain)
+        .is_some_and(|used| now.duration_since(used).map_or(true, |age| age < min_idle))
+}
+
+fn touch_stamp(stamp: &Path) {
+    let fresh = std::fs::metadata(stamp)
         .and_then(|metadata| metadata.modified())
         .ok()
         .and_then(|modified| SystemTime::now().duration_since(modified).ok())
@@ -457,7 +580,7 @@ pub fn record_use(store: &Path, toolchain: &str) {
     if let Some(parent) = stamp.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(&stamp, []);
+    let _ = std::fs::write(stamp, []);
 }
 
 /// When `toolchain` was last used: its stamp, or, for a toolchain installed

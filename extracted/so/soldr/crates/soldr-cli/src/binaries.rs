@@ -1,16 +1,13 @@
 //! Toolchain / rustup / zccache binary resolution helpers. Extracted from
 //! `main.rs` as part of issue #339.
 
+use crate::core::CommandEnvExt as _;
 use crate::core::{
     command_output_with_timeout, run_installer_command_output, suppress_windows_console_window,
     InstallerWatchdogConfig, SoldrError, SoldrPaths, TargetTriple,
 };
 use crate::fetch::VersionSpec;
 use crate::platform::sync::Mutex;
-use crate::{
-    REAL_TOOLCHAIN_BINARY_ENV_PREFIX, TEST_CARGO_BIN_ENV_VAR, TEST_RUSTC_BIN_ENV_VAR,
-    TEST_RUSTUP_BIN_ENV_VAR,
-};
 use kernal_api::hash::Sha256Hasher;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,6 +16,17 @@ use std::sync::OnceLock;
 #[path = "binaries_cargo_home.rs"]
 mod cargo_home;
 pub(crate) use cargo_home::build_cargo_home;
+#[path = "binaries_shims.rs"]
+mod shims;
+pub(crate) use shims::{
+    current_soldr_binary, dylint_wrapper_shim_binary, ensure_daemon_executable_handoff,
+    rustc_wrapper_shim_binary, soldr_agent_binary, soldr_daemon_binary, zccache_soldr_shim_binary,
+};
+#[allow(unused_imports)]
+use shims::{
+    materialize_runtime_alias, runtime_alias_targets, sibling_binary, zccache_soldr_shim_binary_at,
+    zccache_soldr_shim_target,
+};
 
 /// Escape hatch: `SOLDR_TOOLCHAIN_BIN_CACHE=off` disables both the
 /// in-process memo and the on-disk cache for channel-scoped
@@ -97,7 +105,8 @@ pub(crate) fn resolve_toolchain_binary_for_channel(
 }
 
 fn toolchain_bin_cache_disabled() -> bool {
-    std::env::var_os(TOOLCHAIN_BIN_CACHE_ENV_VAR)
+    crate::core::EnvKey::SoldrToolchainBinCache
+        .get_os()
         .map(|value| value.to_string_lossy().trim().eq_ignore_ascii_case("off"))
         .unwrap_or(false)
 }
@@ -344,7 +353,10 @@ fn probe_direct_toolchain_binary(
     tool: &str,
     start_dir: Option<&std::path::Path>,
 ) -> Option<std::path::PathBuf> {
-    if std::env::var_os("RUSTUP_TOOLCHAIN").is_some_and(|value| !value.is_empty()) {
+    if crate::core::toolchain_homes::ToolchainEnv::from_process()
+        .rustup_toolchain
+        .is_some_and(|value| !value.is_empty())
+    {
         return None;
     }
 
@@ -363,7 +375,7 @@ fn repo_local_cargo_home_binary(
 }
 
 fn explicit_rustup_toolchain_binary(tool: &str) -> Option<std::path::PathBuf> {
-    non_empty_env_path("RUSTUP_HOME")
+    non_empty_env_path(crate::core::EnvKey::RustupHome)
         .and_then(|path| rustup_home_single_toolchain_binary(&path, tool))
 }
 
@@ -415,9 +427,14 @@ fn find_ancestor_dir_bounded(
     loop {
         // A project may live below the user's home, but the home directory's
         // own `.cargo` / `.rustup` is global state, not a repository-local
-        // toolchain. Stop before inspecting it so an explicit rustup resolver
-        // (including the test seam) can choose the intended tool instead.
-        if user_home.as_deref() == Some(current.as_path()) {
+        // toolchain, and nothing at or above the home is either -- the same
+        // rule as `soldr_core`'s `repo_local_rustup_home` (soldr#4855). Stop
+        // before inspecting it so an explicit rustup resolver (including the
+        // test seam) can choose the intended tool instead.
+        if user_home
+            .as_deref()
+            .is_some_and(|home| home.starts_with(&current))
+        {
             return None;
         }
         let candidate = current.join(relative);
@@ -584,7 +601,11 @@ fn apply_rustup_toolchain_library_path_on_macos(
         return;
     }
     if let Some(library_dir) = rustup_toolchain_library_dir(binary) {
-        prepend_loader_library_path(command, "DYLD_FALLBACK_LIBRARY_PATH", library_dir);
+        prepend_loader_library_path(
+            command,
+            crate::core::EnvKey::DyldFallbackLibraryPath,
+            library_dir,
+        );
     }
 }
 
@@ -605,21 +626,21 @@ fn rustup_toolchain_library_dir(binary: &Path) -> Option<PathBuf> {
 
 fn prepend_loader_library_path(
     command: &mut std::process::Command,
-    variable: &str,
+    variable: crate::core::EnvKey,
     library_dir: PathBuf,
 ) {
     let existing = command
         .get_envs()
-        .find(|(key, _)| *key == variable)
+        .find(|(key, _)| *key == variable.name())
         .map(|(_, value)| value.map(std::ffi::OsStr::to_os_string))
-        .unwrap_or_else(|| std::env::var_os(variable));
+        .unwrap_or_else(|| variable.get_os());
     let mut entries = vec![library_dir];
     if let Some(existing) = existing.filter(|value| !value.is_empty()) {
         entries.extend(std::env::split_paths(&existing));
     }
     entries.dedup();
     if let Ok(value) = std::env::join_paths(entries) {
-        command.env(variable, value);
+        command.env_key(variable, value);
     }
 }
 
@@ -650,8 +671,8 @@ fn apply_managed_toolchain_library_path_if_available(
     paths: &SoldrPaths,
 ) {
     let loader_library_path = match crate::platform::host::facts::os() {
-        crate::platform::host::facts::HostOs::Linux => "LD_LIBRARY_PATH",
-        crate::platform::host::facts::HostOs::MacOs => "DYLD_FALLBACK_LIBRARY_PATH",
+        crate::platform::host::facts::HostOs::Linux => crate::core::EnvKey::LdLibraryPath,
+        crate::platform::host::facts::HostOs::MacOs => crate::core::EnvKey::DyldFallbackLibraryPath,
         crate::platform::host::facts::HostOs::Windows => return,
     };
     let Some(library_dir) = managed_toolchain_library_dir(binary, paths) else {
@@ -659,13 +680,14 @@ fn apply_managed_toolchain_library_path_if_available(
     };
     let existing = command
         .get_envs()
-        .find(|(key, _)| *key == loader_library_path)
+        .find(|(key, _)| *key == loader_library_path.name())
         .map(|(_, value)| value.map(std::ffi::OsStr::to_os_string))
-        .unwrap_or_else(|| std::env::var_os(loader_library_path));
+        .unwrap_or_else(|| loader_library_path.get_os());
     let mut entries = vec![library_dir];
     if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Linux {
-        if let Some(nix_library_path) =
-            std::env::var_os("NIX_LD_LIBRARY_PATH").filter(|value| !value.is_empty())
+        if let Some(nix_library_path) = crate::core::EnvKey::NixLdLibraryPath
+            .get_os()
+            .filter(|value| !value.is_empty())
         {
             entries.extend(
                 std::env::split_paths(&nix_library_path)
@@ -678,7 +700,7 @@ fn apply_managed_toolchain_library_path_if_available(
     }
     entries.dedup();
     if let Ok(value) = std::env::join_paths(entries) {
-        command.env(loader_library_path, value);
+        command.env_key(loader_library_path, value);
     }
 }
 
@@ -715,12 +737,14 @@ fn apply_managed_cargo_home_if_available_for_paths(
     start_dir: Option<&std::path::Path>,
     paths: &SoldrPaths,
 ) {
-    if std::env::var_os(crate::core::CARGO_HOME_ENV_VAR).is_none()
+    if crate::core::toolchain_homes::ToolchainEnv::from_process()
+        .cargo_home
+        .is_none()
         && find_ancestor_dir(start_dir, ".cargo").is_none()
     {
         let managed = crate::fetch::managed_cargo_home(paths);
         if managed.is_dir() {
-            command.env(crate::core::CARGO_HOME_ENV_VAR, managed);
+            command.env_key(crate::core::EnvKey::CargoHome, managed);
         }
     }
 }
@@ -730,12 +754,14 @@ fn apply_managed_rustup_home_if_available_for_paths(
     start_dir: Option<&std::path::Path>,
     paths: &SoldrPaths,
 ) {
-    if std::env::var_os(crate::core::RUSTUP_HOME_ENV_VAR).is_none()
+    if crate::core::toolchain_homes::ToolchainEnv::from_process()
+        .rustup_home
+        .is_none()
         && find_ancestor_dir(start_dir, ".rustup").is_none()
     {
         let managed = crate::fetch::managed_rustup_home(paths);
         if managed.is_dir() {
-            command.env(crate::core::RUSTUP_HOME_ENV_VAR, managed);
+            command.env_key(crate::core::EnvKey::RustupHome, managed);
         }
     }
 }
@@ -760,19 +786,19 @@ pub(crate) fn parse_tool_spec(spec: &str) -> (String, VersionSpec) {
 
 fn toolchain_binary_override(tool: &str) -> Option<std::path::PathBuf> {
     let env_var = match tool {
-        "cargo" => TEST_CARGO_BIN_ENV_VAR,
-        "rustc" => TEST_RUSTC_BIN_ENV_VAR,
+        "cargo" => crate::core::EnvKey::SoldrTestCargoBin,
+        "rustc" => crate::core::EnvKey::SoldrTestRustcBin,
         _ => return real_toolchain_binary_override(tool),
     };
     non_empty_env_path(env_var).or_else(|| real_toolchain_binary_override(tool))
 }
 
 fn real_toolchain_binary_override(tool: &str) -> Option<std::path::PathBuf> {
-    non_empty_env_path(&real_toolchain_binary_env_var(tool))
+    non_empty_env_path(real_toolchain_binary_env_var(tool)?)
 }
 
-fn real_toolchain_binary_env_var(tool: &str) -> String {
-    let mut value = String::from(REAL_TOOLCHAIN_BINARY_ENV_PREFIX);
+fn real_toolchain_binary_env_var(tool: &str) -> Option<crate::core::TargetEnvKey> {
+    let mut value = String::new();
     for ch in tool.chars() {
         if ch.is_ascii_alphanumeric() {
             value.push(ch.to_ascii_uppercase());
@@ -780,7 +806,7 @@ fn real_toolchain_binary_env_var(tool: &str) -> String {
             value.push('_');
         }
     }
-    value
+    crate::core::EnvFamily::SoldrRealTool.try_with_segment(&value)
 }
 
 /// Resolve the rustup binary to spawn for any subprocess call. Always
@@ -790,7 +816,7 @@ fn real_toolchain_binary_env_var(tool: &str) -> String {
 /// triggers a one-shot bootstrap (`rustup-init`) that installs rustup into
 /// the soldr-managed bin dir before returning that path.
 pub(crate) fn rustup_binary() -> std::path::PathBuf {
-    if let Some(path) = non_empty_env_path(TEST_RUSTUP_BIN_ENV_VAR) {
+    if let Some(path) = non_empty_env_path(crate::core::EnvKey::SoldrTestRustupBin) {
         return path;
     }
     if let Ok(paths) = SoldrPaths::new() {
@@ -817,173 +843,14 @@ pub(crate) fn rustup_binary() -> std::path::PathBuf {
     "rustup".into()
 }
 
-pub(crate) fn non_empty_env_path(env_var: &str) -> Option<std::path::PathBuf> {
-    let value = std::env::var_os(env_var)?;
+pub(crate) fn non_empty_env_path(
+    env_var: impl Into<crate::core::EnvName>,
+) -> Option<std::path::PathBuf> {
+    let value = env_var.into().get_os()?;
     if value.is_empty() {
         return None;
     }
     Some(value.into())
-}
-
-pub(crate) fn current_soldr_binary() -> Result<std::path::PathBuf, SoldrError> {
-    std::env::current_exe().map_err(SoldrError::from)
-}
-
-/// Materialize a compiler-named multicall shim for use as Cargo's managed
-/// wrapper. The current executable may itself be a Cargo multicall hardlink,
-/// so it is not a safe wrapper path: Cargo would invoke that alias with the
-/// compiler path and re-enter the front door. A versioned compiler identity
-/// makes the wrapper contract explicit and keeps soldr versions isolated.
-pub(crate) fn rustc_wrapper_shim_binary(
-    paths: &SoldrPaths,
-) -> Result<std::path::PathBuf, SoldrError> {
-    let target = paths
-        .versioned_shims_dir()
-        .join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
-    let source = crate::shim_materialize::soldr_binary_source()?;
-    crate::shim_materialize::materialize_executable(&source, &target)?;
-    Ok(target)
-}
-
-/// Materialize the dedicated Dylint wrapper identity used when cargo-dylint
-/// nests its workspace driver inside `RUSTC_WRAPPER`.
-pub(crate) fn dylint_wrapper_shim_binary(
-    paths: &SoldrPaths,
-) -> Result<std::path::PathBuf, SoldrError> {
-    let target = paths
-        .versioned_shims_dir()
-        .join(format!("soldr-dylint{}", std::env::consts::EXE_SUFFIX));
-    let source = crate::shim_materialize::soldr_binary_source()?;
-    crate::shim_materialize::materialize_executable(&source, &target)?;
-    Ok(target)
-}
-
-/// Materialize the daemon's stable process/service identity next to soldr.
-pub(crate) fn soldr_daemon_binary() -> Result<std::path::PathBuf, SoldrError> {
-    materialize_runtime_alias("soldr-daemon")
-}
-
-/// Materialize the phone-home service's argv[0] identity from the same binary.
-pub(crate) fn soldr_agent_binary() -> Result<std::path::PathBuf, SoldrError> {
-    materialize_runtime_alias("soldr-agent")
-}
-
-/// Ensure compiler-side daemon recovery has a canonically named executable.
-///
-/// The managed Cargo front door normally injects this handoff once for every
-/// compiler child. Direct `RUSTC_WRAPPER` / `zccache-soldr` invocations do not
-/// have that parent, so recover it lazily after the first failed daemon probe.
-/// Reuse an existing sibling without hashing; only first use materializes the
-/// multicall alias.
-pub(crate) fn ensure_daemon_executable_handoff() -> Result<std::path::PathBuf, SoldrError> {
-    let env_var = crate::daemon::lifecycle::SOLDR_DAEMON_EXE_ENV_VAR;
-    if let Some(configured) = non_empty_env_path(env_var).filter(|path| {
-        path.is_file()
-            && path
-                .file_stem()
-                .and_then(std::ffi::OsStr::to_str)
-                .is_some_and(|stem| stem.eq_ignore_ascii_case("soldr-daemon"))
-    }) {
-        return Ok(configured);
-    }
-
-    let current = std::env::current_exe().map_err(SoldrError::from)?;
-    let sibling = current
-        .parent()
-        .map(|parent| crate::platform::executable::name::sibling(parent, "soldr-daemon"));
-    let daemon = sibling
-        .filter(|path| path.is_file())
-        .map(Ok)
-        .unwrap_or_else(soldr_daemon_binary)?;
-    std::env::set_var(env_var, &daemon);
-    Ok(daemon)
-}
-
-fn materialize_runtime_alias(stem: &str) -> Result<std::path::PathBuf, SoldrError> {
-    let source = crate::shim_materialize::soldr_binary_source()?;
-    let current = std::env::current_exe().map_err(SoldrError::from)?;
-    let file = crate::platform::executable::name::native(stem);
-    let (current_target, source_target) = runtime_alias_targets(&source, &current, &file)?;
-    crate::shim_materialize::materialize_executable(&source, &current_target)?;
-
-    // Self-relocated wrapper invocations run from a GC-managed runtime dir,
-    // while `soldr_binary_source()` intentionally points at the package-owned
-    // original. Keep both layouts complete: lifecycle resolves beside
-    // `current_exe`, and package commands resolve beside the original.
-    if let Some(source_target) = source_target {
-        crate::shim_materialize::materialize_executable(&source, &source_target)?;
-    }
-    Ok(current_target)
-}
-
-fn runtime_alias_targets(
-    source: &std::path::Path,
-    current: &std::path::Path,
-    file: &str,
-) -> Result<(std::path::PathBuf, Option<std::path::PathBuf>), SoldrError> {
-    let current_parent = current.parent().ok_or_else(|| {
-        SoldrError::Other(format!(
-            "running soldr has no parent: {}",
-            current.display()
-        ))
-    })?;
-    let current_target = current_parent.join(file);
-    let source_target = source
-        .parent()
-        .map(|parent| parent.join(file))
-        .filter(|target| *target != current_target);
-    Ok((current_target, source_target))
-}
-
-/// Materialize the `zccache-soldr` RUSTC_WRAPPER/CC shim name
-/// (soldr#1081) from the main `soldr` binary. Native-C caching
-/// injects this stable basename into `CC`/`CXX` so cc-rs build-script
-/// compiles route through the soldr-daemon embedded zccache service
-/// over the broker SESSION route.
-///
-/// The shim must be version-scoped just like the Rust compiler shim. A test
-/// process running an older bootstrapped Soldr can overlap the source-built
-/// CI process; an unversioned `~/.soldr/bin/zccache-soldr` let those versions
-/// replace each other's native-compiler protocol endpoint mid-build.
-pub(crate) fn zccache_soldr_shim_binary() -> Result<std::path::PathBuf, SoldrError> {
-    let paths = SoldrPaths::new()?;
-    paths.ensure_dirs()?;
-    zccache_soldr_shim_binary_at(&paths)
-}
-
-fn zccache_soldr_shim_binary_at(paths: &SoldrPaths) -> Result<std::path::PathBuf, SoldrError> {
-    let file = crate::platform::executable::name::native("zccache-soldr");
-    let source = crate::shim_materialize::soldr_binary_source()?;
-    let target = zccache_soldr_shim_target(paths, &source)?.join(file);
-    crate::shim_materialize::materialize_executable(&source, &target)?;
-    Ok(target)
-}
-
-fn zccache_soldr_shim_target(
-    paths: &SoldrPaths,
-    source: &std::path::Path,
-) -> Result<std::path::PathBuf, SoldrError> {
-    let cache = crate::daemon::image_hash::machine_scoped_cache_dir(
-        &paths.cache.join("native-shim-image-hash"),
-    );
-    let digest = crate::daemon::image_hash::cached_blake3_hex(&cache, source)?;
-    Ok(paths.versioned_shims_dir().join("images").join(digest))
-}
-
-/// Resolve `<stem>` as a sibling of the running executable (adding
-/// `.exe` on Windows), falling back to the bare stem when the sibling
-/// is absent so a PATH lookup can still find it.
-fn sibling_binary(stem: &str) -> std::path::PathBuf {
-    let file = crate::platform::executable::name::native(stem);
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join(&file);
-            if sibling.is_file() {
-                return sibling;
-            }
-        }
-    }
-    std::path::PathBuf::from(stem)
 }
 
 #[cfg(test)]

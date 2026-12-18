@@ -38,6 +38,9 @@ class SyndicationConnection:
         expires_at (datetime.datetime | None): ⛔ `null` means **no stated expiry**, which is a different fact from
             "never expires" and must not render as an unqualified green.
         byo (bool): Whether the customer supplied their own developer app.
+        posts_as_draft (bool): `true` while a post on this channel lands in the account's own app inbox as a draft that
+            the customer must open and publish there (TikTok until TikTok audits our app for Direct Post). The dashboard
+            says "check your TikTok inbox to publish".
         created_at (datetime.datetime):
     """
 
@@ -52,6 +55,7 @@ class SyndicationConnection:
     verified_at: datetime.datetime | None
     expires_at: datetime.datetime | None
     byo: bool
+    posts_as_draft: bool
     created_at: datetime.datetime
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -86,6 +90,8 @@ class SyndicationConnection:
 
         byo = self.byo
 
+        posts_as_draft = self.posts_as_draft
+
         created_at = self.created_at.isoformat()
 
         field_dict: dict[str, Any] = {}
@@ -103,6 +109,7 @@ class SyndicationConnection:
                 "verified_at": verified_at,
                 "expires_at": expires_at,
                 "byo": byo,
+                "posts_as_draft": posts_as_draft,
                 "created_at": created_at,
             }
         )
@@ -162,6 +169,8 @@ class SyndicationConnection:
 
         byo = d.pop("byo")
 
+        posts_as_draft = d.pop("posts_as_draft")
+
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         syndication_connection = cls(
@@ -176,6 +185,7 @@ class SyndicationConnection:
             verified_at=verified_at,
             expires_at=expires_at,
             byo=byo,
+            posts_as_draft=posts_as_draft,
             created_at=created_at,
         )
 

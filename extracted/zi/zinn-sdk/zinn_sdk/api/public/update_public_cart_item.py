@@ -91,14 +91,14 @@ def sync_detailed(
 ) -> Response[Error | PublicCart]:
     """Change a line in an anonymous cart — a plan's data centre, a domain's term or a marketplace brief.
 
-     ⚖️ s1014 R37 (owner, 2026-10-18): the data centre is chosen on the buy button AND on the checkout
-    page. `region` is a public city slug (or a placement code), checked against the plan's OWN product
-    line exactly as `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the
-    updated cart. A line that is not a hosting plan, or an item id from another cart, is `404`; a city
-    that line cannot use today is `422` and the stored choice is left as it was. P5-140 (g):
-    `requirements` answers a `marketplace_package` line's brief BEFORE payment, validated against the
-    package's questions (`422` naming the question in `details[].field`); checkout (`publicCheckout`)
-    refuses while a required answer is missing.
+     ⚖️: the data centre is chosen on the buy button AND on the checkout page. `region` is a public city
+    slug (or a placement code), checked against the plan's OWN product line exactly as
+    `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the updated cart. A
+    line that is not a hosting plan, or an item id from another cart, is `404`; a city that line cannot
+    use today is `422` and the stored choice is left as it was.: `requirements` answers a
+    `marketplace_package` line's brief BEFORE payment, validated against the package's questions (`422`
+    naming the question in `details[].field`); checkout (`publicCheckout`) refuses while a required
+    answer is missing.
 
     Args:
         token (str):
@@ -139,14 +139,14 @@ def sync(
 ) -> Error | PublicCart | None:
     """Change a line in an anonymous cart — a plan's data centre, a domain's term or a marketplace brief.
 
-     ⚖️ s1014 R37 (owner, 2026-10-18): the data centre is chosen on the buy button AND on the checkout
-    page. `region` is a public city slug (or a placement code), checked against the plan's OWN product
-    line exactly as `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the
-    updated cart. A line that is not a hosting plan, or an item id from another cart, is `404`; a city
-    that line cannot use today is `422` and the stored choice is left as it was. P5-140 (g):
-    `requirements` answers a `marketplace_package` line's brief BEFORE payment, validated against the
-    package's questions (`422` naming the question in `details[].field`); checkout (`publicCheckout`)
-    refuses while a required answer is missing.
+     ⚖️: the data centre is chosen on the buy button AND on the checkout page. `region` is a public city
+    slug (or a placement code), checked against the plan's OWN product line exactly as
+    `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the updated cart. A
+    line that is not a hosting plan, or an item id from another cart, is `404`; a city that line cannot
+    use today is `422` and the stored choice is left as it was.: `requirements` answers a
+    `marketplace_package` line's brief BEFORE payment, validated against the package's questions (`422`
+    naming the question in `details[].field`); checkout (`publicCheckout`) refuses while a required
+    answer is missing.
 
     Args:
         token (str):
@@ -182,14 +182,14 @@ async def asyncio_detailed(
 ) -> Response[Error | PublicCart]:
     """Change a line in an anonymous cart — a plan's data centre, a domain's term or a marketplace brief.
 
-     ⚖️ s1014 R37 (owner, 2026-10-18): the data centre is chosen on the buy button AND on the checkout
-    page. `region` is a public city slug (or a placement code), checked against the plan's OWN product
-    line exactly as `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the
-    updated cart. A line that is not a hosting plan, or an item id from another cart, is `404`; a city
-    that line cannot use today is `422` and the stored choice is left as it was. P5-140 (g):
-    `requirements` answers a `marketplace_package` line's brief BEFORE payment, validated against the
-    package's questions (`422` naming the question in `details[].field`); checkout (`publicCheckout`)
-    refuses while a required answer is missing.
+     ⚖️: the data centre is chosen on the buy button AND on the checkout page. `region` is a public city
+    slug (or a placement code), checked against the plan's OWN product line exactly as
+    `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the updated cart. A
+    line that is not a hosting plan, or an item id from another cart, is `404`; a city that line cannot
+    use today is `422` and the stored choice is left as it was.: `requirements` answers a
+    `marketplace_package` line's brief BEFORE payment, validated against the package's questions (`422`
+    naming the question in `details[].field`); checkout (`publicCheckout`) refuses while a required
+    answer is missing.
 
     Args:
         token (str):
@@ -228,14 +228,14 @@ async def asyncio(
 ) -> Error | PublicCart | None:
     """Change a line in an anonymous cart — a plan's data centre, a domain's term or a marketplace brief.
 
-     ⚖️ s1014 R37 (owner, 2026-10-18): the data centre is chosen on the buy button AND on the checkout
-    page. `region` is a public city slug (or a placement code), checked against the plan's OWN product
-    line exactly as `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the
-    updated cart. A line that is not a hosting plan, or an item id from another cart, is `404`; a city
-    that line cannot use today is `422` and the stored choice is left as it was. P5-140 (g):
-    `requirements` answers a `marketplace_package` line's brief BEFORE payment, validated against the
-    package's questions (`422` naming the question in `details[].field`); checkout (`publicCheckout`)
-    refuses while a required answer is missing.
+     ⚖️: the data centre is chosen on the buy button AND on the checkout page. `region` is a public city
+    slug (or a placement code), checked against the plan's OWN product line exactly as
+    `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the updated cart. A
+    line that is not a hosting plan, or an item id from another cart, is `404`; a city that line cannot
+    use today is `422` and the stored choice is left as it was.: `requirements` answers a
+    `marketplace_package` line's brief BEFORE payment, validated against the package's questions (`422`
+    naming the question in `details[].field`); checkout (`publicCheckout`) refuses while a required
+    answer is missing.
 
     Args:
         token (str):

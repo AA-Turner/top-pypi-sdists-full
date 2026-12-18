@@ -24,11 +24,11 @@ class UpdateAdsBuildBody:
         currency (str | Unset):
         markets (list[AdsBuildMarket] | Unset):
         offer (str | Unset):
-        offers_free (bool | Unset): za-251 (NEGPLAN): "This product has a free plan / free listing". `true`: the plan
-            adds no "free" class negative (free, for free, gratis, freebie…) and keeps "free …" searches as keywords;
-            `false` (the default): they are blocked.
-        languages (list[AdsSiteLanguage | str] | Unset): za-106: confirm or override the detected site languages —
-            Google codes, or rows with the language's own https address. `[]` = use what was detected.
+        offers_free (bool | Unset): "This product has a free plan / free listing". `true`: the plan adds no "free" class
+            negative (free, for free, gratis, freebie…) and keeps "free …" searches as keywords; `false` (the default): they
+            are blocked.
+        languages (list[AdsSiteLanguage | str] | Unset): Confirm or override the detected site languages — Google codes,
+            or rows with the language's own https address. `[]` = use what was detected.
     """
 
     monthly_budget_minor: int | Unset = UNSET

@@ -94,7 +94,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsObjectiveTargets,
 ) -> Response[Error | ProposeAdsCampaignObjectiveResponse202]:
-    """Propose a campaign's objective — approve-first, it changes nothing yet (za-184).
+    """Propose a campaign's objective — approve-first, it changes nothing yet.
 
      Gated on `ads.manage`; audit action `ads.objective_propose`. Stores the proposal as `pending`; a
     person approves it (`approveAdsCampaignObjective`) before it is in force. `objective: none` proposes
@@ -102,16 +102,16 @@ def sync_detailed(
     `target_roas_pct` (400 = 4.00x); `profit` a `margin_pct` (the target return is break-even, 100 /
     margin); `top_of_page` a `share_pct`, a `placement` and a `max_cpc_micros`; `brand_defence` a
     `max_cpc_micros` (90% at `absolute_top` unless given); `traffic` an optional `max_cpc_micros`;
-    `reach` (za-201) an optional `max_cpm_micros`, and only on a `VIDEO` / `DEMAND_GEN` campaign of a
-    connection whose YouTube channel is saved (`putAdsVideo`; otherwise `422 badPick` on `objective`).
-    Money is integer micros of the account's currency. `422 badPick` names the field that is missing or
-    wrong; `404` for a campaign the daily audit has not read.
+    `reach` an optional `max_cpm_micros`, and only on a `VIDEO` / `DEMAND_GEN` campaign of a connection
+    whose YouTube channel is saved (`putAdsVideo`; otherwise `422 badPick` on `objective`). Money is
+    integer micros of the account's currency. `422 badPick` names the field that is missing or wrong;
+    `404` for a campaign the daily audit has not read.
 
     Args:
         connection_id (UUID):
         campaign_id (str):
         body (AdsObjectiveTargets): A campaign objective and its targets. Only the fields the
-            objective uses are kept. Money is integer micros of the account's currency (§2.8).
+            objective uses are kept. Money is integer micros of the account's currency.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -141,7 +141,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsObjectiveTargets,
 ) -> Error | ProposeAdsCampaignObjectiveResponse202 | None:
-    """Propose a campaign's objective — approve-first, it changes nothing yet (za-184).
+    """Propose a campaign's objective — approve-first, it changes nothing yet.
 
      Gated on `ads.manage`; audit action `ads.objective_propose`. Stores the proposal as `pending`; a
     person approves it (`approveAdsCampaignObjective`) before it is in force. `objective: none` proposes
@@ -149,16 +149,16 @@ def sync(
     `target_roas_pct` (400 = 4.00x); `profit` a `margin_pct` (the target return is break-even, 100 /
     margin); `top_of_page` a `share_pct`, a `placement` and a `max_cpc_micros`; `brand_defence` a
     `max_cpc_micros` (90% at `absolute_top` unless given); `traffic` an optional `max_cpc_micros`;
-    `reach` (za-201) an optional `max_cpm_micros`, and only on a `VIDEO` / `DEMAND_GEN` campaign of a
-    connection whose YouTube channel is saved (`putAdsVideo`; otherwise `422 badPick` on `objective`).
-    Money is integer micros of the account's currency. `422 badPick` names the field that is missing or
-    wrong; `404` for a campaign the daily audit has not read.
+    `reach` an optional `max_cpm_micros`, and only on a `VIDEO` / `DEMAND_GEN` campaign of a connection
+    whose YouTube channel is saved (`putAdsVideo`; otherwise `422 badPick` on `objective`). Money is
+    integer micros of the account's currency. `422 badPick` names the field that is missing or wrong;
+    `404` for a campaign the daily audit has not read.
 
     Args:
         connection_id (UUID):
         campaign_id (str):
         body (AdsObjectiveTargets): A campaign objective and its targets. Only the fields the
-            objective uses are kept. Money is integer micros of the account's currency (§2.8).
+            objective uses are kept. Money is integer micros of the account's currency.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -183,7 +183,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsObjectiveTargets,
 ) -> Response[Error | ProposeAdsCampaignObjectiveResponse202]:
-    """Propose a campaign's objective — approve-first, it changes nothing yet (za-184).
+    """Propose a campaign's objective — approve-first, it changes nothing yet.
 
      Gated on `ads.manage`; audit action `ads.objective_propose`. Stores the proposal as `pending`; a
     person approves it (`approveAdsCampaignObjective`) before it is in force. `objective: none` proposes
@@ -191,16 +191,16 @@ async def asyncio_detailed(
     `target_roas_pct` (400 = 4.00x); `profit` a `margin_pct` (the target return is break-even, 100 /
     margin); `top_of_page` a `share_pct`, a `placement` and a `max_cpc_micros`; `brand_defence` a
     `max_cpc_micros` (90% at `absolute_top` unless given); `traffic` an optional `max_cpc_micros`;
-    `reach` (za-201) an optional `max_cpm_micros`, and only on a `VIDEO` / `DEMAND_GEN` campaign of a
-    connection whose YouTube channel is saved (`putAdsVideo`; otherwise `422 badPick` on `objective`).
-    Money is integer micros of the account's currency. `422 badPick` names the field that is missing or
-    wrong; `404` for a campaign the daily audit has not read.
+    `reach` an optional `max_cpm_micros`, and only on a `VIDEO` / `DEMAND_GEN` campaign of a connection
+    whose YouTube channel is saved (`putAdsVideo`; otherwise `422 badPick` on `objective`). Money is
+    integer micros of the account's currency. `422 badPick` names the field that is missing or wrong;
+    `404` for a campaign the daily audit has not read.
 
     Args:
         connection_id (UUID):
         campaign_id (str):
         body (AdsObjectiveTargets): A campaign objective and its targets. Only the fields the
-            objective uses are kept. Money is integer micros of the account's currency (§2.8).
+            objective uses are kept. Money is integer micros of the account's currency.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -228,7 +228,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsObjectiveTargets,
 ) -> Error | ProposeAdsCampaignObjectiveResponse202 | None:
-    """Propose a campaign's objective — approve-first, it changes nothing yet (za-184).
+    """Propose a campaign's objective — approve-first, it changes nothing yet.
 
      Gated on `ads.manage`; audit action `ads.objective_propose`. Stores the proposal as `pending`; a
     person approves it (`approveAdsCampaignObjective`) before it is in force. `objective: none` proposes
@@ -236,16 +236,16 @@ async def asyncio(
     `target_roas_pct` (400 = 4.00x); `profit` a `margin_pct` (the target return is break-even, 100 /
     margin); `top_of_page` a `share_pct`, a `placement` and a `max_cpc_micros`; `brand_defence` a
     `max_cpc_micros` (90% at `absolute_top` unless given); `traffic` an optional `max_cpc_micros`;
-    `reach` (za-201) an optional `max_cpm_micros`, and only on a `VIDEO` / `DEMAND_GEN` campaign of a
-    connection whose YouTube channel is saved (`putAdsVideo`; otherwise `422 badPick` on `objective`).
-    Money is integer micros of the account's currency. `422 badPick` names the field that is missing or
-    wrong; `404` for a campaign the daily audit has not read.
+    `reach` an optional `max_cpm_micros`, and only on a `VIDEO` / `DEMAND_GEN` campaign of a connection
+    whose YouTube channel is saved (`putAdsVideo`; otherwise `422 badPick` on `objective`). Money is
+    integer micros of the account's currency. `422 badPick` names the field that is missing or wrong;
+    `404` for a campaign the daily audit has not read.
 
     Args:
         connection_id (UUID):
         campaign_id (str):
         body (AdsObjectiveTargets): A campaign objective and its targets. Only the fields the
-            objective uses are kept. Money is integer micros of the account's currency (§2.8).
+            objective uses are kept. Money is integer micros of the account's currency.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -93,8 +93,8 @@ def sync_detailed(
     then render them identically anyway.
 
     `low_balance_threshold_minor` of `0` means **our default** (`low_balance_threshold_default_minor`,
-    USD 10.00 in the purse currency): the low-credit warning is on by default, always (owner ruling
-    2026-11-25). Requires `billing.view`.
+    USD 10.00 in the purse currency): the low-credit warning is on by default, always. Requires
+    `billing.view`.
 
     Args:
         currency (str | Unset):
@@ -134,8 +134,8 @@ def sync(
     then render them identically anyway.
 
     `low_balance_threshold_minor` of `0` means **our default** (`low_balance_threshold_default_minor`,
-    USD 10.00 in the purse currency): the low-credit warning is on by default, always (owner ruling
-    2026-11-25). Requires `billing.view`.
+    USD 10.00 in the purse currency): the low-credit warning is on by default, always. Requires
+    `billing.view`.
 
     Args:
         currency (str | Unset):
@@ -170,8 +170,8 @@ async def asyncio_detailed(
     then render them identically anyway.
 
     `low_balance_threshold_minor` of `0` means **our default** (`low_balance_threshold_default_minor`,
-    USD 10.00 in the purse currency): the low-credit warning is on by default, always (owner ruling
-    2026-11-25). Requires `billing.view`.
+    USD 10.00 in the purse currency): the low-credit warning is on by default, always. Requires
+    `billing.view`.
 
     Args:
         currency (str | Unset):
@@ -209,8 +209,8 @@ async def asyncio(
     then render them identically anyway.
 
     `low_balance_threshold_minor` of `0` means **our default** (`low_balance_threshold_default_minor`,
-    USD 10.00 in the purse currency): the low-credit warning is on by default, always (owner ruling
-    2026-11-25). Requires `billing.view`.
+    USD 10.00 in the purse currency): the low-credit warning is on by default, always. Requires
+    `billing.view`.
 
     Args:
         currency (str | Unset):

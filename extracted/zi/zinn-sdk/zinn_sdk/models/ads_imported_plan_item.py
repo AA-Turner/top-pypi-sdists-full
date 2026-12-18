@@ -24,7 +24,7 @@ class AdsImportedPlanItem:
     `resource`), `countryExclude` (`country`, ISO 3166-1 alpha-2, with `expected_conversions` at the account's own
     rate), `bidForConversions` (`campaign_id`, `campaign`, `from`, `conversions_30d`, `need` — the bid-ladder rung),
     `sharedBudget` (`budget`, `campaigns` — a person's step) or `noConversionAction`. A write carries the pending change
-    it queued (`change_id`, `change_status`). za-329: a `bidForConversions` item is never written from the plan (`via:
+    it queued (`change_id`, `change_status`).: a `bidForConversions` item is never written from the plan (`via:
     ladder`): the bid ladder proposes the switch once its data gate and its conversion-health gate pass, and `health`
     lists the checks holding it.
 
@@ -47,10 +47,9 @@ class AdsImportedPlanItem:
             conversions_milli (int | Unset):
             change_id (UUID | Unset):
             change_status (str | Unset):
-            via (AdsImportedPlanItemVia | Unset): za-329: the producer that proposes this step (the bid ladder, behind its
-                gates).
-            health (list[AdsSmartBidHealthItem] | Unset): za-329: the conversion-health checks holding the bid ladder's
-                switch (empty: none, or not judged yet).
+            via (AdsImportedPlanItemVia | Unset): The producer that proposes this step (the bid ladder, behind its gates).
+            health (list[AdsSmartBidHealthItem] | Unset): The conversion-health checks holding the bid ladder's switch
+                (empty: none, or not judged yet).
     """
 
     kind: AdsImportedPlanItemKind

@@ -83,11 +83,11 @@ def sync_detailed(
      Unauthenticated (no permission: the person has no account yet), so it is throttled per trusted
     client (`signup_start`, 10/hour).
 
-    ⚖️ **VERIFYOFF (owner 2026-12-15): email verification is removed in full, so NO mail is sent.** A
-    new address gets `202 {status: ready, token}` and the page goes straight to choosing a password
-    (`completeSignup` with that token); the account is created UNVERIFIED. An address that already has
-    an account gets `202 {status: exists}` and the page offers sign-in. No Keycloak user is created
-    until the password is chosen. The bulk/abuse detection below is the guard.
+    ⚖️ **VERIFYOFF: email verification is removed in full, so NO mail is sent.** A new address gets `202
+    {status: ready, token}` and the page goes straight to choosing a password (`completeSignup` with
+    that token); the account is created UNVERIFIED. An address that already has an account gets `202
+    {status: exists}` and the page offers sign-in. No Keycloak user is created until the password is
+    chosen. The bulk/abuse detection below is the guard.
 
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
     Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
@@ -130,11 +130,11 @@ def sync(
      Unauthenticated (no permission: the person has no account yet), so it is throttled per trusted
     client (`signup_start`, 10/hour).
 
-    ⚖️ **VERIFYOFF (owner 2026-12-15): email verification is removed in full, so NO mail is sent.** A
-    new address gets `202 {status: ready, token}` and the page goes straight to choosing a password
-    (`completeSignup` with that token); the account is created UNVERIFIED. An address that already has
-    an account gets `202 {status: exists}` and the page offers sign-in. No Keycloak user is created
-    until the password is chosen. The bulk/abuse detection below is the guard.
+    ⚖️ **VERIFYOFF: email verification is removed in full, so NO mail is sent.** A new address gets `202
+    {status: ready, token}` and the page goes straight to choosing a password (`completeSignup` with
+    that token); the account is created UNVERIFIED. An address that already has an account gets `202
+    {status: exists}` and the page offers sign-in. No Keycloak user is created until the password is
+    chosen. The bulk/abuse detection below is the guard.
 
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
     Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
@@ -172,11 +172,11 @@ async def asyncio_detailed(
      Unauthenticated (no permission: the person has no account yet), so it is throttled per trusted
     client (`signup_start`, 10/hour).
 
-    ⚖️ **VERIFYOFF (owner 2026-12-15): email verification is removed in full, so NO mail is sent.** A
-    new address gets `202 {status: ready, token}` and the page goes straight to choosing a password
-    (`completeSignup` with that token); the account is created UNVERIFIED. An address that already has
-    an account gets `202 {status: exists}` and the page offers sign-in. No Keycloak user is created
-    until the password is chosen. The bulk/abuse detection below is the guard.
+    ⚖️ **VERIFYOFF: email verification is removed in full, so NO mail is sent.** A new address gets `202
+    {status: ready, token}` and the page goes straight to choosing a password (`completeSignup` with
+    that token); the account is created UNVERIFIED. An address that already has an account gets `202
+    {status: exists}` and the page offers sign-in. No Keycloak user is created until the password is
+    chosen. The bulk/abuse detection below is the guard.
 
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
     Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
@@ -217,11 +217,11 @@ async def asyncio(
      Unauthenticated (no permission: the person has no account yet), so it is throttled per trusted
     client (`signup_start`, 10/hour).
 
-    ⚖️ **VERIFYOFF (owner 2026-12-15): email verification is removed in full, so NO mail is sent.** A
-    new address gets `202 {status: ready, token}` and the page goes straight to choosing a password
-    (`completeSignup` with that token); the account is created UNVERIFIED. An address that already has
-    an account gets `202 {status: exists}` and the page offers sign-in. No Keycloak user is created
-    until the password is chosen. The bulk/abuse detection below is the guard.
+    ⚖️ **VERIFYOFF: email verification is removed in full, so NO mail is sent.** A new address gets `202
+    {status: ready, token}` and the page goes straight to choosing a password (`completeSignup` with
+    that token); the account is created UNVERIFIED. An address that already has an account gets `202
+    {status: exists}` and the page offers sign-in. No Keycloak user is created until the password is
+    chosen. The bulk/abuse detection below is the guard.
 
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
     Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain

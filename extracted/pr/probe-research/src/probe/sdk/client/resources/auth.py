@@ -35,7 +35,7 @@ class AuthMixin:
             )
         if not interactive:
             return False
-        from ...settings.settings import save_context
+        from ...settings.settings import ensure_this_device_id, save_machine_sign_in
         from ...settings.device import DeviceLoginError, device_login
 
         print(
@@ -52,7 +52,7 @@ class AuthMixin:
         except DeviceLoginError as exc:
             warnings.warn(f"automatic device login failed: {exc}", stacklevel=2)
             return False
-        save_context({"base_url": self.settings.base_url, "token": token})
+        save_machine_sign_in(ensure_this_device_id(), token, {"base_url": self.settings.base_url})
         # Settings is shared with the transport; mutating it authenticates both.
         self.settings.token = token
         print("logged in — token saved for future runs", file=sys.stderr)
@@ -296,6 +296,30 @@ class AuthMixin:
         entry: `{"grant": "capture", "token", "device_id", "capture_source"}`."""
         return self.transport.post(
             "/v1/client-installations/current/capture-credential", {"source": source}
+        )
+
+    def set_capture_setting(self, source: str, state: str, *, changed_by: str) -> dict:
+        """Turn one coding agent's transcripts `on` or `off` for THIS machine, with its own `api`
+        credential and `X-Probe-Device`; no key is cancelled. 400 without a machine id, 403
+        `other_machine` from a copy of the key, 404 from an older server or a key with no machine."""
+        return self.transport.put(
+            f"/v1/client-installations/current/capture/{source}",
+            {"state": state, "changed_by": changed_by},
+        )
+
+    def get_capture_setting(self, source: str) -> dict:
+        """One coding agent's transcripts setting on THIS machine: `{state, legacy_key_owner,
+        last_machine_key_upload_at, ...}` (`X-Probe-Device` names the machine). 404 from an older server."""
+        return self.transport.get(f"/v1/client-installations/current/capture/{source}")
+
+    def upgrade_machine_key(self, release: list[str] | None = None) -> dict:
+        """Make this machine's sign-in key its one machine key (one-machine-key D22): `{status:
+        promoted|minted|current, token_id, token, released}`. `token` only on `minted`, shown once: store it,
+        then call again with it. `release` (`mcp`, `companion`) lets those old keys go once the caller is the
+        machine key. 400 without a machine id, 403 `other_machine` from a copy, 409 `machine_key_pending`
+        for 10 minutes after a mint answer that was never confirmed."""
+        return self.transport.post(
+            "/v1/client-installations/current/machine-key", {"release": list(release or [])}
         )
 
     def list_client_installations(self) -> dict:

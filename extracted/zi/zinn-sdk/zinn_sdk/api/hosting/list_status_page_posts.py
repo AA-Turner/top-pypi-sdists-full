@@ -66,7 +66,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | StatusPagePostList]:
-    """A status page's incident posts, newest first, each with its timeline (ANS-123).
+    """A status page's incident posts, newest first, each with its timeline.
 
     Args:
         page_id (UUID):
@@ -95,7 +95,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | StatusPagePostList | None:
-    """A status page's incident posts, newest first, each with its timeline (ANS-123).
+    """A status page's incident posts, newest first, each with its timeline.
 
     Args:
         page_id (UUID):
@@ -119,7 +119,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | StatusPagePostList]:
-    """A status page's incident posts, newest first, each with its timeline (ANS-123).
+    """A status page's incident posts, newest first, each with its timeline.
 
     Args:
         page_id (UUID):
@@ -146,7 +146,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | StatusPagePostList | None:
-    """A status page's incident posts, newest first, each with its timeline (ANS-123).
+    """A status page's incident posts, newest first, each with its timeline.
 
     Args:
         page_id (UUID):

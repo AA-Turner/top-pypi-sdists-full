@@ -36,12 +36,12 @@ class MarketplacePurchase:
             package_name (str):
             amount_minor (int):
             currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
-            listed_amount_minor (int | Unset): the listed price (minor units of `listed_currency`). Equal to `amount_minor`
+            listed_amount_minor (int | Unset): The listed price (minor units of `listed_currency`). Equal to `amount_minor`
                 unless the buyer was charged in EUR/GBP; `amount_minor`/`currency` are always what the buyer was charged.
             listed_currency (str | Unset):
             package_description (str | Unset):
             vendor_display_name (str | Unset): Always "Zinn Digital®" (merchant of record). The vendor's own name is never
-                sent on a public or buyer-facing marketplace payload (owner, s1014 MKTPLACE-r1, 2026-10-31).
+                sent on a public or buyer-facing marketplace payload.
             asset_kind (MarketplacePurchaseAssetKind | Unset): "domain" when the buyer bought a domain (the listing type is
                 the domain type), so the purchase is labelled as a domain rather than by a package name; null otherwise.
             delivery_days (int | Unset):

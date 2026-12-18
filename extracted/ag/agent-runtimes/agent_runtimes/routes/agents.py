@@ -1755,7 +1755,8 @@ async def _harness_agent_of(
 
 def _held_by_another(agent_id: str, agent_uid: str) -> None:
     """A 409 when another agent of this runtime is addressed under ``agent_uid``:
-    one ULID names one agent, its sessions' addresses would name two."""
+    one ULID names one agent, its sessions' addresses would name two.
+    """
     from agent_runtimes.sessions import agent_id_of
 
     holder = agent_id_of(agent_uid) if agent_uid else None
@@ -2115,7 +2116,7 @@ async def _create_agent(
                 "acp",
                 "a2a",
             }:
-                request.transport = library_spec.transport  # type: ignore[assignment]
+                request.transport = library_spec.transport
             # Apply MCP servers from spec when not explicitly selected
             if (
                 not selected_mcp_servers_explicit
@@ -3302,14 +3303,14 @@ async def _create_agent(
                     agent_id,
                 )
 
-            # A call naming a skill its levels withhold is refused in their sentence.
+            # A call naming a skill its levels withhold is refused in their
+            # sentence. Always there: a skill none withholds now may be
+            # withheld at a later session's start, and it reads them at each call.
             from agent_runtimes.guardrails.agent_permissions import (
                 AgentPermissionsCapability,
-                withheld_of,
             )
 
-            if withheld_of(agent_id):
-                capabilities.append(AgentPermissionsCapability(agent_id=agent_id))
+            capabilities.append(AgentPermissionsCapability(agent_id=agent_id))
 
             # And always count what the runs cost.
             #
@@ -5267,15 +5268,24 @@ async def _start_mcp_servers_for_agent(
             return
         is_config = getattr(selection, "origin", "catalog") == "config"
 
+        # Started before its secrets came: started again, with them.
+        late = lifecycle_manager.given_since(
+            server_id, {ev.name: ev.value for ev in env_vars}
+        )
+        if late:
+            logger.info(
+                f"_start_mcp_servers_for_agent: Server '{server_id}' was started without {sorted(late)}: started again"
+            )
+            await lifecycle_manager.stop_to_start_again(server_id, is_config=is_config)
         # Check if already running
-        if lifecycle_manager.is_server_running(server_id, is_config=is_config):
+        elif lifecycle_manager.is_server_running(server_id, is_config=is_config):
             logger.info(
                 f"_start_mcp_servers_for_agent: Server '{server_id}' is already running"
             )
             lifecycle_manager.withdraw(server_id)
             already_running.append(server_id)
             return
-        if lifecycle_manager.is_start_under_way(server_id):
+        elif lifecycle_manager.is_start_under_way(server_id):
             # Started once: another start of it is not asked for, its result
             # is the one said.
             logger.info(

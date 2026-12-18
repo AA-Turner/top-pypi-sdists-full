@@ -38,21 +38,21 @@ class SiteCertificateStatus:
         installed_at (datetime.datetime | None | Unset):
         environment (str | Unset): ⛔ Travels because a `staging` certificate is trusted by NO browser. A screen showing
             one as simply "issued" would report green for a site every visitor sees a warning on.
-        source (SiteCertificateStatusSource | Unset): P4-021. Who issued the certificate: `uploaded` is the customer's
-            own certificate (`POST .../certificate/upload`), which they renew; they are e-mailed 30, 14 and 7 days before it
+        source (SiteCertificateStatusSource | Unset): Who issued the certificate: `uploaded` is the customer's own
+            certificate (`POST.../certificate/upload`), which they renew; they are e-mailed 30, 14 and 7 days before it
             expires, and once it lapses the site falls back to a free certificate we issue. Empty when `state` is `none`.
-        publicly_trusted (bool | None | Unset): P4-021. For an `uploaded` certificate: whether its chain verified
-            against the public root store browsers use when it was uploaded. `false` (self-signed or a private CA) means
-            visitors may see a browser warning unless a proxy in front of the site presents its own certificate. `null` for
-            a certificate we issued.
+        publicly_trusted (bool | None | Unset): For an `uploaded` certificate: whether its chain verified against the
+            public root store browsers use when it was uploaded. `false` (self-signed or a private CA) means visitors may
+            see a browser warning unless a proxy in front of the site presents its own certificate. `null` for a certificate
+            we issued.
         wildcard_covered (bool | Unset): Whether subdomains are covered. A wildcard needs DNS-01, which needs a TXT
             record in the zone, so a domain whose DNS we do not manage cannot have one.
-        hsts_enabled (bool | Unset): The site's "Always use HTTPS" switch (HSTS, P4-018). When on, the site sends
-            `Strict-Transport-Security` with the policy below (by default `max-age=86400`: one day, no `includeSubDomains`,
-            no `preload`), and only while its own certificate is in date. On by default for sites created from 2026-11-28;
-            sites that existed before keep it off until changed. P6e-014: a CDN in front of the site that writes its own
-            header (Cloudflare, on a zone the site owns) sends the same policy; on a zone other names share, the site's own
-            header passes through the CDN unchanged.
+        hsts_enabled (bool | Unset): The site's "Always use HTTPS" switch. When on, the site sends `Strict-Transport-
+            Security` with the policy below (by default `max-age=86400`: one day, no `includeSubDomains`, no `preload`), and
+            only while its own certificate is in date. On by default for sites created from 2026-11-28; sites that existed
+            before keep it off until changed.: a CDN in front of the site that writes its own header (Cloudflare, on a zone
+            the site owns) sends the same policy; on a zone other names share, the site's own header passes through the CDN
+            unchanged.
         hsts_max_age (int | Unset): The `max-age` the header sends, in seconds (one of `hsts_max_age_choices`).
         hsts_include_subdomains (bool | Unset): Whether the header carries `includeSubDomains` (every name under the
             site).

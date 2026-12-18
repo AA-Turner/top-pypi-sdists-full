@@ -78,9 +78,8 @@ def sync_detailed(
 ) -> Response[Error | PublicCart]:
     """Add one marketplace package to an anonymous cart.
 
-     Guest checkout for the marketplace (s1014 J08, owner 2026-10-14: no account and no card needed
-    before buying; the account is created at checkout). The anonymous half of `POST
-    /v1/carts/{cartId}/lines` with `kind=marketplace_package`.
+     Guest checkout for the marketplace. The anonymous half of `POST /v1/carts/{cartId}/lines` with
+    `kind=marketplace_package`.
 
     Only `listing_package_id` is read. The price, currency and listing come from the package on a
     **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
@@ -120,9 +119,8 @@ def sync(
 ) -> Error | PublicCart | None:
     """Add one marketplace package to an anonymous cart.
 
-     Guest checkout for the marketplace (s1014 J08, owner 2026-10-14: no account and no card needed
-    before buying; the account is created at checkout). The anonymous half of `POST
-    /v1/carts/{cartId}/lines` with `kind=marketplace_package`.
+     Guest checkout for the marketplace. The anonymous half of `POST /v1/carts/{cartId}/lines` with
+    `kind=marketplace_package`.
 
     Only `listing_package_id` is read. The price, currency and listing come from the package on a
     **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
@@ -157,9 +155,8 @@ async def asyncio_detailed(
 ) -> Response[Error | PublicCart]:
     """Add one marketplace package to an anonymous cart.
 
-     Guest checkout for the marketplace (s1014 J08, owner 2026-10-14: no account and no card needed
-    before buying; the account is created at checkout). The anonymous half of `POST
-    /v1/carts/{cartId}/lines` with `kind=marketplace_package`.
+     Guest checkout for the marketplace. The anonymous half of `POST /v1/carts/{cartId}/lines` with
+    `kind=marketplace_package`.
 
     Only `listing_package_id` is read. The price, currency and listing come from the package on a
     **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
@@ -197,9 +194,8 @@ async def asyncio(
 ) -> Error | PublicCart | None:
     """Add one marketplace package to an anonymous cart.
 
-     Guest checkout for the marketplace (s1014 J08, owner 2026-10-14: no account and no card needed
-    before buying; the account is created at checkout). The anonymous half of `POST
-    /v1/carts/{cartId}/lines` with `kind=marketplace_package`.
+     Guest checkout for the marketplace. The anonymous half of `POST /v1/carts/{cartId}/lines` with
+    `kind=marketplace_package`.
 
     Only `listing_package_id` is read. The price, currency and listing come from the package on a
     **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and

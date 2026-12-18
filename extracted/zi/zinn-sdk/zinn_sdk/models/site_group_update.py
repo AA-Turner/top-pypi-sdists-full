@@ -20,7 +20,7 @@ class SiteGroupUpdate:
         name (str | Unset):
         colour (SiteGroupUpdateColour | Unset):
         notes (str | Unset):
-        rule (str | Unset): P3-163 smart group: a sites-list filter as a `GET /v1/sites` query string (`status`,
+        rule (str | Unset): smart group: a sites-list filter as a `GET /v1/sites` query string (`status`,
             `product_line`, `server`, `search`, `domains`, Moz bounds; `org_id` and `group` are dropped). The group's sites
             are whatever matches it when read, so a new matching site joins at once and no membership is stored; adding or
             removing sites by hand is refused (422). Validated like the list: a value the list refuses is refused here.

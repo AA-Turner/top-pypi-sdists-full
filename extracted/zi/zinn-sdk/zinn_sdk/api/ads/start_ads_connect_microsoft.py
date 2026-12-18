@@ -86,7 +86,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectMicrosoftBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectMicrosoftResponse200]:
-    """Microsoft's consent URL to connect Microsoft Advertising accounts (za-39).
+    """Microsoft's consent URL to connect Microsoft Advertising accounts.
 
      Gated on `ads.manage`. The same flow as Google's: the browser goes to `authorize_url` (the Microsoft
     identity platform, scope `https://ads.microsoft.com/msads.manage offline_access`); Microsoft returns
@@ -122,7 +122,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectMicrosoftBody | Unset = UNSET,
 ) -> Error | StartAdsConnectMicrosoftResponse200 | None:
-    """Microsoft's consent URL to connect Microsoft Advertising accounts (za-39).
+    """Microsoft's consent URL to connect Microsoft Advertising accounts.
 
      Gated on `ads.manage`. The same flow as Google's: the browser goes to `authorize_url` (the Microsoft
     identity platform, scope `https://ads.microsoft.com/msads.manage offline_access`); Microsoft returns
@@ -153,7 +153,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectMicrosoftBody | Unset = UNSET,
 ) -> Response[Error | StartAdsConnectMicrosoftResponse200]:
-    """Microsoft's consent URL to connect Microsoft Advertising accounts (za-39).
+    """Microsoft's consent URL to connect Microsoft Advertising accounts.
 
      Gated on `ads.manage`. The same flow as Google's: the browser goes to `authorize_url` (the Microsoft
     identity platform, scope `https://ads.microsoft.com/msads.manage offline_access`); Microsoft returns
@@ -187,7 +187,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: StartAdsConnectMicrosoftBody | Unset = UNSET,
 ) -> Error | StartAdsConnectMicrosoftResponse200 | None:
-    """Microsoft's consent URL to connect Microsoft Advertising accounts (za-39).
+    """Microsoft's consent URL to connect Microsoft Advertising accounts.
 
      Gated on `ads.manage`. The same flow as Google's: the browser goes to `authorize_url` (the Microsoft
     identity platform, scope `https://ads.microsoft.com/msads.manage offline_access`); Microsoft returns

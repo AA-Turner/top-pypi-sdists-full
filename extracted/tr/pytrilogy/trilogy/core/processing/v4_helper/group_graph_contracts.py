@@ -7,18 +7,13 @@ from dataclasses import replace
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.author import UnionSelectLineage
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildGrain,
-    BuildRowsetItem,
-    handle_content,
-    rowset_of,
-    rowsets_read_by,
-)
-from trilogy.core.models.build_environment import (
+from trilogy.core.models.author.lineage import UnionSelectLineage
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
+from trilogy.core.models.build.lineage import BuildRowsetItem
+from trilogy.core.models.build.rowsets import handle_content, rowset_of, rowsets_read_by
 from trilogy.core.processing.functional_dependency import (
     strict_fd_determines,
 )
@@ -63,9 +58,7 @@ from .models import (
 from .projection import (
     iter_row_lineage,
 )
-from .region_domains import (
-    key_aggregates_apart,
-)
+from .region_domain_streams import key_aggregates_apart
 
 
 def _color_phases(

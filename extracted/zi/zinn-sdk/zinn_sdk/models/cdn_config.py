@@ -37,17 +37,16 @@ class CdnConfig:
         tier (CdnTier): `byo` runs the site CDN on a CDN account the customer has **connected** — we hold the credential
             and drive it, so purge, TLS and zone state all work from the dashboard.
 
-            ⛔⛔ `passthrough` is **not the same thing** and the distinction is the point (⚖️ owner ruling AB-5, 2026-08-27).
-            There we hold nothing: the customer runs the CDN themselves, gives us the edge hostname, and we publish it as
-            the domain's answer and get out of the way. We cannot purge it, cannot report its TLS, and cannot check its
-            credential — because there is no credential. Collapsing the two would put a purge button on a screen that can
-            never purge.
+            ⛔⛔ `passthrough` is **not the same thing** and the distinction is the point. There we hold nothing: the customer
+            runs the CDN themselves, gives us the edge hostname, and we publish it as the domain's answer and get out of the
+            way. We cannot purge it, cannot report its TLS, and cannot check its credential — because there is no
+            credential. Collapsing the two would put a purge button on a screen that can never purge.
 
             ⭐ It is the *"any CDN, no driver"* escape hatch spec'd: a customer on a ninth vendor is never turned away.
 
             `premium` is the **platform-managed** tier: it is what a Footprint-Free site is provisioned onto and it is
             included in that line's price. `enterprise` — "Enterprise edge" — is the **metered** upsell, charged per
-            gigabyte against prepaid credit (⚖️ owner ruling 2026-08-27).
+            gigabyte against prepaid credit.
 
             ⛔ Those two are separate values because they are two products. Reusing `premium` for the metered tier would
             place every managed-line site on a metered tier and begin billing bandwidth their plan already includes, with
@@ -57,7 +56,7 @@ class CdnConfig:
             off.
         account (CdnAccount): Which CDN account a site sits on — ⚖️ the owner's *"the customer sees which account, and
             cannot move it"* (2026-08-26). Rotation is staff-only, in the admin pool console.
-        price_minor (int): Monthly premium-tier price in integer minor units (§2.8).
+        price_minor (int): Monthly premium-tier price in integer minor units.
         currency (str): ISO-4217 code the price_minor above is expressed in.
         edge (CdnEdge): The edge in front of one site (`engine.edge.line_capabilities.EdgeProfile`).
         old_zone_removed (bool | Unset): Only on a `switchSiteCdn` response, and always `false` there since that
@@ -73,16 +72,15 @@ class CdnConfig:
             ⛔ **The customer has to act on this.** Cloudflare assigns a nameserver pair per *account*, so moving a zone
             between accounts changes them. Until the registrar is updated every visitor still resolves through the old
             account's nameservers — the records are correct, the edge is live, and the traffic goes the old way.
-        off_reason (CdnConfigOffReason | Unset): WHY `tier` is `off` (P6e-041), blank on every other tier.
-            `no_plan_yet`: the org has no plan with the included CDN yet (the only reason an automatic switch-on may act
-            on). `customer_chose`: the customer picked No CDN. `partner_move`: a site move kept the domain behind the
-            previous host's own edge. `disconnected_account`: the CDN account the site was on was disconnected.
-            `preview_address`: the site is on a preview address. `hosted_edge`: the hosting package fronts the site with its
-            own edge. `unknown`: recorded before reasons existed. P6e-040, shown and never stored: a stored `no_plan_yet`
-            whose site's plan now includes the CDN reads `awaiting_domain` (still on its preview address) or
-            `awaiting_delegation` (its own domain does not use our nameservers yet); the CDN switches on by itself when that
-            changes. Default: CdnConfigOffReason.VALUE_0.
-        unmanaged (CdnConfigUnmanagedType1 | None | Unset): P6e-045. Present (non-null) only while `tier` is `off` with
+        off_reason (CdnConfigOffReason | Unset): WHY `tier` is `off`, blank on every other tier. `no_plan_yet`: the org
+            has no plan with the included CDN yet (the only reason an automatic switch-on may act on). `customer_chose`: the
+            customer picked No CDN. `partner_move`: a site move kept the domain behind the previous host's own edge.
+            `disconnected_account`: the CDN account the site was on was disconnected. `preview_address`: the site is on a
+            preview address. `hosted_edge`: the hosting package fronts the site with its own edge. `unknown`: recorded
+            before reasons existed. shown and never stored: a stored `no_plan_yet` whose site's plan now includes the CDN
+            reads `awaiting_domain` (still on its preview address) or `awaiting_delegation` (its own domain does not use our
+            nameservers yet); the CDN switches on by itself when that changes. Default: CdnConfigOffReason.VALUE_0.
+        unmanaged (CdnConfigUnmanagedType1 | None | Unset): Present (non-null) only while `tier` is `off` with
             `off_reason` `disconnected_account` and the disconnect held the zone: the site is STILL served by the customer's
             own CDN account, which we can no longer purge or change. Connecting the same account again re-links the site
             (its zone must be on the new credential). Null on every other row and on a managed line.
@@ -111,9 +109,9 @@ class CdnConfig:
             yet. Until they do, the rules serve no traffic; protection activates on its own once the name servers point to
             `zone_nameservers` (the platform re-checks every converge pass). False once the zone is live, and on a site with
             no zone. "Rule written" is not "rule serving". Default: False.
-        premium_tiers (list[CdnConfigPremiumTiersItem] | Unset): DAY-0816. The Premium CDN rungs on sale for this site,
-            cheapest first: each is an add-on bought FOR this site with `POST /v1/extras/{code}/purchase` (`site_id` set).
-            Each includes `allowance_gb` of traffic a UTC month; traffic beyond it is paid from Zinn® credit in blocks of
+        premium_tiers (list[CdnConfigPremiumTiersItem] | Unset): The Premium CDN rungs on sale for this site, cheapest
+            first: each is an add-on bought FOR this site with `POST /v1/extras/{code}/purchase` (`site_id` set). Each
+            includes `allowance_gb` of traffic a UTC month; traffic beyond it is paid from Zinn® credit in blocks of
             `overage_block_gb` at `overage_price_minor_per_block`. Empty on a managed (footprint-free) line and on lines
             with no CDN.
         enterprise_tiers (list[CdnConfigEnterpriseTiersItem] | Unset): CDNENT. The Enterprise-grade CDN rungs on sale
@@ -124,15 +122,14 @@ class CdnConfig:
             block. Empty while the rungs' launch switches are off (unless the org is a pilot), on a managed line and on
             lines with no CDN.
         premium_held_code (str | Unset): The Premium CDN add-on code this site holds live, or empty. Default: ''.
-        premium_held_plan (CdnConfigPremiumHeldPlanType0 | None | Unset): P6e-055. The Premium CDN plan this site holds,
-            read off the same purchase as `premium_held_code`: what that purchase bills (`price_minor` in its own
-            `currency`, integer minor units) and on which term (`interval`). Null when no plan is held. The tier confirm
-            names this plan and price; `price_minor` at the top level is the legacy single Premium add-on and is never what
-            a held plan costs.
-        premium_fallback (bool | Unset): DAY-0816. True while a site holding Premium CDN is on the FREE CDN because it
-            used its included allowance and the organisation's Zinn® credit could not pay the overage (or the account is not
-            in good standing). The site is still online and never paused; Premium CDN comes back by itself once credit is
-            added, or when the next month's allowance starts. Default: False.
+        premium_held_plan (CdnConfigPremiumHeldPlanType0 | None | Unset): The Premium CDN plan this site holds, read off
+            the same purchase as `premium_held_code`: what that purchase bills (`price_minor` in its own `currency`, integer
+            minor units) and on which term (`interval`). Null when no plan is held. The tier confirm names this plan and
+            price; `price_minor` at the top level is the legacy single Premium add-on and is never what a held plan costs.
+        premium_fallback (bool | Unset): True while a site holding Premium CDN is on the FREE CDN because it used its
+            included allowance and the organisation's Zinn® credit could not pay the overage (or the account is not in good
+            standing). The site is still online and never paused; Premium CDN comes back by itself once credit is added, or
+            when the next month's allowance starts. Default: False.
     """
 
     site_id: UUID

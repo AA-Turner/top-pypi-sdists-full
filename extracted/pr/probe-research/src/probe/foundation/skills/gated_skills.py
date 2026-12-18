@@ -18,6 +18,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Protocol
 
 from probe.foundation.skills import root_skills_core as core
 
@@ -28,6 +29,13 @@ FETCH_TIMEOUT_S = 5.0
 REFRESH_S = 3600.0
 #: After a failed ask, this process waits this long before the next (`refresh_if_due`).
 RETRY_AFTER_FAILURE_S = 600.0
+
+
+class KeyHeaders(Protocol):
+    """A key and the headers every request made with it sends (`probe.sdk.settings.machine_key.LimitedKey`): the
+    caller builds it, so this foundation module never reaches up into the SDK for the machine id (F1 D21)."""
+
+    def get_auth_headers(self) -> "dict[str, str]": ...
 #: Answers that mean "no gated skill" for sure: a refused key, or a server without the route.
 _DENIED_STATUSES = (401, 403, 404)
 
@@ -73,7 +81,7 @@ def mark_taken_out(agent: str, is_taken_out: bool = True) -> None:
         return
 
 
-def fetch_allowed_gated(base_url: str, token: str, timeout: float = FETCH_TIMEOUT_S) -> "tuple[str, ...] | None":
+def fetch_allowed_gated(base_url: str, key: KeyHeaders, timeout: float = FETCH_TIMEOUT_S) -> "tuple[str, ...] | None":
     """The server's list; () for a sure no (`_DENIED_STATUSES`); None when unknown (offline, a 5xx, a
     redirect, a body that is not the list). Never raises."""
     import urllib.error
@@ -84,7 +92,7 @@ def fetch_allowed_gated(base_url: str, token: str, timeout: float = FETCH_TIMEOU
         from probe.foundation.tls.tls import ssl_context
 
         request = urllib.request.Request(base_url.rstrip("/") + GATED_SKILLS_PATH,
-                                         headers={"Authorization": f"Bearer {token}", "User-Agent": "probe-cli"})
+                                         headers={**key.get_auth_headers(), "User-Agent": "probe-cli"})
         with open_request(request, timeout=timeout, context=ssl_context()) as response:
             body = json.loads(response.read(64 * 1024) or b"{}")
     except urllib.error.HTTPError as exc:
@@ -161,11 +169,11 @@ def apply_gated_copies(env: "dict[str, str] | None" = None) -> None:
         return
 
 
-def keep_gated_skills(base_url: str, token: str, *, is_sign_in: bool = False) -> bool:
+def keep_gated_skills(base_url: str, key: KeyHeaders, *, is_sign_in: bool = False) -> bool:
     """Ask, and keep the answer for the hook. No answer keeps the last one, except at a sign-in, which may be
     another person's: then the kept answer goes (fail closed). True when an answer was kept. Never raises."""
     try:
-        allowed = fetch_allowed_gated(base_url, token)
+        allowed = fetch_allowed_gated(base_url, key)
         if allowed is None:
             if is_sign_in:
                 core.clear_allowed_gated()
@@ -188,10 +196,10 @@ def is_refresh_due(now: "float | None" = None) -> bool:
     return not 0 <= age < REFRESH_S
 
 
-def refresh_if_due(base_url: str, token: str) -> None:
+def refresh_if_due(base_url: str, key: "KeyHeaders | None") -> None:
     """The daemon poll's refresh: ask only when the kept answer is due and this process has not just failed."""
     global _next_try_at
-    if not token or time.monotonic() < _next_try_at or not is_refresh_due():
+    if key is None or time.monotonic() < _next_try_at or not is_refresh_due():
         return
-    if not keep_gated_skills(base_url, token):
+    if not keep_gated_skills(base_url, key):
         _next_try_at = time.monotonic() + RETRY_AFTER_FAILURE_S

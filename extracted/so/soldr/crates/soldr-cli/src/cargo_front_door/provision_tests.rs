@@ -35,30 +35,16 @@ fn fake_llvm_bin() -> kernal_api::fs::TemporaryDirectory {
 /// Remove the per-target linker/rustflags variables an outer `soldr cargo`
 /// (CI, bosn) exports to the test process: the front door leaves an existing
 /// non-empty value alone, which would hide the injection under test.
-struct TargetEnvScrub(Vec<(std::ffi::OsString, std::ffi::OsString)>);
-
-impl TargetEnvScrub {
-    fn new() -> Self {
-        let saved: Vec<_> = std::env::vars_os()
-            .filter(|(key, _)| {
-                let key = key.to_string_lossy();
-                key.starts_with("CARGO_TARGET_")
-                    && (key.ends_with("_LINKER") || key.ends_with("_RUSTFLAGS"))
-            })
-            .collect();
-        for (key, _) in &saved {
-            std::env::remove_var(key);
-        }
-        Self(saved)
-    }
-}
-
-impl Drop for TargetEnvScrub {
-    fn drop(&mut self) {
-        for (key, value) in &self.0 {
-            std::env::set_var(key, value);
-        }
-    }
+fn scrub_target_env() -> Vec<soldr_core::test_util::ScopedEnv> {
+    use crate::core::{EnvFamily, EnvName};
+    crate::core::snapshot_vars_os()
+        .filter_map(|(key, _)| EnvName::parse(key.to_str()?))
+        .filter(|key| {
+            matches!(key, EnvName::Target(target) if matches!(target.family(),
+            EnvFamily::CargoTargetLinker | EnvFamily::CargoTargetRustflags))
+        })
+        .map(soldr_core::test_util::ScopedEnv::remove)
+        .collect()
 }
 
 fn runtime() -> kernal_api::rt::tokio::runtime::Runtime {
@@ -80,13 +66,16 @@ fn prepare_then_front_door_agree_and_the_build_adds_nothing() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let llvm = fake_llvm_bin();
-    let _llvm = EnvVarGuard::set("SOLDR_LLVM_DIR", llvm.path());
-    let _cmake = EnvVarGuard::set(crate::blessed_build::USE_SYSTEM_CMAKE_ENV_VAR, "1");
-    let _linker = EnvVarGuard::remove("SOLDR_LINKER");
-    let _build_target = EnvVarGuard::remove("CARGO_BUILD_TARGET");
+    let _llvm = EnvVarGuard::set(crate::core::EnvKey::SoldrLlvmDir, llvm.path());
+    let _cmake = EnvVarGuard::set(crate::core::EnvKey::SoldrUseSystemCmake, "1");
+    let _linker = EnvVarGuard::remove(crate::core::EnvKey::SoldrLinker);
+    let _build_target = EnvVarGuard::remove(crate::core::EnvKey::CargoBuildTarget);
     // Force the managed-LLVM path even where rustc's bundled lld would apply.
-    let _flags = EnvVarGuard::set("RUSTFLAGS", "-Clink-self-contained=-linker");
-    let _scrub = TargetEnvScrub::new();
+    let _flags = EnvVarGuard::set(
+        crate::core::EnvKey::Rustflags,
+        "-Clink-self-contained=-linker",
+    );
+    let _scrub = scrub_target_env();
 
     let root = kernal_api::fs::TemporaryDirectory::new().expect("root");
     let paths = SoldrPaths::with_root(root.path().to_path_buf());
@@ -141,9 +130,9 @@ fn nothing_provisioned_is_reported_explicitly() {
     let _env = TEST_PROCESS_ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let _cmake = EnvVarGuard::set(crate::blessed_build::USE_SYSTEM_CMAKE_ENV_VAR, "1");
-    let _linker = EnvVarGuard::set("SOLDR_LINKER", "default");
-    let _build_target = EnvVarGuard::remove("CARGO_BUILD_TARGET");
+    let _cmake = EnvVarGuard::set(crate::core::EnvKey::SoldrUseSystemCmake, "1");
+    let _linker = EnvVarGuard::set(crate::core::EnvKey::SoldrLinker, "default");
+    let _build_target = EnvVarGuard::remove(crate::core::EnvKey::CargoBuildTarget);
 
     let root = kernal_api::fs::TemporaryDirectory::new().expect("root");
     let paths = SoldrPaths::with_root(root.path().to_path_buf());

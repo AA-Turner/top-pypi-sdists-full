@@ -14,9 +14,9 @@ T = TypeVar("T", bound="AdsGoogleSays")
 
 @_attrs_define
 class AdsGoogleSays:
-    """za-334 — one of Google's own `ad_group_ad.action_items` for the ad ("A list of recommendations to improve the ad
-    strength", Google Ads API v25), as a code the dashboard says in every language; `text` is Google's English wording,
-    verbatim (`googleOther` shows it as written).
+    """One of Google's own `ad_group_ad.action_items` for the ad ("A list of recommendations to improve the ad strength",
+    Google Ads API v25), as a code the dashboard says in every language; `text` is Google's English wording, verbatim
+    (`googleOther` shows it as written).
 
         Attributes:
             code (AdsGoogleSaysCode):

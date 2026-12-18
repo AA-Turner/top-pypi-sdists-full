@@ -92,17 +92,17 @@ def sync_detailed(
 ) -> Response[ComputeTrafficAutoTopUp | Error]:
     """Switch auto top-up from Zinn® credit on or off for a server.
 
-     section 4 (owner Q6). Opt-in and off by default. When on, `tb` TB are bought from Zinn® credit ONLY
-    (never a card, never off-session) when the server is forecast to run out within 24 hours, at most
+     section 4. Opt-in and off by default. When on, `tb` TB are bought from Zinn® credit ONLY (never a
+    card, never off-session) when the server is forecast to run out within 24 hours, at most
     `max_packs_per_period` times a month; a balance that does not cover it buys nothing. Requires
     `billing.payment.manage`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (ComputeTrafficAutoTopUp): section 4 (owner Q6). Opt-in auto top-up from Zinn® credit
-            ONLY, never a card: `tb` TB are bought when the server is forecast to run out within 24
-            hours, at most `max_packs_per_period` times a month. Off by default.
+        body (ComputeTrafficAutoTopUp): section 4. Opt-in auto top-up from Zinn® credit ONLY,
+            never a card: `tb` TB are bought when the server is forecast to run out within 24 hours,
+            at most `max_packs_per_period` times a month. Off by default.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -132,17 +132,17 @@ def sync(
 ) -> ComputeTrafficAutoTopUp | Error | None:
     """Switch auto top-up from Zinn® credit on or off for a server.
 
-     section 4 (owner Q6). Opt-in and off by default. When on, `tb` TB are bought from Zinn® credit ONLY
-    (never a card, never off-session) when the server is forecast to run out within 24 hours, at most
+     section 4. Opt-in and off by default. When on, `tb` TB are bought from Zinn® credit ONLY (never a
+    card, never off-session) when the server is forecast to run out within 24 hours, at most
     `max_packs_per_period` times a month; a balance that does not cover it buys nothing. Requires
     `billing.payment.manage`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (ComputeTrafficAutoTopUp): section 4 (owner Q6). Opt-in auto top-up from Zinn® credit
-            ONLY, never a card: `tb` TB are bought when the server is forecast to run out within 24
-            hours, at most `max_packs_per_period` times a month. Off by default.
+        body (ComputeTrafficAutoTopUp): section 4. Opt-in auto top-up from Zinn® credit ONLY,
+            never a card: `tb` TB are bought when the server is forecast to run out within 24 hours,
+            at most `max_packs_per_period` times a month. Off by default.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -167,17 +167,17 @@ async def asyncio_detailed(
 ) -> Response[ComputeTrafficAutoTopUp | Error]:
     """Switch auto top-up from Zinn® credit on or off for a server.
 
-     section 4 (owner Q6). Opt-in and off by default. When on, `tb` TB are bought from Zinn® credit ONLY
-    (never a card, never off-session) when the server is forecast to run out within 24 hours, at most
+     section 4. Opt-in and off by default. When on, `tb` TB are bought from Zinn® credit ONLY (never a
+    card, never off-session) when the server is forecast to run out within 24 hours, at most
     `max_packs_per_period` times a month; a balance that does not cover it buys nothing. Requires
     `billing.payment.manage`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (ComputeTrafficAutoTopUp): section 4 (owner Q6). Opt-in auto top-up from Zinn® credit
-            ONLY, never a card: `tb` TB are bought when the server is forecast to run out within 24
-            hours, at most `max_packs_per_period` times a month. Off by default.
+        body (ComputeTrafficAutoTopUp): section 4. Opt-in auto top-up from Zinn® credit ONLY,
+            never a card: `tb` TB are bought when the server is forecast to run out within 24 hours,
+            at most `max_packs_per_period` times a month. Off by default.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -205,17 +205,17 @@ async def asyncio(
 ) -> ComputeTrafficAutoTopUp | Error | None:
     """Switch auto top-up from Zinn® credit on or off for a server.
 
-     section 4 (owner Q6). Opt-in and off by default. When on, `tb` TB are bought from Zinn® credit ONLY
-    (never a card, never off-session) when the server is forecast to run out within 24 hours, at most
+     section 4. Opt-in and off by default. When on, `tb` TB are bought from Zinn® credit ONLY (never a
+    card, never off-session) when the server is forecast to run out within 24 hours, at most
     `max_packs_per_period` times a month; a balance that does not cover it buys nothing. Requires
     `billing.payment.manage`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (ComputeTrafficAutoTopUp): section 4 (owner Q6). Opt-in auto top-up from Zinn® credit
-            ONLY, never a card: `tb` TB are bought when the server is forecast to run out within 24
-            hours, at most `max_packs_per_period` times a month. Off by default.
+        body (ComputeTrafficAutoTopUp): section 4. Opt-in auto top-up from Zinn® credit ONLY,
+            never a card: `tb` TB are bought when the server is forecast to run out within 24 hours,
+            at most `max_packs_per_period` times a month. Off by default.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -87,7 +87,7 @@ def sync_detailed(
 
     ⛔ Refused with **422** for a mailbox carrying `system_managed: true` — the address we created with
     the site, which the site's own outbound mail and contact form are configured against. Every other
-    mailbox on every product line is the customer's to remove (owner ruling 2026-08-16).
+    mailbox on every product line is the customer's to remove.
 
     Args:
         mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -124,7 +124,7 @@ def sync(
 
     ⛔ Refused with **422** for a mailbox carrying `system_managed: true` — the address we created with
     the site, which the site's own outbound mail and contact form are configured against. Every other
-    mailbox on every product line is the customer's to remove (owner ruling 2026-08-16).
+    mailbox on every product line is the customer's to remove.
 
     Args:
         mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -156,7 +156,7 @@ async def asyncio_detailed(
 
     ⛔ Refused with **422** for a mailbox carrying `system_managed: true` — the address we created with
     the site, which the site's own outbound mail and contact form are configured against. Every other
-    mailbox on every product line is the customer's to remove (owner ruling 2026-08-16).
+    mailbox on every product line is the customer's to remove.
 
     Args:
         mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -191,7 +191,7 @@ async def asyncio(
 
     ⛔ Refused with **422** for a mailbox carrying `system_managed: true` — the address we created with
     the site, which the site's own outbound mail and contact form are configured against. Every other
-    mailbox on every product line is the customer's to remove (owner ruling 2026-08-16).
+    mailbox on every product line is the customer's to remove.
 
     Args:
         mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

@@ -78,11 +78,11 @@ def sync_detailed(
 ) -> Response[Error | ListSiteModeTemplatesResponse200]:
     """The designs a coming-soon or maintenance page can wear.
 
-     P3-131 (owner answer A065): at least 20 general designs plus two per niche, gambling among the
-    niches. A design is a theme (colours, background, type, layout); the page's words stay the site's
-    own headline and message or the translated defaults, in the site's language with right-to-left
-    handled. Every background is drawn in CSS, so the page makes no outside request. `name` is the
-    English label; the dashboard shows it translated. Requires `sites.view`.
+     At least 20 general designs plus two per niche, gambling among the niches. A design is a theme
+    (colours, background, type, layout); the page's words stay the site's own headline and message or
+    the translated defaults, in the site's language with right-to-left handled. Every background is
+    drawn in CSS, so the page makes no outside request. `name` is the English label; the dashboard shows
+    it translated. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -114,11 +114,11 @@ def sync(
 ) -> Error | ListSiteModeTemplatesResponse200 | None:
     """The designs a coming-soon or maintenance page can wear.
 
-     P3-131 (owner answer A065): at least 20 general designs plus two per niche, gambling among the
-    niches. A design is a theme (colours, background, type, layout); the page's words stay the site's
-    own headline and message or the translated defaults, in the site's language with right-to-left
-    handled. Every background is drawn in CSS, so the page makes no outside request. `name` is the
-    English label; the dashboard shows it translated. Requires `sites.view`.
+     At least 20 general designs plus two per niche, gambling among the niches. A design is a theme
+    (colours, background, type, layout); the page's words stay the site's own headline and message or
+    the translated defaults, in the site's language with right-to-left handled. Every background is
+    drawn in CSS, so the page makes no outside request. `name` is the English label; the dashboard shows
+    it translated. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -145,11 +145,11 @@ async def asyncio_detailed(
 ) -> Response[Error | ListSiteModeTemplatesResponse200]:
     """The designs a coming-soon or maintenance page can wear.
 
-     P3-131 (owner answer A065): at least 20 general designs plus two per niche, gambling among the
-    niches. A design is a theme (colours, background, type, layout); the page's words stay the site's
-    own headline and message or the translated defaults, in the site's language with right-to-left
-    handled. Every background is drawn in CSS, so the page makes no outside request. `name` is the
-    English label; the dashboard shows it translated. Requires `sites.view`.
+     At least 20 general designs plus two per niche, gambling among the niches. A design is a theme
+    (colours, background, type, layout); the page's words stay the site's own headline and message or
+    the translated defaults, in the site's language with right-to-left handled. Every background is
+    drawn in CSS, so the page makes no outside request. `name` is the English label; the dashboard shows
+    it translated. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -179,11 +179,11 @@ async def asyncio(
 ) -> Error | ListSiteModeTemplatesResponse200 | None:
     """The designs a coming-soon or maintenance page can wear.
 
-     P3-131 (owner answer A065): at least 20 general designs plus two per niche, gambling among the
-    niches. A design is a theme (colours, background, type, layout); the page's words stay the site's
-    own headline and message or the translated defaults, in the site's language with right-to-left
-    handled. Every background is drawn in CSS, so the page makes no outside request. `name` is the
-    English label; the dashboard shows it translated. Requires `sites.view`.
+     At least 20 general designs plus two per niche, gambling among the niches. A design is a theme
+    (colours, background, type, layout); the page's words stay the site's own headline and message or
+    the translated defaults, in the site's language with right-to-left handled. Every background is
+    drawn in CSS, so the page makes no outside request. `name` is the English label; the dashboard shows
+    it translated. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

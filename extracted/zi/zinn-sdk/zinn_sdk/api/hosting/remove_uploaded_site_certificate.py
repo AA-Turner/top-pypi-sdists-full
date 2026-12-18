@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[Error | SiteCertificateStatus]:
     """Stop using your own certificate and switch back to our free one.
 
-     P4-021. Takes the uploaded certificate out of service and starts the one-site certificate run, which
-    issues and installs a free, automatically renewed certificate. The uploaded one keeps serving until
-    then. Answers 202 with the current state; a site with no uploaded certificate is unchanged. Needs
+     Takes the uploaded certificate out of service and starts the one-site certificate run, which issues
+    and installs a free, automatically renewed certificate. The uploaded one keeps serving until then.
+    Answers 202 with the current state; a site with no uploaded certificate is unchanged. Needs
     `sites.panel_access`. Audit-logged.
 
     Args:
@@ -113,9 +113,9 @@ def sync(
 ) -> Error | SiteCertificateStatus | None:
     """Stop using your own certificate and switch back to our free one.
 
-     P4-021. Takes the uploaded certificate out of service and starts the one-site certificate run, which
-    issues and installs a free, automatically renewed certificate. The uploaded one keeps serving until
-    then. Answers 202 with the current state; a site with no uploaded certificate is unchanged. Needs
+     Takes the uploaded certificate out of service and starts the one-site certificate run, which issues
+    and installs a free, automatically renewed certificate. The uploaded one keeps serving until then.
+    Answers 202 with the current state; a site with no uploaded certificate is unchanged. Needs
     `sites.panel_access`. Audit-logged.
 
     Args:
@@ -143,9 +143,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteCertificateStatus]:
     """Stop using your own certificate and switch back to our free one.
 
-     P4-021. Takes the uploaded certificate out of service and starts the one-site certificate run, which
-    issues and installs a free, automatically renewed certificate. The uploaded one keeps serving until
-    then. Answers 202 with the current state; a site with no uploaded certificate is unchanged. Needs
+     Takes the uploaded certificate out of service and starts the one-site certificate run, which issues
+    and installs a free, automatically renewed certificate. The uploaded one keeps serving until then.
+    Answers 202 with the current state; a site with no uploaded certificate is unchanged. Needs
     `sites.panel_access`. Audit-logged.
 
     Args:
@@ -176,9 +176,9 @@ async def asyncio(
 ) -> Error | SiteCertificateStatus | None:
     """Stop using your own certificate and switch back to our free one.
 
-     P4-021. Takes the uploaded certificate out of service and starts the one-site certificate run, which
-    issues and installs a free, automatically renewed certificate. The uploaded one keeps serving until
-    then. Answers 202 with the current state; a site with no uploaded certificate is unchanged. Needs
+     Takes the uploaded certificate out of service and starts the one-site certificate run, which issues
+    and installs a free, automatically renewed certificate. The uploaded one keeps serving until then.
+    Answers 202 with the current state; a site with no uploaded certificate is unchanged. Needs
     `sites.panel_access`. Audit-logged.
 
     Args:

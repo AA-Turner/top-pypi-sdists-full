@@ -101,11 +101,10 @@ def sync_detailed(
 ) -> Response[Error | ExtraPurchase]:
     """Ask our team to migrate this site for you — free, no limit.
 
-     Books a **free** manual migration: our staff move the site for the customer. Owner ruling 2026-10-14
-    — migrations are free for every customer with no limits, and self-service (`createSiteMigration`,
-    the zinn-migrate plugin archive import, cPanel, Plesk, DirectAdmin, FTP/SFTP and SSH sources) is the
-    main, fastest route; this is the route when the customer would rather we did it, or a source cannot
-    be automated.
+     Books a **free** manual migration: our staff move the site for the customer. Migrations are free for
+    every customer with no limits, and self-service (`createSiteMigration`, the zinn-migrate plugin
+    archive import, cPanel, Plesk, DirectAdmin, FTP/SFTP and SSH sources) is the main, fastest route;
+    this is the route when the customer would rather we did it, or a source cannot be automated.
 
     It records an **`ExtraPurchase`** of the `managed_migration` service at a price of 0 (waived for
     every organization, whatever the catalogue row says), not a migration job: the fulfilment workflow
@@ -114,6 +113,11 @@ def sync_detailed(
     per-site or per-account limit — a second request is a second job. An environment whose catalogue has
     never been seeded answers 503 rather than 404, because the service exists and is advertised. The
     staff note travels on the purchase.
+
+    ⚠️ Retired for new requests: the one done-for-you offer is now **AI Move** (`requestAiMove`), also
+    free. The `managed_migration` catalogue row is kept for history but is not public, so this operation
+    answers **503** on live; point a customer at `requestAiMove`. There is no paid ($49) migration
+    anywhere: our decision (free, no limits) superseded the 2026-08-10 price.
 
     ⛔ Send **no credentials** here — the body has nowhere to put them, and staff collect them out of
     band from a human they can verify. Requires `hosting.import.manage`, the same authority as a self-
@@ -158,11 +162,10 @@ def sync(
 ) -> Error | ExtraPurchase | None:
     """Ask our team to migrate this site for you — free, no limit.
 
-     Books a **free** manual migration: our staff move the site for the customer. Owner ruling 2026-10-14
-    — migrations are free for every customer with no limits, and self-service (`createSiteMigration`,
-    the zinn-migrate plugin archive import, cPanel, Plesk, DirectAdmin, FTP/SFTP and SSH sources) is the
-    main, fastest route; this is the route when the customer would rather we did it, or a source cannot
-    be automated.
+     Books a **free** manual migration: our staff move the site for the customer. Migrations are free for
+    every customer with no limits, and self-service (`createSiteMigration`, the zinn-migrate plugin
+    archive import, cPanel, Plesk, DirectAdmin, FTP/SFTP and SSH sources) is the main, fastest route;
+    this is the route when the customer would rather we did it, or a source cannot be automated.
 
     It records an **`ExtraPurchase`** of the `managed_migration` service at a price of 0 (waived for
     every organization, whatever the catalogue row says), not a migration job: the fulfilment workflow
@@ -171,6 +174,11 @@ def sync(
     per-site or per-account limit — a second request is a second job. An environment whose catalogue has
     never been seeded answers 503 rather than 404, because the service exists and is advertised. The
     staff note travels on the purchase.
+
+    ⚠️ Retired for new requests: the one done-for-you offer is now **AI Move** (`requestAiMove`), also
+    free. The `managed_migration` catalogue row is kept for history but is not public, so this operation
+    answers **503** on live; point a customer at `requestAiMove`. There is no paid ($49) migration
+    anywhere: our decision (free, no limits) superseded the 2026-08-10 price.
 
     ⛔ Send **no credentials** here — the body has nowhere to put them, and staff collect them out of
     band from a human they can verify. Requires `hosting.import.manage`, the same authority as a self-
@@ -210,11 +218,10 @@ async def asyncio_detailed(
 ) -> Response[Error | ExtraPurchase]:
     """Ask our team to migrate this site for you — free, no limit.
 
-     Books a **free** manual migration: our staff move the site for the customer. Owner ruling 2026-10-14
-    — migrations are free for every customer with no limits, and self-service (`createSiteMigration`,
-    the zinn-migrate plugin archive import, cPanel, Plesk, DirectAdmin, FTP/SFTP and SSH sources) is the
-    main, fastest route; this is the route when the customer would rather we did it, or a source cannot
-    be automated.
+     Books a **free** manual migration: our staff move the site for the customer. Migrations are free for
+    every customer with no limits, and self-service (`createSiteMigration`, the zinn-migrate plugin
+    archive import, cPanel, Plesk, DirectAdmin, FTP/SFTP and SSH sources) is the main, fastest route;
+    this is the route when the customer would rather we did it, or a source cannot be automated.
 
     It records an **`ExtraPurchase`** of the `managed_migration` service at a price of 0 (waived for
     every organization, whatever the catalogue row says), not a migration job: the fulfilment workflow
@@ -223,6 +230,11 @@ async def asyncio_detailed(
     per-site or per-account limit — a second request is a second job. An environment whose catalogue has
     never been seeded answers 503 rather than 404, because the service exists and is advertised. The
     staff note travels on the purchase.
+
+    ⚠️ Retired for new requests: the one done-for-you offer is now **AI Move** (`requestAiMove`), also
+    free. The `managed_migration` catalogue row is kept for history but is not public, so this operation
+    answers **503** on live; point a customer at `requestAiMove`. There is no paid ($49) migration
+    anywhere: our decision (free, no limits) superseded the 2026-08-10 price.
 
     ⛔ Send **no credentials** here — the body has nowhere to put them, and staff collect them out of
     band from a human they can verify. Requires `hosting.import.manage`, the same authority as a self-
@@ -265,11 +277,10 @@ async def asyncio(
 ) -> Error | ExtraPurchase | None:
     """Ask our team to migrate this site for you — free, no limit.
 
-     Books a **free** manual migration: our staff move the site for the customer. Owner ruling 2026-10-14
-    — migrations are free for every customer with no limits, and self-service (`createSiteMigration`,
-    the zinn-migrate plugin archive import, cPanel, Plesk, DirectAdmin, FTP/SFTP and SSH sources) is the
-    main, fastest route; this is the route when the customer would rather we did it, or a source cannot
-    be automated.
+     Books a **free** manual migration: our staff move the site for the customer. Migrations are free for
+    every customer with no limits, and self-service (`createSiteMigration`, the zinn-migrate plugin
+    archive import, cPanel, Plesk, DirectAdmin, FTP/SFTP and SSH sources) is the main, fastest route;
+    this is the route when the customer would rather we did it, or a source cannot be automated.
 
     It records an **`ExtraPurchase`** of the `managed_migration` service at a price of 0 (waived for
     every organization, whatever the catalogue row says), not a migration job: the fulfilment workflow
@@ -278,6 +289,11 @@ async def asyncio(
     per-site or per-account limit — a second request is a second job. An environment whose catalogue has
     never been seeded answers 503 rather than 404, because the service exists and is advertised. The
     staff note travels on the purchase.
+
+    ⚠️ Retired for new requests: the one done-for-you offer is now **AI Move** (`requestAiMove`), also
+    free. The `managed_migration` catalogue row is kept for history but is not public, so this operation
+    answers **503** on live; point a customer at `requestAiMove`. There is no paid ($49) migration
+    anywhere: our decision (free, no limits) superseded the 2026-08-10 price.
 
     ⛔ Send **no credentials** here — the body has nowhere to put them, and staff collect them out of
     band from a human they can verify. Requires `hosting.import.manage`, the same authority as a self-

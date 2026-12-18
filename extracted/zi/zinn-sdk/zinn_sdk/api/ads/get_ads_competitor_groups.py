@@ -76,9 +76,9 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsCompetitorGroupsEnvelope | Error]:
-    """Competitor ad groups in every language - thresholds and the last run (za-15, za-71).
+    """Competitor ad groups in every language - thresholds and the last run.
 
-     a rival the house table says must not be built (a free host, or a local brand searched off its
+     A rival the house table says must not be built (a free host, or a local brand searched off its
     market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its own customer
     switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's Automatic mode
     builds and blocks are sent through the change gate (kill switch, good standing) with an Undo,
@@ -117,9 +117,9 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsCompetitorGroupsEnvelope | Error | None:
-    """Competitor ad groups in every language - thresholds and the last run (za-15, za-71).
+    """Competitor ad groups in every language - thresholds and the last run.
 
-     a rival the house table says must not be built (a free host, or a local brand searched off its
+     A rival the house table says must not be built (a free host, or a local brand searched off its
     market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its own customer
     switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's Automatic mode
     builds and blocks are sent through the change gate (kill switch, good standing) with an Undo,
@@ -153,9 +153,9 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsCompetitorGroupsEnvelope | Error]:
-    """Competitor ad groups in every language - thresholds and the last run (za-15, za-71).
+    """Competitor ad groups in every language - thresholds and the last run.
 
-     a rival the house table says must not be built (a free host, or a local brand searched off its
+     A rival the house table says must not be built (a free host, or a local brand searched off its
     market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its own customer
     switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's Automatic mode
     builds and blocks are sent through the change gate (kill switch, good standing) with an Undo,
@@ -192,9 +192,9 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsCompetitorGroupsEnvelope | Error | None:
-    """Competitor ad groups in every language - thresholds and the last run (za-15, za-71).
+    """Competitor ad groups in every language - thresholds and the last run.
 
-     a rival the house table says must not be built (a free host, or a local brand searched off its
+     A rival the house table says must not be built (a free host, or a local brand searched off its
     market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its own customer
     switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's Automatic mode
     builds and blocks are sent through the change gate (kill switch, good standing) with an Undo,

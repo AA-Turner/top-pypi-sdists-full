@@ -22,9 +22,9 @@ class TicketDeflectionRequest:
         site_id (None | Unset | UUID): The site they are asking about. When given, live checks run against it —
             including whether its nameservers still point at us.
         org_id (None | Unset | UUID):
-        ask_ai (bool | Unset): Run the AI answer (s1014 L39) and record the deflection. Sent when the customer presses
-            "Get an answer" — never while typing, so no model call is made per keystroke. The answer is grounded in the
-            published KB and the live catalogue, plus the live checks below. Default: False.
+        ask_ai (bool | Unset): Run the AI answer and record the deflection. Sent when the customer presses "Get an
+            answer" — never while typing, so no model call is made per keystroke. The answer is grounded in the published KB
+            and the live catalogue, plus the live checks below. Default: False.
         category (str | Unset): What the problem is about, as the form's category picker sends it.
     """
 

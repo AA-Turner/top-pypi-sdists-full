@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Collection, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, TypeVar
 
 from bitfab.constants import _replay_context
 from bitfab.error_chain import describe_error
@@ -1350,6 +1350,17 @@ class SuppressedNode:
             if index is not None and stack[index] is entry:
                 updated[session] = _without(stack, index)
         _open.set(updated)
+
+
+_R = TypeVar("_R")
+
+
+def unrecorded(fn: Callable[..., _R], *args: Any, **kwargs: Any) -> _R:
+    token = _session.set(())
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _session.reset(token)
 
 
 def suppressed_node(

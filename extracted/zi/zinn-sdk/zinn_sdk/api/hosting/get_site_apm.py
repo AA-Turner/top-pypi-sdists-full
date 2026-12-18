@@ -100,7 +100,7 @@ def sync_detailed(
 
     ⭐ Read from rows, not from the machine. The sibling `…/performance/slow-requests` surface opens an
     SSH session to the worker box on every call; this one is a database query, which is why it can be
-    rendered on a customer-facing tab without a §2.16 problem.
+    rendered on a customer-facing tab without a problem.
 
     ⛔ **An empty payload is a `200` WITH A REASON.** `enrolment_state` says which of four things
     happened — `unknown` (not collected yet), `enrolled` (collected, and the site was genuinely quiet),
@@ -153,7 +153,7 @@ def sync(
 
     ⭐ Read from rows, not from the machine. The sibling `…/performance/slow-requests` surface opens an
     SSH session to the worker box on every call; this one is a database query, which is why it can be
-    rendered on a customer-facing tab without a §2.16 problem.
+    rendered on a customer-facing tab without a problem.
 
     ⛔ **An empty payload is a `200` WITH A REASON.** `enrolment_state` says which of four things
     happened — `unknown` (not collected yet), `enrolled` (collected, and the site was genuinely quiet),
@@ -201,7 +201,7 @@ async def asyncio_detailed(
 
     ⭐ Read from rows, not from the machine. The sibling `…/performance/slow-requests` surface opens an
     SSH session to the worker box on every call; this one is a database query, which is why it can be
-    rendered on a customer-facing tab without a §2.16 problem.
+    rendered on a customer-facing tab without a problem.
 
     ⛔ **An empty payload is a `200` WITH A REASON.** `enrolment_state` says which of four things
     happened — `unknown` (not collected yet), `enrolled` (collected, and the site was genuinely quiet),
@@ -252,7 +252,7 @@ async def asyncio(
 
     ⭐ Read from rows, not from the machine. The sibling `…/performance/slow-requests` surface opens an
     SSH session to the worker box on every call; this one is a database query, which is why it can be
-    rendered on a customer-facing tab without a §2.16 problem.
+    rendered on a customer-facing tab without a problem.
 
     ⛔ **An empty payload is a `200` WITH A REASON.** `enrolment_state` says which of four things
     happened — `unknown` (not collected yet), `enrolled` (collected, and the site was genuinely quiet),

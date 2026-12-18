@@ -62,20 +62,17 @@ pub fn run(args: &[String], allow_ci: bool) -> Result<i32, SoldrError> {
         return Err(SoldrError::Other(message.to_owned()));
     }
 
-    let binary = std::env::var_os("SOLDR_BLAZE_BIN")
+    let binary = crate::core::EnvKey::SoldrBlazeBin
+        .get_os()
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "blaze".into());
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = crate::core::EnvKey::Path.get_os().unwrap_or_default();
     let binary = crate::exec_cmd::find_on_path(&binary.to_string_lossy(), &path)
         .ok_or_else(|| SoldrError::Other(install_message()))?;
     eprintln!("soldr: note: blaze bypasses the pinned toolchain and its borrow checker is partial; cargo and CI remain the authority on whether this compiles.");
     let mut command = Command::new(binary);
     command.args(args);
-    for (name, _) in std::env::vars_os() {
-        if scrubbed_variable(&name) {
-            command.env_remove(name);
-        }
-    }
+    crate::core::env::remove_inherited_where(&mut command, |name, _| scrubbed_variable(name));
     let status = crate::platform::wait::status_for(&mut command, crate::platform::wait::LONG_CHILD)
         .map_err(|error| {
             SoldrError::Other(format!(

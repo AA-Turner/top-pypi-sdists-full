@@ -85,7 +85,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SyncAdsCrmSourceResponse202]:
-    """Read the CRM's changes now, instead of waiting for the daily audit (za-160).
+    """Read the CRM's changes now, instead of waiting for the daily audit.
 
      Gated on `ads.manage`; audit action `ads.crm_source_sync`. Starts the durable Temporal sync (it
     resumes from the stored cursor, no cap on records) and answers at once; a second press in the same
@@ -121,7 +121,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SyncAdsCrmSourceResponse202 | None:
-    """Read the CRM's changes now, instead of waiting for the daily audit (za-160).
+    """Read the CRM's changes now, instead of waiting for the daily audit.
 
      Gated on `ads.manage`; audit action `ads.crm_source_sync`. Starts the durable Temporal sync (it
     resumes from the stored cursor, no cap on records) and answers at once; a second press in the same
@@ -152,7 +152,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SyncAdsCrmSourceResponse202]:
-    """Read the CRM's changes now, instead of waiting for the daily audit (za-160).
+    """Read the CRM's changes now, instead of waiting for the daily audit.
 
      Gated on `ads.manage`; audit action `ads.crm_source_sync`. Starts the durable Temporal sync (it
     resumes from the stored cursor, no cap on records) and answers at once; a second press in the same
@@ -186,7 +186,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SyncAdsCrmSourceResponse202 | None:
-    """Read the CRM's changes now, instead of waiting for the daily audit (za-160).
+    """Read the CRM's changes now, instead of waiting for the daily audit.
 
      Gated on `ads.manage`; audit action `ads.crm_source_sync`. Starts the durable Temporal sync (it
     resumes from the stored cursor, no cap on records) and answers at once; a second press in the same

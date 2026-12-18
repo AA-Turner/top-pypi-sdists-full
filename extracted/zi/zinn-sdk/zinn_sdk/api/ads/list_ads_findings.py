@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsFindingsResponse200]:
-    """What the daily audit found on the account, with its figures (FINDALL1, za-211).
+    """What the daily audit found on the account, with its figures.
 
      Gated on `ads.view`. Every detector of the audit writes what it finds here — never a count alone:
     open suggestions first (most recently seen first), then the automatic changes of the last 30 days.
@@ -111,7 +111,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsFindingsResponse200 | None:
-    """What the daily audit found on the account, with its figures (FINDALL1, za-211).
+    """What the daily audit found on the account, with its figures.
 
      Gated on `ads.view`. Every detector of the audit writes what it finds here — never a count alone:
     open suggestions first (most recently seen first), then the automatic changes of the last 30 days.
@@ -141,7 +141,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsFindingsResponse200]:
-    """What the daily audit found on the account, with its figures (FINDALL1, za-211).
+    """What the daily audit found on the account, with its figures.
 
      Gated on `ads.view`. Every detector of the audit writes what it finds here — never a count alone:
     open suggestions first (most recently seen first), then the automatic changes of the last 30 days.
@@ -174,7 +174,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsFindingsResponse200 | None:
-    """What the daily audit found on the account, with its figures (FINDALL1, za-211).
+    """What the daily audit found on the account, with its figures.
 
      Gated on `ads.view`. Every detector of the audit writes what it finds here — never a count alone:
     open suggestions first (most recently seen first), then the automatic changes of the last 30 days.

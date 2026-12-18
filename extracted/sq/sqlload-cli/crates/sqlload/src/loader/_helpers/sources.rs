@@ -57,6 +57,7 @@ use crate::loader::_helpers::python::{fitting_type, python_tables};
 use crate::loader::_helpers::resolve::{
     display_name, resolve_tables, source_target, spec_names, target_display_name,
 };
+use crate::loader::_helpers::run_log::unmarked;
 use crate::loader::_helpers::run_log::{
     file_column_problem, loaded_file, logs_files, merge_ledger, reload_order,
 };
@@ -80,17 +81,18 @@ use crate::loader::models::{
 };
 #[cfg(feature = "odbc")]
 use crate::odbc_source::main::source_reader::source_reader;
+use crate::postgres_hosts::main::pinned_server::pinned_server;
 use crate::postgres_source::constants::DEFAULT_BATCH_BYTES;
 use crate::postgres_source::main::connect_postgres::connect_postgres;
 use crate::postgres_source::main::copy_table::copy_table;
 use crate::postgres_source::main::cursor_end::cursor_end;
 use crate::postgres_source::main::read_catalog::read_catalog;
 use crate::postgres_source::models::{
-    CopyRequest, Encryption, PgType, PostgresAddress, ReadColumn, SourceColumn, SourceTable,
-    SslMode,
+    CopyRequest, PgType, PostgresAddress, ReadColumn, SourceColumn, SourceTable,
 };
 use crate::project::main::postgres_address::postgres_address;
 use crate::project::main::reader_flatten::reader_flatten;
+use crate::project::main::snowflake_session::snowflake_session;
 use crate::project::main::table_flatten::table_flatten;
 use crate::project::models::{
     BatchStep, ConnectionConfig, OnDuplicateKeys, ProjectConfig, SourceConfig, SourceKind,
@@ -115,7 +117,6 @@ use crate::sheets_source::main::tab_name::tab_name;
 use crate::sheets_source::main::tab_ranges::tab_ranges;
 use crate::sheets_source::main::user_sheets_client::user_sheets_client;
 use crate::sheets_source::models::{Grid, HeaderRule, KeySource, SheetsClient};
-use crate::snowflake_source::constants::SESSION_SCHEMA;
 use crate::snowflake_source::main::connect_snowflake_source::connect_snowflake_source;
 use crate::snowflake_source::main::read_catalog::read_catalog as read_snowflake_catalog;
 use crate::snowflake_source::main::unload_files::unload_files;
@@ -129,9 +130,9 @@ use crate::table_options::main::table_naming::table_naming;
 use sqlload_auth::auth::constants::{GOOGLE_AUTHORIZE_URL, GOOGLE_TOKEN_URL};
 use sqlload_auth::auth::main::google_token_cache_file::google_token_cache_file;
 use sqlload_auth::auth::models::GoogleUser;
-use sqlload_auth::auth::models::SnowflakeConfig;
 use sqlload_auth::http::main::http_client::build_http_client;
 use sqlload_auth::http::models::ConnectionCounter;
+use sqlload_auth::postgres_tls::models::{Encryption, SslMode};
 
 /// The sources the plan running now has finished checking, which only the line `plan` shows on a terminal reads.
 pub(crate) static PLANNED_SOURCES: std::sync::atomic::AtomicUsize =
@@ -197,7 +198,7 @@ pub(crate) async fn open_source(
             project, source,
         )?)?)),
         SourceKind::Snowflake => Ok(SourceReader::Snowflake(Box::new(connect_snowflake_source(
-            snowflake_session(project, source)?,
+            snowflake_session(project, source).map_err(LoaderError::Invalid)?,
             source.stage.clone(),
         )?))),
         SourceKind::Odbc => Ok(open_odbc(project, source)?),
@@ -257,8 +258,12 @@ pub(crate) async fn source_tables(
                     return Ok(Err(LoaderError::from(error).into()));
                 }
             };
+            let server = match pinned_server(&address).await {
+                Ok(server) => server,
+                Err(error) => return Ok(Err(LoaderError::from(error).into())),
+            };
             let warnings: Vec<String> =
-                plain_text_warning((source_name, &source.connection), &address, encryption)
+                plain_text_warning((source_name, &source.connection), &server, encryption)
                     .into_iter()
                     .collect();
             Ok(
@@ -301,6 +306,7 @@ pub(crate) async fn source_tables(
         }
         SourceKind::Snowflake => {
             let reader = match snowflake_session(project, source)
+                .map_err(LoaderError::Invalid)
                 .and_then(|session| Ok(connect_snowflake_source(session, None)?))
             {
                 Ok(reader) => reader,
@@ -884,50 +890,17 @@ fn plain_text_warning(
     address: &PostgresAddress<'_>,
     encryption: Encryption,
 ) -> Option<String> {
-    let local = address.host == LOCALHOST
-        || address.host.starts_with('/')
-        || address
-            .host
+    let reached = address.hostaddr.unwrap_or(address.host);
+    let local = reached == LOCALHOST
+        || address.socket()
+        || reached
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback());
     (encryption == Encryption::None && address.tls.mode == SslMode::Prefer && !local).then(|| {
         format!(
             "[sources.{source_name}] reads {}:{} in plain text: the server does not offer TLS, so sslmode = \"prefer\" fell back; set sslmode = \"require\" (or \"verify-full\") on connection {connection} to refuse plain text, or \"disable\" to accept it",
-            address.host, address.port
+            address.server_name(), address.port
         )
-    })
-}
-
-/// The session a `snowflake` source reads in: its connection's account, credentials, role and database, on the source's `warehouse` or else the connection's.
-fn snowflake_session(
-    project: &ProjectConfig,
-    source: &SourceConfig,
-) -> Result<SnowflakeConfig, LoaderError> {
-    let Some(ConnectionConfig::Snowflake {
-        account,
-        user,
-        auth,
-        role,
-        warehouse,
-        database,
-        base_url,
-        ..
-    }) = project.connections.get(&source.connection)
-    else {
-        return Err(LoaderError::Invalid(format!(
-            "connection {:?} is not a snowflake connection",
-            source.connection
-        )));
-    };
-    Ok(SnowflakeConfig {
-        account: account.clone(),
-        user: user.clone(),
-        auth: auth.clone(),
-        role: role.clone(),
-        warehouse: source.warehouse.clone().or_else(|| warehouse.clone()),
-        database: database.clone(),
-        schema: SESSION_SCHEMA.to_owned(),
-        base_url: base_url.clone(),
     })
 }
 
@@ -1389,7 +1362,7 @@ pub(crate) async fn file_rows(
 ) -> Result<(Vec<RecordBatch>, SchemaRef), FilesError> {
     let mut rows: Vec<RecordBatch> = Vec::new();
     read_files(folder, read, &BatchFooters::default(), async |batch| {
-        rows.push(batch);
+        rows.push(unmarked(&batch).map_err(|error| error.to_string())?);
         Ok(())
     })
     .await?;
@@ -1429,7 +1402,7 @@ pub(crate) struct ReadPart {
     pub(crate) connection: usize,
 }
 
-/// Read `part` of `table`'s rows from `reader`, handing each batch to `on_batch` with its `parse` columns parsed; when `on_batch` fails, the read fails with the reader's text, and stays retryable when `on_batch`'s error was.
+/// Read `part` of `table`'s rows from `reader`, handing each batch to `on_batch` with its `parse` columns parsed and its schema's metadata kept; when `on_batch` fails, the read fails with the reader's text, and stays retryable when `on_batch`'s error was.
 pub(crate) async fn read_source(
     reader: &SourceReader,
     table: &TablePlan,
@@ -1440,7 +1413,12 @@ pub(crate) async fn read_source(
     let zone = table.spec.timezone.map_or(Tz::UTC, |(zone, _)| zone);
     let mut rows: u64 = 0;
     let read = Box::pin(read_each(reader, table, part, async |batch| {
-        let batch = parsed_batch(&batch, &table.spec.parses, zone, rows)?;
+        let metadata = batch.schema().metadata().clone();
+        let parsed = parsed_batch(&batch, &table.spec.parses, zone, rows)?;
+        let schema = parsed.schema().as_ref().clone().with_metadata(metadata);
+        let batch = parsed
+            .with_schema(Arc::new(schema))
+            .map_err(|error| error.to_string())?;
         rows += batch.num_rows() as u64;
         on_batch(batch).await.map_err(|error| {
             let text = error.to_string();

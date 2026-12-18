@@ -20,7 +20,7 @@ class ListMarketplaceListingOffersReceivedResponse200:
     Attributes:
         available (bool):
         offers (list[MarketplaceDealOffer]):
-        deal_desk (MarketplaceDealDeskNotice): which of these negotiations our deal desk is helping with, free. Only
+        deal_desk (MarketplaceDealDeskNotice): Which of these negotiations our deal desk is helping with, free. Only
             THAT it is assisted; stage, notes and assignee are staff-only. Empty while the deal-desk switch is off for these
             organisations.
     """

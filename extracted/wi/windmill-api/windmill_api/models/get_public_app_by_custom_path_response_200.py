@@ -47,6 +47,10 @@ class GetPublicAppByCustomPathResponse200:
             then at `/apps/icon/{path}?v={hash}`. An update may name an image by `hash` alone to
             set the image the app stores under it: setting a Lucide icon keeps the stored image,
             and removing the icon (`null`) deletes it.
+        sandbox_optional (Union[Unset, bool]): The app was not isolated when new apps started running isolated, so its
+            deployer may turn
+            `policy.sandbox` off. Absent means false: the app always runs isolated.
+            Returned by the get-app-by-path endpoints (full and lite) only.
     """
 
     id: int
@@ -65,6 +69,7 @@ class GetPublicAppByCustomPathResponse200:
     bundle_secret: Union[Unset, str] = UNSET
     labels: Union[Unset, List[str]] = UNSET
     icon: Union[Unset, "GetPublicAppByCustomPathResponse200Icon"] = UNSET
+    sandbox_optional: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -95,6 +100,8 @@ class GetPublicAppByCustomPathResponse200:
         if not isinstance(self.icon, Unset):
             icon = self.icon.to_dict()
 
+        sandbox_optional = self.sandbox_optional
+
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -121,6 +128,8 @@ class GetPublicAppByCustomPathResponse200:
             field_dict["labels"] = labels
         if icon is not UNSET:
             field_dict["icon"] = icon
+        if sandbox_optional is not UNSET:
+            field_dict["sandbox_optional"] = sandbox_optional
 
         return field_dict
 
@@ -170,6 +179,8 @@ class GetPublicAppByCustomPathResponse200:
         else:
             icon = GetPublicAppByCustomPathResponse200Icon.from_dict(_icon)
 
+        sandbox_optional = d.pop("sandbox_optional", UNSET)
+
         get_public_app_by_custom_path_response_200 = cls(
             id=id,
             workspace_id=workspace_id,
@@ -187,6 +198,7 @@ class GetPublicAppByCustomPathResponse200:
             bundle_secret=bundle_secret,
             labels=labels,
             icon=icon,
+            sandbox_optional=sandbox_optional,
         )
 
         get_public_app_by_custom_path_response_200.additional_properties = d

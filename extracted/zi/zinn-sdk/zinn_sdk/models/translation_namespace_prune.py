@@ -31,7 +31,7 @@ class TranslationNamespacePrune:
             expected_refs (list[str]): The COMPLETE set of `object_ref`s that should exist under `ref_prefix`. Anything
                 under the prefix and absent from this list is retired, with its `Translation` rows, by cascade.
                 ⛔ May not be empty. An empty list is exactly what a caller that failed to read its own source produces, and the
-                ambiguous value must never be the destructive one (§2.44).
+                ambiguous value must never be the destructive one.
             surfaces (list[TranslationSurface] | Unset): Restrict the prune to these surfaces. Omit only when one live set
                 really governs every surface in the namespace — under `page:` it does not, because the document surfaces are
                 keyed by the CMS document set while `slug` is keyed by the wider route registry.

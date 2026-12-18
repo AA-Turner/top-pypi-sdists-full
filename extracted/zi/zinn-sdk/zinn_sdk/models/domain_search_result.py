@@ -26,9 +26,9 @@ class DomainSearchResult:
         is_premium (bool): The registrar prices this exact name individually rather than from the TLD's catalogue. A
             premium name is **sellable**: its `price` is the live registrar quote plus our margin, and it is bound only for
             the `token`'s 5-minute TTL — after that the name must be searched again. Premium prices are never cached.
-        allowed_years (DomainSearchResultAllowedYearsType0 | None | Unset): s1014 DOMAINS: the registration terms
-            (years) this name can be bought for — the extension's own range (one year for a premium quote). Null on a row
-            that cannot be bought. The dashboard's and the basket's term pickers read it; nothing is typed.
+        allowed_years (DomainSearchResultAllowedYearsType0 | None | Unset): The registration terms (years) this name can
+            be bought for — the extension's own range (one year for a premium quote). Null on a row that cannot be bought.
+            The dashboard's and the basket's term pickers read it; nothing is typed.
         term_prices (list[DomainSearchResultTermPricesItem] | Unset): DOMPRICE (2026-12-09): the buyer's total for every
             allowed term, each exactly what the basket charges for that term. A multi-year registration is NOT the first-
             year price times the years: the registrar charges a multi-year create at the renewal rate, so year 1 is the

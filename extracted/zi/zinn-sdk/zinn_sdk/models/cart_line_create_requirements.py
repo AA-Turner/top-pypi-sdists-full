@@ -11,10 +11,10 @@ T = TypeVar("T", bound="CartLineCreateRequirements")
 
 @_attrs_define
 class CartLineCreateRequirements:
-    """P5-140 (e): the buyer's brief for a `marketplace_package` line, answered BEFORE paying, as `{key: value}` against
-    the listing's questions (`MarketplacePublicListing.requirements`). A missing required answer, an unknown question or
-    a value of the wrong kind is a `422` before any order exists. On payment the brief is submitted to the sale and the
-    seller's delivery clock starts at once. Ignored on any other line kind.
+    """The buyer's brief for a `marketplace_package` line, answered BEFORE paying, as `{key: value}` against the listing's
+    questions (`MarketplacePublicListing.requirements`). A missing required answer, an unknown question or a value of
+    the wrong kind is a `422` before any order exists. On payment the brief is submitted to the sale and the seller's
+    delivery clock starts at once. Ignored on any other line kind.
 
     """
 

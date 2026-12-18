@@ -107,6 +107,7 @@ from .exceptions import (
     BinProviderUpdateError,
 )
 from .config import (
+    _browser_library_cache,
     _exec_home,
     _fingerprints_match,
     apply_exec_env,
@@ -1031,15 +1032,18 @@ class BinProvider(BaseModel):
         paths: Iterable[Path],
     ) -> list["BinProvider.CacheFingerprint"] | None:
         fingerprints: list["BinProvider.CacheFingerprint"] = []
-        seen: set[Path] = set()
-        for path in paths:
-            resolved_path = path.expanduser().resolve(strict=False)
-            # Host aliases can add the same executable again after projection.
-            # Its identity is unchanged; duplicate counts must not invalidate a
-            # valid cache and force every subsequent version probe to run again.
-            if resolved_path in seen:
-                continue
-            seen.add(resolved_path)
+        # Provider records, env/bin links and execution plans all need the
+        # same library evidence. Keep the executable first and deduplicate
+        # aliases so an unchanged projection stays reusable.
+        targets = dict.fromkeys(
+            path.expanduser().resolve(strict=False) for path in paths
+        )
+        if sys.platform == "linux":
+            for target in tuple(targets):
+                if loader := _browser_library_cache(str(target)):
+                    targets[Path(loader)] = None
+                    break
+        for resolved_path in targets:
             try:
                 stat_result = resolved_path.stat()
             except OSError:
@@ -1777,12 +1781,7 @@ class BinProvider(BaseModel):
             if resolution not in resolutions:
                 resolutions.append(resolution)
 
-        unique_paths = list(
-            dict.fromkeys(
-                path.expanduser().resolve(strict=False) for path in fingerprint_paths
-            ),
-        )
-        fingerprints = self._fingerprint_paths(unique_paths)
+        fingerprints = self._fingerprint_paths(fingerprint_paths)
         if fingerprints is None:
             return None
         # Plans carry validation only, so rebuilding one after OCI export must
@@ -1934,18 +1933,50 @@ class BinProvider(BaseModel):
             plans = dict(raw_plans) if isinstance(raw_plans, dict) else {}
             if plans.get(plan_key) == exec_plan:
                 return
-            # Script and dependency upgrades key new plans, and a plan whose
-            # fingerprinted files changed can never validate again. Every warm
-            # hook launch parses this whole file, so keep only live plans, as
-            # request_exec_projections already do (a long-lived lib reached
-            # 32MB of derived.env, making each warm launch several times slower).
-            plans = {
-                key: plan
-                for key, plan in plans.items()
-                if isinstance(plan, dict)
-                and _fingerprints_match(plan.get("fingerprint"))
-            }
+            # Every warm hook parses this whole file. Drop changed scripts and
+            # deleted homes, sharing path resolution only during this validation.
+            realpaths: dict[str, str] = {}
+            # pytest can keep every isolated HOME alive until the job ends.
+            # Keep two homes per script for alternating callers. Within each
+            # home, preserve all provider selections and execution contexts.
+            plans.pop(plan_key, None)
             plans[plan_key] = exec_plan
+            homes: dict[str, set[str]] = {}
+            for key in reversed(list(plans)):
+                plan = plans[key]
+                if not isinstance(plan, dict):
+                    del plans[key]
+                    continue
+                base = plan.get("env_base")
+                home = base.get("HOME") if isinstance(base, dict) else None
+                if key != plan_key and (
+                    (
+                        isinstance(home, str)
+                        and os.path.isabs(home)
+                        and not os.path.isdir(home)
+                    )
+                    or not _fingerprints_match(
+                        plan.get("fingerprint"),
+                        realpaths=realpaths,
+                    )
+                ):
+                    del plans[key]
+                    continue
+                if not isinstance(home, str) or not os.path.isabs(home):
+                    continue
+                try:
+                    context = json.loads(plan.get("run_context", ""))
+                except (TypeError, ValueError):
+                    continue
+                script = (
+                    context.get("script_path") if isinstance(context, dict) else None
+                )
+                if isinstance(script, str):
+                    recent = homes.setdefault(script, set())
+                    if home not in recent and len(recent) >= 2:
+                        del plans[key]
+                    else:
+                        recent.add(home)
             record["script_exec_plans"] = plans
         cache[cache_key] = record
         try:

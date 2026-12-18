@@ -1,6 +1,7 @@
 """Utilities for postprocessing object predictions."""
 
 from collections.abc import Sequence
+from typing import Any, Protocol, TypeGuard
 
 import numpy as np
 from shapely.geometry import MultiPolygon, Polygon
@@ -12,7 +13,15 @@ from sahi.utils.import_utils import is_available
 from sahi.utils.shapely import ShapelyAnnotation, get_shapely_multipolygon
 
 
-def _is_tensor_like(obj: object) -> bool:
+class _SupportsToList(Protocol):
+    """Protocol for tensor-like objects that can be converted to a list."""
+
+    def tolist(self) -> Any:
+        """Return the object as a (nested) Python list."""
+        ...
+
+
+def _is_tensor_like(obj: object) -> TypeGuard[_SupportsToList]:
     """Check if an object is a torch Tensor or numpy array (without importing torch)."""
     return isinstance(obj, np.ndarray) or (hasattr(obj, "tolist") and not isinstance(obj, (int, float, list, tuple)))
 
@@ -47,7 +56,7 @@ class ObjectPredictionList(Sequence):
             A new ObjectPredictionList containing the selected predictions.
         """
         if _is_tensor_like(i):
-            i = i.tolist()  # type: ignore[union-attr]
+            i = i.tolist()
         if isinstance(i, int):
             return ObjectPredictionList([self.list[i]])
         elif isinstance(i, (tuple, list)):
@@ -69,7 +78,7 @@ class ObjectPredictionList(Sequence):
                 ObjectPrediction instances to assign.
         """
         if _is_tensor_like(i):
-            i = i.tolist()  # type: ignore[union-attr]
+            i = i.tolist()
         if isinstance(i, int):
             if isinstance(elem, ObjectPrediction):
                 self.list[i] = elem
@@ -207,7 +216,7 @@ def coco_segmentation_to_shapely(segmentation: list | list[list]) -> MultiPolygo
     return shapely_multipolygon
 
 
-def object_prediction_list_to_torch(object_prediction_list: ObjectPredictionList) -> object:
+def object_prediction_list_to_torch(object_prediction_list: ObjectPredictionList | list[ObjectPrediction]) -> object:
     """Convert to torch.Tensor. Requires torch to be installed.
 
     Returns:
@@ -217,17 +226,13 @@ def object_prediction_list_to_torch(object_prediction_list: ObjectPredictionList
         raise ImportError("torch is required for totensor(). Install it with: pip install sahi[torch]")
     import torch
 
-    num_predictions = len(object_prediction_list)
-    torch_predictions = torch.zeros([num_predictions, 6], dtype=torch.float32)
-    for ind, object_prediction in enumerate(object_prediction_list):
-        torch_predictions[ind, :4] = torch.tensor(object_prediction.tolist().bbox.to_xyxy(), dtype=torch.float32)
-        torch_predictions[ind, 4] = object_prediction.tolist().score.value
-        torch_predictions[ind, 5] = object_prediction.tolist().category.id
-    return torch_predictions
+    return torch.from_numpy(object_prediction_list_to_numpy(object_prediction_list))
 
 
-def object_prediction_list_to_numpy(object_prediction_list: ObjectPredictionList) -> np.ndarray:
-    """Convert an ObjectPredictionList to a numpy array.
+def object_prediction_list_to_numpy(
+    object_prediction_list: ObjectPredictionList | list[ObjectPrediction],
+) -> np.ndarray:
+    """Convert an ObjectPredictionList or list of ObjectPrediction to a numpy array.
 
     Args:
         object_prediction_list: The predictions to convert.
@@ -236,13 +241,17 @@ def object_prediction_list_to_numpy(object_prediction_list: ObjectPredictionList
         np.ndarray of shape (N, 6) with columns
         [x1, y1, x2, y2, score, category_id].
     """
-    num_predictions = len(object_prediction_list)
-    numpy_predictions = np.zeros([num_predictions, 6], dtype=np.float32)
-    for ind, object_prediction in enumerate(object_prediction_list):
-        numpy_predictions[ind, :4] = np.array(object_prediction.tolist().bbox.to_xyxy(), dtype=np.float32)
-        numpy_predictions[ind, 4] = object_prediction.tolist().score.value
-        numpy_predictions[ind, 5] = object_prediction.tolist().category.id
-    return numpy_predictions
+    preds = (
+        object_prediction_list.list
+        if isinstance(object_prediction_list, ObjectPredictionList)
+        else object_prediction_list
+    )
+    if not preds:
+        return np.empty((0, 6), dtype=np.float32)
+    return np.array(
+        [[*p.bbox.box, p.score.value, p.category.id] for p in preds],
+        dtype=np.float32,
+    )
 
 
 def calculate_box_union(
@@ -389,7 +398,7 @@ def get_merged_mask(pred1: ObjectPrediction, pred2: ObjectPrediction) -> Mask:
         union_poly = MultiPolygon([g.buffer(0) for g in union_poly.geoms if isinstance(g, Polygon)])
     union = ShapelyAnnotation(multipolygon=union_poly).to_coco_segmentation()
     return Mask(
-        segmentation=union,  # type: ignore[arg-type]
+        segmentation=union,
         full_shape=mask1.full_shape,
         shift_amount=mask1.shift_amount,
     )

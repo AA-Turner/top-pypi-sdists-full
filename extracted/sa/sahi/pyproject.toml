@@ -1,6 +1,6 @@
 [project]
 name = "sahi"
-version = "0.14.2"
+version = "0.15.0"
 readme = "README.md"
 description = "A vision library for performing sliced inference on large images/small objects"
 requires-python = ">=3.10"
@@ -8,15 +8,12 @@ license = "MIT"
 license-files = ["./LICENSE"]
 dependencies = [
   "opencv-python>=4.12.0.88",
-  "matplotlib",
   "shapely>=2.0.0",
   "tqdm>=4.48.2",
-  "pillow>=8.2.0",
+  "pillow>=10.0.0",
   "numpy",
   "pyyaml",
   "fire",
-  "requests",
-  "click",
 ]
 
 classifiers = [
@@ -34,6 +31,7 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Topic :: Software Development :: Libraries",
   "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
 ]
 maintainers = [
   { name = "Fatih Cagatay Akyon (@fcakyon)" },
@@ -60,9 +58,12 @@ dev = [
   "nbconvert>=7.14.2",
   "docutils!=0.21",
   "pytest-xdist[psutil]>=3.0",
+  "ty",
   "pytest-rerunfailures>=14.0",
   "ruff",
+  "prek",
   "jupyterlab>=3.0.14",
+  "matplotlib",
   "pywinpty!=2.0.14; os_name == 'nt'",
 ]
 docs = [
@@ -95,8 +96,9 @@ onnx = [
   "onnxruntime>=1.23.2;python_version=='3.14'",
 ]
 numba = ["numba>=0.59.0"]
+plot = ["matplotlib"]
 torchvision = ["sahi[torch]", "torchvision>=0.28.0"]
-all = ["sahi[yolov5,ultralytics,torchvision,transformers,roboflow,onnx]"]
+all = ["sahi[yolov5,ultralytics,torchvision,transformers,roboflow,onnx,plot]"]
 
 ci = [
   "sahi[transformers,roboflow,onnx]",
@@ -108,6 +110,7 @@ ci = [
   "torchvision==0.28.0;python_version<'3.15'",
   "torchvision==0.29.2;python_version>='3.15'",
   "pycocotools>=2.0.7",
+  "sahi[plot]",
   "sahi[ultrafast]",
   "ultralytics>=8.3.161",
   "libreyolo",
@@ -132,7 +135,7 @@ override-dependencies = [
   "opencv-python-headless>=4.12.0.88",
   "opencv-contrib-python>=4.12.0.88",
   "opencv-contrib-python-headless>=4.12.0.88",
-  "pillow>=8.2.0",
+  "pillow>=10.0.0",
   "pywinpty!=2.0.14; os_name == 'nt'",
 ]
 
@@ -196,67 +199,55 @@ exclude = [
     ".github"
 ]
 
-[tool.mypy]
-python_version = "3.10"
+[tool.ty.analysis]
 
-[[tool.mypy.overrides]]
-module = [
-    "requests",
+# Optional model backends that are not installed in every environment
+allowed-unresolved-imports = [
     "torch",
-    "torch.*",
+    "torch.**",
     "torchvision",
-    "torchvision.*",
-    "ultralytics.*",
-    "yolov5.*",
-    "mmdet.*",
-    "mmengine.*",
-    "mmcv.*",
+    "torchvision.**",
+    "ultralytics",
+    "ultralytics.**",
     "transformers",
-    "transformers.*",
-    "inference.*",
-    "rfdetr.*",
-    "supervision.*",
-    "onnx",
-    "onnxruntime",
-    "numba",
-    "numba.*",
+    "transformers.**",
+    "rfdetr",
+    "rfdetr.**",
     "fiftyone",
-    "fiftyone.*",
-    "pycocotools",
-    "pycocotools.*",
-    "ultrafast_pycocotools",
-    "imantics",
-    "imantics.*",
-    "fire",
-    "tqdm",
-    "cv2",
-    "cv2.*",
-    "shapely",
-    "shapely.*",
+    "fiftyone.**",
     "skimage",
-    "skimage.*",
+    "skimage.**",
+    "pycocotools",
+    "pycocotools.**",
+    "ultrafast_pycocotools",
+    "ultrafast_pycocotools.**",
+    "mmdet",
+    "mmdet.**",
+    "mmengine",
+    "mmengine.**",
+    "mmcv",
+    "mmcv.**",
+    "imantics",
+    "imantics.**",
+    "yolov5",
+    "yolov5.**",
+    "supervision",
+    "supervision.**",
+    "numba",
+    "numba.**",
     "lsnms",
-    "lsnms.*",
-    "yaml",
+    "lsnms.**",
+    "libreyolo",
+    "libreyolo.**",
+    "inference",
+    "inference.**",
     "detectron2",
-    "detectron2.*",
-    "pytest",
-    "pytest.*",
+    "detectron2.**",
+    "onnx",
+    "onnx.**",
+    "onnxruntime",
+    "onnxruntime.**",
 ]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = [
-    "scripts.*",
-    "sahi.scripts.*",
-    "tests.test_huggingface_model",
-    "tests.test_detectron2_model",
-    "tests.test_roboflow",
-    "tests.test_mmdetection_model",
-    "tests.data.models.*",
-]
-disable_error_code = ["attr-defined", "operator", "return", "assignment", "arg-type", "misc", "index", "var-annotated"]
-
 
 [tool.ruff.lint]
 # Enable pycodestyle (`E`) and Pyflakes (`F`) codes by default.
@@ -353,6 +344,7 @@ line-ending = "auto"
 [tool.pytest.ini_options]
 minversion = "6.0"
 addopts = ["--import-mode=importlib", "--no-header"]
+markers = ["huggingface: runs transformers models from the Hugging Face Hub"]
 pythonpath = ["."]
 
 [tool.typos.default]

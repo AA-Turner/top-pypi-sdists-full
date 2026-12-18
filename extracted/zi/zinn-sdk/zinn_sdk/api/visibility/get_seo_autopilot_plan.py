@@ -64,8 +64,8 @@ def sync_detailed(
      `offers` lists the SEO Autopilot plans in the add-on catalogue that are on sale now, cheapest rank
     first. It is EMPTY until a priced catalogue row exists, and every upsell surface then shows nothing.
     `granted_plan` is the highest plan the organisation pays for today (null when none); `plans` lists
-    each paid plan and the brand it pays for (one plan per brand, DAY-1118); `subscriptions` are its
-    brands' plan rows with their monthly link budget. Readable by any member; spends nothing.
+    each paid plan and the brand it pays for (one plan per brand); `subscriptions` are its brands' plan
+    rows with their monthly link budget. Readable by any member; spends nothing.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -93,8 +93,8 @@ def sync(
      `offers` lists the SEO Autopilot plans in the add-on catalogue that are on sale now, cheapest rank
     first. It is EMPTY until a priced catalogue row exists, and every upsell surface then shows nothing.
     `granted_plan` is the highest plan the organisation pays for today (null when none); `plans` lists
-    each paid plan and the brand it pays for (one plan per brand, DAY-1118); `subscriptions` are its
-    brands' plan rows with their monthly link budget. Readable by any member; spends nothing.
+    each paid plan and the brand it pays for (one plan per brand); `subscriptions` are its brands' plan
+    rows with their monthly link budget. Readable by any member; spends nothing.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -118,8 +118,8 @@ async def asyncio_detailed(
      `offers` lists the SEO Autopilot plans in the add-on catalogue that are on sale now, cheapest rank
     first. It is EMPTY until a priced catalogue row exists, and every upsell surface then shows nothing.
     `granted_plan` is the highest plan the organisation pays for today (null when none); `plans` lists
-    each paid plan and the brand it pays for (one plan per brand, DAY-1118); `subscriptions` are its
-    brands' plan rows with their monthly link budget. Readable by any member; spends nothing.
+    each paid plan and the brand it pays for (one plan per brand); `subscriptions` are its brands' plan
+    rows with their monthly link budget. Readable by any member; spends nothing.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -145,8 +145,8 @@ async def asyncio(
      `offers` lists the SEO Autopilot plans in the add-on catalogue that are on sale now, cheapest rank
     first. It is EMPTY until a priced catalogue row exists, and every upsell surface then shows nothing.
     `granted_plan` is the highest plan the organisation pays for today (null when none); `plans` lists
-    each paid plan and the brand it pays for (one plan per brand, DAY-1118); `subscriptions` are its
-    brands' plan rows with their monthly link budget. Readable by any member; spends nothing.
+    each paid plan and the brand it pays for (one plan per brand); `subscriptions` are its brands' plan
+    rows with their monthly link budget. Readable by any member; spends nothing.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

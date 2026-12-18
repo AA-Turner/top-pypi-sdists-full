@@ -87,18 +87,16 @@ def sync_detailed(
 ) -> Response[Error | FirstRunList]:
     """Every product this organization holds, with its one next step and whether it is done.
 
-     ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x and then ending up lost in
-    the app dashboard"*. One row per held product — each live free trial, live plan subscription and
-    add-on purchase — with what "set up" means for it (`kind`), the screen that does it (`next_path`,
-    with the plan and line already chosen), an equal "Build it with AI" alternative where one exists,
-    the guide, and whether the first success moment has happened, decided from account state on every
-    call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
-    `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
-    says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
-    internal organizations only until switched on). A site or server collaborator of this organization
-    (lent one site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders`
-    false, no conversion id): they never buy for the organization, so they are never shown its trial or
-    plans.
+     One row per held product — each live free trial, live plan subscription and add-on purchase — with
+    what "set up" means for it (`kind`), the screen that does it (`next_path`, with the plan and line
+    already chosen), an equal "Build it with AI" alternative where one exists, the guide, and whether
+    the first success moment has happened, decided from account state on every call
+    (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up `?product=`
+    key) adds the product the person signed up for when they hold nothing yet. `reminders` says whether
+    the Overview home card and the trial banner may show for this organization (BRIEF 28: internal
+    organizations only until switched on). A site or server collaborator of this organization (lent one
+    site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders` false, no
+    conversion id): they never buy for the organization, so they are never shown its trial or plans.
 
     Args:
         org_id (UUID | Unset):
@@ -135,18 +133,16 @@ def sync(
 ) -> Error | FirstRunList | None:
     """Every product this organization holds, with its one next step and whether it is done.
 
-     ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x and then ending up lost in
-    the app dashboard"*. One row per held product — each live free trial, live plan subscription and
-    add-on purchase — with what "set up" means for it (`kind`), the screen that does it (`next_path`,
-    with the plan and line already chosen), an equal "Build it with AI" alternative where one exists,
-    the guide, and whether the first success moment has happened, decided from account state on every
-    call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
-    `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
-    says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
-    internal organizations only until switched on). A site or server collaborator of this organization
-    (lent one site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders`
-    false, no conversion id): they never buy for the organization, so they are never shown its trial or
-    plans.
+     One row per held product — each live free trial, live plan subscription and add-on purchase — with
+    what "set up" means for it (`kind`), the screen that does it (`next_path`, with the plan and line
+    already chosen), an equal "Build it with AI" alternative where one exists, the guide, and whether
+    the first success moment has happened, decided from account state on every call
+    (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up `?product=`
+    key) adds the product the person signed up for when they hold nothing yet. `reminders` says whether
+    the Overview home card and the trial banner may show for this organization (BRIEF 28: internal
+    organizations only until switched on). A site or server collaborator of this organization (lent one
+    site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders` false, no
+    conversion id): they never buy for the organization, so they are never shown its trial or plans.
 
     Args:
         org_id (UUID | Unset):
@@ -178,18 +174,16 @@ async def asyncio_detailed(
 ) -> Response[Error | FirstRunList]:
     """Every product this organization holds, with its one next step and whether it is done.
 
-     ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x and then ending up lost in
-    the app dashboard"*. One row per held product — each live free trial, live plan subscription and
-    add-on purchase — with what "set up" means for it (`kind`), the screen that does it (`next_path`,
-    with the plan and line already chosen), an equal "Build it with AI" alternative where one exists,
-    the guide, and whether the first success moment has happened, decided from account state on every
-    call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
-    `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
-    says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
-    internal organizations only until switched on). A site or server collaborator of this organization
-    (lent one site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders`
-    false, no conversion id): they never buy for the organization, so they are never shown its trial or
-    plans.
+     One row per held product — each live free trial, live plan subscription and add-on purchase — with
+    what "set up" means for it (`kind`), the screen that does it (`next_path`, with the plan and line
+    already chosen), an equal "Build it with AI" alternative where one exists, the guide, and whether
+    the first success moment has happened, decided from account state on every call
+    (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up `?product=`
+    key) adds the product the person signed up for when they hold nothing yet. `reminders` says whether
+    the Overview home card and the trial banner may show for this organization (BRIEF 28: internal
+    organizations only until switched on). A site or server collaborator of this organization (lent one
+    site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders` false, no
+    conversion id): they never buy for the organization, so they are never shown its trial or plans.
 
     Args:
         org_id (UUID | Unset):
@@ -224,18 +218,16 @@ async def asyncio(
 ) -> Error | FirstRunList | None:
     """Every product this organization holds, with its one next step and whether it is done.
 
-     ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x and then ending up lost in
-    the app dashboard"*. One row per held product — each live free trial, live plan subscription and
-    add-on purchase — with what "set up" means for it (`kind`), the screen that does it (`next_path`,
-    with the plan and line already chosen), an equal "Build it with AI" alternative where one exists,
-    the guide, and whether the first success moment has happened, decided from account state on every
-    call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
-    `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
-    says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
-    internal organizations only until switched on). A site or server collaborator of this organization
-    (lent one site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders`
-    false, no conversion id): they never buy for the organization, so they are never shown its trial or
-    plans.
+     One row per held product — each live free trial, live plan subscription and add-on purchase — with
+    what "set up" means for it (`kind`), the screen that does it (`next_path`, with the plan and line
+    already chosen), an equal "Build it with AI" alternative where one exists, the guide, and whether
+    the first success moment has happened, decided from account state on every call
+    (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up `?product=`
+    key) adds the product the person signed up for when they hold nothing yet. `reminders` says whether
+    the Overview home card and the trial banner may show for this organization (BRIEF 28: internal
+    organizations only until switched on). A site or server collaborator of this organization (lent one
+    site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders` false, no
+    conversion id): they never buy for the organization, so they are never shown its trial or plans.
 
     Args:
         org_id (UUID | Unset):

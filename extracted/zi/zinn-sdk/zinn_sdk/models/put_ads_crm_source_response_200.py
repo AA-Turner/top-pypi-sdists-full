@@ -17,8 +17,8 @@ T = TypeVar("T", bound="PutAdsCrmSourceResponse200")
 class PutAdsCrmSourceResponse200:
     """
     Attributes:
-        data (AdsCrmSource): One CRM / sheet / call-log source feeding offline conversions (za-160). The credential is
-            never returned.
+        data (AdsCrmSource): One CRM / sheet / call-log source feeding offline conversions. The credential is never
+            returned.
     """
 
     data: AdsCrmSource

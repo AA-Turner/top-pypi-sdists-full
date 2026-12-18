@@ -16,6 +16,7 @@ SPAN_INSTRUMENTATIONS = (
     "vercel-ai",
     "livekit-agents",
     "retell",
+    "browserbase",
 )
 SpanInstrumentation = Literal[
     "span",
@@ -26,6 +27,7 @@ SpanInstrumentation = Literal[
     "vercel-ai",
     "livekit-agents",
     "retell",
+    "browserbase",
 ]
 FRAMEWORK_INSTRUMENTATIONS = frozenset(
     {
@@ -35,6 +37,7 @@ FRAMEWORK_INSTRUMENTATIONS = frozenset(
         "vercel-ai",
         "livekit-agents",
         "retell",
+        "browserbase",
     }
 )
 

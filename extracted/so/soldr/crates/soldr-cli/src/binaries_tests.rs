@@ -2,6 +2,7 @@
 //! production-source ceiling.
 
 use super::*;
+use crate::core::CommandEnvExt as _;
 use crate::{EnvVarGuard, TEST_PROCESS_ENV_LOCK};
 
 #[test]
@@ -115,6 +116,21 @@ fn ancestor_search_canonicalizes_the_user_home_boundary() {
     );
 }
 
+/// A start directory outside the user's home that shares an ancestor with it
+/// (a temp dir beside an isolated test home, under the caller's real home)
+/// must not walk past that shared ancestor into a global `.rustup`.
+#[test]
+fn ancestor_search_stops_at_any_ancestor_of_the_user_home() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+    std::fs::create_dir_all(temp.path().join(".rustup")).expect("global rustup home");
+    let home = temp.path().join("private/home");
+    let fixture = temp.path().join("private/tmp/fixture");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(&fixture).expect("fixture");
+
+    assert!(find_ancestor_dir_bounded(&fixture, ".rustup", Some(&home)).is_none());
+}
+
 #[test]
 fn parse_tool_spec_defaults_to_latest_version() {
     let (tool, version) = parse_tool_spec("maturin");
@@ -161,9 +177,9 @@ fn channel_scoped_lookup_uses_the_installer_watchdog_not_generic_silence() {
     .expect("fake manager script");
     crate::platform::fs::permissions::make_executable(&manager).expect("make manager executable");
 
-    let _manager = EnvVarGuard::set(TEST_RUSTUP_BIN_ENV_VAR, &manager);
-    let _timeout = EnvVarGuard::set(crate::core::COMMAND_OUTPUT_TIMEOUT_ENV_VAR, "1");
-    let _cache = EnvVarGuard::set(TOOLCHAIN_BIN_CACHE_ENV_VAR, "off");
+    let _manager = EnvVarGuard::set(crate::core::EnvKey::SoldrTestRustupBin, &manager);
+    let _timeout = EnvVarGuard::set(crate::core::EnvKey::SoldrCommandOutputTimeoutSecs, "1");
+    let _cache = EnvVarGuard::set(crate::core::EnvKey::SoldrToolchainBinCache, "off");
     let result = resolve_toolchain_binary_with_optional_channel(
         "rustc",
         Some("nightly-manager-lock-test"),
@@ -356,29 +372,29 @@ fn toolchain_bin_cache_disabled_only_on_off_value() {
     // Test seam: mutate the process-global env var, observe the
     // gate, then restore whatever was there before so this test
     // does not leak state into others in the binary.
-    let previous = std::env::var_os(TOOLCHAIN_BIN_CACHE_ENV_VAR);
+    let previous = crate::core::EnvKey::SoldrToolchainBinCache.get_os();
 
-    std::env::set_var(TOOLCHAIN_BIN_CACHE_ENV_VAR, "off");
+    crate::core::EnvKey::SoldrToolchainBinCache.set_var("off");
     assert!(toolchain_bin_cache_disabled());
 
-    std::env::set_var(TOOLCHAIN_BIN_CACHE_ENV_VAR, "OFF");
+    crate::core::EnvKey::SoldrToolchainBinCache.set_var("OFF");
     assert!(
         toolchain_bin_cache_disabled(),
         "gate must be case-insensitive"
     );
 
-    std::env::set_var(TOOLCHAIN_BIN_CACHE_ENV_VAR, "on");
+    crate::core::EnvKey::SoldrToolchainBinCache.set_var("on");
     assert!(!toolchain_bin_cache_disabled());
 
-    std::env::remove_var(TOOLCHAIN_BIN_CACHE_ENV_VAR);
+    crate::core::EnvKey::SoldrToolchainBinCache.remove_var();
     assert!(
         !toolchain_bin_cache_disabled(),
         "unset must default to enabled"
     );
 
     match previous {
-        Some(value) => std::env::set_var(TOOLCHAIN_BIN_CACHE_ENV_VAR, value),
-        None => std::env::remove_var(TOOLCHAIN_BIN_CACHE_ENV_VAR),
+        Some(value) => crate::core::EnvKey::SoldrToolchainBinCache.set_var(value),
+        None => crate::core::EnvKey::SoldrToolchainBinCache.remove_var(),
     }
 }
 
@@ -455,8 +471,10 @@ fn toolchain_bin_cache_scope_keys_on_the_home_the_lookup_runs_under() {
     let root = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
     let managed = root.path().join("rustup");
     std::fs::create_dir_all(&managed).expect("managed rustup home");
-    let _root = EnvVarGuard::set(crate::core::SOLDR_CACHE_DIR_ENV_VAR, root.path());
-    let _home = EnvVarGuard::remove(crate::core::RUSTUP_HOME_ENV_VAR);
+    let _root = EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, root.path());
+    // soldr#4850: the managed home is host-anchored, not `<root>/rustup`.
+    let _managed = EnvVarGuard::set(crate::core::EnvKey::SoldrRustupHome, &managed);
+    let _home = EnvVarGuard::remove(crate::core::EnvKey::RustupHome);
 
     let mut lookup = std::process::Command::new("rustup");
     apply_implicit_toolchain_homes(&mut lookup);
@@ -568,12 +586,12 @@ fn managed_toolchain_keeps_its_library_path_and_the_callers_entries() {
     let nix_library_dir = temp.path().join("nix-libs");
     let caller_library_dir = temp.path().join("caller-libs");
     let _nix_library_path = EnvVarGuard::set(
-        "NIX_LD_LIBRARY_PATH",
+        crate::core::EnvKey::NixLdLibraryPath,
         std::env::join_paths([nix_library_dir.as_path()]).expect("path"),
     );
     let mut command = std::process::Command::new("cargo");
-    command.env(
-        "LD_LIBRARY_PATH",
+    command.env_key(
+        crate::core::EnvKey::LdLibraryPath,
         std::env::join_paths([caller_library_dir.as_path()]).expect("path"),
     );
     apply_managed_toolchain_library_path_if_available(&mut command, &binary, &paths);
@@ -592,10 +610,10 @@ fn managed_toolchain_keeps_its_library_path_and_the_callers_entries() {
         ],
     );
 
-    std::env::set_var("NIX_LD_LIBRARY_PATH", "");
+    crate::core::EnvKey::NixLdLibraryPath.set_var("");
     let mut command = std::process::Command::new("cargo");
-    command.env(
-        "LD_LIBRARY_PATH",
+    command.env_key(
+        crate::core::EnvKey::LdLibraryPath,
         std::env::join_paths([caller_library_dir.as_path()]).expect("path"),
     );
     apply_managed_toolchain_library_path_if_available(&mut command, &binary, &paths);
@@ -610,10 +628,10 @@ fn managed_toolchain_keeps_its_library_path_and_the_callers_entries() {
         "an empty NIX_LD_LIBRARY_PATH must not add an empty loader-path entry",
     );
 
-    std::env::remove_var("NIX_LD_LIBRARY_PATH");
+    crate::core::EnvKey::NixLdLibraryPath.remove_var();
     let mut command = std::process::Command::new("cargo");
-    command.env(
-        "LD_LIBRARY_PATH",
+    command.env_key(
+        crate::core::EnvKey::LdLibraryPath,
         std::env::join_paths([caller_library_dir.as_path()]).expect("path"),
     );
     apply_managed_toolchain_library_path_if_available(&mut command, &binary, &paths);
@@ -681,11 +699,11 @@ fn prepend_loader_library_path_keeps_existing_entries_after_the_toolchain() {
     let mut command = std::process::Command::new("unused");
     let existing =
         std::env::join_paths([PathBuf::from("/first"), PathBuf::from("/second")]).expect("join");
-    command.env("SOLDR_TEST_LOADER_PATH", &existing);
+    command.env_key(crate::core::EnvKey::SoldrTestLoaderPath, &existing);
 
     prepend_loader_library_path(
         &mut command,
-        "SOLDR_TEST_LOADER_PATH",
+        crate::core::EnvKey::SoldrTestLoaderPath,
         PathBuf::from("/toolchain/lib"),
     );
 
@@ -732,12 +750,12 @@ impl CargoHomeFixture {
         std::fs::create_dir_all(crate::fetch::managed_cargo_home(&paths)).expect("managed home");
         std::fs::create_dir_all(home.join(".cargo/bin")).expect("host Cargo bin");
         let env = vec![
-            EnvVarGuard::set("HOME", &home),
-            EnvVarGuard::set("USERPROFILE", &home),
-            EnvVarGuard::set("SOLDR_CACHE_DIR", &state),
-            EnvVarGuard::remove("CARGO_HOME"),
-            EnvVarGuard::remove("RUSTUP_HOME"),
-            EnvVarGuard::remove("SOLDR_SCOPE"),
+            EnvVarGuard::set(crate::core::EnvKey::Home, &home),
+            EnvVarGuard::set(crate::core::EnvKey::Userprofile, &home),
+            EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, &state),
+            EnvVarGuard::remove(crate::core::EnvKey::CargoHome),
+            EnvVarGuard::remove(crate::core::EnvKey::RustupHome),
+            EnvVarGuard::remove(crate::core::EnvKey::SoldrScope),
         ];
         Self {
             _temp: temp,
@@ -763,7 +781,7 @@ impl CargoHomeFixture {
             .get_envs()
             .find(|(name, _)| *name == crate::core::CARGO_HOME_ENV_VAR)
             .map_or_else(
-                || std::env::var_os(crate::core::CARGO_HOME_ENV_VAR).map(PathBuf::from),
+                || crate::core::EnvKey::CargoHome.get_os().map(PathBuf::from),
                 |(_, value)| value.map(PathBuf::from),
             )
     }
@@ -813,20 +831,20 @@ fn cargo_home_is_independent_of_checkout() {
 fn explicit_cargo_home_wins() {
     let fixture = CargoHomeFixture::new();
     let custom = fixture.checkout("custom");
-    let _explicit = EnvVarGuard::set("CARGO_HOME", &custom);
+    let _explicit = EnvVarGuard::set(crate::core::EnvKey::CargoHome, &custom);
     for binary in [&fixture.managed, &fixture.host] {
         assert_eq!(
             CargoHomeFixture::command_home(binary, &fixture.home),
             Some(custom.clone()),
         );
     }
-    let _empty = EnvVarGuard::set("CARGO_HOME", "");
+    let _empty = EnvVarGuard::set(crate::core::EnvKey::CargoHome, "");
     assert_eq!(
         CargoHomeFixture::command_home(&fixture.managed, &fixture.home),
         Some(PathBuf::new()),
     );
     let relative = PathBuf::from("relative-cargo");
-    let _relative = EnvVarGuard::set("CARGO_HOME", &relative);
+    let _relative = EnvVarGuard::set(crate::core::EnvKey::CargoHome, &relative);
     assert_eq!(
         CargoHomeFixture::command_home(&fixture.managed, &fixture.home),
         Some(relative),
@@ -838,15 +856,15 @@ fn scoped_build_uses_its_own_cargo_home_unless_explicit() {
     let fixture = CargoHomeFixture::new();
     let checkout = fixture.checkout("workspace");
     for scope in ["tenant-a", "tenant-b"] {
-        let _scope = EnvVarGuard::set("SOLDR_SCOPE", scope);
+        let _scope = EnvVarGuard::set(crate::core::EnvKey::SoldrScope, scope);
         assert_eq!(
             CargoHomeFixture::command_home(&fixture.host, &checkout),
             Some(fixture.home.join(".soldr/scopes").join(scope).join("cargo")),
         );
     }
-    let _scope = EnvVarGuard::set("SOLDR_SCOPE", "tenant-a");
+    let _scope = EnvVarGuard::set(crate::core::EnvKey::SoldrScope, "tenant-a");
     let custom = fixture.checkout("explicit");
-    let _explicit = EnvVarGuard::set("CARGO_HOME", &custom);
+    let _explicit = EnvVarGuard::set(crate::core::EnvKey::CargoHome, &custom);
     assert_eq!(
         CargoHomeFixture::command_home(&fixture.host, &checkout),
         Some(custom),
@@ -859,7 +877,7 @@ fn headless_build_with_a_soldr_root_keeps_a_cargo_home() {
         return;
     }
     let fixture = CargoHomeFixture::new();
-    let _home = EnvVarGuard::remove("HOME");
+    let _home = EnvVarGuard::remove(crate::core::EnvKey::Home);
     assert_eq!(
         build_cargo_home(None),
         Some((fixture.home.join(".soldr/cargo"), "managed")),
@@ -872,7 +890,7 @@ fn child_cargo_home_override_and_removal_are_preserved() {
     let mut command = std::process::Command::new(&fixture.managed);
     command
         .current_dir(&fixture.home)
-        .env("CARGO_HOME", "child");
+        .env_key(crate::core::EnvKey::CargoHome, "child");
     apply_resolved_toolchain_homes(&mut command, &fixture.managed);
     let cargo_home = |command: &std::process::Command| {
         command
@@ -881,7 +899,7 @@ fn child_cargo_home_override_and_removal_are_preserved() {
             .map(|(_, value)| value.map(std::ffi::OsStr::to_os_string))
     };
     assert_eq!(cargo_home(&command), Some(Some("child".into())));
-    command.env_remove("CARGO_HOME");
+    command.env_remove_key(crate::core::EnvKey::CargoHome);
     apply_resolved_toolchain_homes(&mut command, &fixture.managed);
     assert_eq!(cargo_home(&command), Some(None));
 }
@@ -920,9 +938,9 @@ xtask = 'run'
 fn worker_env_and_interactive_env_agree() {
     let fixture = CargoHomeFixture::new();
     let checkout = fixture.checkout("project");
-    let _interactive = EnvVarGuard::remove("SOLDR_FORGE_WORKER_BUILD");
+    let _interactive = EnvVarGuard::remove(crate::core::EnvKey::SoldrForgeWorkerBuild);
     let interactive = CargoHomeFixture::command_home(&fixture.host, &checkout);
-    let _worker = EnvVarGuard::set("SOLDR_FORGE_WORKER_BUILD", "1");
+    let _worker = EnvVarGuard::set(crate::core::EnvKey::SoldrForgeWorkerBuild, "1");
     assert_eq!(
         CargoHomeFixture::command_home(&fixture.managed, &checkout),
         interactive,
@@ -935,7 +953,7 @@ fn local_gate_home_does_not_fork_cargo_home() {
     let checkout = fixture.checkout("project");
     let host_home = fixture.home.join(".cargo");
     let _gate = EnvVarGuard::set(
-        "SOLDR_CACHE_DIR",
+        crate::core::EnvKey::SoldrCacheDir,
         fixture
             .home
             .join(".cache/soldr-local-gate/abcdef/home/.soldr"),
@@ -948,9 +966,9 @@ fn local_gate_home_does_not_fork_cargo_home() {
     // ci/workspace_test.py supplies the caller's Cargo home when it changes
     // HOME to isolate the daemon.
     let gate_home = fixture.checkout(".cache/soldr-local-gate/abcdef/home");
-    let _home = EnvVarGuard::set("HOME", &gate_home);
-    let _profile = EnvVarGuard::set("USERPROFILE", &gate_home);
-    let _explicit = EnvVarGuard::set("CARGO_HOME", &host_home);
+    let _home = EnvVarGuard::set(crate::core::EnvKey::Home, &gate_home);
+    let _profile = EnvVarGuard::set(crate::core::EnvKey::Userprofile, &gate_home);
+    let _explicit = EnvVarGuard::set(crate::core::EnvKey::CargoHome, &host_home);
     assert_eq!(
         CargoHomeFixture::command_home(&fixture.host, &checkout),
         Some(host_home)

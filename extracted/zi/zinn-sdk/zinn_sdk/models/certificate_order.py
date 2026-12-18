@@ -65,9 +65,9 @@ class CertificateOrder:
         renewal_of (None | UUID): The order this one renews, so a client can show the chain.
         last_reminded_at (datetime.datetime | None): When the renewal sweep last REACHED this order — which is not the
             same as when it last emailed about it. ⛔ The sweep stamps this for every row it reaches **including the ones it
-            refuses to spend on** for good standing (§2.46), so it is the only record that a suspended customer's
-            certificate was seen at all. It answers the question a support conversation actually turns on — *"you never told
-            me"* — with a date.
+            refuses to spend on** for good standing, so it is the only record that a suspended customer's certificate was
+            seen at all. It answers the question a support conversation actually turns on — *"you never told me"* — with a
+            date.
         payment_order (CertificatePaymentOrder | None): The order this certificate is paid through (F22). Ordering or
             renewing a certificate creates it, taxed, in `pending_payment` (a zero-total order is created `paid`); a client
             pays it through the shared payment dialog by `id`. ⛔⛔ The signing-request submit, which buys the certificate

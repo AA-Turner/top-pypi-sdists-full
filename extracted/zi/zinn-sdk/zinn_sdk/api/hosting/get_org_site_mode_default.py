@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[Error | SiteModeDefault]:
     """The design this organisation's coming-soon and maintenance pages wear by default.
 
-     P3-133. A site that chose no design of its own wears this one when its mode is set; a reseller's
-    default reaches its client organisations. Empty `template_key` = none (the hosting type's default,
-    then the site-seeded look). Requires `sites.view`.
+     A site that chose no design of its own wears this one when its mode is set; a reseller's default
+    reaches its client organisations. Empty `template_key` = none (the hosting type's default, then the
+    site-seeded look). Requires `sites.view`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -112,9 +112,9 @@ def sync(
 ) -> Error | SiteModeDefault | None:
     """The design this organisation's coming-soon and maintenance pages wear by default.
 
-     P3-133. A site that chose no design of its own wears this one when its mode is set; a reseller's
-    default reaches its client organisations. Empty `template_key` = none (the hosting type's default,
-    then the site-seeded look). Requires `sites.view`.
+     A site that chose no design of its own wears this one when its mode is set; a reseller's default
+    reaches its client organisations. Empty `template_key` = none (the hosting type's default, then the
+    site-seeded look). Requires `sites.view`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -141,9 +141,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteModeDefault]:
     """The design this organisation's coming-soon and maintenance pages wear by default.
 
-     P3-133. A site that chose no design of its own wears this one when its mode is set; a reseller's
-    default reaches its client organisations. Empty `template_key` = none (the hosting type's default,
-    then the site-seeded look). Requires `sites.view`.
+     A site that chose no design of its own wears this one when its mode is set; a reseller's default
+    reaches its client organisations. Empty `template_key` = none (the hosting type's default, then the
+    site-seeded look). Requires `sites.view`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -173,9 +173,9 @@ async def asyncio(
 ) -> Error | SiteModeDefault | None:
     """The design this organisation's coming-soon and maintenance pages wear by default.
 
-     P3-133. A site that chose no design of its own wears this one when its mode is set; a reseller's
-    default reaches its client organisations. Empty `template_key` = none (the hosting type's default,
-    then the site-seeded look). Requires `sites.view`.
+     A site that chose no design of its own wears this one when its mode is set; a reseller's default
+    reaches its client organisations. Empty `template_key` = none (the hosting type's default, then the
+    site-seeded look). Requires `sites.view`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

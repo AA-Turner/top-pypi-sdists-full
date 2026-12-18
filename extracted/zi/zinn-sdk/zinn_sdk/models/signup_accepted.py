@@ -16,9 +16,9 @@ T = TypeVar("T", bound="SignupAccepted")
 class SignupAccepted:
     """
     Attributes:
-        status (SignupAcceptedStatus): VERIFYOFF (owner 2026-12-15): `POST /v1/public/signup` sends NO mail. It answers
-            `ready` with a `token` (the page goes straight to choosing a password with it) or `exists` when the address
-            already has an account (the page offers sign-in). `sent` is the resend answer for an older mailed link.
+        status (SignupAcceptedStatus): `POST /v1/public/signup` sends NO mail. It answers `ready` with a `token` (the
+            page goes straight to choosing a password with it) or `exists` when the address already has an account (the page
+            offers sign-in). `sent` is the resend answer for an older mailed link.
         resend_after_seconds (int): How long the page waits before offering "Resend" again.
         token (str | Unset): Present with `ready` only. The single-use sign-up token for `completeSignup`.
     """

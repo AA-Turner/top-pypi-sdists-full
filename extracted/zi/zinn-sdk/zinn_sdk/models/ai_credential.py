@@ -25,8 +25,8 @@ class AiCredential:
 
     Attributes:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        provider (AiProviderCode): An LLM vendor a customer may bring their own key for. `xai` was added by W24-G on the
-            owner's 2026-08-20 instruction naming Grok alongside Claude and ChatGPT.
+        provider (AiProviderCode): An LLM vendor a customer may bring their own key for. `xai` was added by W24-G on our
+            decision naming Grok alongside Claude and ChatGPT.
         label (str):
         created_at (datetime.datetime):
         state (AiCredentialState | Unset): Whether the key is known to work. ⛔ Three values, not two: "we have never

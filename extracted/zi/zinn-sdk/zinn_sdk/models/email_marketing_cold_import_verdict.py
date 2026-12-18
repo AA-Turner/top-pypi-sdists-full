@@ -15,7 +15,7 @@ T = TypeVar("T", bound="EmailMarketingColdImportVerdict")
 class EmailMarketingColdImportVerdict:
     """
     Attributes:
-        row (int): The row's position in the file
+        row (int): The row's position in the file, from 0.
         email (str):
         verdict (EmailMarketingColdImportVerdictVerdict): Why the row was refused. `overAllowance` = a NEW lead past the
             Cold Outreach plan's active-lead allowance (`cold_leads`); updates to leads already held are never refused.

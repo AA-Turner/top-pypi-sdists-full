@@ -39,7 +39,7 @@ class Mailbox:
 
             A client should hide those two actions on a `system_managed` mailbox rather than offer them and report the
             refusal, and should explain why the mailbox is there.
-        archive_available (bool): Whether this mailbox's mail server can keep a mail archive (P4-070). The archive extra
+        archive_available (bool): Whether this mailbox's mail server can keep a mail archive. The archive extra
             (`mailbox_archive`) is offered only when this is `true`; buying it for a mailbox where it is `false` is refused.
         archive_state (MailboxArchiveState): The mailbox's archive. `on`: a read-only copy of every message the mailbox
             receives is being kept. `stopped`: the extra ended, nothing new is copied and the copy is kept read-only until

@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: pymediainfo
-Version: 7.0.1
+Version: 8.0.0
 Summary: A Python wrapper for the MediaInfo library.
 Author-Email: Louis Sautier <sautier.louis@gmail.com>
 License: MIT
@@ -10,33 +10,30 @@ Classifier: Operating System :: MacOS :: MacOS X
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: POSIX :: Linux
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Project-URL: Homepage, https://github.com/sbraz/pymediainfo
 Project-URL: Documentation, https://pymediainfo.readthedocs.io/
 Project-URL: Bugs, https://github.com/sbraz/pymediainfo/issues
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Provides-Extra: tests
 Requires-Dist: pytest>=6; extra == "tests"
 Requires-Dist: pytest-cov; extra == "tests"
 Requires-Dist: pytest-xdist; extra == "tests"
 Provides-Extra: docs
-Requires-Dist: alabaster; extra == "docs"
+Requires-Dist: furo; extra == "docs"
 Requires-Dist: myst-parser; extra == "docs"
-Requires-Dist: setuptools_scm; extra == "docs"
 Requires-Dist: sphinx; extra == "docs"
 Provides-Extra: dev
 Requires-Dist: ipython; extra == "dev"
 Requires-Dist: mypy>=1.0; extra == "dev"
-Requires-Dist: black; extra == "dev"
-Requires-Dist: isort; extra == "dev"
-Requires-Dist: flake8; extra == "dev"
-Requires-Dist: pylint; extra == "dev"
+Requires-Dist: pre-commit; extra == "dev"
 Description-Content-Type: text/markdown
 
 # pymediainfo
@@ -45,7 +42,7 @@ Description-Content-Type: text/markdown
 [![Supported Python versions](https://img.shields.io/pypi/pyversions/pymediainfo.svg)](https://pypi.org/project/pymediainfo)
 [![Repology info](https://repology.org/badge/tiny-repos/python%3Apymediainfo.svg)](https://repology.org/project/python%3Apymediainfo/versions)
 [![GitHub](https://img.shields.io/github/stars/sbraz/pymediainfo)](https://github.com/sbraz/pymediainfo)
-[![Build status](https://ci.appveyor.com/api/projects/status/g15a2daem1oub57n/branch/master?svg=true)](https://ci.appveyor.com/project/sbraz/pymediainfo)
+[![CI](https://github.com/sbraz/pymediainfo/actions/workflows/ci.yaml/badge.svg)](https://github.com/sbraz/pymediainfo/actions/workflows/ci.yaml)
 
 pymediainfo is a wrapper for [the MediaInfo library](https://mediaarea.net/en/MediaInfo). It makes it easy to
 extract detailed information from multimedia files.
@@ -55,7 +52,7 @@ extract detailed information from multimedia files.
 pymediainfo is compatible with the following:
 
 * **Platforms**: **Linux**, **macOS** and **Windows**.
-* **Python Versions**: Tested with Python **3.9** (the minimum required version) to **3.13**, as well as **PyPy3**.
+* **Python Versions**: Tested with Python **3.10** (the minimum required version) to **3.15**, as well as **PyPy3**.
 
 ## Installation
 
@@ -81,10 +78,10 @@ python -m pip install pymediainfo
 
 * Linux x86-64 and ARM64.
 * macOS x86-64 and ARM64.
-* Windows x86-64 and x86.
+* Windows x86-64, ARM64 and x86.
 
-If you do not want to use the wheels (for instance if you want to use the system-wide
-MediaInfo library instead of the bundled one):
+To use the system-wide MediaInfo library instead of the bundled one, pass
+`library_file="system"`. If you do not want to install the bundled library at all:
 ```
 python -m pip install pymediainfo --no-binary pymediainfo
 ```
@@ -105,8 +102,8 @@ media_info = MediaInfo.parse("/home/user/image.jpg")
 general_track = media_info.general_tracks[0]
 image_track = media_info.image_tracks[0]
 print(
-  f"{image_track.format} of {image_track.width}×{image_track.height} pixels"
-  f" and {general_track.file_size} bytes."
+    f"{image_track.format} of {image_track.width}×{image_track.height} pixels"
+    f" and {general_track.file_size} bytes."
 )
 ```
 
@@ -182,7 +179,9 @@ for track in media_info.tracks:
     if track.bit_rate is None:
         print(f"{track.track_type} tracks do not have a bit rate associated with them")
     else:
-        print(f"Track {track.track_id} of type {track.track_type} has a bit rate of {track.bit_rate} b/s")
+        print(
+            f"Track {track.track_id} of type {track.track_type} has a bit rate of {track.bit_rate} b/s"
+        )
 ```
 
 #### Example output

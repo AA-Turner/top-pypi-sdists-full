@@ -41,7 +41,7 @@ class PartnerSeoAutopilotOrder:
             `site_fix_held` (an AI site fix staff must look at), `site_fix_rolled_back` (the change broke the site, so every
             file was restored), or null.
         brand_id (None | str | Unset):
-        dispute (None | PartnerSeoOrderDispute | Unset): The order's latest dispute (contract §7a), or null when it has
+        dispute (None | PartnerSeoOrderDispute | Unset): The order's latest dispute (contract), or null when it has
             none.
     """
 

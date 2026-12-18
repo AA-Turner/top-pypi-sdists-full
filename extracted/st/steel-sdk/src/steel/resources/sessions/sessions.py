@@ -162,6 +162,7 @@ class SessionsResource(SyncAPIResource):
         api_timeout: int | Omit = omit,
         use_proxy: session_create_params.UseProxy | Omit = omit,
         user_agent: str | Omit = omit,
+        idempotency_key: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
         extra_headers: Headers | None = None,
@@ -169,8 +170,10 @@ class SessionsResource(SyncAPIResource):
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
     ) -> TypesSession:
-        """
-        Creates a new session with the provided configuration.
+        """Creates a new session with the provided configuration.
+
+        Send an Idempotency-Key
+        header to make retries safe.
 
         Args:
           block_ads: Block ads in the browser session. Default is true.
@@ -254,7 +257,9 @@ class SessionsResource(SyncAPIResource):
 
           session_id: Deprecated. A session ID of your choice. Steel will reject it in a future
               release, because the ID that Steel generates records where the session runs.
-              Omit it, use the `id` in the response, and put your own ID in `metadata`.
+              Omit it and use the `id` in the response. To map sessions to your own records,
+              put your ID in `metadata`. To retry a create without making a duplicate session,
+              send an Idempotency-Key header instead.
 
           solve_captcha: Enable automatic captcha solving. Default is false.
 
@@ -285,6 +290,10 @@ class SessionsResource(SyncAPIResource):
 
           timeout: Override the client-level default timeout for this request, in seconds
         """
+        extra_headers = {
+            **strip_not_given({"idempotency-key": idempotency_key if is_given(idempotency_key) else not_given}),
+            **(extra_headers or {}),
+        }
         if not api_timeout and isinstance(timeout, (int, float)) and timeout:
             warnings.warn(
                 "Setting the session timeout with `timeout` is deprecated and stops working in a future release. "
@@ -1502,6 +1511,7 @@ class AsyncSessionsResource(AsyncAPIResource):
         api_timeout: int | Omit = omit,
         use_proxy: session_create_params.UseProxy | Omit = omit,
         user_agent: str | Omit = omit,
+        idempotency_key: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
         extra_headers: Headers | None = None,
@@ -1509,8 +1519,10 @@ class AsyncSessionsResource(AsyncAPIResource):
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
     ) -> TypesSession:
-        """
-        Creates a new session with the provided configuration.
+        """Creates a new session with the provided configuration.
+
+        Send an Idempotency-Key
+        header to make retries safe.
 
         Args:
           block_ads: Block ads in the browser session. Default is true.
@@ -1594,7 +1606,9 @@ class AsyncSessionsResource(AsyncAPIResource):
 
           session_id: Deprecated. A session ID of your choice. Steel will reject it in a future
               release, because the ID that Steel generates records where the session runs.
-              Omit it, use the `id` in the response, and put your own ID in `metadata`.
+              Omit it and use the `id` in the response. To map sessions to your own records,
+              put your ID in `metadata`. To retry a create without making a duplicate session,
+              send an Idempotency-Key header instead.
 
           solve_captcha: Enable automatic captcha solving. Default is false.
 
@@ -1625,6 +1639,10 @@ class AsyncSessionsResource(AsyncAPIResource):
 
           timeout: Override the client-level default timeout for this request, in seconds
         """
+        extra_headers = {
+            **strip_not_given({"idempotency-key": idempotency_key if is_given(idempotency_key) else not_given}),
+            **(extra_headers or {}),
+        }
         if not api_timeout and isinstance(timeout, (int, float)) and timeout:
             warnings.warn(
                 "Setting the session timeout with `timeout` is deprecated and stops working in a future release. "

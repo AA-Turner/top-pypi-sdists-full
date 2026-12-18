@@ -69,8 +69,6 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Take a site off a shortlist.
 
-     ANS-132 slice 3.
-
     Args:
         shortlist_id (str):
         site_uid (str):
@@ -103,8 +101,6 @@ def sync(
 ) -> Any | Error | None:
     """Take a site off a shortlist.
 
-     ANS-132 slice 3.
-
     Args:
         shortlist_id (str):
         site_uid (str):
@@ -131,8 +127,6 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
     """Take a site off a shortlist.
-
-     ANS-132 slice 3.
 
     Args:
         shortlist_id (str):
@@ -163,8 +157,6 @@ async def asyncio(
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
     """Take a site off a shortlist.
-
-     ANS-132 slice 3.
 
     Args:
         shortlist_id (str):

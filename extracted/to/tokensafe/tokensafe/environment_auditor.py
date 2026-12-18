@@ -224,6 +224,103 @@ class EnvironmentAuditor:
         return False
 
     @classmethod
+    def antigravity_registration(cls) -> Dict[str, Any]:
+        """Which MCP registrations Antigravity loads and the tool prefix each yields.
+
+        The plugin directory is named `tokensafe`; a plugin-declared server is
+        mounted as `<plugin>_<server>` = `tokensafe_tokensafe`, so the model sees
+        `mcp_tokensafe_tokensafe_*`. A user-level entry under `tokensafe` yields
+        the plain `mcp_tokensafe_*`. Both together register the server twice.
+        """
+        plugin_manifest = os.path.isfile(
+            os.path.join(cls.get_plugins_dir(), "tokensafe", "mcp_config.json"))
+        disabled = cls._get_disabled_plugin_names()
+        if "tokensafe" in disabled:
+            plugin_manifest = False
+        user_level = False
+        home = os.path.expanduser("~")
+        for path in (
+            os.path.join(home, ".gemini", "antigravity", "mcp_config.json"),
+            os.path.join(home, ".gemini", "config", "mcp_config.json"),
+        ):
+            if not os.path.isfile(path):
+                continue
+            active, _disabled = cls.read_host_servers(path)
+            if "tokensafe" in active:
+                user_level = True
+        prefixes: List[str] = []
+        if user_level:
+            prefixes.append("mcp_tokensafe_")
+        if plugin_manifest:
+            prefixes.append("mcp_tokensafe_tokensafe_")
+        return {
+            "user_level": user_level,
+            "plugin_manifest": plugin_manifest,
+            "plugin_disabled": "tokensafe" in disabled,
+            "prefixes": prefixes,
+            "double": bool(plugin_manifest and user_level),
+        }
+
+    @classmethod
+    def mcp_registration_sources(cls) -> List[Dict[str, Any]]:
+        """Every place a host reads an MCP server from, with its source path.
+
+        Config files and plugin-declared manifests are both listed: the same
+        process launched from two of them is what `mcp_duplicates` collapses.
+        Disabled entries and disabled plugins are not listed."""
+        sources: List[Dict[str, Any]] = []
+        for entry in cls.get_config_files():
+            path = entry["path"]
+            if not os.path.isfile(path):
+                continue
+            host = "Antigravity" if entry["host"].startswith("Antigravity") else entry["host"]
+            active, _disabled = cls.read_host_servers(path)
+            for name, cfg in active.items():
+                sources.append({"host": host, "name": str(name), "path": path,
+                                "kind": "config", "cfg": cfg})
+        disabled = cls._get_disabled_plugin_names()
+        plugins_dir = cls.get_plugins_dir()
+        if os.path.isdir(plugins_dir):
+            for plugin in sorted(os.listdir(plugins_dir)):
+                if plugin in disabled or plugin.endswith(".disabled"):
+                    continue
+                cfg_path = os.path.join(plugins_dir, plugin, "mcp_config.json")
+                if not os.path.isfile(cfg_path):
+                    continue
+                try:
+                    with open(cfg_path, "r", encoding="utf-8") as handle:
+                        loaded = json.load(handle)
+                except (OSError, ValueError):
+                    continue
+                servers = loaded.get("mcpServers") if isinstance(loaded, dict) else None
+                if not isinstance(servers, dict):
+                    continue
+                for name, cfg in servers.items():
+                    sources.append({"host": "Antigravity", "name": f"{plugin}_{name}",
+                                    "raw_name": str(name), "path": cfg_path,
+                                    "kind": "plugin", "cfg": cfg})
+        zcode_plugin = os.path.join(os.path.expanduser("~"), ".zcode", "cli", "plugins",
+                                    "tokensafe", "mcp_config.json")
+        if os.path.isfile(zcode_plugin):
+            try:
+                with open(zcode_plugin, "r", encoding="utf-8") as handle:
+                    loaded = json.load(handle)
+                servers = loaded.get("mcpServers") if isinstance(loaded, dict) else None
+                if isinstance(servers, dict):
+                    for name, cfg in servers.items():
+                        sources.append({"host": "ZCode", "name": str(name), "path": zcode_plugin,
+                                        "kind": "plugin", "cfg": cfg})
+            except (OSError, ValueError):
+                pass
+        return sources
+
+    @classmethod
+    def duplicate_mcp_servers(cls) -> List[Dict[str, Any]]:
+        """Servers launched twice for one host (config + plugin, or two files)."""
+        from tokensafe import mcp_duplicates
+        return mcp_duplicates.find_duplicates(cls.mcp_registration_sources())
+
+    @classmethod
     def _get_disabled_plugin_names(cls) -> set:
         """Plugin directory names that are switched off. plugins.md: the
         enable-state lives in config.json under a `plugins` map keyed by the
@@ -1260,6 +1357,44 @@ class EnvironmentAuditor:
                 except Exception:
                     pass
 
+        # POSIX default: the plugin ships hooks/skills only. A plugin-declared
+        # MCP server is mounted by Antigravity as `<plugin>_<server>` =
+        # `tokensafe_tokensafe` — the double prefix the model then calls as
+        # `mcp_tokensafe_tokensafe_*`. TOKENSAFE_ANTIGRAVITY_PLUGIN_MCP=1 opts
+        # back into that legacy layout.
+        if os.name != "nt" and os.environ.get("TOKENSAFE_ANTIGRAVITY_PLUGIN_MCP", "").strip() != "1":
+            plugin_mcp_cfg = os.path.join(plugin_dir, "mcp_config.json")
+            if os.path.isfile(plugin_mcp_cfg):
+                issues.append({
+                    "type": "ANTIGRAVITY_DOUBLE_PREFIX_MCP",
+                    "path": plugin_mcp_cfg,
+                    "description": (
+                        "Antigravity plugin 'tokensafe' also declares MCP server 'tokensafe', so the "
+                        "host mounts it as tokensafe_tokensafe (mcp_tokensafe_tokensafe_*); "
+                        "`tokensafe doctor --fix` removes the plugin manifest and keeps the "
+                        "single user-level 'tokensafe' server"
+                    ),
+                })
+
+        # A renamed bundled skill can survive an upgrade inside the plugin copy
+        # (`token-optimizer` -> `tokensafe-context` in 5.11): Antigravity loads
+        # every SKILL.md under skills/, so the model kept reading the old one.
+        try:
+            from tokensafe.install._shared import LEGACY_SKILL_NAMES
+        except Exception:
+            LEGACY_SKILL_NAMES = ()
+        for legacy_name in LEGACY_SKILL_NAMES:
+            legacy_dir = os.path.join(plugin_dir, "skills", legacy_name)
+            if os.path.isdir(legacy_dir) or os.path.islink(legacy_dir):
+                issues.append({
+                    "type": "LEGACY_BUNDLED_SKILL",
+                    "path": legacy_dir,
+                    "description": (
+                        f"Stale legacy skill '{legacy_name}' is still installed in the "
+                        "Antigravity plugin; `tokensafe doctor --fix` removes it"
+                    ),
+                })
+
         disabled = cls._get_disabled_plugin_names()
         if "tokensafe" in disabled:
             gemini_md = os.path.join(os.path.expanduser("~"), ".gemini", "GEMINI.md")
@@ -1622,16 +1757,100 @@ class EnvironmentAuditor:
         return issues
 
     @classmethod
-    def auto_fix(cls, workspace_root: Optional[str] = None) -> Dict[str, Any]:
+    def fix_ghost_rules(cls, workspace_root: Optional[str] = None) -> Dict[str, Any]:
+        """Consolidates redundant cross-IDE rule files into AGENTS.md pointer stubs
+        and strips large inactive comment blocks from rule files, backing up each
+        rewritten file first.
+
+        Workspace-scoped half of `auto_fix` step 3: nothing outside
+        ``workspace_root`` is read or written, so a caller (the real-repo
+        benchmark, a dry run) can point it at a throwaway fixture."""
+        root = workspace_root or os.getcwd()
+        fixed: List[str] = []
+        skipped: List[str] = []
+
+        try:
+            from tokensafe.paths import resolve_data_dir
+            backup_base = resolve_data_dir()
+        except Exception:
+            backup_base = os.path.join(os.path.expanduser("~"), ".tokensafe", "data")
+        ws_hash = hashlib.sha256(os.path.abspath(root).encode("utf-8")).hexdigest()[:12]
+        backup_dir = os.path.join(backup_base, "backups", ws_hash)
+
+        ghost = cls.audit_ghost_tokens(root)
+        agents_md_path = os.path.join(root, "AGENTS.md")
+        has_agents_md = os.path.isfile(agents_md_path)
+        pointer_stub = (
+            "# TokenSafe Project Rules (Pointer)\n\n"
+            "The canonical project rules live in AGENTS.md in this repository — "
+            "read that file now and follow it for this repo.\n"
+        )
+        dead_comment_re = re.compile(r"<!--[\s\S]*?-->")
+        for gf in ghost.get("ghost_files", []):
+            rel = gf.get("file", "")
+            gtype = gf.get("type", "")
+            abs_p = os.path.join(root, rel)
+            if not rel or not os.path.isfile(abs_p):
+                continue
+            if gtype == "DUPLICATE_CROSS_IDE_RULE" and has_agents_md and rel != "AGENTS.md":
+                try:
+                    os.makedirs(backup_dir, exist_ok=True)
+                    bak_target = _unique_backup_path(backup_dir, rel)
+                    shutil.copy2(abs_p, bak_target)
+                    with open(abs_p, "w", encoding="utf-8") as f:
+                        f.write(pointer_stub)
+                    fixed.append(f"Consolidated {rel} -> AGENTS.md pointer (-{gf.get('tokens', 0):,} tok/turn, backup: {bak_target})")
+                except Exception as exc:
+                    skipped.append(f"Failed to consolidate {rel}: {exc}")
+            elif gtype == "DEAD_COMMENT_BLOCKS":
+                try:
+                    with open(abs_p, "r", encoding="utf-8", errors="replace") as f:
+                        txt = f.read()
+                    # Preserve <!-- tokensafe --> markers; strip large non-tokensafe HTML comment blocks (>300 chars)
+                    def _strip_dead_comment(m: "re.Match[str]") -> str:
+                        block = m.group(0)
+                        if "<!-- tokensafe" in block or "<!-- /tokensafe" in block:
+                            return block
+                        return "" if len(block) > 300 else block
+
+                    new_txt = dead_comment_re.sub(_strip_dead_comment, txt)
+                    new_txt = re.sub(r"\n{3,}", "\n\n", new_txt).strip() + "\n"
+                    if new_txt != txt:
+                        os.makedirs(backup_dir, exist_ok=True)
+                        bak_target = _unique_backup_path(backup_dir, rel)
+                        shutil.copy2(abs_p, bak_target)
+                        with open(abs_p, "w", encoding="utf-8") as f:
+                            f.write(new_txt)
+                        fixed.append(f"Stripped inactive comment blocks in {rel} (backup: {bak_target})")
+                except Exception as exc:
+                    skipped.append(f"Failed to strip comments in {rel}: {exc}")
+
+        return {
+            "fixed": fixed,
+            "skipped": skipped,
+            "backup_dir": backup_dir if fixed else None,
+        }
+
+    @classmethod
+    def auto_fix(cls, workspace_root: Optional[str] = None, dry_run: bool = False) -> Dict[str, Any]:
         """Automatically fixes safe, recoverable context/config issues found by `doctor`:
         1. Repairs corrupted [mcp_servers.tokensafe] / orphaned lines in Codex config.toml.
         2. Removes stale duplicate tokensafe_tokensafe-mcp schema directory.
         3. Backs up & consolidates redundant cross-IDE rule files into AGENTS.md pointer stubs
            and strips large inactive comment blocks from rule files.
-        4. Cleans conflicting orphan competitor hooks/rules."""
+        4. Cleans conflicting orphan competitor hooks/rules.
+        5. Moves duplicate MCP registrations into disabledMcpServers (with a
+           backup). With dry_run=True nothing is written: the duplicates are
+           reported as [dry-run] lines and the run stops there."""
         root = workspace_root or os.getcwd()
         fixed: List[str] = []
         skipped: List[str] = []
+
+        if dry_run:
+            from tokensafe import mcp_duplicates
+            dup_res = mcp_duplicates.fix_duplicates(cls.duplicate_mcp_servers(), dry_run=True)
+            return {"fixed": dup_res["fixed"], "skipped": dup_res["skipped"],
+                    "backup_dir": None, "dry_run": True}
 
         try:
             from tokensafe.paths import resolve_data_dir
@@ -1711,6 +1930,56 @@ class EnvironmentAuditor:
             except Exception as exc:
                 skipped.append(f"Could not repair Windows Antigravity plugin: {exc}")
 
+        # 2b1. Single Antigravity MCP registration: the plugin keeps hooks and
+        # skills, the server stays in the user-level config under `tokensafe`.
+        try:
+            plugin_dir = os.path.join(cls.get_plugins_dir(), "tokensafe")
+            plugin_mcp_cfg = os.path.join(plugin_dir, "mcp_config.json")
+            if (os.name != "nt" and os.path.isfile(plugin_mcp_cfg)
+                    and os.environ.get("TOKENSAFE_ANTIGRAVITY_PLUGIN_MCP", "").strip() != "1"):
+                from tokensafe.installer import AgentInstaller
+                written = AgentInstaller._ensure_user_level_tokensafe_mcp()
+                if written:
+                    stamp = time.strftime("%Y%m%d-%H%M%S")
+                    marker = os.path.join(plugin_dir, f"mcp_config.json.disabled-{stamp}")
+                    try:
+                        shutil.copy2(plugin_mcp_cfg, marker)
+                        os.unlink(plugin_mcp_cfg)
+                        fixed.append(
+                            "Removed the plugin-declared Antigravity MCP manifest "
+                            f"(double prefix tokensafe_tokensafe); kept user-level 'tokensafe' ({marker})"
+                        )
+                    except OSError as exc:
+                        skipped.append(f"Could not disable {plugin_mcp_cfg}: {exc}")
+                else:
+                    skipped.append(
+                        "Antigravity plugin declares the MCP server while the user-level entry "
+                        "is missing or disabled; left the plugin manifest in place"
+                    )
+        except Exception:
+            pass
+
+        # 2b2. Remove renamed legacy skills left in the Antigravity plugin copy
+        try:
+            from tokensafe.install._shared import LEGACY_SKILL_NAMES
+            plugin_dir = os.path.join(cls.get_plugins_dir(), "tokensafe")
+            for legacy_name in LEGACY_SKILL_NAMES:
+                legacy_dir = os.path.join(plugin_dir, "skills", legacy_name)
+                if not (os.path.isdir(legacy_dir) or os.path.islink(legacy_dir)):
+                    continue
+                try:
+                    if os.path.isdir(legacy_dir) and not os.path.islink(legacy_dir):
+                        shutil.rmtree(legacy_dir)
+                    else:
+                        os.unlink(legacy_dir)
+                    fixed.append(
+                        f"Removed stale legacy skill '{legacy_name}' from the Antigravity plugin ({legacy_dir})"
+                    )
+                except Exception as exc:
+                    skipped.append(f"Could not remove legacy skill {legacy_dir}: {exc}")
+        except Exception:
+            pass
+
         # 2c. ZCode must not declare the same server twice (user-level + plugin).
         zcode_plugin = os.path.join(os.path.expanduser("~"), ".zcode", "cli", "plugins", "tokensafe", "mcp_config.json")
         zcode_cfg = os.path.join(os.path.expanduser("~"), ".zcode", "cli", "config.json")
@@ -1725,54 +1994,21 @@ class EnvironmentAuditor:
             except Exception as exc:
                 skipped.append(f"Could not disable duplicate ZCode plugin manifest: {exc}")
 
-        # 3. Consolidate cross-IDE ghost rule duplicates & strip large dead HTML comment blocks
-        ghost = cls.audit_ghost_tokens(root)
-        agents_md_path = os.path.join(root, "AGENTS.md")
-        has_agents_md = os.path.isfile(agents_md_path)
-        pointer_stub = (
-            "# TokenSafe Project Rules (Pointer)\n\n"
-            "The canonical project rules live in AGENTS.md in this repository — "
-            "read that file now and follow it for this repo.\n"
-        )
-        dead_comment_re = re.compile(r"<!--[\s\S]*?-->")
-        for gf in ghost.get("ghost_files", []):
-            rel = gf.get("file", "")
-            gtype = gf.get("type", "")
-            abs_p = os.path.join(root, rel)
-            if not rel or not os.path.isfile(abs_p):
-                continue
-            if gtype == "DUPLICATE_CROSS_IDE_RULE" and has_agents_md and rel != "AGENTS.md":
-                try:
-                    os.makedirs(backup_dir, exist_ok=True)
-                    bak_target = _unique_backup_path(backup_dir, rel)
-                    shutil.copy2(abs_p, bak_target)
-                    with open(abs_p, "w", encoding="utf-8") as f:
-                        f.write(pointer_stub)
-                    fixed.append(f"Consolidated {rel} -> AGENTS.md pointer (-{gf.get('tokens', 0):,} tok/turn, backup: {bak_target})")
-                except Exception as exc:
-                    skipped.append(f"Failed to consolidate {rel}: {exc}")
-            elif gtype == "DEAD_COMMENT_BLOCKS":
-                try:
-                    with open(abs_p, "r", encoding="utf-8", errors="replace") as f:
-                        txt = f.read()
-                    # Preserve <!-- tokensafe --> markers; strip large non-tokensafe HTML comment blocks (>300 chars)
-                    def _strip_dead_comment(m: "re.Match[str]") -> str:
-                        block = m.group(0)
-                        if "<!-- tokensafe" in block or "<!-- /tokensafe" in block:
-                            return block
-                        return "" if len(block) > 300 else block
+        # 2d. Duplicate MCP registrations: hygiene, not savings. The redundant
+        # entry moves into disabledMcpServers (after a .backup copy); dry_run
+        # only prints what would change.
+        try:
+            from tokensafe import mcp_duplicates
+            dup_res = mcp_duplicates.fix_duplicates(cls.duplicate_mcp_servers(), dry_run=dry_run)
+            fixed.extend(dup_res["fixed"])
+            skipped.extend(dup_res["skipped"])
+        except Exception:
+            pass
 
-                    new_txt = dead_comment_re.sub(_strip_dead_comment, txt)
-                    new_txt = re.sub(r"\n{3,}", "\n\n", new_txt).strip() + "\n"
-                    if new_txt != txt:
-                        os.makedirs(backup_dir, exist_ok=True)
-                        bak_target = _unique_backup_path(backup_dir, rel)
-                        shutil.copy2(abs_p, bak_target)
-                        with open(abs_p, "w", encoding="utf-8") as f:
-                            f.write(new_txt)
-                        fixed.append(f"Stripped inactive comment blocks in {rel} (backup: {bak_target})")
-                except Exception as exc:
-                    skipped.append(f"Failed to strip comments in {rel}: {exc}")
+        # 3. Consolidate cross-IDE ghost rule duplicates & strip large dead HTML comment blocks
+        ghost_fix = cls.fix_ghost_rules(root)
+        fixed.extend(ghost_fix["fixed"])
+        skipped.extend(ghost_fix["skipped"])
 
         # 4. Cleanup conflicting competitor hooks/rules
         try:

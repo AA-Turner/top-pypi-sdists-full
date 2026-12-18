@@ -21,8 +21,8 @@ class ResellerDomainOrderCreate:
     """
     Attributes:
         kind (ResellerDomainOrderCreateKind):
-        sld (str): The label before the extension
-        tld (str): The extension without the dot
+        sld (str): The label before the extension, e.g. `acme`.
+        tld (str): The extension without the dot, e.g. `com`.
         years (int | Unset):  Default: 1.
         auth_code (str | Unset): The losing registrar's EPP code; required for a transfer.
         registrant (None | ResellerDomainOrderCreateRegistrantType0 | Unset): The domain owner block for a register or

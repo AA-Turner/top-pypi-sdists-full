@@ -1,10 +1,9 @@
 import asyncio
-from typing import Any, Iterable
+from typing import Awaitable, Callable, Iterable
 
 from mistralai.extra.workflows import WorkflowEncodingConfig
 from mistralai.extra.workflows.encoding.payload_compressor import build_compressor
 from mistralai.extra.workflows.encoding.payload_encoder import PayloadEncoder
-from pydantic_core import from_json, to_json
 from temporalio.api.common.v1 import Payload
 from temporalio.converter import PayloadCodec
 
@@ -17,19 +16,20 @@ from mistralai.workflows.core.config.config import (
 from mistralai.workflows.core.encoding import (
     CUSTOM_ENCODING_FORMAT,
     build_info_from_payload_metadata,
-    build_temporal_payload_metadata,
     is_custom_encoding_format,
     parse_encoding_options,
     serialize_encoding_options,
 )
+from mistralai.workflows.core.temporal.payload_converter import WithContextJSONPayloadConverter
 from mistralai.workflows.models import (
     EncodedPayloadOptions,
     PayloadMetadataKeys,
     PayloadWithContext,
-    WorkflowContext,
 )
 
 logger = get_logger(__name__)
+
+_WITH_CONTEXT_CONVERTER = WithContextJSONPayloadConverter()
 
 
 class MistralWorkflowsPayloadCodec(PayloadCodec):
@@ -61,32 +61,24 @@ class MistralWorkflowsPayloadCodec(PayloadCodec):
             return payload
         encoding_bytes = payload.metadata.get(PayloadMetadataKeys.ENCODING, b"")
         is_custom_encoded = is_custom_encoding_format(encoding_bytes)
+        if is_custom_encoded and PayloadMetadataKeys.EXECUTION_ID not in payload.metadata:
+            # A PayloadWithContext JSON document, the form the converter wrote before it wrote the stored one.
+            stored = _WITH_CONTEXT_CONVERTER.to_payload(PayloadWithContext.model_validate_json(payload.data))
+            assert stored is not None
+            payload = stored
 
         metadata = dict(payload.metadata)
-        data: bytes
-        context: WorkflowContext | None = None
-
-        # Everything coming from activities/signals/queries/updates should be encoded with the custom format.
-        # We still handle other payload for backward compatibility and to ensure that every data going through the codec
-        # will be encrypted properly if needed whatever the format.
-
+        # Everything coming from activities/signals/queries/updates should be encoded with the custom format, which
+        # the converter already writes in its stored form. We still handle other payloads for backward compatibility
+        # and to ensure that every data going through the codec will be encrypted properly if needed whatever the
+        # format.
+        # The encoder reads the context only to name offloaded blobs.
+        offloads = is_custom_encoded and self.payload_encoder.offloading_config is not None
+        context = build_info_from_payload_metadata(metadata)[0] if offloads else None
+        encoded_data, encoding_options = await self.payload_encoder.encode_payload_content(payload.data, context)
         if is_custom_encoded:
-            payload_with_context = PayloadWithContext.model_validate_json(payload.data)
-            data = payload_with_context.payload
-            context = payload_with_context.context
-            if payload_with_context.carried_state:
-                # The context travels in plain metadata, so the carried state goes with the payload, encoded. Both
-                # stay JSON objects so that partial encryption still finds their encrypted fields.
-                data = to_json({"payload": from_json(data), "carried_state": payload_with_context.carried_state})
-        else:
-            data = payload.data
-
-        encoded_data, encoding_options = await self.payload_encoder.encode_payload_content(data, context)
-        if is_custom_encoded:
-            assert context, "[TemporalCodec] context is required for custom encoding format"  # Just to please mypy
-            metadata = build_temporal_payload_metadata(context, encoding_options, payload_with_context.empty)
-            if payload_with_context.carried_state:
-                metadata[PayloadMetadataKeys.HAS_CARRIED_STATE] = b"true"
+            metadata[PayloadMetadataKeys.ENCODING] = CUSTOM_ENCODING_FORMAT.encode()
+            metadata[PayloadMetadataKeys.ENCODING_OPTIONS] = serialize_encoding_options(encoding_options)
         elif encoding_options:
             # The encoder may compress or partially encrypt these payloads too, so the applied
             # transforms must be recorded for decode. The binary/encrypted marker is kept as-is
@@ -102,34 +94,21 @@ class MistralWorkflowsPayloadCodec(PayloadCodec):
         )
 
     async def encode(self, payloads: Iterable[Payload]) -> list[Payload]:
-        new_payloads_coroutines = [asyncio.create_task(self._encode(payload)) for payload in payloads]
-        encoded_payloads: list[Payload] = await asyncio.gather(*new_payloads_coroutines)
-        return encoded_payloads
+        return await self._map(self._encode, payloads)
 
     async def _decode(self, payload: Payload) -> Payload:
         encoding_bytes = payload.metadata.get(PayloadMetadataKeys.ENCODING, b"")
         if is_custom_encoding_format(encoding_bytes):
-            workflow_context, encoding_options, empty = build_info_from_payload_metadata(payload.metadata)
-            if not workflow_context.execution_id:  # or not workflow_context.retention_ttl:
-                logger.error("[TemporalCodec] Incomplete context for custom encoded payload", context=workflow_context)
+            if not payload.metadata.get(PayloadMetadataKeys.EXECUTION_ID):
+                logger.error("[TemporalCodec] Incomplete context for custom encoded payload")
                 raise ValueError("Incomplete context for custom encoded payload")
-
-            decoded_data: Any = await self.payload_encoder.decode_payload_content(payload.data, encoding_options)
-            carried_state: dict[str, Any] = {}
-            if payload.metadata.get(PayloadMetadataKeys.HAS_CARRIED_STATE):
-                carried = from_json(decoded_data)
-                decoded_data, carried_state = to_json(carried["payload"]), carried["carried_state"]
-
+            encoding_options = parse_encoding_options(payload.metadata.get(PayloadMetadataKeys.ENCODING_OPTIONS))
+            metadata = dict(payload.metadata)
+            metadata[PayloadMetadataKeys.ENCODING] = CUSTOM_ENCODING_FORMAT.encode()
+            metadata[PayloadMetadataKeys.ENCODING_OPTIONS] = b""
             payload = Payload(
-                metadata={PayloadMetadataKeys.ENCODING: CUSTOM_ENCODING_FORMAT.encode()},
-                data=PayloadWithContext(
-                    context=workflow_context,
-                    payload=decoded_data,
-                    empty=empty,
-                    carried_state=carried_state,
-                )
-                .model_dump_json()
-                .encode(),
+                metadata=metadata,
+                data=await self.payload_encoder.decode_payload_content(payload.data, encoding_options),
             )
         elif PayloadMetadataKeys.ENCODING_OPTIONS in payload.metadata:
             encoding_options = parse_encoding_options(payload.metadata[PayloadMetadataKeys.ENCODING_OPTIONS])
@@ -155,6 +134,13 @@ class MistralWorkflowsPayloadCodec(PayloadCodec):
         del payload.metadata[PayloadMetadataKeys.ENCODING_ORIGINAL]
 
     async def decode(self, payloads: Iterable[Payload]) -> list[Payload]:
-        new_payloads_coroutines = [asyncio.create_task(self._decode(payload)) for payload in payloads]
-        decoded_payloads = await asyncio.gather(*new_payloads_coroutines)
-        return decoded_payloads
+        return await self._map(self._decode, payloads)
+
+    async def _map(
+        self, transform: Callable[[Payload], Awaitable[Payload]], payloads: Iterable[Payload]
+    ) -> list[Payload]:
+        payloads = list(payloads)
+        # Only offloading waits on I/O. Without it a task per payload costs far more than the transform itself.
+        if self.payload_encoder.offloading_config is None or len(payloads) <= 1:
+            return [await transform(payload) for payload in payloads]
+        return list(await asyncio.gather(*(transform(payload) for payload in payloads)))

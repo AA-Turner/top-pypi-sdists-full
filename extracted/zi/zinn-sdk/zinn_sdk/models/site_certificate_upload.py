@@ -12,11 +12,11 @@ T = TypeVar("T", bound="SiteCertificateUpload")
 
 @_attrs_define
 class SiteCertificateUpload:
-    """P4-021. The customer's own certificate, in PEM. The certificate must cover every name the site answers to (its
-    domain, the www/apex partner and every alias; not our preview address), be inside its validity window, and match the
-    private key. `chain` holds the intermediates; a full chain pasted into `certificate` is accepted too (the first
-    block is the site's certificate). ⛔ `private_key` (unencrypted PEM) is write-only: it is stored in the secrets vault
-    and nowhere else, never returned or logged.
+    """The customer's own certificate, in PEM. The certificate must cover every name the site answers to (its domain, the
+    www/apex partner and every alias; not our preview address), be inside its validity window, and match the private
+    key. `chain` holds the intermediates; a full chain pasted into `certificate` is accepted too (the first block is the
+    site's certificate). ⛔ `private_key` (unencrypted PEM) is write-only: it is stored in the secrets vault and nowhere
+    else, never returned or logged.
 
         Attributes:
             certificate (str):

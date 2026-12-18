@@ -103,12 +103,12 @@ def sync_detailed(
     engine re-derives it when a publication is started. A client that offers a disposition this list
     omits is refused with `disposition_not_available`.
 
-    `publishable` (s1014 L57): a **static** site on our own fleet needs no repository — the publication
-    workflow places the draft in its document root itself, through the same host-pull seam the web
-    archive restore uses. A static site that is still being set up is `publishable: false` with a
-    `refusal` saying so, until it is active. A WordPress or PHP site on our fleet still needs a
-    connected repository. Starting a publication on a destination this list marks unpublishable is
-    refused up front with `not_publishable` (no row, no backup).
+    `publishable`: a **static** site on our own fleet needs no repository — the publication workflow
+    places the draft in its document root itself, through the same host-pull seam the web archive
+    restore uses. A static site that is still being set up is `publishable: false` with a `refusal`
+    saying so, until it is active. A WordPress or PHP site on our fleet still needs a connected
+    repository. Starting a publication on a destination this list marks unpublishable is refused up
+    front with `not_publishable` (no row, no backup).
 
     Requires `hosting.deploy.manage`, even though this only reads: the list is "places you may publish
     to", and offering a destination the caller cannot use both answers the wrong question and discloses
@@ -165,12 +165,12 @@ def sync(
     engine re-derives it when a publication is started. A client that offers a disposition this list
     omits is refused with `disposition_not_available`.
 
-    `publishable` (s1014 L57): a **static** site on our own fleet needs no repository — the publication
-    workflow places the draft in its document root itself, through the same host-pull seam the web
-    archive restore uses. A static site that is still being set up is `publishable: false` with a
-    `refusal` saying so, until it is active. A WordPress or PHP site on our fleet still needs a
-    connected repository. Starting a publication on a destination this list marks unpublishable is
-    refused up front with `not_publishable` (no row, no backup).
+    `publishable`: a **static** site on our own fleet needs no repository — the publication workflow
+    places the draft in its document root itself, through the same host-pull seam the web archive
+    restore uses. A static site that is still being set up is `publishable: false` with a `refusal`
+    saying so, until it is active. A WordPress or PHP site on our fleet still needs a connected
+    repository. Starting a publication on a destination this list marks unpublishable is refused up
+    front with `not_publishable` (no row, no backup).
 
     Requires `hosting.deploy.manage`, even though this only reads: the list is "places you may publish
     to", and offering a destination the caller cannot use both answers the wrong question and discloses
@@ -222,12 +222,12 @@ async def asyncio_detailed(
     engine re-derives it when a publication is started. A client that offers a disposition this list
     omits is refused with `disposition_not_available`.
 
-    `publishable` (s1014 L57): a **static** site on our own fleet needs no repository — the publication
-    workflow places the draft in its document root itself, through the same host-pull seam the web
-    archive restore uses. A static site that is still being set up is `publishable: false` with a
-    `refusal` saying so, until it is active. A WordPress or PHP site on our fleet still needs a
-    connected repository. Starting a publication on a destination this list marks unpublishable is
-    refused up front with `not_publishable` (no row, no backup).
+    `publishable`: a **static** site on our own fleet needs no repository — the publication workflow
+    places the draft in its document root itself, through the same host-pull seam the web archive
+    restore uses. A static site that is still being set up is `publishable: false` with a `refusal`
+    saying so, until it is active. A WordPress or PHP site on our fleet still needs a connected
+    repository. Starting a publication on a destination this list marks unpublishable is refused up
+    front with `not_publishable` (no row, no backup).
 
     Requires `hosting.deploy.manage`, even though this only reads: the list is "places you may publish
     to", and offering a destination the caller cannot use both answers the wrong question and discloses
@@ -282,12 +282,12 @@ async def asyncio(
     engine re-derives it when a publication is started. A client that offers a disposition this list
     omits is refused with `disposition_not_available`.
 
-    `publishable` (s1014 L57): a **static** site on our own fleet needs no repository — the publication
-    workflow places the draft in its document root itself, through the same host-pull seam the web
-    archive restore uses. A static site that is still being set up is `publishable: false` with a
-    `refusal` saying so, until it is active. A WordPress or PHP site on our fleet still needs a
-    connected repository. Starting a publication on a destination this list marks unpublishable is
-    refused up front with `not_publishable` (no row, no backup).
+    `publishable`: a **static** site on our own fleet needs no repository — the publication workflow
+    places the draft in its document root itself, through the same host-pull seam the web archive
+    restore uses. A static site that is still being set up is `publishable: false` with a `refusal`
+    saying so, until it is active. A WordPress or PHP site on our fleet still needs a connected
+    repository. Starting a publication on a destination this list marks unpublishable is refused up
+    front with `not_publishable` (no row, no backup).
 
     Requires `hosting.deploy.manage`, even though this only reads: the list is "places you may publish
     to", and offering a destination the caller cannot use both answers the wrong question and discloses

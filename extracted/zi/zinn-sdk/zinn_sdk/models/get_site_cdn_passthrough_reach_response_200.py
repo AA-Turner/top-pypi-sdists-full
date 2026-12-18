@@ -16,7 +16,7 @@ T = TypeVar("T", bound="GetSiteCdnPassthroughReachResponse200")
 class GetSiteCdnPassthroughReachResponse200:
     """
     Attributes:
-        data (CdnPassthroughReach): Whether an edge the customer runs answers for the site's domain (P6e-054): one `GET
+        data (CdnPassthroughReach): Whether an edge the customer runs answers for the site's domain: one `GET
             https://<host>/` with `Host: <domain>`, through the SSRF-fenced egress client.
     """
 

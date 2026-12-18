@@ -83,8 +83,8 @@ def sync_detailed(
     to ask `GET /v1/sites/{siteId}/external-backup` once per row.
 
     ⛔ This description said an external site has *"no server, backup or SSH controls"* until 2026-09-09.
-    That was true when it was written on 2026-08-22 and the owner ruled the opposite into existence six
-    days later: backups for sites we do not host are a shipped, priced product (three tiers,
+    That was true when it was written on 2026-08-22 and we decided the opposite into existence six days
+    later: backups for sites we do not host are a shipped, priced product (three tiers,
     `external_backups`). A UI deciding what to render from this sentence would have hidden a feature the
     customer is paying for.
 
@@ -124,8 +124,8 @@ def sync(
     to ask `GET /v1/sites/{siteId}/external-backup` once per row.
 
     ⛔ This description said an external site has *"no server, backup or SSH controls"* until 2026-09-09.
-    That was true when it was written on 2026-08-22 and the owner ruled the opposite into existence six
-    days later: backups for sites we do not host are a shipped, priced product (three tiers,
+    That was true when it was written on 2026-08-22 and we decided the opposite into existence six days
+    later: backups for sites we do not host are a shipped, priced product (three tiers,
     `external_backups`). A UI deciding what to render from this sentence would have hidden a feature the
     customer is paying for.
 
@@ -160,8 +160,8 @@ async def asyncio_detailed(
     to ask `GET /v1/sites/{siteId}/external-backup` once per row.
 
     ⛔ This description said an external site has *"no server, backup or SSH controls"* until 2026-09-09.
-    That was true when it was written on 2026-08-22 and the owner ruled the opposite into existence six
-    days later: backups for sites we do not host are a shipped, priced product (three tiers,
+    That was true when it was written on 2026-08-22 and we decided the opposite into existence six days
+    later: backups for sites we do not host are a shipped, priced product (three tiers,
     `external_backups`). A UI deciding what to render from this sentence would have hidden a feature the
     customer is paying for.
 
@@ -199,8 +199,8 @@ async def asyncio(
     to ask `GET /v1/sites/{siteId}/external-backup` once per row.
 
     ⛔ This description said an external site has *"no server, backup or SSH controls"* until 2026-09-09.
-    That was true when it was written on 2026-08-22 and the owner ruled the opposite into existence six
-    days later: backups for sites we do not host are a shipped, priced product (three tiers,
+    That was true when it was written on 2026-08-22 and we decided the opposite into existence six days
+    later: backups for sites we do not host are a shipped, priced product (three tiers,
     `external_backups`). A UI deciding what to render from this sentence would have hidden a feature the
     customer is paying for.
 

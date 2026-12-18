@@ -31,9 +31,9 @@ class ErrorError:
             SDK/CLI answer, not a translated string. Example: The requested organization does not exist or is not in scope..
         request_id (str): Correlation ID; quote it in support requests. Example: req_0190f1a23b4c.
         details (list[ErrorDetail] | Unset): Field-level validation problems, when applicable.
-        failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️, owner ruling
-            2026-09-03: when an AI call fails, tell the customer whether the **provider** is down or whether **their own**
-            account with that provider needs attention, and link that provider's own status board in a new tab.
+        failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️, when an AI call
+            fails, tell the customer whether the **provider** is down or whether **their own** account with that provider
+            needs attention, and link that provider's own status board in a new tab.
 
             ⛔⛔ The vendor is named only when the CUSTOMER chose it — an AI provider they may hold the key for, their Stripe,
             their Xero, their own mail server. The suppliers *we* chose (hosting, compute, CDN, network) are never named:
@@ -44,10 +44,10 @@ class ErrorError:
             has the reader's locale renders it.19 ("no hardcoded user-facing strings", "no English-only anything ever
             ships").
 
-            ⭐ The seam is §57's, reused rather than reinvented: the engine decides a key plus parameters and the client
-            renders `t(key, params)` from its own catalogue, exactly as it already does for `VendorFailure.message_key`. The
-            engine does not know the reader's locale — a refusal is raised deep in a service, sometimes inside a Temporal
-            activity with no request at all — so it must not try to translate.
+            ⭐ The seam is, reused rather than reinvented: the engine decides a key plus parameters and the client renders
+            `t(key, params)` from its own catalogue, exactly as it already does for `VendorFailure.message_key`. The engine
+            does not know the reader's locale — a refusal is raised deep in a service, sometimes inside a Temporal activity
+            with no request at all — so it must not try to translate.
 
             ⛔ A key this client does not carry falls back to the envelope's English `message` rather than rendering raw,
             which is why a new engine key can never put `refusal.compute.someNewThing` on a customer's screen.
@@ -56,10 +56,9 @@ class ErrorError:
             crypto invoice `payOrder` opens; read its total and tax from `getOrder`. Closing the step without paying may be
             reported with `reportOrderPaymentStepAbandoned`.
         credits_offer (CreditsOffer | Unset): The priced offer to run ONE paused AI action on Zinn® credits instead of
-            the customer's broken own key (owner ruling P4-090: pause, explain, offer with the cost shown; never spend
-            without a yes).
-        dependants (ConnectionDependants | Unset): What disconnecting a connected account would affect (P4-091). No list
-            is capped.
+            the customer's broken own key (pause, explain, offer with the cost shown; never spend without a yes).
+        dependants (ConnectionDependants | Unset): What disconnecting a connected account would affect. No list is
+            capped.
     """
 
     code: str

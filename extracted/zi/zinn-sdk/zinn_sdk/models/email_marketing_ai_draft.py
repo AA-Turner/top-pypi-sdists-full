@@ -16,7 +16,7 @@ class EmailMarketingAiDraft:
         subject_a (str):
         subject_b (str): A second subject line for an A/B test.
         preheader (str):
-        html (str): The body
+        html (str): The body, sanitised to p, h2, h3, lists, links, strong, em and br.
         model (str):
     """
 

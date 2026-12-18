@@ -29,10 +29,10 @@ class SiteFileResult:
         content (str | Unset):
         bytes_ (int | Unset):
         sha256 (str | Unset):
-        backup (str | Unset): Where the previous file was copied
+        backup (str | Unset): Where the previous file was copied, on a write.
         versions (list[SiteFileResultVersionsItem] | Unset): The saved previous versions of one file, newest first
             (`listSiteFileVersions`).
-        mode (str | Unset): The permission now on disk
+        mode (str | Unset): The permission now on disk, after a `putSiteFileMode`.
         version (str | Unset): The version a delete removed.
         restored_from (str | Unset): The version a restore put back.
     """

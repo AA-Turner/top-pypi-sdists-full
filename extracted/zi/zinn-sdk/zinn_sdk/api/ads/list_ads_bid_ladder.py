@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsBidLadderResponse200]:
-    """Every campaign's bid-strategy step, verdict, figures and learning freeze (za-183).
+    """Every campaign's bid-strategy step, verdict, figures and learning freeze.
 
      Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit — never a
     network call in the request. The ladder is clicks → Maximise conversions → target CPA (or target
@@ -115,7 +115,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsBidLadderResponse200 | None:
-    """Every campaign's bid-strategy step, verdict, figures and learning freeze (za-183).
+    """Every campaign's bid-strategy step, verdict, figures and learning freeze.
 
      Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit — never a
     network call in the request. The ladder is clicks → Maximise conversions → target CPA (or target
@@ -149,7 +149,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsBidLadderResponse200]:
-    """Every campaign's bid-strategy step, verdict, figures and learning freeze (za-183).
+    """Every campaign's bid-strategy step, verdict, figures and learning freeze.
 
      Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit — never a
     network call in the request. The ladder is clicks → Maximise conversions → target CPA (or target
@@ -186,7 +186,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsBidLadderResponse200 | None:
-    """Every campaign's bid-strategy step, verdict, figures and learning freeze (za-183).
+    """Every campaign's bid-strategy step, verdict, figures and learning freeze.
 
      Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit — never a
     network call in the request. The ladder is clicks → Maximise conversions → target CPA (or target

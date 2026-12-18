@@ -87,7 +87,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | UndoAdsRuleRunResponse202]:
-    """Undo every change one run made, within 30 days (za-196).
+    """Undo every change one run made, within 30 days.
 
      Gated on `ads.manage`; audit action `ads.rule_undo_run`. Each applied change of the run that can
     still be undone (30 days) is put back by the undo workflow; `count` is how many were started. `422
@@ -126,7 +126,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | UndoAdsRuleRunResponse202 | None:
-    """Undo every change one run made, within 30 days (za-196).
+    """Undo every change one run made, within 30 days.
 
      Gated on `ads.manage`; audit action `ads.rule_undo_run`. Each applied change of the run that can
     still be undone (30 days) is put back by the undo workflow; `count` is how many were started. `422
@@ -160,7 +160,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | UndoAdsRuleRunResponse202]:
-    """Undo every change one run made, within 30 days (za-196).
+    """Undo every change one run made, within 30 days.
 
      Gated on `ads.manage`; audit action `ads.rule_undo_run`. Each applied change of the run that can
     still be undone (30 days) is put back by the undo workflow; `count` is how many were started. `422
@@ -197,7 +197,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | UndoAdsRuleRunResponse202 | None:
-    """Undo every change one run made, within 30 days (za-196).
+    """Undo every change one run made, within 30 days.
 
      Gated on `ads.manage`; audit action `ads.rule_undo_run`. Each applied change of the run that can
     still be undone (30 days) is put back by the undo workflow; `count` is how many were started. `422

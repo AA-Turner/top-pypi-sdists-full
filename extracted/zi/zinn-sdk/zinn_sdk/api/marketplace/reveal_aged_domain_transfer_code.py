@@ -68,10 +68,10 @@ def sync_detailed(
 ) -> Response[Error | RevealAgedDomainTransferCodeResponse200]:
     """The transfer code of an aged domain I asked to receive as a code.
 
-     AGEDORDER r3 (owner 2026-12-14). Only for an order of the caller's org whose destination is `code`
-    and whose code staff have entered; `404` otherwise (including another org's order). A POST that
-    reads, like `POST /v1/domains/{domainId}/auth-code`: never cached or prefetched. Requires
-    `domains.dns.manage`. Audit-logged (`marketplace.aged_domain_code_read`, never the code).
+     AGEDORDER r3. Only for an order of the caller's org whose destination is `code` and whose code staff
+    have entered; `404` otherwise (including another org's order). A POST that reads, like `POST
+    /v1/domains/{domainId}/auth-code`: never cached or prefetched. Requires `domains.dns.manage`. Audit-
+    logged (`marketplace.aged_domain_code_read`, never the code).
 
     Args:
         order_id (UUID):
@@ -102,10 +102,10 @@ def sync(
 ) -> Error | RevealAgedDomainTransferCodeResponse200 | None:
     """The transfer code of an aged domain I asked to receive as a code.
 
-     AGEDORDER r3 (owner 2026-12-14). Only for an order of the caller's org whose destination is `code`
-    and whose code staff have entered; `404` otherwise (including another org's order). A POST that
-    reads, like `POST /v1/domains/{domainId}/auth-code`: never cached or prefetched. Requires
-    `domains.dns.manage`. Audit-logged (`marketplace.aged_domain_code_read`, never the code).
+     AGEDORDER r3. Only for an order of the caller's org whose destination is `code` and whose code staff
+    have entered; `404` otherwise (including another org's order). A POST that reads, like `POST
+    /v1/domains/{domainId}/auth-code`: never cached or prefetched. Requires `domains.dns.manage`. Audit-
+    logged (`marketplace.aged_domain_code_read`, never the code).
 
     Args:
         order_id (UUID):
@@ -131,10 +131,10 @@ async def asyncio_detailed(
 ) -> Response[Error | RevealAgedDomainTransferCodeResponse200]:
     """The transfer code of an aged domain I asked to receive as a code.
 
-     AGEDORDER r3 (owner 2026-12-14). Only for an order of the caller's org whose destination is `code`
-    and whose code staff have entered; `404` otherwise (including another org's order). A POST that
-    reads, like `POST /v1/domains/{domainId}/auth-code`: never cached or prefetched. Requires
-    `domains.dns.manage`. Audit-logged (`marketplace.aged_domain_code_read`, never the code).
+     AGEDORDER r3. Only for an order of the caller's org whose destination is `code` and whose code staff
+    have entered; `404` otherwise (including another org's order). A POST that reads, like `POST
+    /v1/domains/{domainId}/auth-code`: never cached or prefetched. Requires `domains.dns.manage`. Audit-
+    logged (`marketplace.aged_domain_code_read`, never the code).
 
     Args:
         order_id (UUID):
@@ -163,10 +163,10 @@ async def asyncio(
 ) -> Error | RevealAgedDomainTransferCodeResponse200 | None:
     """The transfer code of an aged domain I asked to receive as a code.
 
-     AGEDORDER r3 (owner 2026-12-14). Only for an order of the caller's org whose destination is `code`
-    and whose code staff have entered; `404` otherwise (including another org's order). A POST that
-    reads, like `POST /v1/domains/{domainId}/auth-code`: never cached or prefetched. Requires
-    `domains.dns.manage`. Audit-logged (`marketplace.aged_domain_code_read`, never the code).
+     AGEDORDER r3. Only for an order of the caller's org whose destination is `code` and whose code staff
+    have entered; `404` otherwise (including another org's order). A POST that reads, like `POST
+    /v1/domains/{domainId}/auth-code`: never cached or prefetched. Requires `domains.dns.manage`. Audit-
+    logged (`marketplace.aged_domain_code_read`, never the code).
 
     Args:
         order_id (UUID):

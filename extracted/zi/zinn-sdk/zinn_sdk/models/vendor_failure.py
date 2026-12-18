@@ -15,9 +15,9 @@ T = TypeVar("T", bound="VendorFailure")
 
 @_attrs_define
 class VendorFailure:
-    """One vendor failure, in the shape every AI surface renders. ⚖️, owner ruling 2026-09-03: when an AI call fails, tell
-    the customer whether the **provider** is down or whether **their own** account with that provider needs attention,
-    and link that provider's own status board in a new tab.
+    """One vendor failure, in the shape every AI surface renders. ⚖️, when an AI call fails, tell the customer whether the
+    **provider** is down or whether **their own** account with that provider needs attention, and link that provider's
+    own status board in a new tab.
 
     ⛔⛔ The vendor is named only when the CUSTOMER chose it — an AI provider they may hold the key for, their Stripe,
     their Xero, their own mail server. The suppliers *we* chose (hosting, compute, CDN, network) are never named: the
@@ -37,13 +37,13 @@ class VendorFailure:
 
                 `our_fault` is everything else **including everything unclassified**. ⛔⛔ An unclassified failure is never
                 reported as an outage: a 500 from our own code and a vendor outage look identical to a naive handler, and
-                guessing "outage" blames a third party for our bug — the exact reverse of what §57 exists for.
+                guessing "outage" blames a third party for our bug — the exact reverse of what exists for.
             code (str): The narrower machine code, so a client can still tell a rate limit from a 5xx inside
                 `provider_outage`. Open vocabulary: an unrecognised value renders through the `class`'s generic sentence rather
                 than failing.
             message_key (str): A stable i18n key the client renders from its own catalogues. ⛔ Never an English sentence —
-                an engine-authored sentence in a JSON body is the hardcoded user-facing string §2.7 forbids. `vendor_name` is
-                interpolated into it and is itself **not** translated, being a proper noun. Example: aiError.providerOutage.
+                an engine-authored sentence in a JSON body is the hardcoded user-facing string our policy forbids. `vendor_name`
+                is interpolated into it and is itself **not** translated, being a proper noun. Example: aiError.providerOutage.
             tone (VendorFailureTone): How the surface should paint it, and it is a correctness property rather than
                 decoration. A refusal is not always bad news — a board AI function that reports nothing is blocked arrives down
                 the refusal path with the good answer, and painting it amber teaches a customer that good news looks like a

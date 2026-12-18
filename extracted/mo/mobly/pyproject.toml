@@ -4,10 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mobly"
-version = "1.13.1"
+version = "1.14"
 description = "Automation framework for special end-to-end test cases"
-requires-python = ">=3.11"
-dependencies = [ "portpicker", "pywin32; platform_system == \"Windows\"", "pyyaml",]
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [ "pywin32; platform_system == \"Windows\"", "pyyaml",]
 
 [[project.maintainers]]
 name = "Ang Li"
@@ -18,10 +19,10 @@ text = "Apache2.0"
 
 [project.urls]
 Homepage = "https://github.com/google/mobly"
-Download = "https://github.com/google/mobly/tarball/1.13.1"
+Download = "https://github.com/google/mobly/tarball/1.14"
 
 [project.optional-dependencies]
-testing = [ "mock", "pytest", "pytz",]
+testing = [ "pytest",]
 
 [tool.setuptools]
 include-package-data = false
@@ -40,5 +41,5 @@ python_files = [ "*_test.py",]
 testpaths = [ "tests/mobly",]
 
 [tool.setuptools.packages.find]
-exclude = [ "tests",]
+include = [ "mobly", "mobly.*",]
 namespaces = false

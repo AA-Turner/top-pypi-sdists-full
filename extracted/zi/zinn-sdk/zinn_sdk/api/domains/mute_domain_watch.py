@@ -84,9 +84,7 @@ def sync_detailed(
 ) -> Response[DomainWatch | Error]:
     """Silence a watched domain's alerts without removing it.
 
-     ⚖️ Owner 2026-08-30: *"can be removed at anytime or silenced at least."*
-
-    ⛔ A muted watch is **still checked** and its history still recorded — only its notifications are
+     ⛔ A muted watch is **still checked** and its history still recorded — only its notifications are
     suppressed. Skipping the read would leave a hole, so un-muting would produce a burst of "changes"
     that are simply everything that happened while nobody was listening.
 
@@ -124,9 +122,7 @@ def sync(
 ) -> DomainWatch | Error | None:
     """Silence a watched domain's alerts without removing it.
 
-     ⚖️ Owner 2026-08-30: *"can be removed at anytime or silenced at least."*
-
-    ⛔ A muted watch is **still checked** and its history still recorded — only its notifications are
+     ⛔ A muted watch is **still checked** and its history still recorded — only its notifications are
     suppressed. Skipping the read would leave a hole, so un-muting would produce a burst of "changes"
     that are simply everything that happened while nobody was listening.
 
@@ -159,9 +155,7 @@ async def asyncio_detailed(
 ) -> Response[DomainWatch | Error]:
     """Silence a watched domain's alerts without removing it.
 
-     ⚖️ Owner 2026-08-30: *"can be removed at anytime or silenced at least."*
-
-    ⛔ A muted watch is **still checked** and its history still recorded — only its notifications are
+     ⛔ A muted watch is **still checked** and its history still recorded — only its notifications are
     suppressed. Skipping the read would leave a hole, so un-muting would produce a burst of "changes"
     that are simply everything that happened while nobody was listening.
 
@@ -197,9 +191,7 @@ async def asyncio(
 ) -> DomainWatch | Error | None:
     """Silence a watched domain's alerts without removing it.
 
-     ⚖️ Owner 2026-08-30: *"can be removed at anytime or silenced at least."*
-
-    ⛔ A muted watch is **still checked** and its history still recorded — only its notifications are
+     ⛔ A muted watch is **still checked** and its history still recorded — only its notifications are
     suppressed. Skipping the read would leave a hole, so un-muting would produce a burst of "changes"
     that are simply everything that happened while nobody was listening.
 

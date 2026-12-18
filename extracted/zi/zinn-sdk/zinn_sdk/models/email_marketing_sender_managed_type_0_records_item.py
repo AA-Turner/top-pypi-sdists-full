@@ -27,8 +27,8 @@ class EmailMarketingSenderManagedType0RecordsItem:
         purpose (str): ownership, spf, dkim, dmarc, return_path, or the provider's own label.
         required (bool):
         status (EmailMarketingSenderManagedType0RecordsItemStatus | Unset): This record's own state where the provider
-            reports one (P5-016: the EU route reports DKIM and the bounce domain separately). Absent or null = not reported
-            on its own; the domain `status` covers it.
+            reports one (: the EU route reports DKIM and the bounce domain separately). Absent or null = not reported on its
+            own; the domain `status` covers it.
     """
 
     name: str

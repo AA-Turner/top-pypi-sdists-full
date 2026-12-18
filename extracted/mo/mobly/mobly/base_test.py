@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import collections
 import contextlib
 import copy
 import functools
@@ -34,8 +33,8 @@ TEST_CASE_TOKEN = '[Test]'
 RESULT_LINE_TEMPLATE = TEST_CASE_TOKEN + ' %s %s'
 TEST_SELECTOR_REGEX_PREFIX = 're:'
 
-TEST_STAGE_BEGIN_LOG_TEMPLATE = '[{parent_token}]#{child_token} >>> BEGIN >>>'
-TEST_STAGE_END_LOG_TEMPLATE = '[{parent_token}]#{child_token} <<< END <<<'
+TEST_STAGE_BEGIN_LOG_TEMPLATE = '[%s]#%s >>> BEGIN >>>'
+TEST_STAGE_END_LOG_TEMPLATE = '[%s]#%s <<< END <<<'
 
 # Names of execution stages, in the order they happen during test runs.
 STAGE_NAME_PRE_RUN = 'pre_run'
@@ -45,36 +44,48 @@ STAGE_NAME_TEARDOWN_TEST = 'teardown_test'
 STAGE_NAME_TEARDOWN_CLASS = 'teardown_class'
 STAGE_NAME_CLEAN_UP = 'clean_up'
 
+# Exceptions that must never be swallowed by the test lifecycle: they signal
+# that the whole process should stop, not that a test errored. Every other
+# BaseException subclass (e.g. asyncio.CancelledError, BaseExceptionGroup) is
+# recorded as a test error so that the remaining tests still run, consistent
+# with unittest and pytest.
+_UNCATCHABLE_EXCEPTIONS = (KeyboardInterrupt, SystemExit, GeneratorExit)
+
 # Attribute names
 ATTR_REPEAT_CNT = '_repeat_count'
+ATTR_REPEAT_CNT_KEY = '_repeat_count_key'
 ATTR_MAX_RETRY_CNT = '_max_retry_count'
+ATTR_MAX_RETRY_CNT_KEY = '_max_retry_count_key'
 ATTR_MAX_CONSEC_ERROR = '_max_consecutive_error'
+ATTR_MAX_CONSEC_ERROR_KEY = '_max_consecutive_error_key'
 
 
 class Error(Exception):
   """Raised for exceptions that occurred in BaseTestClass."""
 
 
-def repeat(count, max_consecutive_error=None):
+def repeat(
+    count: int,
+    max_consecutive_error: int | None = None,
+    *,
+    count_key: str | None = None,
+    max_consecutive_error_key: str | None = None,
+):
   """Decorator for repeating a test case multiple times.
 
   The BaseTestClass will execute the test cases annotated with this decorator
-  the specified number of time.
-
-  This decorator only stores the information needed for the repeat. It does not
-  execute the repeat.
+  the specified number of times.
 
   Args:
-    count: int, the total number of times to execute the decorated test case.
-    max_consecutive_error: int, the maximum number of consecutively failed
-      iterations allowed. If reached, the remaining iterations is abandoned.
-      By default this is not enabled.
+    count: int, default number of times to execute the decorated test case.
+    max_consecutive_error: int, maximum number of consecutively failed
+      iterations allowed. If reached, remaining iterations are abandoned.
+    count_key: str, optional user_params key to override `count` at runtime.
+    max_consecutive_error_key: str, optional user_params key to override
+      `max_consecutive_error` at runtime.
 
   Returns:
     The wrapped test function.
-
-  Raises:
-    ValueError, if the user input is invalid.
   """
   if count <= 1:
     raise ValueError(
@@ -84,12 +95,14 @@ def repeat(count, max_consecutive_error=None):
   if max_consecutive_error is not None and max_consecutive_error > count:
     raise ValueError(
         f'The `max_consecutive_error` ({max_consecutive_error}) for `repeat` '
-        f'must be smaller than `count` ({count}).'
+        f'must be <= `count` ({count}).'
     )
 
   def _outer_decorator(func):
     setattr(func, ATTR_REPEAT_CNT, count)
+    setattr(func, ATTR_REPEAT_CNT_KEY, count_key)
     setattr(func, ATTR_MAX_CONSEC_ERROR, max_consecutive_error)
+    setattr(func, ATTR_MAX_CONSEC_ERROR_KEY, max_consecutive_error_key)
 
     @functools.wraps(func)
     def _wrapper(*args):
@@ -100,25 +113,18 @@ def repeat(count, max_consecutive_error=None):
   return _outer_decorator
 
 
-def retry(max_count):
+def retry(max_count: int, *, max_count_key: str | None = None):
   """Decorator for retrying a test case until it passes.
 
   The BaseTestClass will keep executing the test cases annotated with this
-  decorator until the test passes, or the maxinum number of iterations have
-  been met.
-
-  This decorator only stores the information needed for the retry. It does not
-  execute the retry.
+  decorator until the test passes or maximum iterations have been met.
 
   Args:
-    max_count: int, the maximum number of times to execute the decorated test
-      case.
+    max_count: int, default maximum number of iterations.
+    max_count_key: str, optional user_params key to override `max_count`.
 
   Returns:
     The wrapped test function.
-
-  Raises:
-    ValueError, if the user input is invalid.
   """
   if max_count <= 1:
     raise ValueError(
@@ -127,6 +133,7 @@ def retry(max_count):
 
   def _outer_decorator(func):
     setattr(func, ATTR_MAX_RETRY_CNT, max_count)
+    setattr(func, ATTR_MAX_RETRY_CNT_KEY, max_count_key)
 
     @functools.wraps(func)
     def _wrapper(*args):
@@ -165,8 +172,6 @@ class BaseTestClass:
       executions. This includes the test summary and Mobly log files.
     log_path: string, storage path for files specific to a single test
       class execution.
-    test_bed_name: [Deprecated, use 'testbed_name' instead]
-      string, the name of the test bed used by a test run.
     testbed_name: string, the name of the test bed used by a test run.
     user_params: dict, custom parameters from user, to be consumed by
       the test logic.
@@ -194,23 +199,18 @@ class BaseTestClass:
     self.tests = []
     class_identifier = self.__class__.__name__
     if configs.test_class_name_suffix:
-      class_identifier = '%s_%s' % (
-          class_identifier,
-          configs.test_class_name_suffix,
-      )
+      class_identifier = f'{class_identifier}_{configs.test_class_name_suffix}'
     if self.TAG is None:
       self.TAG = class_identifier
     # Set params.
     self.root_output_path = configs.log_path
     self.log_path = os.path.join(self.root_output_path, class_identifier)
     utils.create_dir(self.log_path)
-    # Deprecated, use 'testbed_name'
-    self.test_bed_name = configs.test_bed_name
     self.testbed_name = configs.testbed_name
     self.user_params = configs.user_params
     self.results = records.TestResult()
     self.summary_writer = configs.summary_writer
-    self._generated_test_table = collections.OrderedDict()
+    self._generated_test_table = {}
     self._controller_manager = controller_manager.ControllerManager(
         class_name=self.TAG, controller_configs=configs.controller_configs
     )
@@ -256,7 +256,7 @@ class BaseTestClass:
         continue
       if name not in self.user_params:
         raise Error(
-            'Missing required user param "%s" in test configuration.' % name
+            f'Missing required user param "{name}" in test configuration.'
         )
       setattr(self, name, self.user_params[name])
     for name in opt_param_names:
@@ -277,6 +277,11 @@ class BaseTestClass:
     module needs to have the following members:
 
     .. code-block:: python
+
+      MOBLY_CONTROLLER_CONFIG_NAME = 'MyController'
+        [Required] The key under which this controller's configs are
+        listed in the test bed config, e.g. 'AndroidDevice'. Only used
+        to look up the configs passed to `create`.
 
       def create(configs):
         [Required] Creates controller objects from configurations.
@@ -367,18 +372,39 @@ class BaseTestClass:
     self.current_test_info = runtime_test_info.RuntimeTestInfo(
         stage_name, self.log_path, record
     )
+    expects.recorder.reset_internal_states(record)
     try:
       with self._log_test_stage(stage_name):
         self.pre_run()
+      if expects.recorder.has_error:
+        self._record_class_error(record)
+        return False
       return True
-    except Exception as e:
+    except _UNCATCHABLE_EXCEPTIONS:
+      raise
+    except BaseException as e:  # pylint: disable=broad-except
       logging.exception('%s failed for %s.', stage_name, self.TAG)
-      record.test_error(e)
+      self._record_class_error(record, e)
+      return False
+
+  def _record_class_error(self, record, e=None, exec_on_fail=False):
+    """Finalizes a class-level error record and writes it to results/summary.
+
+    Args:
+      record: A TestResultRecord object for the class stage.
+      e: Optional exception that caused the failure.
+      exec_on_fail: bool, whether to execute `_on_fail` procedure.
+    """
+    record.test_error(e)
+    record.update_record()
+    try:
+      if exec_on_fail:
+        self._exec_procedure_func(self._on_fail, record)
+    finally:
       self.results.add_class_error(record)
       self.summary_writer.dump(
           record.to_dict(), records.TestSummaryEntryType.RECORD
       )
-      return False
 
   def pre_run(self):
     """Preprocesses that need to be done before setup_class.
@@ -412,27 +438,17 @@ class BaseTestClass:
     except signals.TestAbortSignal:
       # Throw abort signals to outer try block for handling.
       raise
-    except Exception as e:
+    except _UNCATCHABLE_EXCEPTIONS:
+      raise
+    except BaseException as e:  # pylint: disable=broad-except
       # Setup class failed for unknown reasons.
       # Fail the class and skip all tests.
       logging.exception('Error in %s#setup_class.', self.TAG)
-      class_record.test_error(e)
-      self.results.add_class_error(class_record)
-      self._exec_procedure_func(self._on_fail, class_record)
-      class_record.update_record()
-      self.summary_writer.dump(
-          class_record.to_dict(), records.TestSummaryEntryType.RECORD
-      )
+      self._record_class_error(class_record, e, exec_on_fail=True)
       self._skip_remaining_tests(e)
       return self.results
     if expects.recorder.has_error:
-      self._exec_procedure_func(self._on_fail, class_record)
-      class_record.test_error()
-      class_record.update_record()
-      self.summary_writer.dump(
-          class_record.to_dict(), records.TestSummaryEntryType.RECORD
-      )
-      self.results.add_class_error(class_record)
+      self._record_class_error(class_record, exec_on_fail=True)
       self._skip_remaining_tests(class_record.termination_signal.exception)
       return self.results
 
@@ -464,22 +480,14 @@ class BaseTestClass:
     except signals.TestAbortAll as e:
       setattr(e, 'results', self.results)
       raise
-    except Exception as e:
+    except _UNCATCHABLE_EXCEPTIONS:
+      raise
+    except BaseException as e:  # pylint: disable=broad-except
       logging.exception('Error encountered in %s.', stage_name)
-      record.test_error(e)
-      record.update_record()
-      self.results.add_class_error(record)
-      self.summary_writer.dump(
-          record.to_dict(), records.TestSummaryEntryType.RECORD
-      )
+      self._record_class_error(record, e)
     else:
       if expects.recorder.has_error:
-        record.test_error()
-        record.update_record()
-        self.results.add_class_error(record)
-        self.summary_writer.dump(
-            record.to_dict(), records.TestSummaryEntryType.RECORD
-        )
+        self._record_class_error(record)
     finally:
       self._clean_up()
 
@@ -508,19 +516,11 @@ class BaseTestClass:
     # reference tag as the parent token instead.
     if parent_token == stage_name:
       parent_token = self.TAG
-    logging.debug(
-        TEST_STAGE_BEGIN_LOG_TEMPLATE.format(
-            parent_token=parent_token, child_token=stage_name
-        )
-    )
+    logging.debug(TEST_STAGE_BEGIN_LOG_TEMPLATE, parent_token, stage_name)
     try:
       yield
     finally:
-      logging.debug(
-          TEST_STAGE_END_LOG_TEMPLATE.format(
-              parent_token=parent_token, child_token=stage_name
-          )
-      )
+      logging.debug(TEST_STAGE_END_LOG_TEMPLATE, parent_token, stage_name)
 
   def _setup_test(self, test_name):
     """Proxy function to guarantee the base implementation of setup_test is
@@ -528,6 +528,14 @@ class BaseTestClass:
     """
     with self._log_test_stage(STAGE_NAME_SETUP_TEST):
       self.setup_test()
+
+  def _exec_setup_test(self, test_name):
+    """Executes _setup_test and converts TestFailure into TestError."""
+    try:
+      self._setup_test(test_name)
+    except signals.TestFailure as e:
+      _, _, traceback = sys.exc_info()
+      raise signals.TestError(e.details, e.extras).with_traceback(traceback)
 
   def setup_test(self):
     """Setup function that will be called every time before executing each
@@ -544,6 +552,51 @@ class BaseTestClass:
     """
     with self._log_test_stage(STAGE_NAME_TEARDOWN_TEST):
       self.teardown_test()
+
+  def _exec_teardown_test(self, test_name, tr_record, abort_signal):
+    """Runs teardown_test after the test's own outcome has been recorded.
+
+    Anything raised by teardown_test is added to the record without
+    overwriting the result of the test body.
+
+    Args:
+      test_name: string, name of the test.
+      tr_record: records.TestResultRecord, the record of the test.
+      abort_signal: signals.TestAbortSignal or None, an abort raised by the
+        test body that still needs to be re-raised.
+
+    Returns:
+      The abort signal to re-raise once the record is finalized, or None. An
+      abort from teardown_test can escalate a pending TestAbortClass to
+      TestAbortAll but never downgrades or replaces a pending abort.
+    """
+    tr_record.update_record()
+    test_failed = tr_record.result in (
+        records.TestResultEnums.TEST_RESULT_FAIL,
+        records.TestResultEnums.TEST_RESULT_ERROR,
+    )
+    try:
+      self._teardown_test(test_name)
+    except signals.TestAbortSignal as e:
+      if test_failed:
+        tr_record.add_error(STAGE_NAME_TEARDOWN_TEST, e)
+      else:
+        tr_record.test_fail(e)
+      if abort_signal is None or (
+          isinstance(e, signals.TestAbortAll)
+          and not isinstance(abort_signal, signals.TestAbortAll)
+      ):
+        abort_signal = e
+    except _UNCATCHABLE_EXCEPTIONS:
+      raise
+    except BaseException as e:  # pylint: disable=broad-except
+      logging.exception(
+          'Exception occurred in %s of %s.',
+          STAGE_NAME_TEARDOWN_TEST,
+          self.current_test_info.name,
+      )
+      tr_record.add_error(STAGE_NAME_TEARDOWN_TEST, e)
+    return abort_signal
 
   def teardown_test(self):
     """Teardown function that will be called every time a test method has
@@ -648,7 +701,9 @@ class BaseTestClass:
         func(copy.deepcopy(tr_record))
       except signals.TestAbortSignal:
         raise
-      except Exception as e:
+      except _UNCATCHABLE_EXCEPTIONS:
+        raise
+      except BaseException as e:  # pylint: disable=broad-except
         logging.exception(
             'Exception happened when executing %s for %s.',
             procedure_name,
@@ -702,7 +757,6 @@ class BaseTestClass:
     for i in range(max_count - 1):
       retry_name = f'{test_name}_retry_{i+1}'
       new_record = records.TestResultRecord(retry_name, self.TAG)
-      new_record.retry_parent = previous_record
       new_record.parent = (previous_record, records.TestParentType.RETRY)
       previous_record = self.exec_one_test(retry_name, test_method, new_record)
       if not should_retry(previous_record):
@@ -789,88 +843,76 @@ class BaseTestClass:
     )
     expects.recorder.reset_internal_states(tr_record)
     logging.info('%s %s', TEST_CASE_TOKEN, test_name)
-    # Did teardown_test throw an error.
-    teardown_test_failed = False
+    abort_signal = None
     try:
       try:
-        try:
-          self._setup_test(test_name)
-        except signals.TestFailure as e:
-          _, _, traceback = sys.exc_info()
-          raise signals.TestError(e.details, e.extras).with_traceback(traceback)
+        self._exec_setup_test(test_name)
         test_method()
-      except (signals.TestPass, signals.TestAbortSignal, signals.TestSkip):
-        raise
-      except Exception:
+      except (signals.TestFailure, AssertionError) as e:
+        # Log the failure with its traceback so the test log is enough to
+        # debug the failure without opening test_summary.yaml.
         logging.exception(
             'Exception occurred in %s.', self.current_test_info.name
         )
+        tr_record.test_fail(e)
+      except signals.TestSkip as e:
+        # Test skipped.
+        tr_record.test_skip(e)
+      except signals.TestAbortSignal as e:
+        # Record the abort now; re-raise it after teardown_test and the
+        # record are done so neither can overwrite the test's outcome.
+        tr_record.test_fail(e)
+        abort_signal = e
+      except signals.TestPass as e:
+        # Explicit test pass.
+        tr_record.test_pass(e)
+      except _UNCATCHABLE_EXCEPTIONS:
         raise
-      finally:
-        before_count = expects.recorder.error_count
-        try:
-          self._teardown_test(test_name)
-        except signals.TestAbortSignal:
-          raise
-        except Exception as e:
-          logging.exception(
-              'Exception occurred in %s of %s.',
-              STAGE_NAME_TEARDOWN_TEST,
-              self.current_test_info.name,
-          )
-          tr_record.test_error()
-          tr_record.add_error(STAGE_NAME_TEARDOWN_TEST, e)
-          teardown_test_failed = True
+      except BaseException as e:  # pylint: disable=broad-except
+        # Exception happened during test.
+        logging.exception(
+            'Exception occurred in %s.', self.current_test_info.name
+        )
+        tr_record.test_error(e)
+      else:
+        # No exception is thrown from test, if `expects` has
+        # error, the test should fail with the first error in `expects`.
+        if expects.recorder.has_error:
+          tr_record.test_fail()
+        # Otherwise the test passed.
         else:
-          # Check if anything failed by `expects`.
-          if before_count < expects.recorder.error_count:
-            tr_record.test_error()
-            teardown_test_failed = True
-    except (signals.TestFailure, AssertionError) as e:
-      tr_record.test_fail(e)
-    except signals.TestSkip as e:
-      # Test skipped.
-      tr_record.test_skip(e)
-    except signals.TestAbortSignal as e:
-      # Abort signals, pass along.
-      tr_record.test_fail(e)
-      raise
-    except signals.TestPass as e:
-      # Explicit test pass.
-      tr_record.test_pass(e)
-    except Exception as e:
-      # Exception happened during test.
-      tr_record.test_error(e)
-    else:
-      # No exception is thrown from test and teardown, if `expects` has
-      # error, the test should fail with the first error in `expects`.
-      if expects.recorder.has_error and not teardown_test_failed:
-        tr_record.test_fail()
-      # Otherwise the test passed.
-      elif not teardown_test_failed:
-        tr_record.test_pass()
-    finally:
-      tr_record.update_record()
-      try:
-        if tr_record.result in (
-            records.TestResultEnums.TEST_RESULT_ERROR,
-            records.TestResultEnums.TEST_RESULT_FAIL,
-        ):
-          self._exec_procedure_func(self._on_fail, tr_record)
-        elif tr_record.result == records.TestResultEnums.TEST_RESULT_PASS:
-          self._exec_procedure_func(self._on_pass, tr_record)
-        elif tr_record.result == records.TestResultEnums.TEST_RESULT_SKIP:
-          self._exec_procedure_func(self._on_skip, tr_record)
+          tr_record.test_pass()
       finally:
-        logging.info(
-            RESULT_LINE_TEMPLATE, tr_record.test_name, tr_record.result
+        abort_signal = self._exec_teardown_test(
+            test_name, tr_record, abort_signal
         )
-        self.results.add_record(tr_record)
-        self.summary_writer.dump(
-            tr_record.to_dict(), records.TestSummaryEntryType.RECORD
-        )
-        self.current_test_info = None
+    finally:
+      self._exec_procedure_and_finalize_record(tr_record)
+    if abort_signal:
+      raise abort_signal
     return tr_record
+
+  def _exec_procedure_and_finalize_record(self, tr_record):
+    """Executes the on_* procedure for a test and finalizes its record."""
+    tr_record.end_time = utils.get_current_epoch_time()
+    tr_record.update_record()
+    try:
+      if tr_record.result in (
+          records.TestResultEnums.TEST_RESULT_ERROR,
+          records.TestResultEnums.TEST_RESULT_FAIL,
+      ):
+        self._exec_procedure_func(self._on_fail, tr_record)
+      elif tr_record.result == records.TestResultEnums.TEST_RESULT_PASS:
+        self._exec_procedure_func(self._on_pass, tr_record)
+      elif tr_record.result == records.TestResultEnums.TEST_RESULT_SKIP:
+        self._exec_procedure_func(self._on_skip, tr_record)
+    finally:
+      logging.info(RESULT_LINE_TEMPLATE, tr_record.test_name, tr_record.result)
+      self.results.add_record(tr_record)
+      self.summary_writer.dump(
+          tr_record.to_dict(), records.TestSummaryEntryType.RECORD
+      )
+      self.current_test_info = None
 
   def _assert_function_names_in_stack(self, expected_func_names):
     """Asserts that the current stack contains any of the given function names."""
@@ -909,14 +951,18 @@ class BaseTestClass:
         is the corresponding UID.
     """
     self._assert_function_names_in_stack([STAGE_NAME_PRE_RUN])
-    root_msg = 'During test generation of "%s":' % test_logic.__name__
+    root_msg = f'During test generation of "{test_logic.__name__}":'
+    # Compute the set of existing test names once, instead of re-scanning the
+    # class MRO for every arg set. Names generated in this call are added to
+    # the set as we go so duplicates within the same call are still caught.
+    existing_test_names = set(self.get_existing_test_names())
     for args in arg_sets:
       test_name = name_func(*args)
-      if test_name in self.get_existing_test_names():
+      if test_name in existing_test_names:
         raise Error(
-            '%s Test name "%s" already exists, cannot be duplicated!'
-            % (root_msg, test_name)
+            f'{root_msg} Test name "{test_name}" already exists, cannot be duplicated!'
         )
+      existing_test_names.add(test_name)
       test_func = functools.partial(test_logic, *args)
       # If the `test_logic` method is decorated by `retry` or `repeat`
       # decorators, copy the attributes added by the decorators to the
@@ -924,8 +970,11 @@ class BaseTestClass:
       # also have the retry/repeat behavior.
       for attr_name in (
           ATTR_MAX_RETRY_CNT,
+          ATTR_MAX_RETRY_CNT_KEY,
           ATTR_MAX_CONSEC_ERROR,
+          ATTR_MAX_CONSEC_ERROR_KEY,
           ATTR_REPEAT_CNT,
+          ATTR_REPEAT_CNT_KEY,
       ):
         attr = getattr(test_logic, attr_name, None)
         if attr is not None:
@@ -955,10 +1004,25 @@ class BaseTestClass:
       return func(*args)
     except signals.TestAbortAll:
       raise
-    except Exception:
+    except _UNCATCHABLE_EXCEPTIONS:
+      raise
+    except BaseException:  # pylint: disable=broad-except
       logging.exception(
           'Exception happened when executing %s in %s.', func.__name__, self.TAG
       )
+
+  def _resolve_user_param(
+      self, default_value: int | None, param_key: str | None
+  ) -> int | None:
+    """Returns default_value unless param_key is present in self.user_params."""
+    if param_key and param_key in self.user_params:
+      try:
+        return int(self.user_params[param_key])
+      except (ValueError, TypeError) as e:
+        raise ValueError(
+            f'Invalid integer in user_params["{param_key}"]: {e}'
+        ) from e
+    return default_value
 
   def get_existing_test_names(self):
     """Gets the names of existing tests in the class.
@@ -979,6 +1043,34 @@ class BaseTestClass:
         test_names.append(name)
     return test_names + list(self._generated_test_table.keys())
 
+  def _get_test_selectors(self, test_names=None):
+    """Picks the test selectors to use, in the priority order of `run`."""
+    if test_names:
+      return test_names
+    if self.tests:
+      # Specified by run list in class.
+      return list(self.tests)
+    # No test method specified by user, select all in test class.
+    return self.get_existing_test_names()
+
+  def _list_test_names(self, test_names=None):
+    """Lists the names of the tests that `run` would execute, without running.
+
+    Args:
+      test_names: Same as the `test_names` arg of `run`.
+
+    Returns:
+      A list of strings, each is a test method name.
+    """
+    try:
+      # Executes pre-setup procedures, this is required since it might
+      # generate test methods that we want to return as well.
+      self._pre_run()
+      selectors = self._get_test_selectors(test_names)
+      return [name for name, _ in self._get_test_methods(selectors)]
+    finally:
+      self._clean_up()
+
   def _get_test_methods(self, test_names):
     """Resolves test method names to bound test methods.
 
@@ -995,6 +1087,9 @@ class BaseTestClass:
         This can only be caused by user input.
     """
     test_methods = []
+    # Lazily computed once for all plain-name selectors, instead of
+    # re-scanning the class MRO for every selector.
+    existing_test_names = None
     # Process the test name selector one by one.
     for test_name in test_names:
       if test_name.startswith(TEST_SELECTOR_REGEX_PREFIX):
@@ -1006,7 +1101,9 @@ class BaseTestClass:
         continue
       # process the selector as a regular test name string.
       self._assert_valid_test_name(test_name)
-      if test_name not in self.get_existing_test_names():
+      if existing_test_names is None:
+        existing_test_names = set(self.get_existing_test_names())
+      if test_name not in existing_test_names:
         raise Error(f'{self.TAG} does not have test method {test_name}.')
       if hasattr(self, test_name):
         test_method = getattr(self, test_name)
@@ -1037,8 +1134,8 @@ class BaseTestClass:
   def _assert_valid_test_name(self, test_name):
     if not test_name.startswith('test_'):
       raise Error(
-          'Test method name %s does not follow naming '
-          'convention test_*, abort.' % test_name
+          f'Test method name {test_name} does not follow naming '
+          'convention test_*, abort.'
       )
 
   def _skip_remaining_tests(self, exception):
@@ -1051,8 +1148,13 @@ class BaseTestClass:
       exception: The exception object that was thrown to trigger the
         skip.
     """
+    # Build the set of executed test names once instead of linearly scanning
+    # the executed records for every requested test. Skip records added below
+    # go to `results.skipped`, not `results.executed`, so the set stays valid
+    # throughout the loop.
+    executed_test_names = {record.test_name for record in self.results.executed}
     for test_name in self.results.requested:
-      if not self.results.is_test_executed(test_name):
+      if test_name not in executed_test_names:
         test_record = records.TestResultRecord(test_name, self.TAG)
         test_record.test_skip(exception)
         self.results.add_record(test_record)
@@ -1081,60 +1183,122 @@ class BaseTestClass:
       The test results object of this class.
     """
     logging.log_path = self.log_path
+    class_info = records.TestClassInfoRecord(self.TAG)
+    class_info.class_begin()
     # Executes pre-setup procedures, like generating test methods.
     if not self._pre_run():
+      class_info.class_end()
+      self.summary_writer.dump(
+          class_info.to_dict(), records.TestSummaryEntryType.TEST_CLASS_INFO
+      )
       return self.results
     logging.info('==========> %s <==========', self.TAG)
     # Devise the actual test methods to run in the test class.
-    if not test_names:
-      if self.tests:
-        # Specified by run list in class.
-        test_names = list(self.tests)
-      else:
-        # No test method specified by user, execute all in test class.
-        test_names = self.get_existing_test_names()
+    test_names = self._get_test_selectors(test_names)
     self.results.requested = test_names
     self.summary_writer.dump(
         self.results.requested_test_names_dict(),
         records.TestSummaryEntryType.TEST_NAME_LIST,
     )
-    tests = self._get_test_methods(test_names)
+    try:
+      tests = self._get_test_methods(test_names)
+    except Error as e:
+      class_info.class_end(e)
+      self.summary_writer.dump(
+          class_info.to_dict(), records.TestSummaryEntryType.TEST_CLASS_INFO
+      )
+      raise
+    class_termination_error = None
     try:
       setup_class_result = self._setup_class()
       if setup_class_result:
         return setup_class_result
       # Run tests in order.
       for test_name, test_method in tests:
-        max_consecutive_error = getattr(test_method, ATTR_MAX_CONSEC_ERROR, 0)
-        repeat_count = getattr(test_method, ATTR_REPEAT_CNT, 0)
-        max_retry_count = getattr(test_method, ATTR_MAX_RETRY_CNT, 0)
-        if max_retry_count:
-          self._exec_one_test_with_retry(
-              test_name, test_method, max_retry_count
+        # 1. Resolve repeat count and max_consecutive_error
+        repeat_arg = getattr(test_method, ATTR_REPEAT_CNT, None)
+        repeat_key = getattr(test_method, ATTR_REPEAT_CNT_KEY, None)
+        repeat_cnt = self._resolve_user_param(repeat_arg, repeat_key)
+
+        if repeat_cnt is not None and repeat_cnt <= 1:
+          raise ValueError(
+              f'The `count` for `repeat` must be larger than 1, got "{repeat_cnt}" '
+              f'for test "{test_name}".'
           )
-        elif repeat_count:
+
+        consec_arg = getattr(test_method, ATTR_MAX_CONSEC_ERROR, None)
+        consec_key = getattr(test_method, ATTR_MAX_CONSEC_ERROR_KEY, None)
+        max_consec_err = self._resolve_user_param(consec_arg, consec_key)
+
+        if max_consec_err is not None:
+          if repeat_cnt is None:
+            raise ValueError(
+                f'The `max_consecutive_error` for `repeat` was set for test '
+                f'"{test_name}", but repeat count is not configured.'
+            )
+          if max_consec_err > repeat_cnt:
+            raise ValueError(
+                f'The `max_consecutive_error` ({max_consec_err}) for `repeat` '
+                f'must be <= `count` ({repeat_cnt}) for test "{test_name}".'
+            )
+
+        # 2. Resolve max retry count
+        retry_arg = getattr(test_method, ATTR_MAX_RETRY_CNT, None)
+        retry_key = getattr(test_method, ATTR_MAX_RETRY_CNT_KEY, None)
+        max_retry_cnt = self._resolve_user_param(retry_arg, retry_key)
+
+        if max_retry_cnt is not None and max_retry_cnt <= 1:
+          raise ValueError(
+              f'The `max_count` for `retry` must be larger than 1, got '
+              f'"{max_retry_cnt}" for test "{test_name}".'
+          )
+
+        # 3. Execute the test method based on resolved parameters
+        if max_retry_cnt is not None:
+          # Execute test with retry policy
+          self._exec_one_test_with_retry(test_name, test_method, max_retry_cnt)
+        elif repeat_cnt is not None:
+          # Execute test with repeat policy
           self._exec_one_test_with_repeat(
-              test_name, test_method, repeat_count, max_consecutive_error
+              test_name, test_method, repeat_cnt, max_consec_err or 0
           )
         else:
+          # Execute test as a regular single test
           self.exec_one_test(test_name, test_method)
       return self.results
     except signals.TestAbortClass as e:
-      e.details = 'Test class aborted due to: %s' % e.details
+      e.details = f'Test class aborted due to: {e.details}'
+      class_termination_error = e
       self._skip_remaining_tests(e)
       return self.results
     except signals.TestAbortAll as e:
-      e.details = 'All remaining tests aborted due to: %s' % e.details
+      e.details = f'All remaining tests aborted due to: {e.details}'
+      class_termination_error = e
       self._skip_remaining_tests(e)
       # Piggy-back test results on this exception object so we don't lose
       # results from this test class.
       setattr(e, 'results', self.results)
       raise e
+    except BaseException as e:
+      class_termination_error = e
+      raise
     finally:
-      self._teardown_class()
-      logging.info(
-          'Summary for test class %s: %s', self.TAG, self.results.summary_str()
-      )
+      try:
+        self._teardown_class()
+      except BaseException as e:
+        # Whatever escapes teardown is what the caller sees terminate the class.
+        class_termination_error = e
+        raise
+      finally:
+        class_info.class_end(class_termination_error)
+        self.summary_writer.dump(
+            class_info.to_dict(), records.TestSummaryEntryType.TEST_CLASS_INFO
+        )
+        logging.info(
+            'Summary for test class %s: %s',
+            self.TAG,
+            self.results.summary_str(),
+        )
 
   def _clean_up(self):
     """The final stage of a test class execution."""
@@ -1150,9 +1314,4 @@ class BaseTestClass:
       self._record_controller_info()
       self._controller_manager.unregister_controllers()
       if expects.recorder.has_error:
-        record.test_error()
-        record.update_record()
-        self.results.add_class_error(record)
-        self.summary_writer.dump(
-            record.to_dict(), records.TestSummaryEntryType.RECORD
-        )
+        self._record_class_error(record)

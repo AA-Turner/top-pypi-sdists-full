@@ -102,8 +102,8 @@ def sync_detailed(
      Changes the local part — `sales@example.com` becomes `hello@example.com` — with every message
     already in the mailbox intact.
 
-    ⚖️ Part of the owner's 2026-08-16 ruling that a domain owner must be able to *"create the mailboxes
-    easily and manage them in full"*.
+    ⚖️ Part of our decision that a domain owner must be able to *"create the mailboxes easily and manage
+    them in full"*.
 
     **A POST to a sub-resource rather than a field on `updateMailbox`, deliberately.** A rename moves
     where mail is delivered; a quota edit does not. Sharing a body would let a mistyped field change a
@@ -156,8 +156,8 @@ def sync(
      Changes the local part — `sales@example.com` becomes `hello@example.com` — with every message
     already in the mailbox intact.
 
-    ⚖️ Part of the owner's 2026-08-16 ruling that a domain owner must be able to *"create the mailboxes
-    easily and manage them in full"*.
+    ⚖️ Part of our decision that a domain owner must be able to *"create the mailboxes easily and manage
+    them in full"*.
 
     **A POST to a sub-resource rather than a field on `updateMailbox`, deliberately.** A rename moves
     where mail is delivered; a quota edit does not. Sharing a body would let a mistyped field change a
@@ -205,8 +205,8 @@ async def asyncio_detailed(
      Changes the local part — `sales@example.com` becomes `hello@example.com` — with every message
     already in the mailbox intact.
 
-    ⚖️ Part of the owner's 2026-08-16 ruling that a domain owner must be able to *"create the mailboxes
-    easily and manage them in full"*.
+    ⚖️ Part of our decision that a domain owner must be able to *"create the mailboxes easily and manage
+    them in full"*.
 
     **A POST to a sub-resource rather than a field on `updateMailbox`, deliberately.** A rename moves
     where mail is delivered; a quota edit does not. Sharing a body would let a mistyped field change a
@@ -257,8 +257,8 @@ async def asyncio(
      Changes the local part — `sales@example.com` becomes `hello@example.com` — with every message
     already in the mailbox intact.
 
-    ⚖️ Part of the owner's 2026-08-16 ruling that a domain owner must be able to *"create the mailboxes
-    easily and manage them in full"*.
+    ⚖️ Part of our decision that a domain owner must be able to *"create the mailboxes easily and manage
+    them in full"*.
 
     **A POST to a sub-resource rather than a field on `updateMailbox`, deliberately.** A rename moves
     where mail is delivered; a quota edit does not. Sharing a body would let a mistyped field change a

@@ -112,7 +112,8 @@ pub async fn prepare(
     feature_args: &[String],
 ) -> Result<BlessedPrep, SoldrError> {
     // soldr#1543 test seam — see TEST_PREP_DELAY_ENV_VAR.
-    if let Some(delay_ms) = std::env::var(TEST_PREP_DELAY_ENV_VAR)
+    if let Some(delay_ms) = crate::core::EnvKey::SoldrTestBuildPrepDelayMs
+        .var()
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
         .filter(|ms| *ms > 0)
@@ -409,15 +410,11 @@ fn configure_msvc_sdk(
 fn add_msvc_tool_env(prep: &mut BlessedPrep, target: &str, driver: &Path) {
     let target_u = target.replace('-', "_");
     let target_u_upper = target_u.to_uppercase();
-    // cc-rs checks the dashed spelling before the underscored spelling.
-    // Inherit either explicit setting, including non-UTF-8 executable paths.
-    for prefix in ["CC", "CXX"] {
-        let key = format!("{prefix}_{target_u}");
-        let dashed = format!("{prefix}_{target}");
-        if std::env::var_os(&key).is_none() && std::env::var_os(&dashed).is_none() {
-            prep.env.push((key, driver.to_string_lossy().into_owned()));
-        }
-    }
+    // Keeps an explicit CC/CXX, replaces another soldr root's cc-driver.
+    prep.env
+        .extend(crate::cc_clang_cross::msvc_compiler_env_from_process(
+            target, driver,
+        ));
     prep.env
         .push((format!("AR_{target_u}"), "llvm-lib".to_string()));
     prep.env.push((
@@ -434,7 +431,8 @@ fn darwin_should_use_lld(managed_llvm_available: bool) -> bool {
 const SOLDR_DSYMUTIL_ENV_VAR: &str = "SOLDR_DSYMUTIL";
 
 fn dsymutil_override_dir() -> Option<PathBuf> {
-    std::env::var_os(SOLDR_DSYMUTIL_ENV_VAR)
+    crate::core::EnvKey::SoldrDsymutil
+        .get_os()
         .map(PathBuf::from)
         .filter(|path| path.is_file())
         .and_then(|path| path.parent().map(Path::to_path_buf))
@@ -465,7 +463,7 @@ fn ensure_dsymutil_on_path(prep: &mut BlessedPrep) -> Result<(), SoldrError> {
         }
     }
 
-    if let Some(path) = std::env::var_os("PATH").and_then(|value| {
+    if let Some(path) = crate::core::EnvKey::Path.get_os().and_then(|value| {
         std::env::split_paths(&value).find_map(|dir| {
             names
                 .iter()
@@ -502,12 +500,20 @@ fn ensure_dsymutil_on_path(prep: &mut BlessedPrep) -> Result<(), SoldrError> {
     // stderr, which stays attached to the terminal, and the exit status is checked.
     #[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_swallowed_child_stdio))]
     command.stdout(Stdio::null());
-    let status = crate::platform::wait::status_for(&mut command, crate::platform::wait::LONG_CHILD)
-        .map_err(|error| {
-            SoldrError::Other(format!(
-                "unable to provision dsymutil: failed to invoke rustup: {error}"
-            ))
-        })?;
+    // soldr#4836: under the lock of the home this child mutates.
+    let home = crate::toolchain_funnel::command_home(&command);
+    let status = crate::toolchain_funnel::with_command_home_lock(
+        home,
+        "rustup component add llvm-tools-preview",
+        |_guard| {
+            crate::platform::wait::status_for(&mut command, crate::platform::wait::LONG_CHILD)
+                .map_err(|error| {
+                    SoldrError::Other(format!(
+                        "unable to provision dsymutil: failed to invoke rustup: {error}"
+                    ))
+                })
+        },
+    )?;
     if status.success() {
         if let Some(path) = find_dsymutil_in_rustup() {
             if let Some(parent) = path.parent() {
@@ -542,20 +548,6 @@ fn find_dsymutil_in_rustup() -> Option<PathBuf> {
     None
 }
 
-#[cfg(test)]
-fn add_mingw_w64_gcc_env(
-    prep: &mut BlessedPrep,
-    target_triple: &str,
-    mingw_root: &std::path::Path,
-) {
-    prep.path_dirs
-        .insert(0, crate::fetch::mingw_w64_gcc::bin_dir(mingw_root));
-    prep.env.extend(crate::fetch::mingw_w64_gcc::env_for_target(
-        mingw_root,
-        target_triple,
-    ));
-}
-
 /// Env var that opts out of the managed cmake/ninja injection and
 /// leaves cmake resolution to the system PATH. Set to any non-empty
 /// value (other than `"0"`) to trigger. Unlike the removed
@@ -565,7 +557,8 @@ fn add_mingw_w64_gcc_env(
 pub const USE_SYSTEM_CMAKE_ENV_VAR: &str = "SOLDR_USE_SYSTEM_CMAKE";
 
 fn system_cmake_opt_out() -> bool {
-    std::env::var(USE_SYSTEM_CMAKE_ENV_VAR)
+    crate::core::EnvKey::SoldrUseSystemCmake
+        .var()
         .map(|v| crate::core::flag_value(&v))
         .unwrap_or(false)
 }
@@ -596,8 +589,11 @@ pub async fn inject_cmake_tooling(paths: &SoldrPaths, prep: &mut BlessedPrep) {
     }
     // Respect explicit user config: a pre-set CMAKE or CMAKE_GENERATOR
     // means someone already made this decision.
-    for user_var in ["CMAKE", "CMAKE_GENERATOR"] {
-        if std::env::var_os(user_var).is_some_and(|v| !v.is_empty()) {
+    for user_var in [
+        crate::core::EnvKey::Cmake,
+        crate::core::EnvKey::CmakeGenerator,
+    ] {
+        if user_var.get_os().is_some_and(|v| !v.is_empty()) {
             return;
         }
     }
@@ -782,7 +778,8 @@ fn log_cmake_unavailable(tool: &str, host: &str, err: &SoldrError) {
 pub const USE_LEGACY_VENDORED_SYS_ENV_VAR: &str = "SOLDR_USE_LEGACY_VENDORED_SYS";
 
 fn legacy_vendored_sys_opt_out() -> bool {
-    std::env::var(USE_LEGACY_VENDORED_SYS_ENV_VAR)
+    crate::core::EnvKey::SoldrUseLegacyVendoredSys
+        .var()
         .map(|v| crate::core::flag_value(&v))
         .unwrap_or(false)
 }

@@ -18,8 +18,8 @@ class SiteDnsMove:
     """
     Attributes:
         id (UUID):
-        from_own_account (bool): P6e-035: the move leaves the customer's own DNS account. Their zone there is never
-            deleted; the site switches to Zinn® DNS only once `nameservers` are observed.
+        from_own_account (bool): The move leaves the customer's own DNS account. Their zone there is never deleted; the
+            site switches to Zinn® DNS only once `nameservers` are observed.
         status (SiteDnsMoveStatus): `awaiting_delegation`: both zones answer with the same records and the move waits
             for the domain's nameservers to show `nameservers`; nothing is removed until then.
         from_vendor (str):

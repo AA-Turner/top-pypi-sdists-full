@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 import re
 from typing import TYPE_CHECKING, final, override
 
@@ -127,7 +128,6 @@ class NoPsycopgExecutionInLoop(Rule):
         return sorted(findings, key=lambda finding: (finding.line, finding.col))
 
     def _batchable_writes(self, context: PythonFileContext) -> list[Diagnostic]:
-        provenance = context.static_resource_provenance
         findings: list[Diagnostic] = []
         for loop in context.nodes(ast.For):
             candidate = discarded_call(loop)
@@ -142,6 +142,7 @@ class NoPsycopgExecutionInLoop(Rule):
                 or call.keywords
             ):
                 continue
+            provenance = context.static_resource_provenance
             qualified = _cursor_contract(call.func.value, call, context, provenance)
             if qualified not in {"psycopg.Cursor", "psycopg.AsyncCursor"} or awaited != (
                 qualified == "psycopg.AsyncCursor"
@@ -243,7 +244,7 @@ def _comprehension_repeats(parent: ast.comprehension, child: ast.AST, context: P
     return child is parent.iter and index > 0 and not _at_most_once(owner.generators[:index])
 
 
-def _at_most_once(generators: list[ast.comprehension]) -> bool:
+def _at_most_once(generators: Sequence[ast.comprehension]) -> bool:
     return any(_empty(item.iter) for item in generators) or all(
         known_single_iteration(item.iter) for item in generators
     )

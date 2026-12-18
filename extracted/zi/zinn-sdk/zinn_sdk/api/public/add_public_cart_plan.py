@@ -78,13 +78,13 @@ def sync_detailed(
 ) -> Response[Error | PublicCart]:
     """Add a hosting plan, or a free trial of one, to an anonymous cart.
 
-     Owner ruling D-W15-2: hosting, free trials and domains go through ONE public checkout, so a visitor
-    never has to sign up in the app before they can buy. The price is computed by the server from the
-    pinned plan VERSION in the cart's own currency; anything sent by the client is ignored. A basket may
-    hold several plans, any mix of product lines (P1-082, ADR 0036): each plan line becomes its own
-    subscription. A free trial goes in a basket on its own and a free plan is added once; either refusal
-    is a `422`. `trial: true` prices the line at **zero** and is refused (`422`) on a plan that does not
-    offer a trial — eligibility is read from the catalogue, never taken on trust.
+     D-W15-2: hosting, free trials and domains go through ONE public checkout, so a visitor never has to
+    sign up in the app before they can buy. The price is computed by the server from the pinned plan
+    VERSION in the cart's own currency; anything sent by the client is ignored. A basket may hold
+    several plans, any mix of product lines (ADR 0036): each plan line becomes its own subscription. A
+    free trial goes in a basket on its own and a free plan is added once; either refusal is a `422`.
+    `trial: true` prices the line at **zero** and is refused (`422`) on a plan that does not offer a
+    trial — eligibility is read from the catalogue, never taken on trust.
     **Cross-origin callers.** Besides zinndigital.com, this route answers the browsers of the hosting
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
@@ -123,13 +123,13 @@ def sync(
 ) -> Error | PublicCart | None:
     """Add a hosting plan, or a free trial of one, to an anonymous cart.
 
-     Owner ruling D-W15-2: hosting, free trials and domains go through ONE public checkout, so a visitor
-    never has to sign up in the app before they can buy. The price is computed by the server from the
-    pinned plan VERSION in the cart's own currency; anything sent by the client is ignored. A basket may
-    hold several plans, any mix of product lines (P1-082, ADR 0036): each plan line becomes its own
-    subscription. A free trial goes in a basket on its own and a free plan is added once; either refusal
-    is a `422`. `trial: true` prices the line at **zero** and is refused (`422`) on a plan that does not
-    offer a trial — eligibility is read from the catalogue, never taken on trust.
+     D-W15-2: hosting, free trials and domains go through ONE public checkout, so a visitor never has to
+    sign up in the app before they can buy. The price is computed by the server from the pinned plan
+    VERSION in the cart's own currency; anything sent by the client is ignored. A basket may hold
+    several plans, any mix of product lines (ADR 0036): each plan line becomes its own subscription. A
+    free trial goes in a basket on its own and a free plan is added once; either refusal is a `422`.
+    `trial: true` prices the line at **zero** and is refused (`422`) on a plan that does not offer a
+    trial — eligibility is read from the catalogue, never taken on trust.
     **Cross-origin callers.** Besides zinndigital.com, this route answers the browsers of the hosting
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
@@ -163,13 +163,13 @@ async def asyncio_detailed(
 ) -> Response[Error | PublicCart]:
     """Add a hosting plan, or a free trial of one, to an anonymous cart.
 
-     Owner ruling D-W15-2: hosting, free trials and domains go through ONE public checkout, so a visitor
-    never has to sign up in the app before they can buy. The price is computed by the server from the
-    pinned plan VERSION in the cart's own currency; anything sent by the client is ignored. A basket may
-    hold several plans, any mix of product lines (P1-082, ADR 0036): each plan line becomes its own
-    subscription. A free trial goes in a basket on its own and a free plan is added once; either refusal
-    is a `422`. `trial: true` prices the line at **zero** and is refused (`422`) on a plan that does not
-    offer a trial — eligibility is read from the catalogue, never taken on trust.
+     D-W15-2: hosting, free trials and domains go through ONE public checkout, so a visitor never has to
+    sign up in the app before they can buy. The price is computed by the server from the pinned plan
+    VERSION in the cart's own currency; anything sent by the client is ignored. A basket may hold
+    several plans, any mix of product lines (ADR 0036): each plan line becomes its own subscription. A
+    free trial goes in a basket on its own and a free plan is added once; either refusal is a `422`.
+    `trial: true` prices the line at **zero** and is refused (`422`) on a plan that does not offer a
+    trial — eligibility is read from the catalogue, never taken on trust.
     **Cross-origin callers.** Besides zinndigital.com, this route answers the browsers of the hosting
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
@@ -206,13 +206,13 @@ async def asyncio(
 ) -> Error | PublicCart | None:
     """Add a hosting plan, or a free trial of one, to an anonymous cart.
 
-     Owner ruling D-W15-2: hosting, free trials and domains go through ONE public checkout, so a visitor
-    never has to sign up in the app before they can buy. The price is computed by the server from the
-    pinned plan VERSION in the cart's own currency; anything sent by the client is ignored. A basket may
-    hold several plans, any mix of product lines (P1-082, ADR 0036): each plan line becomes its own
-    subscription. A free trial goes in a basket on its own and a free plan is added once; either refusal
-    is a `422`. `trial: true` prices the line at **zero** and is refused (`422`) on a plan that does not
-    offer a trial — eligibility is read from the catalogue, never taken on trust.
+     D-W15-2: hosting, free trials and domains go through ONE public checkout, so a visitor never has to
+    sign up in the app before they can buy. The price is computed by the server from the pinned plan
+    VERSION in the cart's own currency; anything sent by the client is ignored. A basket may hold
+    several plans, any mix of product lines (ADR 0036): each plan line becomes its own subscription. A
+    free trial goes in a basket on its own and a free plan is added once; either refusal is a `422`.
+    `trial: true` prices the line at **zero** and is refused (`422`) on a plan that does not offer a
+    trial — eligibility is read from the catalogue, never taken on trust.
     **Cross-origin callers.** Besides zinndigital.com, this route answers the browsers of the hosting
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into

@@ -33,9 +33,9 @@ class AiRecipe:
             name (str):
             is_enabled (bool):
             cadence (AiRecipeCadence):
-            publish_mode (AiRecipePublishMode): ⚖️ Owner ruling 2026-08-20: a **per-recipe** switch defaulting to `draft`.
-                `draft` writes into the library and schedules nothing; `schedule` queues placements the customer can still
-                cancel; `publish` places them for the next sweep with no human step.
+            publish_mode (AiRecipePublishMode): A **per-recipe** switch defaulting to `draft`. `draft` writes into the
+                library and schedules nothing; `schedule` queues placements the customer can still cancel; `publish` places them
+                for the next sweep with no human step.
             created_at (datetime.datetime):
             brief (str | Unset):
             tone (str | Unset):
@@ -83,7 +83,7 @@ class AiRecipe:
                 whose articles all appear in the same minute is a footprint.
             blocking_providers (list[str] | Unset): Providers this recipe needs a working key for and does not have. Empty
                 means it can run now. ⚖️ A recipe naming no provider is never blocked — credits are the default route and BYO
-                keys the alternative (owner, 2026-08-20).
+                keys the alternative.
             updated_at (datetime.datetime | Unset):
     """
 

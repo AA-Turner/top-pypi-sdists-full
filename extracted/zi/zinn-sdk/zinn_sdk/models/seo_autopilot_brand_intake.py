@@ -21,7 +21,7 @@ class SeoAutopilotBrandIntake:
     """
     Attributes:
         brand_id (UUID):
-        values (SeoAutopilotBrandIntakeInput): DAY-1160. Any subset; an empty value clears the field.
+        values (SeoAutopilotBrandIntakeInput): Any subset; an empty value clears the field.
         fields (list[SeoAutopilotBrandIntakeField]):
         missing (list[str]): Required keys (business form and intake) not answered yet, in form order.
         complete (bool):

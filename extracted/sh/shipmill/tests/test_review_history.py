@@ -2,6 +2,7 @@
 touches. The checkout is a real git repo whose origin/main holds dated commits; GitHub is a
 recording fake, and nothing reaches the network"""
 
+import dataclasses
 import datetime as dt
 import json
 import subprocess
@@ -12,9 +13,11 @@ from typing import Any
 
 import pytest
 
+from shipmill.asking import RelayRefused
 from shipmill.cli import main
 from shipmill.errors import ReleaseError
 from shipmill.github import GhCli, IssueComment, Missing
+from shipmill.item_marks import HOME
 from shipmill.review_history import (
     ANSWER_CHARS,
     UNTRUSTED,
@@ -26,6 +29,8 @@ from shipmill.review_history import (
     Repository,
     parse_open_page,
 )
+
+from . import questions, threads
 
 NOW = dt.datetime(2026, 11, 19, 12, 0, tzinfo=dt.UTC)
 PULL = 50
@@ -206,10 +211,11 @@ def test_s073_1_a_merge_commits_pull_request_is_read(checkout: Checkout, capsys:
 
 # --- S-073-2: settled decisions -------------------------------------------------------------
 
-QUESTION = "<!-- shipmill:needs-decision -->\n@romamo Decision needed: Keep the cache or drop it? Option 1 keeps it.\n"
-DECIDED = (
-    "<!-- shipmill:decided zone=interpretation until=2026-11-02T14:00:00Z -->\n"
-    "@romamo Decided without waiting: The cache stays. Why: D-6.\n"
+QUESTION = questions.question(
+    "Keep the cache or drop it?", ("Keep it: the cache stays", "Drop it: every read goes to GitHub"), to="romamo"
+)
+DECIDED = questions.decided(
+    "interpretation", dt.datetime(2026, 11, 2, 14, tzinfo=dt.UTC), "The cache stays.", to="romamo", why="D-6."
 )
 AGENT = "<!-- shipmill:agent -->"
 
@@ -217,6 +223,14 @@ AGENT = "<!-- shipmill:agent -->"
 def said(author: Author, body: str, days: float) -> IssueComment:
     """A comment as GraphQL reads it: a bot's login without `[bot]`"""
     return IssueComment(str(author.login).removesuffix("[bot]"), author.bot, author.association, ago(days), body)
+
+
+def read_by_app(*comments: IssueComment, of: int) -> tuple[IssueComment, ...]:
+    """comments, each given a databaseId (its place plus 1), then the App's readings comment
+    reading the comment at index of as a veto, `veto=yes` (spec 160 section 3)"""
+    found = tuple(dataclasses.replace(c, id=i + 1) for i, c in enumerate(comments))
+    edited = found[of].created_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (*found, dataclasses.replace(said(APP, threads.reading(of + 1, edited, repo=HOME, veto=True), 0), id=999))
 
 
 def with_app(checkout: Checkout) -> None:
@@ -259,16 +273,14 @@ def test_s073_2_a_question_answered_by_a_collaborator_is_a_settled_decision(
     assert "outsider" not in text and "agent writing" not in text
 
 
-def test_s073_2_the_question_sentence_skips_the_zone_and_relay_refused_lines(
+def test_s073_2_the_question_sentence_skips_the_needs_decision_and_relay_refused_pairs(
     checkout: Checkout, capsys: pytest.CaptureFixture[str]
 ) -> None:
     checkout.commit("Drop the cache (#31)", ago(10), **{"a.py": "2\n"})
     checkout.publish()
     with_app(checkout)
-    asked = (
-        "<!-- shipmill:needs-decision -->\n<!-- shipmill:zone contract-change -->\n"
-        "<!-- shipmill:relay-refused format -->\nRelay not counted: format\n"
-        "@romamo Decision needed: Keep the cache or drop it?\nCI on abc1234: 5 checks green\n"
+    asked = questions.question(
+        "Keep the cache or drop it?", zone="contract-change", head="abc1234" + "0" * 33, refused=RelayRefused.FORMAT
     )
     comments = (said(APP, asked, 14), said(COLLABORATOR, "Keep it.", 12))
     reads = FakeReads(
@@ -307,12 +319,14 @@ def test_s073_2_a_decided_comment_is_listed_with_whether_a_veto_followed(
     checkout.commit("Keep the index (#33)", ago(9), **{"a.py": "3\n"})
     checkout.publish()
     with_app(checkout)
-    vetoed = (said(APP, DECIDED, 20), said(MEMBER, "veto, drop it", 19))
+    # a veto counts by its reading, veto=yes (spec 160 section 3); a typed one no reading covers, nothing
+    vetoed = read_by_app(said(APP, DECIDED, 20), said(MEMBER, "veto, drop it", 19), of=1)
     unvetoed = (
         said(APP, DECIDED, 8),
         said(OUTSIDER, "veto", 7),
         said(MEMBER, f"veto\n\n{AGENT}", 6),
         said(MEMBER, "I'd not veto this", 5),
+        said(MEMBER, "veto", 4),
     )
     reads = FakeReads(
         merged={

@@ -14,7 +14,7 @@ class PublicOwnCloudOverage:
 
     Attributes:
         location (str): Our own city slug (`falkenstein`, `singapore`), never a supplier zone token.
-        amount_minor (int): Integer minor units per TB (§2.8).
+        amount_minor (int): Integer minor units per TB.
         currency (str):
     """
 

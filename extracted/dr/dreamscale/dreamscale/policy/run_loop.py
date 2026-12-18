@@ -164,23 +164,6 @@ async def run_policy_loop(
     hold_latch: tuple[float, ...] | None = None
     # Since when the robot has held (stalled steps), for measured history windows.
     held_since: float | None = None
-    recorded_tick_obs: Any = None
-    recorded_tick_ts_utc: str | None = None
-    recorded_tick_obs_fresh = False
-
-    def _note_tick_observation(obs: Any) -> None:
-        nonlocal recorded_tick_obs, recorded_tick_ts_utc, recorded_tick_obs_fresh
-        if getattr(policy, "_rollout_recorder", None) is None:
-            return
-        recorded_tick_obs = obs
-        recorded_tick_obs_fresh = True
-        cap_ns = getattr(obs, "capture_time_ns", None)
-        from datetime import UTC, datetime
-
-        if isinstance(cap_ns, int) and not isinstance(cap_ns, bool) and cap_ns > 0:
-            recorded_tick_ts_utc = datetime.fromtimestamp(cap_ns / 1e9, tz=UTC).isoformat()
-        else:
-            recorded_tick_ts_utc = datetime.now(UTC).isoformat()
     startup_wait_ms = 0.0
     stop_reason = "action_limit"
     failure: BaseException | None = None
@@ -215,7 +198,7 @@ async def run_policy_loop(
                       and _send_ready_in(policy) <= 0.0 else None)
             if ask_in is not None and _takes_next_request(push):
                 push = partial(push, next_request_in=ask_in)
-            hist_obs = await _call_user_callback(
+            await _maybe_await(push(await _call_user_callback(
                 observe,
                 RunContext(
                     action_index=action_index,
@@ -225,9 +208,7 @@ async def run_policy_loop(
                     elapsed_s=time.monotonic() - started,
                 ),
                 executor=callback_executor,
-            )
-            _note_tick_observation(hist_obs)
-            await _maybe_await(push(hist_obs))
+            )))
 
     async def start_request(action_index: int) -> _PendingRequest:
         nonlocal calibrated, last_observation, observation_id
@@ -255,7 +236,6 @@ async def run_policy_loop(
         if measured_bootstrap and policy_calls == 1 and first_dispatch_unix_ns is not None:
             _validate_startup_observation(observation, first_dispatch_unix_ns)
         last_observation = observation
-        _note_tick_observation(observation)
         if not calibrated:
             profile = await _maybe_calibrate_policy(
                 policy=policy,
@@ -564,16 +544,6 @@ async def run_policy_loop(
             last_action = _accepted_action(act_result, requested_action)
             executed_history.append(last_action)
             action_history.append(last_action)
-            if getattr(policy, "_rollout_recorder", None) is not None and recorded_tick_obs_fresh:
-                policy._record_rollout_tick(
-                    observation=recorded_tick_obs,
-                    action=last_action,
-                    instruction=instruction,
-                    observation_id=getattr(policy, "_last_recorded_observation_id", 0),
-                    timestamp_utc=recorded_tick_ts_utc,
-                    tick_index=action_index,
-                )
-                recorded_tick_obs_fresh = False
             completed_actions += 1
             if not stalled:
                 _count_executed(history)

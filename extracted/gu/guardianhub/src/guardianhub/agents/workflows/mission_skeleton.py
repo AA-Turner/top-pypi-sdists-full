@@ -2,8 +2,9 @@ import os
 import re
 import uuid
 import json
+import asyncio
 from datetime import timedelta
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
@@ -25,6 +26,7 @@ from guardianhub.agents.contracts.gateway_evaluator import CategoryGatewayResolv
 
 from .agent_contract import ActivityRoles
 from .plan_graph import PlanGraphError, validate_plan_edges
+from . import runtime_gates
 from .constants import get_activity_options
 from guardianhub.config.settings import settings
 from guardianhub.models.template.agent_plan import MacroPlan, MissionRequest
@@ -100,6 +102,7 @@ class SpecialistMissionWorkflow:
         self._ledger_session = None
         self._constraint_ids: List[str] = []
         self._eval_wait_seconds = 90
+        self._eval_late_wait_seconds = 600
         # 🎯 Ordered List of Gate Items
         self.gate_statuses: List[Dict[str, Any]] = []
         # Gate signals that land before the mission has loaded its gates are held here and replayed once it has
@@ -202,6 +205,9 @@ class SpecialistMissionWorkflow:
 
                 item["status"] = gateway_status
                 updated_any = True
+                if str(gate or "").upper() == runtime_gates.RISK_GATE and workflow.patched("runtime-risk-review-v1"):
+                    item["decided_by"] = actor
+                    item["reason"] = payload.get("reason")
                 break
             elif item.get("gateway") == gate:
                 workflow.logger.warn(
@@ -210,7 +216,20 @@ class SpecialistMissionWorkflow:
 
         logger.info(f"[GATE UPDATE SIGNAL] Updated gate - {gate} ? : {updated_any}")
 
-        if updated_any:
+        if updated_any and str(gate or "").upper() == runtime_gates.RISK_GATE \
+                and workflow.patched("runtime-risk-review-v1"):
+            # A runtime gate: Sutram's graph is waiting on the specialist, not on this gate, so no callback; the
+            # decision goes on the timeline and the waiting workflow carries on (_hold_for_risk_review)
+            item = next((g for g in self.gate_statuses if isinstance(g, dict) and g.get("gateway") == gate), {})
+            card_request = getattr(self, "_risk_request", None) or MissionRequest(
+                session_id=session_id or "", mission_request_id=mission_request_id or "",
+                template_id="STANDARD_RECON", agent_name="specialist-mission", sub_objective="Risk review",
+                metadata={"tenant_id": self.tenant_id})
+            await self._post_timeline(card_request, runtime_gates.timeline_event(
+                item, gateway_status, actor=actor, reason=payload.get("reason")))
+            await self._record_scores(session_id or card_request.session_id, [runtime_gates.decision_score(
+                gateway_status, actor=actor, reason=payload.get("reason"))])
+        elif updated_any:
             logger.info(f"[GATE UPDATE SIGNAL] Successfully updated gate status: {gate}, Processing callback \n")
 
             # 🟢 STREAM GATE STATUS UPDATE CARD TO SUTRAM STREAM
@@ -380,6 +399,65 @@ class SpecialistMissionWorkflow:
         await self._collect_evaluations()
         return result
 
+    async def _post_timeline(self, request: MissionRequest, event: Dict[str, Any]) -> None:
+        """One card on the mission's timeline (best effort: a failed post never stops the mission)."""
+        try:
+            await workflow.execute_activity(
+                "post_mission_events",
+                arg={"session_id": request.session_id, "tenant_id": self.tenant_id,
+                     "base_url": request.sutram_base_url, "events": [event]},
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(maximum_attempts=3),
+            )
+        except Exception as e:
+            workflow.logger.warning(f"⚠️ [RISK_REVIEW] timeline card not posted: {type(e).__name__}: {e}")
+
+    async def _record_scores(self, session_id: Optional[str], scores: List[Dict[str, Any]]) -> None:
+        """Gate decisions as scores on the mission's Langfuse trace (best effort; replays skip the call)."""
+        if not session_id or not scores or not workflow.patched("gate-scores-v1"):
+            return
+        try:
+            await workflow.execute_activity(
+                "record_mission_scores",
+                arg={"session_id": session_id, "tenant_id": getattr(self, "_ledger_tenant", None) or self.tenant_id,
+                     "scores": scores},
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(maximum_attempts=2),
+            )
+        except Exception as e:
+            workflow.logger.warning(f"⚠️ [SCORES] gate scores not recorded: {type(e).__name__}: {e}")
+
+    async def _hold_for_risk_review(self, request: MissionRequest, decision: Any, risk_score: Any,
+                                    justification: Any, error_message: str):
+        """Adds the RISK_REVIEW gate and waits for its approver (gate_update_signal, through consent-management's
+        clearance). None when approved; the HALTED result when rejected or when nobody decides in time."""
+        item = runtime_gates.risk_review_gate(decision, risk_score, justification, error_message, request.metadata,
+                                              runtime_gates.staged_approver(self.gate_statuses))
+        self.gate_statuses = [g for g in self.gate_statuses
+                              if not (isinstance(g, dict) and str(g.get("gateway") or "").upper()
+                                      == runtime_gates.RISK_GATE)] + [item]
+        self._risk_request = request
+        workflow.logger.warning(f"⏸️ [RISK_REVIEW] {request.session_id}: {item['message']}")
+        await self._post_timeline(request, runtime_gates.timeline_event(item, "PENDING"))
+        hours = item["evidence"]["review_hours"]
+        try:
+            await workflow.wait_condition(lambda: str(item.get("status") or "").upper() in runtime_gates.DECIDED,
+                                          timeout=timedelta(hours=hours))
+        except asyncio.TimeoutError:
+            item["status"] = "REJECTED"
+            item["reason"] = f"no decision within {hours:g} h"
+            await self._post_timeline(request, runtime_gates.timeline_event(item, "REJECTED",
+                                                                            reason=item["reason"]))
+            await self._record_scores(request.session_id, [runtime_gates.decision_score(
+                "REJECTED", reason=item["reason"], timed_out=True)])
+        if str(item.get("status") or "").upper() == "REJECTED":
+            who = item.get("decided_by")
+            why = item.get("reason")
+            return {"status": "HALTED", "mission_id": request.session_id,
+                    "reason": f"Rejected at risk review{f' by {who}' if who else ''}{f': {why}' if why else ''}"}
+        workflow.logger.info(f"▶️ [RISK_REVIEW] {request.session_id}: approved by {item.get('decided_by')}")
+        return None
+
     async def _collect_evaluations(self) -> None:
         """Langfuse evaluators score the mission trace asynchronously: wait, then record their scores."""
         if not self._ledger_tenant or not workflow.patched("evaluations-v1"):
@@ -387,15 +465,28 @@ class SpecialistMissionWorkflow:
         wait = max(0, min(int(self._eval_wait_seconds), 900))
         if wait:
             await workflow.sleep(timedelta(seconds=wait))
+        first = await self._read_evaluations({})
+        # Judges on local models can take longer than the first wait: read once more later. That read rewrites the
+        # ledger row only when it finds more evaluator scores (a Langfuse hiccup never erases the first read)
+        if first is None or not first.get("traced") or not workflow.patched("evaluations-late-v1"):
+            return
+        late = max(0, min(int(self._eval_late_wait_seconds), 3600))
+        if not late:
+            return
+        await workflow.sleep(timedelta(seconds=late))
+        await self._read_evaluations({"previous_count": len(first.get("evaluator_scores") or []), "late": True})
+
+    async def _read_evaluations(self, extra: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         try:
-            await workflow.execute_activity(
+            return await workflow.execute_activity(
                 "collect_mission_evaluations",
-                arg={"tenant_id": self._ledger_tenant, "session_id": self._ledger_session},
+                arg={"tenant_id": self._ledger_tenant, "session_id": self._ledger_session, **extra},
                 start_to_close_timeout=timedelta(seconds=60),
                 retry_policy=RetryPolicy(maximum_attempts=2),
             )
         except Exception as e:
             workflow.logger.warning(f"⚠️ [EVAL] collection failed: {e}")
+            return None
 
     async def _ledger_call(self, activity_name: str, payload: Dict[str, Any]) -> None:
         """Ledger I/O runs in activities; a ledger failure never fails the mission."""
@@ -419,6 +510,8 @@ class SpecialistMissionWorkflow:
         self._ledger_tenant, self._ledger_session = tenant_id, request.session_id
         # metadata.evaluation_wait_seconds: how long Langfuse evaluators get before scores are read (0 = no wait)
         self._eval_wait_seconds = int((request.metadata or {}).get("evaluation_wait_seconds", 90))
+        # metadata.evaluation_late_wait_seconds: a second read this long after the first (0 = none; at most 3600)
+        self._eval_late_wait_seconds = int((request.metadata or {}).get("evaluation_late_wait_seconds", 600))
         mission_doc = request.model_dump(mode="json")
         mission_doc["metadata"] = {k: v for k, v in (request.metadata or {}).items() if k != "mission_board"}
         await self._ledger_call("mission_ledger_open", {
@@ -680,6 +773,27 @@ class SpecialistMissionWorkflow:
 
         workflow.logger.info(
             f"🛡️ [TACTICAL] Audit complete | Score: {audit_score} | Decision: {audit_decision} | Suggested Bypass: {suggested_bypass}")
+
+        audit_justification = getattr(audit, 'justification',
+                                      audit.get('justification', '') if isinstance(audit, dict) else '')
+        audit_error_message = str(getattr(audit, 'error_message', None)
+                                  or (audit.get('error_message') if isinstance(audit, dict) else '') or '')
+        if workflow.patched("runtime-risk-review-v1"):
+            # Runtime gates, step 1 (runtime_gates.py): a HALT in the hold band waits for a person instead of ending
+            band = runtime_gates.audit_band(audit_decision, audit_score, audit_error_message, request.metadata)
+            workflow.logger.info(f"🛡️ [RISK_REVIEW] audit band: {band}")
+            await self._record_scores(request.session_id, [runtime_gates.audit_score(
+                audit_decision, audit_score, audit_error_message, request.metadata, band)])
+            if band == "hold":
+                held = await self._hold_for_risk_review(request, audit_decision, audit_score, audit_justification,
+                                                        audit_error_message)
+                if held is not None:
+                    return held
+                audit_decision = "PROCEED"      # approved: the plan runs
+            elif band == "halt":
+                audit_decision = "HALT"
+            else:
+                audit_decision = "PROCEED" if audit_decision == "HALT" else audit_decision
 
         if audit_decision == "HALT":
             workflow.logger.warning(

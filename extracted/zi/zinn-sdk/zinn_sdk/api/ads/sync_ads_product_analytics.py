@@ -81,7 +81,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SyncAdsProductAnalyticsResponse202]:
-    """Read the product analytics now, instead of waiting for the daily audit (za-190).
+    """Read the product analytics now, instead of waiting for the daily audit.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_sync`. Starts the durable Temporal sync
     (it resumes from the stored cursor) and answers at once; a second press in the same minute joins the
@@ -116,7 +116,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SyncAdsProductAnalyticsResponse202 | None:
-    """Read the product analytics now, instead of waiting for the daily audit (za-190).
+    """Read the product analytics now, instead of waiting for the daily audit.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_sync`. Starts the durable Temporal sync
     (it resumes from the stored cursor) and answers at once; a second press in the same minute joins the
@@ -146,7 +146,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SyncAdsProductAnalyticsResponse202]:
-    """Read the product analytics now, instead of waiting for the daily audit (za-190).
+    """Read the product analytics now, instead of waiting for the daily audit.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_sync`. Starts the durable Temporal sync
     (it resumes from the stored cursor) and answers at once; a second press in the same minute joins the
@@ -179,7 +179,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SyncAdsProductAnalyticsResponse202 | None:
-    """Read the product analytics now, instead of waiting for the daily audit (za-190).
+    """Read the product analytics now, instead of waiting for the daily audit.
 
      Gated on `ads.manage`; audit action `ads.product_analytics_sync`. Starts the durable Temporal sync
     (it resumes from the stored cursor) and answers at once; a second press in the same minute joins the

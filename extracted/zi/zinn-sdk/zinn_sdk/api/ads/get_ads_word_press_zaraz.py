@@ -62,10 +62,9 @@ def sync_detailed(
     """The plugin's Zaraz step list - the zone connected for this site and what an install would write.
 
      Site token only. The zone is found from the site's own host (its name, then each parent):
-    `zone_names` lists the candidates, `connection` is the org's za-131 connection for that zone (or
-    null), `hub_networks` the tracking-hub networks an install would write and `skipped` those Zaraz
-    cannot run from a public id. The same connection row the dashboard's sync, drift and 30-day undo
-    cover.
+    `zone_names` lists the candidates, `connection` is the org's connection for that zone (or null),
+    `hub_networks` the tracking-hub networks an install would write and `skipped` those Zaraz cannot run
+    from a public id. The same connection row the dashboard's sync, drift and 30-day undo cover.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -91,10 +90,9 @@ def sync(
     """The plugin's Zaraz step list - the zone connected for this site and what an install would write.
 
      Site token only. The zone is found from the site's own host (its name, then each parent):
-    `zone_names` lists the candidates, `connection` is the org's za-131 connection for that zone (or
-    null), `hub_networks` the tracking-hub networks an install would write and `skipped` those Zaraz
-    cannot run from a public id. The same connection row the dashboard's sync, drift and 30-day undo
-    cover.
+    `zone_names` lists the candidates, `connection` is the org's connection for that zone (or null),
+    `hub_networks` the tracking-hub networks an install would write and `skipped` those Zaraz cannot run
+    from a public id. The same connection row the dashboard's sync, drift and 30-day undo cover.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -116,10 +114,9 @@ async def asyncio_detailed(
     """The plugin's Zaraz step list - the zone connected for this site and what an install would write.
 
      Site token only. The zone is found from the site's own host (its name, then each parent):
-    `zone_names` lists the candidates, `connection` is the org's za-131 connection for that zone (or
-    null), `hub_networks` the tracking-hub networks an install would write and `skipped` those Zaraz
-    cannot run from a public id. The same connection row the dashboard's sync, drift and 30-day undo
-    cover.
+    `zone_names` lists the candidates, `connection` is the org's connection for that zone (or null),
+    `hub_networks` the tracking-hub networks an install would write and `skipped` those Zaraz cannot run
+    from a public id. The same connection row the dashboard's sync, drift and 30-day undo cover.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -143,10 +140,9 @@ async def asyncio(
     """The plugin's Zaraz step list - the zone connected for this site and what an install would write.
 
      Site token only. The zone is found from the site's own host (its name, then each parent):
-    `zone_names` lists the candidates, `connection` is the org's za-131 connection for that zone (or
-    null), `hub_networks` the tracking-hub networks an install would write and `skipped` those Zaraz
-    cannot run from a public id. The same connection row the dashboard's sync, drift and 30-day undo
-    cover.
+    `zone_names` lists the candidates, `connection` is the org's connection for that zone (or null),
+    `hub_networks` the tracking-hub networks an install would write and `skipped` those Zaraz cannot run
+    from a public id. The same connection row the dashboard's sync, drift and 30-day undo cover.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -3,11 +3,10 @@
 //! Resolution chain (Phase 1 MVP):
 //! 1. Local cache (`~/.soldr/bin/<tool>-<version>/`)
 //! 2. GitHub Releases (repository URL from crates.io, or override from `known_tools`)
-//! 3. QuickInstall prebuilt index (exact versions only; trust-unverified
-//!    unless pinned) -- see [`quickinstall`] (soldr#3700); before it, the
-//!    crate's own `[package.metadata.binstall]` pkg-url -- see [`binstall`]
-//!    (soldr#3726)
+//! 3. The crate's `[package.metadata.binstall]` pkg-url ([`binstall`], soldr#3726)
+//! 4. [`quickinstall`] (exact versions, unverified unless pinned, soldr#3700)
 
+use soldr_core::core::CommandEnvExt as _;
 pub mod binstall;
 pub(crate) mod binstall_signing;
 pub(crate) mod binstall_template;
@@ -22,6 +21,7 @@ pub use known_tools::{
     ToolSpec, CARGO_CHEF_PINNED_VERSION, CARGO_NEXTEST_PINNED_VERSION, KNOWN_TOOLS,
 };
 pub mod tailscale;
+pub mod tls_roots;
 pub mod trust;
 pub use trust::{
     sha256_of, verify_download, PinnedChecksumStore, TrustMode, VerifyOutcome,
@@ -33,7 +33,10 @@ pub use trust::{
 pub mod install_api;
 mod net_guard;
 pub(crate) mod retry;
+pub mod rustup_archive_store;
 pub mod rustup_init;
+pub mod rustup_plan;
+pub mod rustup_preseed;
 pub(crate) mod segmented_download;
 /// soldr#2310 — whole-source-tree acquisition via GitHub codeload zips.
 pub mod source_zip;
@@ -52,6 +55,7 @@ pub mod apple_sdk;
 pub mod archive;
 pub mod darwin_toolchain;
 pub mod extract_cache;
+pub mod forge;
 /// soldr#988 Phase 4 — on-demand builds via `forge-ci/forge` when the
 /// toolchain catalogue lookup misses. See module doc for the env-var
 /// contract and failure surface.
@@ -73,6 +77,7 @@ pub mod openssl_sysroot;
 /// explicitly selected build shapes. Ordinary ABI3 extension cross-builds do
 /// not fetch this bundle (soldr#1610).
 pub mod python_sysroot;
+pub mod toolchain_assets;
 mod toolchain_lower;
 mod toolchain_packaged;
 pub use toolchain_packaged::{ensure_dylint_driver, evict_cached_dylint_driver};
@@ -275,7 +280,7 @@ async fn fetch_tool_for_target_with_paths(
     // network round trip. Mirrors the SOLDR_ZCCACHE_LOCAL_DIR contract
     // used by the bundled zccache trio (#434).
     if crate_name == "cargo-chef" {
-        if let Some(local_dir) = non_empty_env_path(CARGO_CHEF_LOCAL_DIR_ENV_VAR) {
+        if let Some(local_dir) = non_empty_env_path(crate::core::EnvKey::SoldrCargoChefLocalDir) {
             return resolve_local_single_binary(
                 &local_dir,
                 CARGO_CHEF_LOCAL_DIR_ENV_VAR,
@@ -285,7 +290,7 @@ async fn fetch_tool_for_target_with_paths(
         }
     }
     if crate_name == "crgx" {
-        if let Some(local_dir) = non_empty_env_path(CRGX_LOCAL_DIR_ENV_VAR) {
+        if let Some(local_dir) = non_empty_env_path(crate::core::EnvKey::SoldrCrgxLocalDir) {
             return resolve_local_single_binary(
                 &local_dir,
                 CRGX_LOCAL_DIR_ENV_VAR,
@@ -376,8 +381,8 @@ fn resolve_local_single_binary(
     })
 }
 
-pub(crate) fn non_empty_env_path(env_var: &str) -> Option<PathBuf> {
-    let value = std::env::var_os(env_var)?;
+pub(crate) fn non_empty_env_path(env_var: crate::core::EnvKey) -> Option<PathBuf> {
+    let value = env_var.get_os()?;
     if value.is_empty() {
         return None;
     }
@@ -742,11 +747,13 @@ fn smoke_command(
     let mut command = std::process::Command::new(binary_path);
     match cache_name {
         "cargo-llvm-cov" => command.args(["llvm-cov", arg]),
-        "cargo-machete" => command.env_remove("CARGO").arg(arg),
+        "cargo-machete" => command
+            .env_remove_key(soldr_core::core::EnvKey::Cargo)
+            .arg(arg),
         _ => command.arg(arg),
     };
     if let Some(toolchain) = smoke_rustup_toolchain(cache_name, target) {
-        command.env("RUSTUP_TOOLCHAIN", toolchain);
+        command.env_key(soldr_core::core::EnvKey::RustupToolchain, toolchain);
     }
     command
 }
@@ -981,19 +988,6 @@ async fn try_embedded_manifest_v6(
     }))
 }
 
-// Attempt to resolve `(repo, tag)` for the current target via soldr's
-// published asset index on the `manifest` branch.
-//
-// Returns:
-//   * `Ok(Some(FetchResult))` — manifest hit, sha256 verified,
-//     download + extract succeeded. The caller short-circuits.
-//   * `Ok(None)` — manifest miss (no matching entry, manifest empty,
-//     manifest disabled, parse failure, network failure). The caller
-//     falls through to the live GitHub Releases API.
-//   * `Err(_)` — manifest hit but sha256 verification or download
-//     failed. This is a hard error — falling back to the live API
-//     would mask a tampered manifest entry. Same trust posture as
-//     `apple_sdk` / `zig`.
 include!("manifest_resolution.rs");
 #[cfg(test)]
 #[path = "mod_tests.rs"]

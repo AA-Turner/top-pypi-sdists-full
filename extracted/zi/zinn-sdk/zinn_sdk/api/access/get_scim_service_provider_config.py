@@ -65,7 +65,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient,
 ) -> Response[Error | GetScimServiceProviderConfigResponse200 | ScimError]:
-    """SCIM 2.0 service provider configuration (RFC 7643 §5).
+    """SCIM 2.0 service provider configuration (RFC 7643).
 
      Called by the org's identity provider with the org's SCIM token. PATCH and `userName eq` filtering
     are supported; bulk, sort and etags are not.
@@ -91,7 +91,7 @@ def sync(
     *,
     client: AuthenticatedClient,
 ) -> Error | GetScimServiceProviderConfigResponse200 | ScimError | None:
-    """SCIM 2.0 service provider configuration (RFC 7643 §5).
+    """SCIM 2.0 service provider configuration (RFC 7643).
 
      Called by the org's identity provider with the org's SCIM token. PATCH and `userName eq` filtering
     are supported; bulk, sort and etags are not.
@@ -113,7 +113,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
 ) -> Response[Error | GetScimServiceProviderConfigResponse200 | ScimError]:
-    """SCIM 2.0 service provider configuration (RFC 7643 §5).
+    """SCIM 2.0 service provider configuration (RFC 7643).
 
      Called by the org's identity provider with the org's SCIM token. PATCH and `userName eq` filtering
     are supported; bulk, sort and etags are not.
@@ -137,7 +137,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient,
 ) -> Error | GetScimServiceProviderConfigResponse200 | ScimError | None:
-    """SCIM 2.0 service provider configuration (RFC 7643 §5).
+    """SCIM 2.0 service provider configuration (RFC 7643).
 
      Called by the org's identity provider with the org's SCIM token. PATCH and `userName eq` filtering
     are supported; bulk, sort and etags are not.

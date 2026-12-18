@@ -36,7 +36,8 @@ class SeoClientOrderInput:
         vat_number (str | Unset):
         locale (str | Unset):
         wallet_network (str | Unset):
-        keyword_allowance (int | None | Unset): Whole number only; a string of digits is accepted
+        keyword_allowance (int | None | Unset): Whole number only; a string of digits is accepted, anything else is
+            refused with refusal.seoClients.badAllowance.
         allowance_override (bool | Unset):
         search_engines (list[SeoClientOrderInputSearchEnginesItem] | Unset): Engines the keywords are tracked on (ruling
             R6). Google is always first; omit it to use the country's map (KR: google + naver). An engine the rank supplier

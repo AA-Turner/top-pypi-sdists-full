@@ -74,10 +74,10 @@ fn two_worktrees_with_the_same_lints_share_one_store_dir() {
     workspace(&a);
     workspace(&b);
     let store = tmp.path().join("store");
-    let dir_a = store_dir(&store, &a, "nightly-2026-08-15").unwrap();
+    let dir_a = store_dir(&store, &a, "nightly-2026-11-13").unwrap();
     assert_eq!(
         Some(dir_a.clone()),
-        store_dir(&store, &b, "nightly-2026-08-15")
+        store_dir(&store, &b, "nightly-2026-11-13")
     );
     assert!(dir_a.starts_with(&store));
 
@@ -85,7 +85,7 @@ fn two_worktrees_with_the_same_lints_share_one_store_dir() {
     std::fs::write(b.join("dylints/one/src/lib.rs"), "// v2\n").unwrap();
     assert_eq!(
         Some(dir_a.clone()),
-        store_dir(&store, &b, "nightly-2026-08-15")
+        store_dir(&store, &b, "nightly-2026-11-13")
     );
     // A dependency or toolchain change is.
     assert_ne!(
@@ -94,7 +94,7 @@ fn two_worktrees_with_the_same_lints_share_one_store_dir() {
     );
     // v2 replaces raw lockfile bytes with resolved dependency identities.
     package(&b.join("lint-dep"), "lint-dep", "0.2.0", "");
-    assert_ne!(Some(dir_a), store_dir(&store, &b, "nightly-2026-08-15"));
+    assert_ne!(Some(dir_a), store_dir(&store, &b, "nightly-2026-11-13"));
 }
 
 #[test]
@@ -103,32 +103,31 @@ fn no_declared_libraries_means_no_store() {
     std::fs::write(tmp.path().join("Cargo.toml"), "[workspace]\n").unwrap();
     assert_eq!(
         None,
-        store_dir(&tmp.path().join("s"), tmp.path(), "nightly-2026-08-15")
+        store_dir(&tmp.path().join("s"), tmp.path(), "nightly-2026-11-13")
     );
 }
 
 #[test]
-fn an_existing_per_worktree_build_moves_into_an_empty_store() {
+fn pre_existing_per_worktree_dir_is_discarded_not_adopted_into_store() {
     let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
     let target = tmp.path().join("target");
     let local = target.join("dylint/libraries/tc/release");
     std::fs::create_dir_all(&local).unwrap();
-    std::fs::write(local.join("libone.so"), "built").unwrap();
+    std::fs::write(local.join("libforeign.so"), "foreign").unwrap();
     let store = tmp.path().join("store/tc-key");
 
     if link_libraries_dir(&target, &store).is_err() {
         return; // host cannot create directory links (unprivileged Windows)
     }
 
-    assert_eq!(
-        std::fs::read_to_string(store.join("tc/release/libone.so")).unwrap(),
-        "built"
+    assert!(
+        !store.join("tc/release/libforeign.so").exists(),
+        "soldr#4938: pre-existing local dir must not be adopted into keyed store"
     );
     let link = target.join("dylint/libraries");
     assert!(crate::platform::fs::links::is_link_or_reparse(
         &std::fs::symlink_metadata(&link).unwrap()
     ));
-    assert!(link.join("tc/release/libone.so").is_file());
     // Idempotent.
     link_libraries_dir(&target, &store).unwrap();
 }
@@ -233,11 +232,18 @@ fn closure_fingerprint_ignores_target_specific_env_vars() {
     let libraries = vec![library];
     let before = closure_fingerprint(root, &libraries).expect("fingerprint");
 
-    let _linker =
-        crate::EnvVarGuard::set("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER", "/bin/ld");
-    let _rustflags =
-        crate::EnvVarGuard::set("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=+crt-static");
-    let _target = crate::EnvVarGuard::set("CARGO_BUILD_TARGET", "aarch64-unknown-linux-gnu");
+    let _linker = crate::EnvVarGuard::set(
+        crate::core::EnvFamily::CargoTargetLinker.with_segment("AARCH64_UNKNOWN_LINUX_GNU"),
+        "/bin/ld",
+    );
+    let _rustflags = crate::EnvVarGuard::set(
+        crate::core::EnvKey::CargoEncodedRustflags,
+        "-Ctarget-feature=+crt-static",
+    );
+    let _target = crate::EnvVarGuard::set(
+        crate::core::EnvKey::CargoBuildTarget,
+        "aarch64-unknown-linux-gnu",
+    );
     let after = closure_fingerprint(root, &libraries).expect("fingerprint");
 
     assert_eq!(before, after);
@@ -357,8 +363,8 @@ fn a_subtree_checkout_at_a_different_depth_shares_the_same_store_dir() {
 
     let store = tmp.path().join("store");
     assert_eq!(
-        store_dir(&store, &flat, "nightly-2026-08-15"),
-        store_dir(&store, &nested, "nightly-2026-08-15"),
+        store_dir(&store, &flat, "nightly-2026-11-13"),
+        store_dir(&store, &nested, "nightly-2026-11-13"),
         "the same lint set at a different checkout depth must reuse one build tree"
     );
 }

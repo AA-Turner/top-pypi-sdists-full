@@ -12,7 +12,7 @@ T = TypeVar("T", bound="ComputeTierBandwidthTbByZoneItem")
 class ComputeTierBandwidthTbByZoneItem:
     """
     Attributes:
-        zone (str): The data centre
+        zone (str): The data centre, as in `zone_prices`.
         tb (float): Terabytes included per month.
     """
 

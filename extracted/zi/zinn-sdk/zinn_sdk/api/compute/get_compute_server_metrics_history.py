@@ -104,9 +104,9 @@ def sync_detailed(
     """How hard a server has worked over a window — CPU, network and disk rates.
 
      Read live from the provider and stored nowhere. `window` is one of `1h`, `24h`, `7d` or `30d`
-    (default `24h`); anything else is a `422` naming the four, never widened to the nearest. DAY-0466: a
-    server built on a supplier that publishes no CPU, memory or disk series answers from its own
-    5-minute readings (`reportTrialGuest`), kept 7 days, so a `30d` window draws its last week.
+    (default `24h`); anything else is a `422` naming the four, never widened to the nearest.: a server
+    built on a supplier that publishes no CPU, memory or disk series answers from its own 5-minute
+    readings (`reportTrialGuest`), kept 7 days, so a `30d` window draws its last week.
 
     ⛔ A sample the provider did not have is `null` — a gap in the line, never zero. ⛔ A quantity this
     range does not measure is ABSENT from `series`, which is a different state from a series with no
@@ -150,9 +150,9 @@ def sync(
     """How hard a server has worked over a window — CPU, network and disk rates.
 
      Read live from the provider and stored nowhere. `window` is one of `1h`, `24h`, `7d` or `30d`
-    (default `24h`); anything else is a `422` naming the four, never widened to the nearest. DAY-0466: a
-    server built on a supplier that publishes no CPU, memory or disk series answers from its own
-    5-minute readings (`reportTrialGuest`), kept 7 days, so a `30d` window draws its last week.
+    (default `24h`); anything else is a `422` naming the four, never widened to the nearest.: a server
+    built on a supplier that publishes no CPU, memory or disk series answers from its own 5-minute
+    readings (`reportTrialGuest`), kept 7 days, so a `30d` window draws its last week.
 
     ⛔ A sample the provider did not have is `null` — a gap in the line, never zero. ⛔ A quantity this
     range does not measure is ABSENT from `series`, which is a different state from a series with no
@@ -191,9 +191,9 @@ async def asyncio_detailed(
     """How hard a server has worked over a window — CPU, network and disk rates.
 
      Read live from the provider and stored nowhere. `window` is one of `1h`, `24h`, `7d` or `30d`
-    (default `24h`); anything else is a `422` naming the four, never widened to the nearest. DAY-0466: a
-    server built on a supplier that publishes no CPU, memory or disk series answers from its own
-    5-minute readings (`reportTrialGuest`), kept 7 days, so a `30d` window draws its last week.
+    (default `24h`); anything else is a `422` naming the four, never widened to the nearest.: a server
+    built on a supplier that publishes no CPU, memory or disk series answers from its own 5-minute
+    readings (`reportTrialGuest`), kept 7 days, so a `30d` window draws its last week.
 
     ⛔ A sample the provider did not have is `null` — a gap in the line, never zero. ⛔ A quantity this
     range does not measure is ABSENT from `series`, which is a different state from a series with no
@@ -235,9 +235,9 @@ async def asyncio(
     """How hard a server has worked over a window — CPU, network and disk rates.
 
      Read live from the provider and stored nowhere. `window` is one of `1h`, `24h`, `7d` or `30d`
-    (default `24h`); anything else is a `422` naming the four, never widened to the nearest. DAY-0466: a
-    server built on a supplier that publishes no CPU, memory or disk series answers from its own
-    5-minute readings (`reportTrialGuest`), kept 7 days, so a `30d` window draws its last week.
+    (default `24h`); anything else is a `422` naming the four, never widened to the nearest.: a server
+    built on a supplier that publishes no CPU, memory or disk series answers from its own 5-minute
+    readings (`reportTrialGuest`), kept 7 days, so a `30d` window draws its last week.
 
     ⛔ A sample the provider did not have is `null` — a gap in the line, never zero. ⛔ A quantity this
     range does not measure is ABSENT from `series`, which is a different state from a series with no

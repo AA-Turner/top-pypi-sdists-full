@@ -79,7 +79,7 @@ def sync_detailed(
     """List the e-mail domains an org has claimed.
 
      Every domain the org has claimed, pending or verified, each with the DNS TXT record that proves it
-    (DAY-1022, section 5). A pending claim nobody proves within 30 days is removed. Requires `org.read`.
+    (section 5). A pending claim nobody proves within 30 days is removed. Requires `org.read`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -112,7 +112,7 @@ def sync(
     """List the e-mail domains an org has claimed.
 
      Every domain the org has claimed, pending or verified, each with the DNS TXT record that proves it
-    (DAY-1022, section 5). A pending claim nobody proves within 30 days is removed. Requires `org.read`.
+    (section 5). A pending claim nobody proves within 30 days is removed. Requires `org.read`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -140,7 +140,7 @@ async def asyncio_detailed(
     """List the e-mail domains an org has claimed.
 
      Every domain the org has claimed, pending or verified, each with the DNS TXT record that proves it
-    (DAY-1022, section 5). A pending claim nobody proves within 30 days is removed. Requires `org.read`.
+    (section 5). A pending claim nobody proves within 30 days is removed. Requires `org.read`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -171,7 +171,7 @@ async def asyncio(
     """List the e-mail domains an org has claimed.
 
      Every domain the org has claimed, pending or verified, each with the DNS TXT record that proves it
-    (DAY-1022, section 5). A pending claim nobody proves within 30 days is removed. Requires `org.read`.
+    (section 5). A pending claim nobody proves within 30 days is removed. Requires `org.read`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

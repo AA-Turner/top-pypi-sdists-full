@@ -11,7 +11,7 @@ T = TypeVar("T", bound="ExamBoostMoney")
 
 @_attrs_define
 class ExamBoostMoney:
-    """An amount in integer minor units with its ISO currency (§2.8).
+    """An amount in integer minor units with its ISO currency.
 
     Attributes:
         amount_minor (int):

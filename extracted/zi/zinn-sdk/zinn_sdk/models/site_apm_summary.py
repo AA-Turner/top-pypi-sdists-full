@@ -22,7 +22,7 @@ class SiteApmSummary:
     """Everything the APM panel renders, in one response.
 
     ⛔ One payload rather than four endpoints, because the screen draws four panels at once and four round trips on an
-    interactive path is what §2.16 forbids — and because `enrolment_state` must arrive WITH the data, so a screen
+    interactive path is what our policy forbids — and because `enrolment_state` must arrive WITH the data, so a screen
     showing nothing can say why.
 
         Attributes:
@@ -37,12 +37,12 @@ class SiteApmSummary:
                 window, in milliseconds.
 
                 ⚠️ This is the customer's OWN traffic. It is a different quantity from `/v1/sites/{siteId}/vitals`'s `ttfb_ms`,
-                which is a Lighthouse LAB measurement from one synthetic run — a surface presenting both as "speed" is §2.54's
-                adjacent-question defect, so the label must say which is which.
+                which is a Lighthouse LAB measurement from one synthetic run — a surface presenting both as "speed" is adjacent-
+                question defect, so the label must say which is which.
 
                 ⛔ `null` means *not enough traffic to state a percentile*, never zero.
             p95_sample_count (int): How many requests `p95_duration_ms` was computed over. Shipped WITH it, always: a p95
-                over 30 requests and one over 30,000 are indistinguishable on screen otherwise (§2.44).
+                over 30 requests and one over 30,000 are indistinguishable on screen otherwise.
             transactions (list[SiteApmTransaction]): Pages ranked by total PHP time, heaviest first.
             hotspots (list[SiteApmHotspot]): Plugins, functions and queries ranked by total PHP time.
             timeline (list[SiteApmTimelinePoint]): PHP execution time by hour, oldest first.

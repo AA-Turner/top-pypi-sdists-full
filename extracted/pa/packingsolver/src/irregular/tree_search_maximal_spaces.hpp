@@ -12,7 +12,9 @@
 #include "optimizationtools/utils/utils.hpp"
 #include "optimizationtools/utils/timer.hpp"
 
+#include <array>
 #include <functional>
+#include <memory>
 #include <sstream>
 
 namespace packingsolver
@@ -28,8 +30,7 @@ namespace irregular
  * 'BranchingSchemePeriodicPacking':
  * - like the latter, a node stores the maximal empty spaces of the bin, an
  *   insertion packs a block of items (a single item or a periodic block) in
- *   the empty space closest to a corner of the bin, and a node is evaluated
- *   by completing it greedily;
+ *   the empty space closest to a corner of the bin;
  * - like the former, the items are described by their trapezoids, and a
  *   block is inserted by resting one of its supported parts on a supporting
  *   part of the bin or of a block already packed and by sliding it towards
@@ -46,8 +47,15 @@ namespace irregular
  * When minimizing the extent of the items (see 'minimize_extent'), the
  * selected empty space is the one closest to the left side of the bin, then
  * to one of its left corners, so that the packed items progress along the
- * x-axis of the direction frame, and the nodes are compared on the extent of
- * their greedy completions.
+ * x-axis of the direction frame.
+ *
+ * The children of a node are its insertions in the selected empty space, in
+ * decreasing order of their scores (see 'Parameters::beta'): with a queue of
+ * size 1, the search is the greedy which makes the best insertion at each
+ * step. The nodes are not evaluated by completing them greedily, which would
+ * make the cost of the search grow with the square of the size of its queue,
+ * but with the score of an insertion extended to the whole node (see
+ * 'Node::guide').
  *
  * The empty spaces are only used to select where to insert a block: they
  * are computed from rectangles covering the items, while the overlaps are
@@ -83,6 +91,37 @@ public:
         LengthDbl y = 0.0;
     };
 
+    /**
+     * Geometry of a placed block, relative to the block.
+     *
+     * It is large for the blocks of many items with many trapezoids, so it
+     * is only built for the blocks which are inserted (see
+     * 'BranchingSchemeMaximalSpaces::block_geometry').
+     */
+    struct BlockGeometry
+    {
+        /** Inflated trapezoids of the items of the block. */
+        std::vector<std::vector<GeneralizedTrapezoid>> shapes_inflated;
+
+        /**
+         * Rectangles covering the inflated shapes of the items of the block;
+         * only computed for corner 0.
+         */
+        std::vector<AxisAlignedBoundingBox> rectangles;
+
+        /**
+         * Supporting parts of the block which are not covered by another
+         * item of the block.
+         */
+        std::vector<Support> supporting_parts;
+
+        /**
+         * Bounding box of the supporting parts, which are computed on the
+         * inflated shapes of the items.
+         */
+        AxisAlignedBoundingBox supporting_parts_aabb;
+    };
+
     /** Items packed together, in the frame of the direction. */
     struct Block
     {
@@ -90,43 +129,17 @@ public:
         std::vector<BlockItem> items;
 
         /**
-         * Trapezoids of the items of the block, relative to the block.
-         *
-         * Its attributes 'item_type_id', 'angle' and 'mirror' are
-         * meaningless. Its supporting and supported parts refer to the ones
-         * of the block.
+         * Bounding box of the (not inflated) shapes of the items of the
+         * block, relative to the block.
          */
-        TrapezoidSet trapezoid_set;
+        AxisAlignedBoundingBox aabb;
 
         /**
-         * Rectangles covering the inflated shapes of the items of the block,
-         * relative to the block.
-         */
-        std::vector<AxisAlignedBoundingBox> rectangles;
-
-        /**
-         * Largest rectangle of 'rectangles', used to discard the empty
-         * spaces too small for the block.
+         * Largest of the rectangles covering the inflated shapes of the
+         * items of the block, relative to the block, used to discard the
+         * empty spaces too small for the block. Only computed for corner 0.
          */
         AxisAlignedBoundingBox core_rectangle;
-
-        /**
-         * Supporting parts of the block which are not covered by another
-         * item of the block, relative to the block.
-         */
-        std::vector<Support> supporting_parts;
-
-        /**
-         * Bounding box of the supporting parts, which are computed on the
-         * inflated shapes of the items, relative to the block.
-         */
-        AxisAlignedBoundingBox supporting_parts_aabb;
-
-        /**
-         * Supported parts with which the block rests on a supporting part,
-         * relative to the block.
-         */
-        std::vector<Support> supported_parts;
 
         /**
          * Number of copies of each item type used in this block, as a sorted
@@ -282,8 +295,12 @@ public:
          * Trapezoids that a new block must not overlap: the obstacles of the
          * bin and the inflated trapezoids of the packed items, in the frame
          * of corner 0.
+         *
+         * They are stored by group, the obstacles of the bin, then the
+         * trapezoids of each packed block: the groups are never modified,
+         * so a child shares those of its parent instead of copying them.
          */
-        std::vector<GeneralizedTrapezoid> trapezoids;
+        std::vector<std::shared_ptr<const std::vector<GeneralizedTrapezoid>>> trapezoids;
 
         /** Maximal empty spaces, in the frame of corner 0. */
         std::vector<EmptySpace> empty_spaces;
@@ -322,20 +339,43 @@ public:
         /** Profit of the packed items. */
         Profit profit = 0;
 
-        /** Profit of the greedy completion of the node. */
-        Profit greedy_value = 0;
+        /**
+         * Sum of the values of the insertions of the node (see
+         * 'insertion_value').
+         */
+        double value = 0.0;
+
+        /**
+         * For each corner, the rectangle from the corner of the bin covering
+         * the blocks inserted at this corner, in the frame of corner 0; empty
+         * if no block has been inserted at this corner.
+         */
+        std::array<AxisAlignedBoundingBox, 4> corner_rectangles;
+
+        /**
+         * Area covered by the blocks: the area of the union of the
+         * rectangles of 'corner_rectangles'.
+         */
+        AreaDbl covered_area = 0.0;
+
+        /** Area of the items of the inserted blocks. */
+        AreaDbl blocks_item_area = 0.0;
+
+        /**
+         * Guide of the node, to maximize: the score of an insertion (see
+         * 'Parameters::beta') extended to the whole node:
+         *
+         * guide = value * density^beta
+         *
+         * where the density is the area of the items of the inserted blocks
+         * divided by the area they cover ('covered_area'). The number of
+         * items, which in the score of an insertion favors the blocks with
+         * few items, is not used.
+         */
+        double guide = 0.0;
 
         /** Bounding box of the packed items, in the direction frame. */
         AxisAlignedBoundingBox items_aabb;
-
-        /** Number of items of the greedy completion of the node. */
-        ItemPos greedy_number_of_items = 0;
-
-        /**
-         * Extent of the greedy completion of the node (see 'extent'); only
-         * used when minimizing the extent.
-         */
-        double greedy_extent = 0.0;
 
         /**
          * Insertions of the node, created when its first child is, and reset
@@ -404,7 +444,8 @@ public:
         double profit_density_exponent = 2.0;
 
         /**
-         * Timer, checked during the greedy completions, which may be long.
+         * Timer, checked while generating the insertions of a node, which
+         * may be long.
          */
         optimizationtools::Timer timer;
     };
@@ -509,15 +550,16 @@ public:
 
     /**
      * Among the nodes with the same items, only keep the one with the best
-     * greedy completion.
+     * guide, or, when minimizing the extent, the one with the smallest
+     * extent.
      */
     inline bool dominates(
             const std::shared_ptr<Node>& node_1,
             const std::shared_ptr<Node>& node_2) const
     {
         if (minimize_extent_)
-            return !greedy_better(*node_2, *node_1);
-        return node_1->greedy_value >= node_2->greedy_value;
+            return !shape::strictly_lesser(extent(*node_2), extent(*node_1));
+        return node_1->guide >= node_2->guide;
     }
 
     /*
@@ -528,14 +570,14 @@ public:
     {
         std::stringstream ss;
         if (minimize_extent_) {
-            ss << node->greedy_number_of_items << " " << node->greedy_extent;
+            ss << node->number_of_items << " " << extent(*node);
         } else {
-            ss << node->greedy_value;
+            ss << node->profit;
         }
         return ss.str();
     }
 
-    /** Complete the node greedily and convert it into a solution. */
+    /** Convert a node into a solution. */
     Solution to_solution(const std::shared_ptr<Node>& node) const;
 
     /**
@@ -545,7 +587,7 @@ public:
      * Besides the nodes of the search, the branching scheme sees solutions
      * which are not nodes of the search: the nodes obtained by inserting
      * the blocks slid in the selected empty space of a node when generating
-     * its insertions, and the greedy completions of the nodes. For the
+     * its insertions. For the
      * 'Knapsack' and 'Feasibility' objectives, they are all passed to this
      * function when they are better than the best solution seen so far.
      */
@@ -607,6 +649,12 @@ private:
          */
         std::vector<Block> blocks;
 
+        /**
+         * Geometry of each block, built the first time the block is inserted
+         * (see 'block_geometry').
+         */
+        mutable std::vector<std::shared_ptr<const BlockGeometry>> block_geometries;
+
         /** Usable part of the bin. */
         AxisAlignedBoundingBox bin_aabb;
     };
@@ -628,6 +676,9 @@ private:
 
     /** Blocks which become invalid after an insertion; see 'apply_insertion'. */
     mutable InvalidBlocks invalid_blocks_;
+
+    /** Buffer of 'build_block_trapezoid_set'. */
+    mutable TrapezoidSet block_trapezoid_set_;
 
     /** Buffer of 'insertion_resource_consumption'. */
     mutable std::vector<double> insertion_resource_consumption_;
@@ -651,6 +702,12 @@ private:
      * 'report_solution'). The root, with no item, is a solution of profit 0.
      */
     mutable Profit best_profit_ = 0;
+
+    /**
+     * Last node whose children have been generated (see
+     * 'release_expanded_node').
+     */
+    mutable std::weak_ptr<Node> last_expanded_node_;
 
     /** See 'set_new_solution_callback'. */
     std::function<void(const Solution&, const std::string&)> new_solution_callback_;
@@ -676,10 +733,67 @@ private:
     std::vector<AxisAlignedBoundingBox> compute_rectangles(
             const TrapezoidSet& trapezoid_set) const;
 
-    /** Build a block from its items, in the frame of a corner. */
+    /**
+     * Build a block from its items, in the frame of a corner, without its
+     * geometry (see 'block_geometry').
+     */
     Block build_block(
             Corner corner,
             const std::vector<BlockItem>& items) const;
+
+    /**
+     * Return 'true' iff an item of a block other than 'item_pos' has a
+     * trapezoid overlapping 'aabb' horizontally and above (or below) it.
+     */
+    bool covered(
+            Corner corner,
+            const std::vector<BlockItem>& items,
+            ItemPos item_pos,
+            const AxisAlignedBoundingBox& aabb,
+            bool above) const;
+
+    /**
+     * Position of the lowest item of a block, then the leftmost one; its
+     * supported parts are the ones of the block.
+     */
+    ItemPos lowest_item_pos(
+            Corner corner,
+            const std::vector<BlockItem>& items) const;
+
+    /**
+     * Compute the supported parts of a block, relative to the block: the
+     * ones of its lowest item which are not covered by another item of the
+     * block. Resting the block on the supported parts of its other items
+     * would mostly lead to the same positions.
+     */
+    std::vector<Support> compute_supported_parts(
+            Corner corner,
+            const std::vector<BlockItem>& items) const;
+
+    /**
+     * Build the trapezoid set of the (not inflated) shapes of a block of a
+     * corner, relative to the block, which the slider uses, into
+     * 'block_trapezoid_set_'. It is not kept: the slides of the blocks may
+     * reach a large part of the blocks, and keeping their trapezoids would
+     * use too much memory. Its attributes 'item_type_id', 'angle' and
+     * 'mirror', and its supporting and supported parts, are meaningless.
+     */
+    void build_block_trapezoid_set(
+            Corner corner,
+            const Block& block) const;
+
+    /** Build the geometry of a block of a corner. */
+    BlockGeometry build_block_geometry(
+            Corner corner,
+            const Block& block) const;
+
+    /**
+     * Get the geometry of a block in the frame of a corner, building it if
+     * needed. Only called for the inserted blocks.
+     */
+    const BlockGeometry& block_geometry(
+            Corner corner,
+            ItemPos block_id) const;
 
     /** Build the blocks. */
     void compute_blocks();
@@ -778,10 +892,29 @@ private:
     /** Remove the empty spaces too small for all the valid blocks. */
     void remove_unusable_spaces(Node& node) const;
 
-    /** Complete a node greedily. */
-    void complete_greedily(Node& node) const;
+    /**
+     * Release the data of a node only used to generate its children: its
+     * insertion generator, its trapezoids, its empty spaces and its valid
+     * blocks.
+     *
+     * The search generates the children of a node at once, then moves to
+     * another node: the node is then released, while it may stay in the
+     * history of the search, which only needs its items and its guide. A
+     * released node is infertile.
+     */
+    void release_expanded_node(Node& node) const;
 
-    /** Convert 'node' into a solution, without completing it. */
+    /**
+     * Update the guide of a node (see 'Node::guide') after inserting a
+     * block at a corner, whose bounding box in the frame of corner 0 is
+     * 'block_aabb'.
+     */
+    void update_guide(
+            Node& node,
+            Corner corner,
+            const AxisAlignedBoundingBox& block_aabb) const;
+
+    /** Convert 'node' into a solution. */
     Solution node_to_solution(const Node& node) const;
 
     /**
@@ -793,17 +926,6 @@ private:
             const Node& node,
             const std::string& label) const;
 
-    /**
-     * Return 'true' iff the greedy completion of 'node_1' is strictly better
-     * than the one of 'node_2' when minimizing the extent: it packs all the
-     * items and the one of 'node_2' doesn't, or both pack all the items and
-     * its extent is smaller, or none pack all the items and its profit is
-     * larger.
-     */
-    bool greedy_better(
-            const Node& node_1,
-            const Node& node_2) const;
-
 };
 
 inline bool BranchingSchemeMaximalSpaces::operator()(
@@ -814,14 +936,8 @@ inline bool BranchingSchemeMaximalSpaces::operator()(
         return true;
     if (node_2->number_of_blocks == 0)
         return false;
-    if (minimize_extent_) {
-        if (greedy_better(*node_1, *node_2))
-            return true;
-        if (greedy_better(*node_2, *node_1))
-            return false;
-    }
-    if (node_1->greedy_value != node_2->greedy_value)
-        return node_1->greedy_value > node_2->greedy_value;
+    if (node_1->guide != node_2->guide)
+        return node_1->guide > node_2->guide;
     if (node_1->profit != node_2->profit)
         return node_1->profit > node_2->profit;
     return node_1->id > node_2->id;

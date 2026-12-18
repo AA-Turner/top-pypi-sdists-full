@@ -199,6 +199,7 @@ if typing.TYPE_CHECKING:
     from .realtime_speech_end import RealtimeSpeechEndParams
     from .realtime_speech_start import RealtimeSpeechStartParams
     from .realtime_transcript_final import RealtimeTranscriptFinalParams
+    from .realtime_transcript_final_words_item import RealtimeTranscriptFinalWordsItemParams
     from .realtime_transcript_partial import RealtimeTranscriptPartialParams
     from .realtime_vad_speech_end import RealtimeVadSpeechEndParams
     from .realtime_vad_speech_start import RealtimeVadSpeechStartParams
@@ -278,6 +279,7 @@ if typing.TYPE_CHECKING:
     from .translation_response import TranslationResponseParams
     from .translation_status_item import TranslationStatusItemParams
     from .transliteration_response import TransliterationResponseParams
+    from .unprocessable_entity_error_body import UnprocessableEntityErrorBodyParams
     from .v2error_object import V2ErrorObjectParams
     from .v2error_response import V2ErrorResponseParams
     from .voice_cloning_configure_connection import VoiceCloningConfigureConnectionParams
@@ -285,6 +287,8 @@ if typing.TYPE_CHECKING:
     from .voice_cloning_response import VoiceCloningResponseParams
     from .voice_cloning_send_text import VoiceCloningSendTextParams
     from .voice_cloning_send_text_data import VoiceCloningSendTextDataParams
+    from .voice_create_validation_error_details import VoiceCreateValidationErrorDetailsParams
+    from .voice_create_validation_error_message import VoiceCreateValidationErrorMessageParams
     from .voice_library_create_data import VoiceLibraryCreateDataParams
     from .voice_library_create_response import VoiceLibraryCreateResponseParams
     from .voice_library_detail import VoiceLibraryDetailParams
@@ -488,6 +492,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "RealtimeSpeechEndParams": ".realtime_speech_end",
     "RealtimeSpeechStartParams": ".realtime_speech_start",
     "RealtimeTranscriptFinalParams": ".realtime_transcript_final",
+    "RealtimeTranscriptFinalWordsItemParams": ".realtime_transcript_final_words_item",
     "RealtimeTranscriptPartialParams": ".realtime_transcript_partial",
     "RealtimeVadSpeechEndParams": ".realtime_vad_speech_end",
     "RealtimeVadSpeechStartParams": ".realtime_vad_speech_start",
@@ -561,6 +566,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "TranslationResponseParams": ".translation_response",
     "TranslationStatusItemParams": ".translation_status_item",
     "TransliterationResponseParams": ".transliteration_response",
+    "UnprocessableEntityErrorBodyParams": ".unprocessable_entity_error_body",
     "V2ErrorObjectParams": ".v2error_object",
     "V2ErrorResponseParams": ".v2error_response",
     "VoiceCloningConfigureConnectionDataParams": ".voice_cloning_configure_connection_data",
@@ -568,6 +574,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "VoiceCloningResponseParams": ".voice_cloning_response",
     "VoiceCloningSendTextDataParams": ".voice_cloning_send_text_data",
     "VoiceCloningSendTextParams": ".voice_cloning_send_text",
+    "VoiceCreateValidationErrorDetailsParams": ".voice_create_validation_error_details",
+    "VoiceCreateValidationErrorMessageParams": ".voice_create_validation_error_message",
     "VoiceLibraryCreateDataParams": ".voice_library_create_data",
     "VoiceLibraryCreateResponseParams": ".voice_library_create_response",
     "VoiceLibraryDetailParams": ".voice_library_detail",
@@ -795,6 +803,7 @@ __all__ = [
     "RealtimeSpeechEndParams",
     "RealtimeSpeechStartParams",
     "RealtimeTranscriptFinalParams",
+    "RealtimeTranscriptFinalWordsItemParams",
     "RealtimeTranscriptPartialParams",
     "RealtimeVadSpeechEndParams",
     "RealtimeVadSpeechStartParams",
@@ -868,6 +877,7 @@ __all__ = [
     "TranslationResponseParams",
     "TranslationStatusItemParams",
     "TransliterationResponseParams",
+    "UnprocessableEntityErrorBodyParams",
     "V2ErrorObjectParams",
     "V2ErrorResponseParams",
     "VoiceCloningConfigureConnectionDataParams",
@@ -875,6 +885,8 @@ __all__ = [
     "VoiceCloningResponseParams",
     "VoiceCloningSendTextDataParams",
     "VoiceCloningSendTextParams",
+    "VoiceCreateValidationErrorDetailsParams",
+    "VoiceCreateValidationErrorMessageParams",
     "VoiceLibraryCreateDataParams",
     "VoiceLibraryCreateResponseParams",
     "VoiceLibraryDetailParams",

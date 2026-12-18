@@ -37,7 +37,10 @@ class TestRegisterUnregisteredAgentRequest(unittest.TestCase):
             return RegisterUnregisteredAgentRequest(
                 project_id = '',
                 name = '',
-                description = ''
+                description = '',
+                trace_source = arthur_client.api_bindings.models.trace_source.TraceSource(
+                    connector_id = '', 
+                    provider_project = '', )
             )
         else:
             return RegisterUnregisteredAgentRequest(

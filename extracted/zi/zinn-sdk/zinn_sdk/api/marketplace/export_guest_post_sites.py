@@ -86,9 +86,9 @@ def sync_detailed(
 ) -> Response[Error | str]:
     """The filtered guest-post list as a CSV download (signed in).
 
-     ANS-132 - the same filters as `listGuestPostSites`, every matching row (no page cap), streamed as
-    `text/csv`. Any cell that begins `=`, `+`, `-` or `@` is quoted so a spreadsheet never runs it as a
-    formula. `Cache-Control: private, no-store`.
+     The same filters as `listGuestPostSites`, every matching row (no page cap), streamed as `text/csv`.
+    Any cell that begins `=`, `+`, `-` or `@` is quoted so a spreadsheet never runs it as a formula.
+    `Cache-Control: private, no-store`.
 
     Args:
         language (str | Unset):
@@ -134,9 +134,9 @@ def sync(
 ) -> Error | str | None:
     """The filtered guest-post list as a CSV download (signed in).
 
-     ANS-132 - the same filters as `listGuestPostSites`, every matching row (no page cap), streamed as
-    `text/csv`. Any cell that begins `=`, `+`, `-` or `@` is quoted so a spreadsheet never runs it as a
-    formula. `Cache-Control: private, no-store`.
+     The same filters as `listGuestPostSites`, every matching row (no page cap), streamed as `text/csv`.
+    Any cell that begins `=`, `+`, `-` or `@` is quoted so a spreadsheet never runs it as a formula.
+    `Cache-Control: private, no-store`.
 
     Args:
         language (str | Unset):
@@ -177,9 +177,9 @@ async def asyncio_detailed(
 ) -> Response[Error | str]:
     """The filtered guest-post list as a CSV download (signed in).
 
-     ANS-132 - the same filters as `listGuestPostSites`, every matching row (no page cap), streamed as
-    `text/csv`. Any cell that begins `=`, `+`, `-` or `@` is quoted so a spreadsheet never runs it as a
-    formula. `Cache-Control: private, no-store`.
+     The same filters as `listGuestPostSites`, every matching row (no page cap), streamed as `text/csv`.
+    Any cell that begins `=`, `+`, `-` or `@` is quoted so a spreadsheet never runs it as a formula.
+    `Cache-Control: private, no-store`.
 
     Args:
         language (str | Unset):
@@ -223,9 +223,9 @@ async def asyncio(
 ) -> Error | str | None:
     """The filtered guest-post list as a CSV download (signed in).
 
-     ANS-132 - the same filters as `listGuestPostSites`, every matching row (no page cap), streamed as
-    `text/csv`. Any cell that begins `=`, `+`, `-` or `@` is quoted so a spreadsheet never runs it as a
-    formula. `Cache-Control: private, no-store`.
+     The same filters as `listGuestPostSites`, every matching row (no page cap), streamed as `text/csv`.
+    Any cell that begins `=`, `+`, `-` or `@` is quoted so a spreadsheet never runs it as a formula.
+    `Cache-Control: private, no-store`.
 
     Args:
         language (str | Unset):

@@ -82,13 +82,12 @@ def sync_detailed(
 ) -> Response[Error | GuestPaymentStep]:
     """Pay a guest checkout's order, then land signed in. Unauthenticated.
 
-     P1-040. Opens the chosen rail, confirms a card, or captures a PayPal approval for the order a guest
-    checkout just placed, through the same money path as the partner pay page: a stored card is never
-    charged and no wallet is spent. `save_card` (default true, owner A023) keeps the card for renewals;
-    `renew_automatically` false records "pay each period yourself". Once the order is paid, and at most
-    30 minutes after the capture, the response carries `sign_in_url` ONCE per person: a single-use,
-    120-second sign-in link. The address stays unverified until the buyer opens the confirm mail (verify
-    after).
+     Opens the chosen rail, confirms a card, or captures a PayPal approval for the order a guest checkout
+    just placed, through the same money path as the partner pay page: a stored card is never charged and
+    no wallet is spent. `save_card` keeps the card for renewals; `renew_automatically` false records
+    "pay each period yourself". Once the order is paid, and at most 30 minutes after the capture, the
+    response carries `sign_in_url` ONCE per person: a single-use, 120-second sign-in link. The address
+    stays unverified until the buyer opens the confirm mail (verify after).
 
     Args:
         body (PublicCheckoutPayBody):
@@ -119,13 +118,12 @@ def sync(
 ) -> Error | GuestPaymentStep | None:
     """Pay a guest checkout's order, then land signed in. Unauthenticated.
 
-     P1-040. Opens the chosen rail, confirms a card, or captures a PayPal approval for the order a guest
-    checkout just placed, through the same money path as the partner pay page: a stored card is never
-    charged and no wallet is spent. `save_card` (default true, owner A023) keeps the card for renewals;
-    `renew_automatically` false records "pay each period yourself". Once the order is paid, and at most
-    30 minutes after the capture, the response carries `sign_in_url` ONCE per person: a single-use,
-    120-second sign-in link. The address stays unverified until the buyer opens the confirm mail (verify
-    after).
+     Opens the chosen rail, confirms a card, or captures a PayPal approval for the order a guest checkout
+    just placed, through the same money path as the partner pay page: a stored card is never charged and
+    no wallet is spent. `save_card` keeps the card for renewals; `renew_automatically` false records
+    "pay each period yourself". Once the order is paid, and at most 30 minutes after the capture, the
+    response carries `sign_in_url` ONCE per person: a single-use, 120-second sign-in link. The address
+    stays unverified until the buyer opens the confirm mail (verify after).
 
     Args:
         body (PublicCheckoutPayBody):
@@ -151,13 +149,12 @@ async def asyncio_detailed(
 ) -> Response[Error | GuestPaymentStep]:
     """Pay a guest checkout's order, then land signed in. Unauthenticated.
 
-     P1-040. Opens the chosen rail, confirms a card, or captures a PayPal approval for the order a guest
-    checkout just placed, through the same money path as the partner pay page: a stored card is never
-    charged and no wallet is spent. `save_card` (default true, owner A023) keeps the card for renewals;
-    `renew_automatically` false records "pay each period yourself". Once the order is paid, and at most
-    30 minutes after the capture, the response carries `sign_in_url` ONCE per person: a single-use,
-    120-second sign-in link. The address stays unverified until the buyer opens the confirm mail (verify
-    after).
+     Opens the chosen rail, confirms a card, or captures a PayPal approval for the order a guest checkout
+    just placed, through the same money path as the partner pay page: a stored card is never charged and
+    no wallet is spent. `save_card` keeps the card for renewals; `renew_automatically` false records
+    "pay each period yourself". Once the order is paid, and at most 30 minutes after the capture, the
+    response carries `sign_in_url` ONCE per person: a single-use, 120-second sign-in link. The address
+    stays unverified until the buyer opens the confirm mail (verify after).
 
     Args:
         body (PublicCheckoutPayBody):
@@ -186,13 +183,12 @@ async def asyncio(
 ) -> Error | GuestPaymentStep | None:
     """Pay a guest checkout's order, then land signed in. Unauthenticated.
 
-     P1-040. Opens the chosen rail, confirms a card, or captures a PayPal approval for the order a guest
-    checkout just placed, through the same money path as the partner pay page: a stored card is never
-    charged and no wallet is spent. `save_card` (default true, owner A023) keeps the card for renewals;
-    `renew_automatically` false records "pay each period yourself". Once the order is paid, and at most
-    30 minutes after the capture, the response carries `sign_in_url` ONCE per person: a single-use,
-    120-second sign-in link. The address stays unverified until the buyer opens the confirm mail (verify
-    after).
+     Opens the chosen rail, confirms a card, or captures a PayPal approval for the order a guest checkout
+    just placed, through the same money path as the partner pay page: a stored card is never charged and
+    no wallet is spent. `save_card` keeps the card for renewals; `renew_automatically` false records
+    "pay each period yourself". Once the order is paid, and at most 30 minutes after the capture, the
+    response carries `sign_in_url` ONCE per person: a single-use, 120-second sign-in link. The address
+    stays unverified until the buyer opens the confirm mail (verify after).
 
     Args:
         body (PublicCheckoutPayBody):

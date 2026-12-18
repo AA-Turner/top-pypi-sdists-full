@@ -30,17 +30,17 @@ class TicketDeflection:
         checks_incomplete (bool): ⛔ True when a live check could not run. "We found nothing wrong" and "we could not
             look" are different answers and must render differently.
         incidents (list[TicketDeflectionIncident]): Open public incidents affecting this customer. ⛔ NOTHING HERE BLOCKS
-            THE FORM — owner ruling 2026-08-24 was *warn prominently, still let them submit*. A customer with a genuinely
-            different problem must never be argued out of asking for help, and one who submits anyway has told us the
-            incident copy did not answer them.
+            THE FORM — was *warn prominently, still let them submit*. A customer with a genuinely different problem must
+            never be argued out of asking for help, and one who submits anyway has told us the incident copy did not answer
+            them.
         status_url (str): The public status page in the reader's language, for the "follow this to resolution" link. ⛔ A
             separate origin with no shared fate with the platform, so it cannot read our locale — the language travels in
             the URL.
         deflection_id (UUID | Unset): Present when `ask_ai` was sent. Pass it to `POST /v1/tickets` as `deflection_id`
             when the customer still sends the ticket, or to `POST /v1/tickets/deflect/{deflectionId}/solved` when the answer
             solved it.
-        answer (TicketDeflectionAnswer | Unset): The AI answer in front of the ticket form (s1014 L39). ⛔ Never blocks
-            the ticket: the form always offers "Still need help? Send it to the team" beside it.
+        answer (TicketDeflectionAnswer | Unset): The AI answer in front of the ticket form. ⛔ Never blocks the ticket:
+            the form always offers "Still need help? Send it to the team" beside it.
     """
 
     articles: list[TicketDeflectionArticlesItem]

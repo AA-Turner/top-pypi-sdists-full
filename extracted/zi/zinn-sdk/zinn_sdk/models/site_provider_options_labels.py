@@ -11,9 +11,9 @@ T = TypeVar("T", bound="SiteProviderOptionsLabels")
 
 @_attrs_define
 class SiteProviderOptionsLabels:
-    """P6e-057. `vendor -> customer-facing name` for every CDN and DNS network this answer names (`cdn.vendors`, the DNS
-    pool, `dns.paid`, `dns.registrar_scoped`), from the platform's one name map, so the wizard names a network exactly
-    as the CDN tab, the move targets and the connect form do. DNS networks carry their real name.
+    """`Vendor -> customer-facing name` for every CDN and DNS network this answer names (`cdn.vendors`, the DNS pool,
+    `dns.paid`, `dns.registrar_scoped`), from the platform's one name map, so the wizard names a network exactly as the
+    CDN tab, the move targets and the connect form do. DNS networks carry their real name.
 
     """
 

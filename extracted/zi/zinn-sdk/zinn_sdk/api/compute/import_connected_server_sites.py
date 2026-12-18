@@ -97,7 +97,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ImportConnectedServerSitesBody,
 ) -> Response[ConnectRefusal | Error | ImportConnectedServerSitesResponse201]:
-    """Add sites found on a connected server to the dashboard (ANS-049).
+    """Add sites found on a connected server to the dashboard.
 
      Only domains the agent reported, only with `confirm=true`, all or nothing, idempotent. Each becomes
     an external site that keeps serving from the customer's own web server: never converged, never
@@ -136,7 +136,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ImportConnectedServerSitesBody,
 ) -> ConnectRefusal | Error | ImportConnectedServerSitesResponse201 | None:
-    """Add sites found on a connected server to the dashboard (ANS-049).
+    """Add sites found on a connected server to the dashboard.
 
      Only domains the agent reported, only with `confirm=true`, all or nothing, idempotent. Each becomes
     an external site that keeps serving from the customer's own web server: never converged, never
@@ -170,7 +170,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ImportConnectedServerSitesBody,
 ) -> Response[ConnectRefusal | Error | ImportConnectedServerSitesResponse201]:
-    """Add sites found on a connected server to the dashboard (ANS-049).
+    """Add sites found on a connected server to the dashboard.
 
      Only domains the agent reported, only with `confirm=true`, all or nothing, idempotent. Each becomes
     an external site that keeps serving from the customer's own web server: never converged, never
@@ -207,7 +207,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ImportConnectedServerSitesBody,
 ) -> ConnectRefusal | Error | ImportConnectedServerSitesResponse201 | None:
-    """Add sites found on a connected server to the dashboard (ANS-049).
+    """Add sites found on a connected server to the dashboard.
 
      Only domains the agent reported, only with `confirm=true`, all or nothing, idempotent. Each becomes
     an external site that keeps serving from the customer's own web server: never converged, never

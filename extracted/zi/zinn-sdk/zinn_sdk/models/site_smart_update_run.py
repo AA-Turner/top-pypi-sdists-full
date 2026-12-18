@@ -29,12 +29,12 @@ class SiteSmartUpdateRun:
 
     Attributes:
         id (UUID):
-        pages (list[SiteSmartUpdateRunPagesItem]): P3-067: the pages of the staging copy read before and after the
-            update (the home page, then the newest pages and posts). A page that worked before and broke after holds the run
-            with reason `page_broke`; `broke` names how. Empty on runs before the survey, or when the platform cannot read
-            pages (the home-page check still decides).
+        pages (list[SiteSmartUpdateRunPagesItem]): The pages of the staging copy read before and after the update (the
+            home page, then the newest pages and posts). A page that worked before and broke after holds the run with reason
+            `page_broke`; `broke` names how. Empty on runs before the survey, or when the platform cannot read pages (the
+            home-page check still decides).
         items (list[SiteSmartUpdateRunItemsItem]): Each plugin or theme the run updates, with the version it went from
-            and to, as read when the run was queued (P3-067). Empty on runs queued before versions were recorded.
+            and to, as read when the run was queued. Empty on runs queued before versions were recorded.
         status (SiteSmartUpdateRunStatus): `applied` = the copy was clean and live was updated; `held` = the copy broke
             or changed too much, live untouched; `failed` = the run could not finish, live untouched.
         plugins (list[str]):
@@ -44,15 +44,15 @@ class SiteSmartUpdateRun:
         reason (None | SiteSmartUpdateRunReasonType1 | SiteSmartUpdateRunReasonType2Type1 |
             SiteSmartUpdateRunReasonType3Type1): Why the run was held or did not finish, as a code the client words in the
             customer's language; null when applied or still running.
-        before_url (str): Presigned picture of the copy before
-        after_url (str): Presigned picture of the copy after
-        restore_point (None | str): P3-067: the backup an applied run reached live on, while it can still be restored,
-            so the row offers "Undo this update" (POST /v1/sites/{siteId}/backups/restore with it); null on a held, failed
-            or in-flight run, once that backup is gone, or once the run was undone (see `undo_status`).
+        before_url (str): Presigned picture of the copy before, or empty.
+        after_url (str): Presigned picture of the copy after, or empty.
+        restore_point (None | str): The backup an applied run reached live on, while it can still be restored, so the
+            row offers "Undo this update" (POST /v1/sites/{siteId}/backups/restore with it); null on a held, failed or in-
+            flight run, once that backup is gone, or once the run was undone (see `undo_status`).
         undo_status (None | SiteSmartUpdateRunUndoStatusType1 | SiteSmartUpdateRunUndoStatusType2Type1 |
-            SiteSmartUpdateRunUndoStatusType3Type1): P3-067: `running` while this run's restore point is being restored
-            (Undo pressed), `done` once it was restored after the run reached live; null otherwise. A failed undo reads null
-            again and `restore_point` offers Undo once more.
+            SiteSmartUpdateRunUndoStatusType3Type1): `Running` while this run's restore point is being restored (Undo
+            pressed), `done` once it was restored after the run reached live; null otherwise. A failed undo reads null again
+            and `restore_point` offers Undo once more.
         undone_at (datetime.datetime | None): When the undo finished (`undo_status` `done`); null otherwise.
         created_at (datetime.datetime):
         started_at (datetime.datetime | None):

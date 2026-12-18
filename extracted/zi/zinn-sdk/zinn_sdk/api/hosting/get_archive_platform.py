@@ -91,16 +91,16 @@ def sync_detailed(
 ) -> Response[ArchivePlatform | Error]:
     """What the archived site was built on, and what a restore can recover.
 
-     ⚖️ **Owner ruling 2026-09-08.** A web-archive capture holds rendered HTML and nothing else — no
-    database, no PHP, no administrator — so a Joomla, Drupal or Magento site cannot be restored *as*
-    that application. This endpoint says what the archive was, so the restore form can state plainly,
-    **before the customer commits**, what they get back (`gains`) and what is gone (`losses`). Every
-    value is a machine code the client localises; the engine composes no sentences (they could only ever
-    be English). ⛔ A cached read, like `/v1/site-imports/snapshots`, and for a related but different
-    reason: one home-page fetch measured 1.13 s live on 2026-09-08, which is affordable once and not
-    affordable per viewer of a shared aged-domain list. A miss starts a durable probe and answers `202`
-    with `state: "pending"`; poll it. `state` has the same four values as the snapshot index and they
-    are not interchangeable. Requires `sites.view`.
+     A web-archive capture holds rendered HTML and nothing else — no database, no PHP, no administrator —
+    so a Joomla, Drupal or Magento site cannot be restored *as* that application. This endpoint says
+    what the archive was, so the restore form can state plainly, **before the customer commits**, what
+    they get back (`gains`) and what is gone (`losses`). Every value is a machine code the client
+    localises; the engine composes no sentences (they could only ever be English). ⛔ A cached read, like
+    `/v1/site-imports/snapshots`, and for a related but different reason: one home-page fetch measured
+    1.13 s live on 2026-09-08, which is affordable once and not affordable per viewer of a shared aged-
+    domain list. A miss starts a durable probe and answers `202` with `state: "pending"`; poll it.
+    `state` has the same four values as the snapshot index and they are not interchangeable. Requires
+    `sites.view`.
 
     Args:
         domain (str):
@@ -134,16 +134,16 @@ def sync(
 ) -> ArchivePlatform | Error | None:
     """What the archived site was built on, and what a restore can recover.
 
-     ⚖️ **Owner ruling 2026-09-08.** A web-archive capture holds rendered HTML and nothing else — no
-    database, no PHP, no administrator — so a Joomla, Drupal or Magento site cannot be restored *as*
-    that application. This endpoint says what the archive was, so the restore form can state plainly,
-    **before the customer commits**, what they get back (`gains`) and what is gone (`losses`). Every
-    value is a machine code the client localises; the engine composes no sentences (they could only ever
-    be English). ⛔ A cached read, like `/v1/site-imports/snapshots`, and for a related but different
-    reason: one home-page fetch measured 1.13 s live on 2026-09-08, which is affordable once and not
-    affordable per viewer of a shared aged-domain list. A miss starts a durable probe and answers `202`
-    with `state: "pending"`; poll it. `state` has the same four values as the snapshot index and they
-    are not interchangeable. Requires `sites.view`.
+     A web-archive capture holds rendered HTML and nothing else — no database, no PHP, no administrator —
+    so a Joomla, Drupal or Magento site cannot be restored *as* that application. This endpoint says
+    what the archive was, so the restore form can state plainly, **before the customer commits**, what
+    they get back (`gains`) and what is gone (`losses`). Every value is a machine code the client
+    localises; the engine composes no sentences (they could only ever be English). ⛔ A cached read, like
+    `/v1/site-imports/snapshots`, and for a related but different reason: one home-page fetch measured
+    1.13 s live on 2026-09-08, which is affordable once and not affordable per viewer of a shared aged-
+    domain list. A miss starts a durable probe and answers `202` with `state: "pending"`; poll it.
+    `state` has the same four values as the snapshot index and they are not interchangeable. Requires
+    `sites.view`.
 
     Args:
         domain (str):
@@ -172,16 +172,16 @@ async def asyncio_detailed(
 ) -> Response[ArchivePlatform | Error]:
     """What the archived site was built on, and what a restore can recover.
 
-     ⚖️ **Owner ruling 2026-09-08.** A web-archive capture holds rendered HTML and nothing else — no
-    database, no PHP, no administrator — so a Joomla, Drupal or Magento site cannot be restored *as*
-    that application. This endpoint says what the archive was, so the restore form can state plainly,
-    **before the customer commits**, what they get back (`gains`) and what is gone (`losses`). Every
-    value is a machine code the client localises; the engine composes no sentences (they could only ever
-    be English). ⛔ A cached read, like `/v1/site-imports/snapshots`, and for a related but different
-    reason: one home-page fetch measured 1.13 s live on 2026-09-08, which is affordable once and not
-    affordable per viewer of a shared aged-domain list. A miss starts a durable probe and answers `202`
-    with `state: "pending"`; poll it. `state` has the same four values as the snapshot index and they
-    are not interchangeable. Requires `sites.view`.
+     A web-archive capture holds rendered HTML and nothing else — no database, no PHP, no administrator —
+    so a Joomla, Drupal or Magento site cannot be restored *as* that application. This endpoint says
+    what the archive was, so the restore form can state plainly, **before the customer commits**, what
+    they get back (`gains`) and what is gone (`losses`). Every value is a machine code the client
+    localises; the engine composes no sentences (they could only ever be English). ⛔ A cached read, like
+    `/v1/site-imports/snapshots`, and for a related but different reason: one home-page fetch measured
+    1.13 s live on 2026-09-08, which is affordable once and not affordable per viewer of a shared aged-
+    domain list. A miss starts a durable probe and answers `202` with `state: "pending"`; poll it.
+    `state` has the same four values as the snapshot index and they are not interchangeable. Requires
+    `sites.view`.
 
     Args:
         domain (str):
@@ -213,16 +213,16 @@ async def asyncio(
 ) -> ArchivePlatform | Error | None:
     """What the archived site was built on, and what a restore can recover.
 
-     ⚖️ **Owner ruling 2026-09-08.** A web-archive capture holds rendered HTML and nothing else — no
-    database, no PHP, no administrator — so a Joomla, Drupal or Magento site cannot be restored *as*
-    that application. This endpoint says what the archive was, so the restore form can state plainly,
-    **before the customer commits**, what they get back (`gains`) and what is gone (`losses`). Every
-    value is a machine code the client localises; the engine composes no sentences (they could only ever
-    be English). ⛔ A cached read, like `/v1/site-imports/snapshots`, and for a related but different
-    reason: one home-page fetch measured 1.13 s live on 2026-09-08, which is affordable once and not
-    affordable per viewer of a shared aged-domain list. A miss starts a durable probe and answers `202`
-    with `state: "pending"`; poll it. `state` has the same four values as the snapshot index and they
-    are not interchangeable. Requires `sites.view`.
+     A web-archive capture holds rendered HTML and nothing else — no database, no PHP, no administrator —
+    so a Joomla, Drupal or Magento site cannot be restored *as* that application. This endpoint says
+    what the archive was, so the restore form can state plainly, **before the customer commits**, what
+    they get back (`gains`) and what is gone (`losses`). Every value is a machine code the client
+    localises; the engine composes no sentences (they could only ever be English). ⛔ A cached read, like
+    `/v1/site-imports/snapshots`, and for a related but different reason: one home-page fetch measured
+    1.13 s live on 2026-09-08, which is affordable once and not affordable per viewer of a shared aged-
+    domain list. A miss starts a durable probe and answers `202` with `state: "pending"`; poll it.
+    `state` has the same four values as the snapshot index and they are not interchangeable. Requires
+    `sites.view`.
 
     Args:
         domain (str):

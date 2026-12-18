@@ -79,8 +79,8 @@ def sync_detailed(
     """The open "Move it now" offer for a site suspended on your own CDN account.
 
      When a site is suspended on a CDN account of your own and you have connected another one, we offer
-    to move it there and move nothing until you say so ("Ask first", owner ruling 2026-11-09). This
-    answers the open offer, or `null` when there is none.
+    to move it there and move nothing until you say so. This answers the open offer, or `null` when
+    there is none.
 
     `available` is re-asked on every read: it turns false (with `reason`) once the offered account has
     also been suspended or can no longer be used. The offer closes after seven days and once it has been
@@ -117,8 +117,8 @@ def sync(
     """The open "Move it now" offer for a site suspended on your own CDN account.
 
      When a site is suspended on a CDN account of your own and you have connected another one, we offer
-    to move it there and move nothing until you say so ("Ask first", owner ruling 2026-11-09). This
-    answers the open offer, or `null` when there is none.
+    to move it there and move nothing until you say so. This answers the open offer, or `null` when
+    there is none.
 
     `available` is re-asked on every read: it turns false (with `reason`) once the offered account has
     also been suspended or can no longer be used. The offer closes after seven days and once it has been
@@ -150,8 +150,8 @@ async def asyncio_detailed(
     """The open "Move it now" offer for a site suspended on your own CDN account.
 
      When a site is suspended on a CDN account of your own and you have connected another one, we offer
-    to move it there and move nothing until you say so ("Ask first", owner ruling 2026-11-09). This
-    answers the open offer, or `null` when there is none.
+    to move it there and move nothing until you say so. This answers the open offer, or `null` when
+    there is none.
 
     `available` is re-asked on every read: it turns false (with `reason`) once the offered account has
     also been suspended or can no longer be used. The offer closes after seven days and once it has been
@@ -186,8 +186,8 @@ async def asyncio(
     """The open "Move it now" offer for a site suspended on your own CDN account.
 
      When a site is suspended on a CDN account of your own and you have connected another one, we offer
-    to move it there and move nothing until you say so ("Ask first", owner ruling 2026-11-09). This
-    answers the open offer, or `null` when there is none.
+    to move it there and move nothing until you say so. This answers the open offer, or `null` when
+    there is none.
 
     `available` is re-asked on every read: it turns false (with `reason`) once the offered account has
     also been suspended or can no longer be used. The offer closes after seven days and once it has been

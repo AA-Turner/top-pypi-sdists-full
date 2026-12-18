@@ -2579,7 +2579,15 @@ TOOL_DEFINITIONS = [
                 "since": {"type": "string", "description": "ISO YYYY-MM-DD lower bound (inclusive)"},
                 "until": {"type": "string", "description": "ISO YYYY-MM-DD upper bound (inclusive)"},
                 "merchant_slug": {"type": "string", "description": "Filter by canonical merchant slug"},
-                "project_slug": {"type": "string", "description": "Filter by project (matches transaction-level OR any line item)"},
+                "project_slug": {"type": "string", "description": "Filter by project (matches transaction-level OR any line item). A parent project includes its sub-projects; the result's project_scope lists every project matched."},
+                "include_sub_projects": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "When project_slug names a parent project, also match its "
+                        "sub-projects (the default). False = only rows on the parent itself."
+                    ),
+                },
                 "category_slug": {"type": "string", "description": "Filter by line-item category"},
                 "currency": {"type": "string", "description": "ISO 4217 code, case-insensitive"},
                 "status": {
@@ -2694,7 +2702,15 @@ TOOL_DEFINITIONS = [
                 "since": {"type": "string", "description": "ISO YYYY-MM-DD lower bound (inclusive)"},
                 "until": {"type": "string", "description": "ISO YYYY-MM-DD upper bound (inclusive)"},
                 "merchant_slug": {"type": "string", "description": "Filter by canonical merchant slug"},
-                "project_slug": {"type": "string", "description": "Filter by effective project (the line item's own, else its transaction's)"},
+                "project_slug": {"type": "string", "description": "Filter by effective project (the line item's own, else its transaction's). A parent project includes its sub-projects; the result's project_scope lists every project matched."},
+                "include_sub_projects": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "When project_slug names a parent project, also match its "
+                        "sub-projects (the default). False = only rows on the parent itself."
+                    ),
+                },
                 "category_slug": {"type": "string", "description": "Filter by line-item category"},
                 "currency": {"type": "string", "description": "ISO 4217 code, case-insensitive"},
                 "status": {
@@ -4731,6 +4747,32 @@ def _local_today_for_finance() -> str:
     from agntspace.infra.timezone import local_today
 
     return local_today()
+
+
+async def _finance_project_scope(
+    contract, projects, project_slug: str, *, include_sub_projects: bool,
+) -> tuple[str | tuple[str, ...], str]:
+    """The ledger project filter for a finance tool call, and a note when it was narrowed.
+
+    A parent project's filter includes its sub-projects (``project_filter``),
+    which means reading the project hierarchy. Project names are content of
+    the ``projects`` folder, so when that folder is withheld from this model
+    the hierarchy is not read: the filter stays the exact project and the note
+    says why, so the answer can say it covers the parent's own rows only.
+    """
+    from agntspace.finance.project_tree import project_filter
+    from agntspace.security.gated_sources import withheld_folder
+
+    slug = project_slug
+    if not slug or not include_sub_projects or slug.startswith("__"):
+        return slug, ""
+    folder = withheld_folder(contract, ("projects",))
+    if folder is not None:
+        return slug, (
+            f"Sub-projects were not included: the '{folder}' folder is kept from this model, "
+            "so the project hierarchy was not read. These rows are the project's own."
+        )
+    return await project_filter(projects, slug, include_sub_projects=True), ""
 
 
 def _attach_file_links(results: list[dict]) -> None:
@@ -16564,11 +16606,17 @@ class ToolExecutor:
         # One filter dict for BOTH the page query and the count query, so the
         # total can never describe a different population than the rows
         # (Rule 20 — prove the count by a separate query path, same WHERE).
+        project, scope_note = await _finance_project_scope(
+            getattr(self, "_contract", None),
+            self._projects,
+            str(inp.get("project_slug") or ""),
+            include_sub_projects=inp.get("include_sub_projects", True) is not False,
+        )
         filters = {
             "since": str(inp.get("since") or ""),
             "until": str(inp.get("until") or ""),
             "merchant_slug": str(inp.get("merchant_slug") or ""),
-            "project_slug": str(inp.get("project_slug") or ""),
+            "project_slug": project,
             "category_slug": str(inp.get("category_slug") or ""),
             "currency": str(inp.get("currency") or ""),
             "status": str(inp.get("status") or ""),
@@ -16618,6 +16666,10 @@ class ToolExecutor:
             "count": len(rows),
             "total": total,
             "returned": len(rows),
+            # Every project the filter matched (a parent plus its sub-projects),
+            # so the answer can say what it covers.
+            **({"project_scope": list(project)} if isinstance(project, tuple) else {}),
+            **({"project_scope_note": scope_note} if scope_note else {}),
             "has_more": (offset + len(rows)) < total,
             "transactions": transactions,
         }
@@ -16708,11 +16760,18 @@ class ToolExecutor:
         """
         if self._finance_ledger is None:
             return self._finance_unavailable("ledger")
+        asked_project = str(inp.get("project_slug") or "")
+        project, scope_note = await _finance_project_scope(
+            getattr(self, "_contract", None),
+            self._projects,
+            str(inp.get("project_slug") or ""),
+            include_sub_projects=inp.get("include_sub_projects", True) is not False,
+        )
         filters = {
             "since": str(inp.get("since") or ""),
             "until": str(inp.get("until") or ""),
             "merchant_slug": str(inp.get("merchant_slug") or ""),
-            "project_slug": str(inp.get("project_slug") or ""),
+            "project_slug": project,
             "category_slug": str(inp.get("category_slug") or ""),
             "currency": str(inp.get("currency") or ""),
             "status": str(inp.get("status") or ""),
@@ -16741,6 +16800,8 @@ class ToolExecutor:
         )
         out: dict = {
             "total": total,
+            **({"project_scope": list(project)} if isinstance(project, tuple) else {}),
+            **({"project_scope_note": scope_note} if scope_note else {}),
             "amounts_by_currency": await self._finance_ledger.line_item_amounts(**filters),
             "returned": len(rows),
             "has_more": (offset + len(rows)) < total,
@@ -16789,9 +16850,9 @@ class ToolExecutor:
         # hold — or none at all — because their lines name other projects.
         # Without this the answer is complete-but-misleading, and the user is
         # left asking why their list looks short.
-        if filters["project_slug"] and filters["project_slug"] != "__none__":
+        if asked_project and asked_project != "__none__":
             diverging = await self._finance_ledger.project_header_divergence(
-                filters["project_slug"],
+                asked_project,
             )
             if diverging:
                 out["split_receipts"] = diverging

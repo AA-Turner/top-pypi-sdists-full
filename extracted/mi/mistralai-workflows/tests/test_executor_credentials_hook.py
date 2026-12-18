@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from mistralai.workflows.core.auth import StaticTokenProvider
+from mistralai.workflows.core.auth import RunAs, StaticTokenProvider
 from mistralai.workflows.core.config.config import config
 from mistralai.workflows.exceptions import WorkflowError
 from mistralai.workflows.hooks.executor_credentials_hook import (
@@ -211,3 +211,151 @@ class TestExecutorCredentialsHook:
             with pytest.raises(WorkflowError, match=message) as exc_info:
                 await _maybe_await(hook(request))
             assert exc_info.value.non_retryable
+
+
+def _token_source(result: object = None, *, side_effect: object = None) -> AsyncMock:
+    return AsyncMock(return_value=result, side_effect=side_effect)
+
+
+def _fresh_jwt() -> str:
+    return _make_jwt({"exp": time.time() + 120})
+
+
+class TestAsyncExecutorCredentialsHookTokenSource:
+    @pytest.mark.asyncio
+    async def test_token_source_supplies_the_executor_jwt_instead_of_the_exchange(self):
+        jwt = _fresh_jwt()
+        source = _token_source(jwt)
+        hook = AsyncExecutorCredentialsHook(
+            server_url="http://localhost", token_provider=StaticTokenProvider("key"), token_source=source
+        )
+        request = httpx.Request("GET", "http://example.com")
+
+        with (
+            _patch_client(_fresh_jwt(), AsyncExecutorCredentialsHook) as exchange,
+            patch(_PATCH_RETRIEVE, return_value=_context_with_token("tok-A")),
+        ):
+            await hook(request)
+
+        assert request.headers["Authorization"] == f"Bearer {jwt}"
+        source.assert_called_once_with("tok-A")
+        exchange.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_token_source_alone_authenticates_without_exchange_credentials(self):
+        jwt = _fresh_jwt()
+        hook = AsyncExecutorCredentialsHook(server_url="", headers={}, token_source=_token_source(jwt))
+        request = httpx.Request("GET", "http://example.com")
+
+        with patch(_PATCH_RETRIEVE, return_value=_context_with_token("tok-A")):
+            await hook(request)
+
+        assert request.headers["Authorization"] == f"Bearer {jwt}"
+
+    @pytest.mark.asyncio
+    async def test_token_source_jwt_is_cached_per_run(self):
+        source = _token_source(_fresh_jwt())
+        hook = AsyncExecutorCredentialsHook(
+            server_url="http://localhost", token_provider=StaticTokenProvider("key"), token_source=source
+        )
+
+        for execution_token in ("tok-A", "tok-A", "tok-B"):
+            with patch(_PATCH_RETRIEVE, return_value=_context_with_token(execution_token)):
+                await hook(httpx.Request("GET", "http://example.com"))
+
+        assert [call.args for call in source.call_args_list] == [("tok-A",), ("tok-B",)]
+
+    @pytest.mark.asyncio
+    async def test_token_source_jwt_is_refreshed_near_expiry(self):
+        source = _token_source(_make_jwt({"exp": time.time() + 10}))
+        hook = AsyncExecutorCredentialsHook(
+            server_url="http://localhost", token_provider=StaticTokenProvider("key"), token_source=source
+        )
+
+        with patch(_PATCH_RETRIEVE, return_value=_context_with_token("tok-A")):
+            await hook(httpx.Request("GET", "http://example.com"))
+            await hook(httpx.Request("GET", "http://example.com"))
+
+        assert source.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_deployment_requests_keep_the_worker_credential(self):
+        source = _token_source(_fresh_jwt())
+        hook = AsyncExecutorCredentialsHook(
+            server_url="http://localhost",
+            token_provider=StaticTokenProvider("worker-key"),
+            run_as=RunAs.AUTO,
+            token_source=source,
+        )
+        request = httpx.Request("GET", "http://example.com")
+
+        with patch(_PATCH_RETRIEVE, return_value=_context_with_token("tok-A", on_behalf_of=False)):
+            await hook(request)
+
+        assert request.headers["Authorization"] == "Bearer worker-key"
+        source.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_executor_request_outside_an_on_behalf_of_run_never_calls_the_source(self):
+        source = _token_source(_fresh_jwt())
+        hook = AsyncExecutorCredentialsHook(
+            server_url="http://localhost", token_provider=StaticTokenProvider("key"), token_source=source
+        )
+        request = httpx.Request("GET", "http://example.com")
+
+        with patch(_PATCH_RETRIEVE, return_value=_context_with_token("tok-A", on_behalf_of=False)):
+            with pytest.raises(WorkflowError, match="requires on_behalf_of=True") as exc_info:
+                await hook(request)
+
+        assert exc_info.value.non_retryable
+        assert "Authorization" not in request.headers
+        source.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(RuntimeError("control plane unavailable"), id="retryable"),
+            pytest.param(WorkflowError("refused", non_retryable=True), id="non-retryable"),
+        ],
+    )
+    async def test_token_source_error_propagates_and_caches_nothing(self, error):
+        source = _token_source(side_effect=[error, _fresh_jwt()])
+        hook = AsyncExecutorCredentialsHook(
+            server_url="http://localhost", token_provider=StaticTokenProvider("key"), token_source=source
+        )
+        failed_request = httpx.Request("GET", "http://example.com")
+
+        with patch(_PATCH_RETRIEVE, return_value=_context_with_token("tok-A")):
+            with pytest.raises(type(error)) as exc_info:
+                await hook(failed_request)
+            await hook(httpx.Request("GET", "http://example.com"))
+
+        assert exc_info.value is error
+        assert "Authorization" not in failed_request.headers
+        assert source.call_count == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "result",
+        [
+            pytest.param(None, id="none"),
+            pytest.param(b"bytes.jwt.value", id="bytes"),
+            pytest.param("opaque", id="not-a-jwt"),
+            pytest.param(_make_jwt({"sub": "agent"}), id="no-exp"),
+        ],
+    )
+    async def test_token_source_must_return_a_jwt(self, result):
+        hook = AsyncExecutorCredentialsHook(
+            server_url="http://localhost",
+            token_provider=StaticTokenProvider("key"),
+            token_source=_token_source(result),
+        )
+        request = httpx.Request("GET", "http://example.com")
+
+        with patch(_PATCH_RETRIEVE, return_value=_context_with_token("tok-A")):
+            with pytest.raises(WorkflowError, match="token_source returned .*not a JWT") as exc_info:
+                await hook(request)
+
+        assert exc_info.value.non_retryable
+        assert "Authorization" not in request.headers

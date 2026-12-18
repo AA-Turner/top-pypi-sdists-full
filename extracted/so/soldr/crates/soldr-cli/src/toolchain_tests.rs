@@ -7,59 +7,27 @@ use std::sync::Mutex;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-struct EnvVarGuard {
-    key: &'static str,
-    previous: Option<OsString>,
-}
-
-impl EnvVarGuard {
-    fn set(key: &'static str, value: impl AsRef<OsStr>) -> Self {
-        let previous = std::env::var_os(key);
-        unsafe {
-            std::env::set_var(key, value);
-        }
-        Self { key, previous }
-    }
-
-    fn remove(key: &'static str) -> Self {
-        let previous = std::env::var_os(key);
-        unsafe {
-            std::env::remove_var(key);
-        }
-        Self { key, previous }
-    }
-}
-
-impl Drop for EnvVarGuard {
-    fn drop(&mut self) {
-        unsafe {
-            match &self.previous {
-                Some(value) => std::env::set_var(self.key, value),
-                None => std::env::remove_var(self.key),
-            }
-        }
-    }
-}
+type EnvVarGuard = soldr_core::test_util::ScopedEnv;
 
 #[test]
 fn toolchain_command_timeout_is_an_explicit_safety_ceiling() {
     let _lock = ENV_LOCK.lock().expect("env lock");
     {
-        let _guard = EnvVarGuard::set(TOOLCHAIN_COMMAND_TIMEOUT_ENV_VAR, "23");
+        let _guard = EnvVarGuard::set(crate::core::EnvKey::SoldrToolchainCommandTimeoutSecs, "23");
         assert_eq!(
             InstallerWatchdogConfig::from_env(TOOLCHAIN_COMMAND_TIMEOUT_ENV_VAR).safety_timeout,
             Duration::from_secs(23)
         );
     }
     for value in ["", "0", "-1", "abc"] {
-        let _guard = EnvVarGuard::set(TOOLCHAIN_COMMAND_TIMEOUT_ENV_VAR, value);
+        let _guard = EnvVarGuard::set(crate::core::EnvKey::SoldrToolchainCommandTimeoutSecs, value);
         assert_eq!(
             InstallerWatchdogConfig::from_env(TOOLCHAIN_COMMAND_TIMEOUT_ENV_VAR).safety_timeout,
             Duration::from_secs(crate::core::DEFAULT_INSTALLER_SAFETY_TIMEOUT_SECS),
             "invalid override {value:?} should use default"
         );
     }
-    let _guard = EnvVarGuard::remove(TOOLCHAIN_COMMAND_TIMEOUT_ENV_VAR);
+    let _guard = EnvVarGuard::remove(crate::core::EnvKey::SoldrToolchainCommandTimeoutSecs);
     assert_eq!(
         InstallerWatchdogConfig::from_env(TOOLCHAIN_COMMAND_TIMEOUT_ENV_VAR).safety_timeout,
         Duration::from_secs(crate::core::DEFAULT_INSTALLER_SAFETY_TIMEOUT_SECS)
@@ -292,6 +260,7 @@ fn dylint_blessed_and_cargo_share_the_readiness_matrix() {
                 channel_manifest: true,
                 native_rustc: true,
                 host_std: false,
+                component_state: false,
             }),
         ),
         (
@@ -303,6 +272,7 @@ fn dylint_blessed_and_cargo_share_the_readiness_matrix() {
                 channel_manifest: true,
                 native_rustc: false,
                 host_std: false,
+                component_state: false,
             }),
         ),
         (
@@ -314,6 +284,7 @@ fn dylint_blessed_and_cargo_share_the_readiness_matrix() {
                 channel_manifest: false,
                 native_rustc: true,
                 host_std: false,
+                component_state: false,
             }),
         ),
         (
@@ -325,6 +296,7 @@ fn dylint_blessed_and_cargo_share_the_readiness_matrix() {
                 channel_manifest: true,
                 native_rustc: true,
                 host_std: false,
+                component_state: false,
             }),
         ),
         ("complete", true, true, true, ToolchainReadiness::Ready),
@@ -385,6 +357,7 @@ fn dylint_blessed_and_cargo_share_the_readiness_matrix() {
             channel_manifest: false,
             native_rustc: false,
             host_std: true,
+            component_state: false,
         });
     assert_eq!(
         probe_toolchain_state(&key.rustup_home, channel, host),
@@ -428,18 +401,18 @@ mod pin_requirement_tests {
         let _lock = crate::TEST_PROCESS_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let previous = std::env::var_os(ALLOW_UNPINNED_ENV_VAR);
-        let previous_toolchain = std::env::var_os(RUSTUP_TOOLCHAIN_ENV_VAR);
-        std::env::set_var(ALLOW_UNPINNED_ENV_VAR, "0");
-        std::env::remove_var(RUSTUP_TOOLCHAIN_ENV_VAR);
+        let previous = crate::core::EnvKey::SoldrAllowUnpinned.get_os();
+        let previous_toolchain = crate::core::EnvKey::RustupToolchain.get_os();
+        crate::core::EnvKey::SoldrAllowUnpinned.set_var("0");
+        crate::core::EnvKey::RustupToolchain.remove_var();
         let out = body();
         match previous_toolchain {
-            Some(value) => std::env::set_var(RUSTUP_TOOLCHAIN_ENV_VAR, value),
-            None => std::env::remove_var(RUSTUP_TOOLCHAIN_ENV_VAR),
+            Some(value) => crate::core::EnvKey::RustupToolchain.set_var(value),
+            None => crate::core::EnvKey::RustupToolchain.remove_var(),
         }
         match previous {
-            Some(value) => std::env::set_var(ALLOW_UNPINNED_ENV_VAR, value),
-            None => std::env::remove_var(ALLOW_UNPINNED_ENV_VAR),
+            Some(value) => crate::core::EnvKey::SoldrAllowUnpinned.set_var(value),
+            None => crate::core::EnvKey::SoldrAllowUnpinned.remove_var(),
         }
         out
     }
@@ -452,21 +425,21 @@ mod pin_requirement_tests {
         let _lock = crate::TEST_PROCESS_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let previous = std::env::var_os(ALLOW_UNPINNED_ENV_VAR);
-        std::env::remove_var(ALLOW_UNPINNED_ENV_VAR);
+        let previous = crate::core::EnvKey::SoldrAllowUnpinned.get_os();
+        crate::core::EnvKey::SoldrAllowUnpinned.remove_var();
         let absent = unpinned_allowed();
         let mut outcomes = Vec::new();
         for value in ["1", "true", "YES", "on", "", "disabled", "2"] {
-            std::env::set_var(ALLOW_UNPINNED_ENV_VAR, value);
+            crate::core::EnvKey::SoldrAllowUnpinned.set_var(value);
             outcomes.push((value, true, unpinned_allowed()));
         }
         for value in ["0", "false", "NO", "off"] {
-            std::env::set_var(ALLOW_UNPINNED_ENV_VAR, value);
+            crate::core::EnvKey::SoldrAllowUnpinned.set_var(value);
             outcomes.push((value, false, unpinned_allowed()));
         }
         match previous {
-            Some(value) => std::env::set_var(ALLOW_UNPINNED_ENV_VAR, value),
-            None => std::env::remove_var(ALLOW_UNPINNED_ENV_VAR),
+            Some(value) => crate::core::EnvKey::SoldrAllowUnpinned.set_var(value),
+            None => crate::core::EnvKey::SoldrAllowUnpinned.remove_var(),
         }
         assert!(absent, "an absent switch must allow an unpinned build");
         for (value, expected, actual) in outcomes {
@@ -515,12 +488,12 @@ mod pin_requirement_tests {
         let _lock = crate::TEST_PROCESS_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let previous = std::env::var_os(ALLOW_UNPINNED_ENV_VAR);
-        std::env::set_var(ALLOW_UNPINNED_ENV_VAR, "1");
+        let previous = crate::core::EnvKey::SoldrAllowUnpinned.get_os();
+        crate::core::EnvKey::SoldrAllowUnpinned.set_var("1");
         let result = require_toolchain_pin(temp.path());
         match previous {
-            Some(value) => std::env::set_var(ALLOW_UNPINNED_ENV_VAR, value),
-            None => std::env::remove_var(ALLOW_UNPINNED_ENV_VAR),
+            Some(value) => crate::core::EnvKey::SoldrAllowUnpinned.set_var(value),
+            None => crate::core::EnvKey::SoldrAllowUnpinned.remove_var(),
         }
         result.expect("SOLDR_ALLOW_UNPINNED must permit an unpinned build");
     }
@@ -539,20 +512,20 @@ mod pin_requirement_tests {
         let _lock = crate::TEST_PROCESS_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let previous_opt_out = std::env::var_os(ALLOW_UNPINNED_ENV_VAR);
-        let previous_toolchain = std::env::var_os(RUSTUP_TOOLCHAIN_ENV_VAR);
-        std::env::set_var(ALLOW_UNPINNED_ENV_VAR, "0");
-        std::env::set_var(RUSTUP_TOOLCHAIN_ENV_VAR, "1.94.1");
+        let previous_opt_out = crate::core::EnvKey::SoldrAllowUnpinned.get_os();
+        let previous_toolchain = crate::core::EnvKey::RustupToolchain.get_os();
+        crate::core::EnvKey::SoldrAllowUnpinned.set_var("0");
+        crate::core::EnvKey::RustupToolchain.set_var("1.94.1");
 
         let result = require_toolchain_pin(temp.path());
 
         match previous_opt_out {
-            Some(value) => std::env::set_var(ALLOW_UNPINNED_ENV_VAR, value),
-            None => std::env::remove_var(ALLOW_UNPINNED_ENV_VAR),
+            Some(value) => crate::core::EnvKey::SoldrAllowUnpinned.set_var(value),
+            None => crate::core::EnvKey::SoldrAllowUnpinned.remove_var(),
         }
         match previous_toolchain {
-            Some(value) => std::env::set_var(RUSTUP_TOOLCHAIN_ENV_VAR, value),
-            None => std::env::remove_var(RUSTUP_TOOLCHAIN_ENV_VAR),
+            Some(value) => crate::core::EnvKey::RustupToolchain.set_var(value),
+            None => crate::core::EnvKey::RustupToolchain.remove_var(),
         }
         result.expect("an explicitly selected rustup toolchain is a pin");
     }
@@ -566,23 +539,23 @@ mod pin_requirement_tests {
         let _lock = crate::TEST_PROCESS_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let previous_opt_out = std::env::var_os(ALLOW_UNPINNED_ENV_VAR);
-        let previous_toolchain = std::env::var_os(RUSTUP_TOOLCHAIN_ENV_VAR);
-        std::env::set_var(ALLOW_UNPINNED_ENV_VAR, "0");
+        let previous_opt_out = crate::core::EnvKey::SoldrAllowUnpinned.get_os();
+        let previous_toolchain = crate::core::EnvKey::RustupToolchain.get_os();
+        crate::core::EnvKey::SoldrAllowUnpinned.set_var("0");
 
         let mut outcomes = Vec::new();
         for blank in ["", "   "] {
-            std::env::set_var(RUSTUP_TOOLCHAIN_ENV_VAR, blank);
+            crate::core::EnvKey::RustupToolchain.set_var(blank);
             outcomes.push((blank, require_toolchain_pin(temp.path()).is_err()));
         }
 
         match previous_opt_out {
-            Some(value) => std::env::set_var(ALLOW_UNPINNED_ENV_VAR, value),
-            None => std::env::remove_var(ALLOW_UNPINNED_ENV_VAR),
+            Some(value) => crate::core::EnvKey::SoldrAllowUnpinned.set_var(value),
+            None => crate::core::EnvKey::SoldrAllowUnpinned.remove_var(),
         }
         match previous_toolchain {
-            Some(value) => std::env::set_var(RUSTUP_TOOLCHAIN_ENV_VAR, value),
-            None => std::env::remove_var(RUSTUP_TOOLCHAIN_ENV_VAR),
+            Some(value) => crate::core::EnvKey::RustupToolchain.set_var(value),
+            None => crate::core::EnvKey::RustupToolchain.remove_var(),
         }
         for (blank, refused) in outcomes {
             assert!(
@@ -599,24 +572,24 @@ mod pin_requirement_tests {
         let _lock = crate::TEST_PROCESS_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let previous = std::env::var_os(ALLOW_UNPINNED_ENV_VAR);
+        let previous = crate::core::EnvKey::SoldrAllowUnpinned.get_os();
         // Also clear RUSTUP_TOOLCHAIN: it now satisfies the pin on its own, so
         // an ambient one would make these calls succeed and this test would
         // fail for a reason unrelated to the opt-out switch it is checking.
-        let previous_toolchain = std::env::var_os(RUSTUP_TOOLCHAIN_ENV_VAR);
-        std::env::remove_var(RUSTUP_TOOLCHAIN_ENV_VAR);
+        let previous_toolchain = crate::core::EnvKey::RustupToolchain.get_os();
+        crate::core::EnvKey::RustupToolchain.remove_var();
         let mut outcomes = Vec::new();
         for disabled in ["0", "false", "no", "off"] {
-            std::env::set_var(ALLOW_UNPINNED_ENV_VAR, disabled);
+            crate::core::EnvKey::SoldrAllowUnpinned.set_var(disabled);
             outcomes.push((disabled, require_toolchain_pin(temp.path()).is_err()));
         }
         match previous {
-            Some(value) => std::env::set_var(ALLOW_UNPINNED_ENV_VAR, value),
-            None => std::env::remove_var(ALLOW_UNPINNED_ENV_VAR),
+            Some(value) => crate::core::EnvKey::SoldrAllowUnpinned.set_var(value),
+            None => crate::core::EnvKey::SoldrAllowUnpinned.remove_var(),
         }
         match previous_toolchain {
-            Some(value) => std::env::set_var(RUSTUP_TOOLCHAIN_ENV_VAR, value),
-            None => std::env::remove_var(RUSTUP_TOOLCHAIN_ENV_VAR),
+            Some(value) => crate::core::EnvKey::RustupToolchain.set_var(value),
+            None => crate::core::EnvKey::RustupToolchain.remove_var(),
         }
         for (disabled, refused) in outcomes {
             assert!(
@@ -662,6 +635,44 @@ fn rustup_passthrough_download_verbs_are_recognised() {
     ] {
         assert!(
             !super::rustup_args_would_download(&args(read_only)),
+            "{read_only:?}"
+        );
+    }
+}
+
+/// soldr#4836: verbs that change the home take its lock; `run` and read-only
+/// verbs never wait on it.
+#[test]
+fn passthrough_mutation_classifier_covers_removing_and_settings_verbs() {
+    let args = |words: &[&str]| -> Vec<String> { words.iter().map(|w| (*w).to_string()).collect() };
+    for mutating in [
+        &["toolchain", "install", "1.95.0"][..],
+        &["toolchain", "uninstall", "nightly-2026-05-26"],
+        &["toolchain", "link", "mine", "/some/dir"],
+        &["component", "remove", "rust-src"],
+        &["target", "remove", "wasm32-unknown-unknown"],
+        &["+nightly", "target", "add", "wasm32-unknown-unknown"],
+        &["override", "set", "stable"],
+        &["set", "profile", "minimal"],
+        &["self", "update"],
+        &["update"],
+    ] {
+        assert!(
+            super::rustup_args_mutate_home(&args(mutating)),
+            "{mutating:?}"
+        );
+    }
+    for read_only in [
+        &["run", "nightly", "cargo", "build"][..],
+        &["toolchain", "list"],
+        &["component", "list", "--installed"],
+        &["which", "rustc"],
+        &["show", "home"],
+        &["override", "list"],
+        &["--version"],
+    ] {
+        assert!(
+            !super::rustup_args_mutate_home(&args(read_only)),
             "{read_only:?}"
         );
     }

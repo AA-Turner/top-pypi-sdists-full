@@ -61,10 +61,9 @@ def sync_detailed(
 ) -> Response[Error | SeoToolsTrialOffer]:
     """Whether the organisation may start the SEO tools free trial.
 
-     TRIALAUDIT (owner 2026-12-15): the 7-day card-free trial of the SEO tools, the Starter plan of every
-    tool except AI Visibility (which has its own trial). `available` is false when no tool is on sale;
-    `eligible` is false once the organisation had the trial or already has an SEO tool, and `refusal`
-    names why. Reads only.
+     The 7-day card-free trial of the SEO tools, the Starter plan of every tool except AI Visibility
+    (which has its own trial). `available` is false when no tool is on sale; `eligible` is false once
+    the organisation had the trial or already has an SEO tool, and `refusal` names why. Reads only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -89,10 +88,9 @@ def sync(
 ) -> Error | SeoToolsTrialOffer | None:
     """Whether the organisation may start the SEO tools free trial.
 
-     TRIALAUDIT (owner 2026-12-15): the 7-day card-free trial of the SEO tools, the Starter plan of every
-    tool except AI Visibility (which has its own trial). `available` is false when no tool is on sale;
-    `eligible` is false once the organisation had the trial or already has an SEO tool, and `refusal`
-    names why. Reads only.
+     The 7-day card-free trial of the SEO tools, the Starter plan of every tool except AI Visibility
+    (which has its own trial). `available` is false when no tool is on sale; `eligible` is false once
+    the organisation had the trial or already has an SEO tool, and `refusal` names why. Reads only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -113,10 +111,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoToolsTrialOffer]:
     """Whether the organisation may start the SEO tools free trial.
 
-     TRIALAUDIT (owner 2026-12-15): the 7-day card-free trial of the SEO tools, the Starter plan of every
-    tool except AI Visibility (which has its own trial). `available` is false when no tool is on sale;
-    `eligible` is false once the organisation had the trial or already has an SEO tool, and `refusal`
-    names why. Reads only.
+     The 7-day card-free trial of the SEO tools, the Starter plan of every tool except AI Visibility
+    (which has its own trial). `available` is false when no tool is on sale; `eligible` is false once
+    the organisation had the trial or already has an SEO tool, and `refusal` names why. Reads only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -139,10 +136,9 @@ async def asyncio(
 ) -> Error | SeoToolsTrialOffer | None:
     """Whether the organisation may start the SEO tools free trial.
 
-     TRIALAUDIT (owner 2026-12-15): the 7-day card-free trial of the SEO tools, the Starter plan of every
-    tool except AI Visibility (which has its own trial). `available` is false when no tool is on sale;
-    `eligible` is false once the organisation had the trial or already has an SEO tool, and `refusal`
-    names why. Reads only.
+     The 7-day card-free trial of the SEO tools, the Starter plan of every tool except AI Visibility
+    (which has its own trial). `available` is false when no tool is on sale; `eligible` is false once
+    the organisation had the trial or already has an SEO tool, and `refusal` names why. Reads only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

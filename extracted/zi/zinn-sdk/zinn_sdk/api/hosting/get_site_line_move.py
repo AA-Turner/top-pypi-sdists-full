@@ -92,16 +92,16 @@ def sync_detailed(
 ) -> Response[Error | SiteLineMoveOptions]:
     """Whether this site can move to another hosting type now, and what it costs.
 
-     P1-080. A site moves to another product line (today Footprint-Free to Mainstream) on a slot of that
-    line: a free slot on a live subscription of the target line costs nothing; with none, `price_due` is
-    true and `plan` names the cheapest monthly plan of the line, bought through the normal checkout.
-    Nothing is charged here. `blocked_reason` says why a move cannot start now (`not_offered`,
-    `not_on_fleet`, `move_in_progress`, `needs_plan`, `no_capacity`, `region_unavailable`); null means
-    it can. `regions` lists the cities with a server of the target line that has room; `region` is the
-    city the move lands in (the one asked for, else the site's own when it has room, else empty: the
-    customer chooses, because a city is data residency). `move` is the move in flight and
-    `move_back_until` the end of the seven-day window to take it back. The registrar delegation follows
-    the new line at cutover; mailboxes are not touched. No server is named. Requires `sites.view`.
+     A site moves to another product line (today Footprint-Free to Mainstream) on a slot of that line: a
+    free slot on a live subscription of the target line costs nothing; with none, `price_due` is true
+    and `plan` names the cheapest monthly plan of the line, bought through the normal checkout. Nothing
+    is charged here. `blocked_reason` says why a move cannot start now (`not_offered`, `not_on_fleet`,
+    `move_in_progress`, `needs_plan`, `no_capacity`, `region_unavailable`); null means it can. `regions`
+    lists the cities with a server of the target line that has room; `region` is the city the move lands
+    in (the one asked for, else the site's own when it has room, else empty: the customer chooses,
+    because a city is data residency). `move` is the move in flight and `move_back_until` the end of the
+    seven-day window to take it back. The registrar delegation follows the new line at cutover;
+    mailboxes are not touched. No server is named. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -139,16 +139,16 @@ def sync(
 ) -> Error | SiteLineMoveOptions | None:
     """Whether this site can move to another hosting type now, and what it costs.
 
-     P1-080. A site moves to another product line (today Footprint-Free to Mainstream) on a slot of that
-    line: a free slot on a live subscription of the target line costs nothing; with none, `price_due` is
-    true and `plan` names the cheapest monthly plan of the line, bought through the normal checkout.
-    Nothing is charged here. `blocked_reason` says why a move cannot start now (`not_offered`,
-    `not_on_fleet`, `move_in_progress`, `needs_plan`, `no_capacity`, `region_unavailable`); null means
-    it can. `regions` lists the cities with a server of the target line that has room; `region` is the
-    city the move lands in (the one asked for, else the site's own when it has room, else empty: the
-    customer chooses, because a city is data residency). `move` is the move in flight and
-    `move_back_until` the end of the seven-day window to take it back. The registrar delegation follows
-    the new line at cutover; mailboxes are not touched. No server is named. Requires `sites.view`.
+     A site moves to another product line (today Footprint-Free to Mainstream) on a slot of that line: a
+    free slot on a live subscription of the target line costs nothing; with none, `price_due` is true
+    and `plan` names the cheapest monthly plan of the line, bought through the normal checkout. Nothing
+    is charged here. `blocked_reason` says why a move cannot start now (`not_offered`, `not_on_fleet`,
+    `move_in_progress`, `needs_plan`, `no_capacity`, `region_unavailable`); null means it can. `regions`
+    lists the cities with a server of the target line that has room; `region` is the city the move lands
+    in (the one asked for, else the site's own when it has room, else empty: the customer chooses,
+    because a city is data residency). `move` is the move in flight and `move_back_until` the end of the
+    seven-day window to take it back. The registrar delegation follows the new line at cutover;
+    mailboxes are not touched. No server is named. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -181,16 +181,16 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteLineMoveOptions]:
     """Whether this site can move to another hosting type now, and what it costs.
 
-     P1-080. A site moves to another product line (today Footprint-Free to Mainstream) on a slot of that
-    line: a free slot on a live subscription of the target line costs nothing; with none, `price_due` is
-    true and `plan` names the cheapest monthly plan of the line, bought through the normal checkout.
-    Nothing is charged here. `blocked_reason` says why a move cannot start now (`not_offered`,
-    `not_on_fleet`, `move_in_progress`, `needs_plan`, `no_capacity`, `region_unavailable`); null means
-    it can. `regions` lists the cities with a server of the target line that has room; `region` is the
-    city the move lands in (the one asked for, else the site's own when it has room, else empty: the
-    customer chooses, because a city is data residency). `move` is the move in flight and
-    `move_back_until` the end of the seven-day window to take it back. The registrar delegation follows
-    the new line at cutover; mailboxes are not touched. No server is named. Requires `sites.view`.
+     A site moves to another product line (today Footprint-Free to Mainstream) on a slot of that line: a
+    free slot on a live subscription of the target line costs nothing; with none, `price_due` is true
+    and `plan` names the cheapest monthly plan of the line, bought through the normal checkout. Nothing
+    is charged here. `blocked_reason` says why a move cannot start now (`not_offered`, `not_on_fleet`,
+    `move_in_progress`, `needs_plan`, `no_capacity`, `region_unavailable`); null means it can. `regions`
+    lists the cities with a server of the target line that has room; `region` is the city the move lands
+    in (the one asked for, else the site's own when it has room, else empty: the customer chooses,
+    because a city is data residency). `move` is the move in flight and `move_back_until` the end of the
+    seven-day window to take it back. The registrar delegation follows the new line at cutover;
+    mailboxes are not touched. No server is named. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -226,16 +226,16 @@ async def asyncio(
 ) -> Error | SiteLineMoveOptions | None:
     """Whether this site can move to another hosting type now, and what it costs.
 
-     P1-080. A site moves to another product line (today Footprint-Free to Mainstream) on a slot of that
-    line: a free slot on a live subscription of the target line costs nothing; with none, `price_due` is
-    true and `plan` names the cheapest monthly plan of the line, bought through the normal checkout.
-    Nothing is charged here. `blocked_reason` says why a move cannot start now (`not_offered`,
-    `not_on_fleet`, `move_in_progress`, `needs_plan`, `no_capacity`, `region_unavailable`); null means
-    it can. `regions` lists the cities with a server of the target line that has room; `region` is the
-    city the move lands in (the one asked for, else the site's own when it has room, else empty: the
-    customer chooses, because a city is data residency). `move` is the move in flight and
-    `move_back_until` the end of the seven-day window to take it back. The registrar delegation follows
-    the new line at cutover; mailboxes are not touched. No server is named. Requires `sites.view`.
+     A site moves to another product line (today Footprint-Free to Mainstream) on a slot of that line: a
+    free slot on a live subscription of the target line costs nothing; with none, `price_due` is true
+    and `plan` names the cheapest monthly plan of the line, bought through the normal checkout. Nothing
+    is charged here. `blocked_reason` says why a move cannot start now (`not_offered`, `not_on_fleet`,
+    `move_in_progress`, `needs_plan`, `no_capacity`, `region_unavailable`); null means it can. `regions`
+    lists the cities with a server of the target line that has room; `region` is the city the move lands
+    in (the one asked for, else the site's own when it has room, else empty: the customer chooses,
+    because a city is data residency). `move` is the move in flight and `move_back_until` the end of the
+    seven-day window to take it back. The registrar delegation follows the new line at cutover;
+    mailboxes are not touched. No server is named. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

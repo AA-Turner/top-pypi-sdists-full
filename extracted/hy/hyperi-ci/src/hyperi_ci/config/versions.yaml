@@ -323,13 +323,13 @@ tools:
     sha256:
       x86_64: aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d
       aarch64: cd59b90fce5fa84c4189648fec33404ec5491791eebdb812df5e7fca8336408d
-  # Alpine's static apk, run by linux_repo.py to build APKINDEX. It comes from the
-  # Alpine CDN branch `alpine` names, so bumps are by hand, digest included.
+  # Alpine's static apk for linux_repo.py, from the `alpine` branch. A revision
+  # Alpine dropped falls back to the one its signed APKINDEX lists.
   apk-tools-static:
-    version: 3.0.9-r0
+    version: 3.0.12-r0
     alpine: v3.24
     sha256:
-      x86_64: 0a1a0682375f66a83b7b903f6e4638ccfe312547d50d336b5f2be9fc391281be
+      x86_64: a29b3998d0c6e12203ec3dcb77c7341560ba378395c8d7b109273bd11a9d3ade
   # sign.py signs GHCR images and SHA256SUMS keyless with it. Digests from
   # upstream's cosign_checksums.txt.
   cosign:
@@ -630,6 +630,9 @@ runtimes:
       - .github/workflows/ts-ci.yml
       - .github/workflows/_release-tail.yml
       - .github/actions/setup-semantic-release/action.yml
+      - .github/workflows/rust-ci.yml
+      - .github/workflows/python-ci.yml
+      - .github/workflows/go-ci.yml
   rust: stable
   # The Go the runner image bakes into /usr/local/go (bootstrap.py). CI jobs
   # take theirs from setup-go and the project's go.mod, so this is the image's

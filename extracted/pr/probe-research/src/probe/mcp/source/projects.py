@@ -58,8 +58,8 @@ class ProjectReadsMixin:
         return self.client.list_project_artifacts(project_id)
 
     def fetch_panes(self, project_id: str) -> dict:
-        """``GET /v1/projects/{P}/panes``: ``{panes, preview}``, the project's or experiment's panes first to
-        last (each with its HTML) and a project's canvas preview (None for an experiment)."""
+        """``GET /v1/projects/{P}/panes``: ``{panes}``, the project's or experiment's panes first to
+        last (each with its HTML)."""
         return self.client.read_pane_list(project_id)
 
     def fetch_plan(self, project_id: str) -> dict:

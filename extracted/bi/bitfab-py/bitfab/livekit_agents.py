@@ -1655,7 +1655,7 @@ class BitfabLiveKitIntegration:
             original_span_id=(mock_entry.get("sourceSpanId") if mock_entry else None),
         )
         has_matching_override = any(
-            override.match(node)
+            subtree.unrecorded(override.match, node)
             for override in replay_context.get("mock_overrides", [])
         )
         expects_recorded_output = replay_context.get("mock_strategy") == "all" or (

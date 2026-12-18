@@ -56,7 +56,6 @@ def _make_mock_obs_client() -> MagicMock:
     client.evaluation.beta = beta
     client.evaluation._resolve_project_slug = AsyncMock(return_value="test-project")
     client.evaluation._resolve_evaluation_slug = AsyncMock(return_value=("test-eval", "test-project"))
-    client.evaluation._build_run_url = MagicMock(return_value="https://console.mistral.ai/eval/run/test-run-id")
     client.evaluation._build_optimization_url = MagicMock(
         return_value="https://console.mistral.ai/eval/optimization/test-optimization-id"
     )
@@ -89,6 +88,7 @@ def _make_mock_obs_client() -> MagicMock:
     run_response.id = "test-run-id"
     run_response.evaluators = [evaluator_obj]
     run_response.run_evaluators = []
+    run_response.run_url = "https://console.mistral.ai/eval/run/test-run-id"
     beta.create_run = AsyncMock(return_value=run_response)
 
     beta.upload_input_records = AsyncMock()

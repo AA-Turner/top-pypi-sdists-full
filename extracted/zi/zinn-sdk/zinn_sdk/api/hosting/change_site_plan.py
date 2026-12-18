@@ -115,8 +115,8 @@ def sync_detailed(
     thing they can fix on the screen in front of them. Then **the whole account** against the plan being
     applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the same
     `check_downgrade` the staff tariff endpoint uses. Until this endpoint ran only the first of those
-    and the staff endpoint only the second, so the owner's ruling held on the path he does not use and
-    failed on the one his customers do.
+    and the staff endpoint only the second, so our decision held on the path he does not use and failed
+    on the one his customers do.
 
     ⛔ **There is no override here.** The staff tariff endpoint has an audited `override_over_limit`
     because staff sometimes genuinely need to move an over-limit account; a customer overriding their
@@ -190,8 +190,8 @@ def sync(
     thing they can fix on the screen in front of them. Then **the whole account** against the plan being
     applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the same
     `check_downgrade` the staff tariff endpoint uses. Until this endpoint ran only the first of those
-    and the staff endpoint only the second, so the owner's ruling held on the path he does not use and
-    failed on the one his customers do.
+    and the staff endpoint only the second, so our decision held on the path he does not use and failed
+    on the one his customers do.
 
     ⛔ **There is no override here.** The staff tariff endpoint has an audited `override_over_limit`
     because staff sometimes genuinely need to move an over-limit account; a customer overriding their
@@ -260,8 +260,8 @@ async def asyncio_detailed(
     thing they can fix on the screen in front of them. Then **the whole account** against the plan being
     applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the same
     `check_downgrade` the staff tariff endpoint uses. Until this endpoint ran only the first of those
-    and the staff endpoint only the second, so the owner's ruling held on the path he does not use and
-    failed on the one his customers do.
+    and the staff endpoint only the second, so our decision held on the path he does not use and failed
+    on the one his customers do.
 
     ⛔ **There is no override here.** The staff tariff endpoint has an audited `override_over_limit`
     because staff sometimes genuinely need to move an over-limit account; a customer overriding their
@@ -333,8 +333,8 @@ async def asyncio(
     thing they can fix on the screen in front of them. Then **the whole account** against the plan being
     applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the same
     `check_downgrade` the staff tariff endpoint uses. Until this endpoint ran only the first of those
-    and the staff endpoint only the second, so the owner's ruling held on the path he does not use and
-    failed on the one his customers do.
+    and the staff endpoint only the second, so our decision held on the path he does not use and failed
+    on the one his customers do.
 
     ⛔ **There is no override here.** The staff tariff endpoint has an audited `override_over_limit`
     because staff sometimes genuinely need to move an over-limit account; a customer overriding their

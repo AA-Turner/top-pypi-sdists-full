@@ -22,19 +22,19 @@ pub mod edit;
 pub mod with;
 
 pub use astral_yaml::{
-    CollectionStyle,
-    emit::{ListIndentation, QuotingStyle, SerializationPolicy},
+    Budget, CollectionStyle, ParseOptions,
+    emit::{EmitOptions, ListIndentation, QuotingStyle},
 };
 pub use commented::Commented;
 pub use comments::{AttachedComment, CommentPlacement};
 pub use de::{
-    DeserializationPolicy, from_document, from_document_with_policy, from_str,
-    from_str_with_policy, from_stream,
+    from_document, from_document_with_work_budget, from_str, from_str_with_options, from_stream,
+    from_stream_with_work_budget,
 };
 #[cfg(feature = "editable")]
 pub use editable::{Editable, EditableYaml};
 pub use error::{Error, ErrorKind};
-pub use ser::{to_string, to_string_with_policy};
+pub use ser::{to_string, to_string_with_options};
 pub use spanned::Spanned;
 pub use tagged::Tagged;
 pub use value::Value;

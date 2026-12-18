@@ -26,7 +26,7 @@ class AdsUniversalNegativesSync:
         state (AdsUniversalNegativesSyncState):
         list_name (str | Unset):
         linked (bool | Unset): Linked to the account (Google) or every campaign (Microsoft).
-        entries (int | Unset): Entries on the list as read
+        entries (int | Unset): Entries on the list as read, ours and the customer's.
         cap (int | Unset):
         terms (int | Unset):
         present (list[str] | Unset):

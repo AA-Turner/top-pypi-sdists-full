@@ -22,8 +22,8 @@ T = TypeVar("T", bound="AdsScoreRow")
 
 @_attrs_define
 class AdsScoreRow:
-    """za-214 — one automatic change's stated expected effect and its measured 14-day verdict. Money in micros of
-    `currency`; outcomes in thousandths.
+    """One automatic change's stated expected effect and its measured 14-day verdict. Money in micros of `currency`;
+    outcomes in thousandths.
 
         Attributes:
             id (UUID):

@@ -16,22 +16,21 @@ T = TypeVar("T", bound="ServerCollaborator")
 
 @_attrs_define
 class ServerCollaborator:
-    """One person's access to one cloud server (DAY-0964). `active` and `status` are computed by the engine, never the
-    client.
+    """One person's access to one cloud server. `active` and `status` are computed by the engine, never the client.
 
-        Attributes:
-            id (UUID):
-            server_id (UUID):
-            user_id (None | UUID): Null while the grant is pending an accepted invitation.
-            email (str):
-            role (ServerCollaboratorRole): `viewer` reads the server; `operator` adds restart, the server panel and reading
-                databases; `manager` adds managing databases and creating sites on it. None reaches billing or deletion.
-            reason (str): The owner's own note on why this person has the server.
-            granted_by (str):
-            created_at (datetime.datetime):
-            expires_at (datetime.datetime | None):
-            active (bool):
-            status (ServerCollaboratorStatus):
+    Attributes:
+        id (UUID):
+        server_id (UUID):
+        user_id (None | UUID): Null while the grant is pending an accepted invitation.
+        email (str):
+        role (ServerCollaboratorRole): `viewer` reads the server; `operator` adds restart, the server panel and reading
+            databases; `manager` adds managing databases and creating sites on it. None reaches billing or deletion.
+        reason (str): The owner's own note on why this person has the server.
+        granted_by (str):
+        created_at (datetime.datetime):
+        expires_at (datetime.datetime | None):
+        active (bool):
+        status (ServerCollaboratorStatus):
     """
 
     id: UUID

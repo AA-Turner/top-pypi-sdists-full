@@ -19,8 +19,7 @@ class SharedAgencyBoardActivityList:
     Attributes:
         items (list[SharedAgencyBoardActivity]):
         total (int): Every client-visible row on this board. ⛔ Reported because `items` is capped: this endpoint
-            returned the latest 100 and said nothing about it, and a truncation nobody counts reads as a complete list
-            (§2.50).
+            returned the latest 100 and said nothing about it, and a truncation nobody counts reads as a complete list.
         returned (int): How many rows `items` actually holds.
     """
 

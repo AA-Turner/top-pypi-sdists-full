@@ -13,15 +13,10 @@ from trilogy.core.enums import (
 )
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildFilterItem,
-    BuildGrain,
-)
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import (
-    where_of,
-)
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFilterItem
+from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.grain_utility import grain_claim_unheld
 from trilogy.utility import unique
 
@@ -556,7 +551,7 @@ def _build_plan_folds(
 ) -> tuple[list[str], _Plan, _FoldPlan]:
     """The build order, the plan before any fold, and the inline fold."""
     order = _topological_order(group_graph, group_edges)
-    record_twin_reuse(group_graph, order, attrs)
+    record_twin_reuse(group_graph, group_edges, order, attrs)
     readers = _Plan(
         group_graph.copy(),
         dict(group_edges),

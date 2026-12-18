@@ -32,12 +32,12 @@ class AdsMatchingPage:
         language (str): The site's own language; the page is written in it.
         languages (list[str]): The other languages it is translated into.
         keywords (list[str]):
-        rival (str): the competitor this ad group is named after, from the org's competitor registry; "" for a plain
+        rival (str): The competitor this ad group is named after, from the org's competitor registry; "" for a plain
             matching page. A rival's page is an "alternative to <rival>" page: its headline names the rival in text only,
             and no line compares.
         rival_name (str): The rival's name as written on the page ("" for a plain page).
-        facts (list[AdsMatchingPageFactsItem]): za-109: what the rival's OWN public page says, word for word, with that
-            page's address and the date it was read. Empty when we do not know the rival's address (never guessed).
+        facts (list[AdsMatchingPageFactsItem]): What the rival's OWN public page says, word for word, with that page's
+            address and the date it was read. Empty when we do not know the rival's address (never guessed).
         content (AdsMatchingPageContent): Empty until written. Every line restates the site's own page.
         dropped (int): Lines the writer offered that the site's own pages did not back.
         state (AdsMatchingPageState):

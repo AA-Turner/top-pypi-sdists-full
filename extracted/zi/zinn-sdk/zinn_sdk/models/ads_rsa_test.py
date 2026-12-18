@@ -21,7 +21,7 @@ T = TypeVar("T", bound="AdsRsaTest")
 
 @_attrs_define
 class AdsRsaTest:
-    """RSATEST (za-197) — one A/B test between two responsive search ads of one ad group.
+    """One A/B test between two responsive search ads of one ad group.
 
     Attributes:
         id (UUID):
@@ -39,9 +39,9 @@ class AdsRsaTest:
         winner (str | Unset):
         loser (str | Unset):
         decided_at (datetime.datetime | None | Unset):
-        change_id (None | Unset | UUID): The change in flight (rotation
+        change_id (None | Unset | UUID): The change in flight (rotation, then the swap) on the approvals screen.
         outcome (str | Unset):
-        reason (str | Unset): Why a stopped test stopped (adChanged
+        reason (str | Unset): Why a stopped test stopped (adChanged, rotationRefused, swapNotApplied, turnedOff).
     """
 
     id: UUID

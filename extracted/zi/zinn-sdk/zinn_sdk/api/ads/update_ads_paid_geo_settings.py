@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsPaidGeoSettingsBody,
 ) -> Response[Error | UpdateAdsPaidGeoSettingsResponse200]:
-    """The mode and the customer's own thresholds for paid revenue by country and device (za-168).
+    """The mode and the customer's own thresholds for paid revenue by country and device.
 
      Gated on `ads.manage`; audit action `ads.paid_geo_settings` (before and after). `mode`: `off` (not
     read), `suggest` (every proposal waits for approval; recommended), `auto` (each proposal is approved
@@ -130,7 +130,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UpdateAdsPaidGeoSettingsBody,
 ) -> Error | UpdateAdsPaidGeoSettingsResponse200 | None:
-    """The mode and the customer's own thresholds for paid revenue by country and device (za-168).
+    """The mode and the customer's own thresholds for paid revenue by country and device.
 
      Gated on `ads.manage`; audit action `ads.paid_geo_settings` (before and after). `mode`: `off` (not
     read), `suggest` (every proposal waits for approval; recommended), `auto` (each proposal is approved
@@ -164,7 +164,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsPaidGeoSettingsBody,
 ) -> Response[Error | UpdateAdsPaidGeoSettingsResponse200]:
-    """The mode and the customer's own thresholds for paid revenue by country and device (za-168).
+    """The mode and the customer's own thresholds for paid revenue by country and device.
 
      Gated on `ads.manage`; audit action `ads.paid_geo_settings` (before and after). `mode`: `off` (not
     read), `suggest` (every proposal waits for approval; recommended), `auto` (each proposal is approved
@@ -201,7 +201,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UpdateAdsPaidGeoSettingsBody,
 ) -> Error | UpdateAdsPaidGeoSettingsResponse200 | None:
-    """The mode and the customer's own thresholds for paid revenue by country and device (za-168).
+    """The mode and the customer's own thresholds for paid revenue by country and device.
 
      Gated on `ads.manage`; audit action `ads.paid_geo_settings` (before and after). `mode`: `off` (not
     read), `suggest` (every proposal waits for approval; recommended), `auto` (each proposal is approved

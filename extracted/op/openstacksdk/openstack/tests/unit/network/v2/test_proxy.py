@@ -10,6 +10,7 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
+import queue
 from unittest import mock
 import uuid
 
@@ -69,12 +70,14 @@ from openstack.network.v2 import service_provider
 from openstack.network.v2 import subnet
 from openstack.network.v2 import subnet_pool
 from openstack.network.v2 import tap_mirror
+from openstack.network.v2 import trunk
 from openstack.network.v2 import vpn_endpoint_group
 from openstack.network.v2 import vpn_ike_policy
 from openstack.network.v2 import vpn_ipsec_policy
 from openstack.network.v2 import vpn_ipsec_site_connection
 from openstack.network.v2 import vpn_service
 from openstack import proxy as proxy_base
+from openstack import resource
 from openstack.tests.unit import test_proxy_base
 
 
@@ -90,6 +93,156 @@ BGPVPN_ID = 'bgpvpn-id-' + uuid.uuid4().hex
 PORT_ID = 'port-id-' + uuid.uuid4().hex
 
 _MOCK_METHOD = 'openstack.network.v2._proxy.Proxy._get_with_fields'
+
+
+class TestNetworkProjectCleanup(test_proxy_base.TestProxyBase):
+    def setUp(self):
+        super().setUp()
+        self.proxy = _proxy.Proxy(self.session, service_type='network')
+        self.project_id = 'project-id'
+        self.pool = subnet_pool.SubnetPool(
+            id='pool-id',
+            project_id=self.project_id,
+            shared=False,
+            is_default=False,
+            created_at='2026-01-01T00:00:00Z',
+        )
+        self._patch('get_project_id', self.project_id)
+        for name in (
+            'service_providers',
+            'ips',
+            'routers',
+            'security_groups',
+        ):
+            self._patch(name, [])
+        self.mock_networks = self._patch('networks', [])
+        self.mock_ports = self._patch('ports', [])
+        self.mock_subnets = self._patch('subnets', [])
+        self.mock_pools = self._patch('subnet_pools', [self.pool])
+        self.mock_delete = self._patch('delete_subnet_pool', None)
+
+    def _patch(self, name, return_value):
+        patcher = mock.patch.object(
+            self.proxy, name, return_value=return_value
+        )
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def test_cleanup_deletes_project_subnet_pool(self):
+        status_queue: queue.Queue[resource.Resource] = queue.Queue()
+        identified_resources: dict[str, resource.Resource] = {}
+
+        self.proxy._service_cleanup(
+            dry_run=False,
+            client_status_queue=status_queue,
+            identified_resources=identified_resources,
+        )
+
+        self.mock_pools.assert_called_once_with(project_id=self.project_id)
+        self.mock_delete.assert_called_once_with(self.pool)
+        self.assertIs(self.pool, status_queue.get_nowait())
+        self.assertEqual({self.pool.id: self.pool}, identified_resources)
+
+    def test_cleanup_dry_run_and_filters(self):
+        status_queue: queue.Queue[resource.Resource] = queue.Queue()
+
+        self.proxy._service_cleanup(
+            dry_run=True,
+            client_status_queue=status_queue,
+            filters={'created_at': '2025-01-01T00:00:00Z'},
+        )
+        self.assertTrue(status_queue.empty())
+
+        self.proxy._service_cleanup(
+            dry_run=True,
+            client_status_queue=status_queue,
+            filters={'created_at': '2027-01-01T00:00:00Z'},
+        )
+        self.assertIs(self.pool, status_queue.get_nowait())
+        self.mock_delete.assert_not_called()
+
+    def test_cleanup_skips_shared_default_and_foreign_pools(self):
+        self.mock_pools.return_value = [
+            subnet_pool.SubnetPool(
+                id='shared', project_id=self.project_id, shared=True
+            ),
+            subnet_pool.SubnetPool(
+                id='default', project_id=self.project_id, is_default=True
+            ),
+            subnet_pool.SubnetPool(id='foreign', project_id='other-project'),
+        ]
+
+        self.proxy._service_cleanup(dry_run=False)
+
+        self.mock_delete.assert_not_called()
+
+    def test_cleanup_keeps_pool_when_network_cleanup_is_skipped(self):
+        self.mock_networks.return_value = [network.Network(id='net-id')]
+        self.mock_subnets.return_value = [
+            subnet.Subnet(id='subnet-id', subnet_pool_id=self.pool.id)
+        ]
+
+        for dry_run in (True, False):
+            status_queue: queue.Queue[resource.Resource] = queue.Queue()
+            identified_resources: dict[str, resource.Resource] = {}
+
+            self.proxy._service_cleanup(
+                dry_run=dry_run,
+                skip_resources=['network.network'],
+                client_status_queue=status_queue,
+                identified_resources=identified_resources,
+            )
+
+            self.assertTrue(status_queue.empty())
+            self.assertEqual({}, identified_resources)
+        self.mock_subnets.assert_called_with(subnet_pool_id=self.pool.id)
+        self.mock_delete.assert_not_called()
+
+    def test_cleanup_keeps_pool_when_network_does_not_match_filters(self):
+        self.mock_networks.return_value = [
+            network.Network(id='net-id', created_at='2027-01-01T00:00:00Z')
+        ]
+        self.mock_subnets.return_value = [
+            subnet.Subnet(id='subnet-id', subnet_pool_id=self.pool.id)
+        ]
+        identified_resources: dict[str, resource.Resource] = {}
+
+        self.proxy._service_cleanup(
+            dry_run=True,
+            filters={'created_at': '2026-12-01T00:00:00Z'},
+            identified_resources=identified_resources,
+        )
+
+        self.assertEqual({}, identified_resources)
+        self.mock_delete.assert_not_called()
+
+    def test_cleanup_deletes_pool_when_all_its_subnets_are_selected(self):
+        self.mock_networks.return_value = [network.Network(id='net-id')]
+        sub = subnet.Subnet(id='subnet-id', subnet_pool_id=self.pool.id)
+        self.mock_subnets.return_value = [sub]
+        identified_resources: dict[str, resource.Resource] = {}
+
+        self.proxy._service_cleanup(
+            dry_run=True, identified_resources=identified_resources
+        )
+
+        self.assertEqual(
+            {'subnet-id', 'net-id', self.pool.id},
+            set(identified_resources),
+        )
+        self.mock_subnets.assert_any_call(
+            project_id=self.project_id, network_id='net-id'
+        )
+        self.mock_subnets.assert_any_call(subnet_pool_id=self.pool.id)
+        self.mock_delete.assert_not_called()
+
+    def test_cleanup_respects_skip_resources(self):
+        self.proxy._service_cleanup(
+            dry_run=False, skip_resources=['network.subnet_pool']
+        )
+
+        self.mock_pools.assert_not_called()
+        self.mock_delete.assert_not_called()
 
 
 class TestNetworkProxy(test_proxy_base.TestProxyBase):
@@ -3129,3 +3282,161 @@ class TestNetworkPortBinding(TestNetworkProxy):
             'host-id',
             ignore_missing=False,
         )
+
+
+class TestNetworkServiceCleanupTrunk(TestNetworkProxy):
+    def _trunk_port(self):
+        return port.Port(
+            id='parent-port',
+            trunk_details={
+                'trunk_id': 'trunk-id',
+                'sub_ports': [{'port_id': 'sub-port'}],
+            },
+        )
+
+    def _trunk(self):
+        return trunk.Trunk(
+            id='trunk-id',
+            port_id='parent-port',
+            sub_ports=[{'port_id': 'sub-port', 'segmentation_id': 100}],
+        )
+
+    @mock.patch.object(_proxy.Proxy, 'delete_trunk')
+    @mock.patch.object(_proxy.Proxy, 'delete_port')
+    @mock.patch.object(_proxy.Proxy, 'find_port')
+    @mock.patch.object(_proxy.Proxy, 'get_trunk')
+    @mock.patch.object(_proxy.Proxy, 'delete_trunk_subports')
+    @mock.patch.object(_proxy.Proxy, '_service_cleanup_del_res')
+    def test_service_cleanup_trunk(
+        self,
+        mock_del_res,
+        mock_del_subports,
+        mock_get_trunk,
+        mock_find_port,
+        mock_delete_port,
+        mock_delete_trunk,
+    ):
+        trunk_obj = self._trunk()
+        subport = port.Port(id='sub-port')
+        mock_get_trunk.return_value = trunk_obj
+        mock_del_res.side_effect = lambda del_fn, obj, **kwargs: del_fn(obj)
+        mock_find_port.return_value = subport
+        calls = mock.Mock()
+        calls.attach_mock(mock_del_subports, 'del_subports')
+        calls.attach_mock(mock_del_res, 'del_res')
+
+        self.assertTrue(
+            self.proxy._service_cleanup_trunk(
+                self._trunk_port(), dry_run=False
+            )
+        )
+
+        # Subports are detached, then deleted, then the trunk is deleted
+        self.assertEqual(
+            [
+                'del_subports',
+                'del_res',
+                'del_res',
+            ],
+            [c[0] for c in calls.mock_calls],
+        )
+        mock_del_subports.assert_called_once_with(
+            trunk_obj, [{'port_id': 'sub-port'}]
+        )
+        mock_delete_port.assert_called_once_with(subport)
+        mock_delete_trunk.assert_called_once_with(trunk_obj)
+        self.assertEqual(
+            self.proxy.delete_port, mock_del_res.call_args_list[0].args[0]
+        )
+        self.assertEqual(
+            [subport, trunk_obj],
+            [c.args[1] for c in mock_del_res.call_args_list],
+        )
+
+    @mock.patch.object(_proxy.Proxy, 'find_port')
+    @mock.patch.object(_proxy.Proxy, 'get_trunk')
+    @mock.patch.object(_proxy.Proxy, 'delete_trunk_subports')
+    @mock.patch.object(_proxy.Proxy, '_service_cleanup_del_res')
+    def test_service_cleanup_trunk_dry_run(
+        self, mock_del_res, mock_del_subports, mock_get_trunk, mock_find_port
+    ):
+        mock_get_trunk.return_value = self._trunk()
+        mock_find_port.return_value = port.Port(id='sub-port')
+
+        self.assertTrue(
+            self.proxy._service_cleanup_trunk(self._trunk_port(), dry_run=True)
+        )
+
+        mock_del_subports.assert_not_called()
+        self.assertEqual(2, mock_del_res.call_count)
+        for call in mock_del_res.call_args_list:
+            self.assertTrue(call.kwargs['dry_run'])
+
+    @mock.patch.object(_proxy.Proxy, 'get_trunk')
+    @mock.patch.object(_proxy.Proxy, '_service_cleanup_del_res')
+    def test_service_cleanup_trunk_missing(self, mock_del_res, mock_get_trunk):
+        mock_get_trunk.side_effect = exceptions.NotFoundException()
+
+        self.assertTrue(
+            self.proxy._service_cleanup_trunk(
+                self._trunk_port(), dry_run=False
+            )
+        )
+
+        mock_del_res.assert_not_called()
+
+    @mock.patch.object(
+        _proxy.Proxy, 'should_skip_resource_cleanup', return_value=True
+    )
+    @mock.patch.object(_proxy.Proxy, 'get_trunk')
+    def test_service_cleanup_trunk_skipped(self, mock_get_trunk, _skip):
+        self.assertFalse(
+            self.proxy._service_cleanup_trunk(
+                self._trunk_port(), dry_run=False
+            )
+        )
+
+        mock_get_trunk.assert_not_called()
+
+    @mock.patch.object(_proxy.Proxy, 'find_port')
+    @mock.patch.object(_proxy.Proxy, 'get_trunk')
+    @mock.patch.object(_proxy.Proxy, 'delete_trunk_subports')
+    @mock.patch.object(_proxy.Proxy, 'delete_port')
+    @mock.patch.object(_proxy.Proxy, 'delete_trunk')
+    def test_service_cleanup_trunk_delete_fails(
+        self,
+        mock_delete_trunk,
+        _delete_port,
+        _del_subports,
+        mock_get_trunk,
+        mock_find_port,
+    ):
+        mock_get_trunk.return_value = self._trunk()
+        mock_find_port.return_value = port.Port(id='sub-port')
+        mock_delete_trunk.side_effect = exceptions.ConflictException()
+
+        self.assertFalse(
+            self.proxy._service_cleanup_trunk(
+                self._trunk_port(), dry_run=False
+            )
+        )
+
+        mock_delete_trunk.assert_called_once()
+
+    @mock.patch.object(_proxy.Proxy, 'find_port')
+    @mock.patch.object(_proxy.Proxy, 'get_trunk')
+    @mock.patch.object(_proxy.Proxy, 'delete_trunk_subports')
+    @mock.patch.object(_proxy.Proxy, '_service_cleanup_del_res')
+    def test_service_cleanup_trunk_detach_fails(
+        self, mock_del_res, mock_del_subports, mock_get_trunk, mock_find_port
+    ):
+        trunk_obj = self._trunk()
+        mock_get_trunk.return_value = trunk_obj
+        mock_del_subports.side_effect = exceptions.SDKException()
+
+        self.proxy._service_cleanup_trunk(self._trunk_port(), dry_run=False)
+
+        # The subports are still attached, so only the trunk is deleted
+        mock_find_port.assert_called_once_with('sub-port', ignore_missing=True)
+        mock_del_res.assert_called_once()
+        self.assertEqual(trunk_obj, mock_del_res.call_args.args[1])

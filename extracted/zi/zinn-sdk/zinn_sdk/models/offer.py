@@ -36,7 +36,7 @@ class Offer:
             cta_url (str): Where the button goes. Either an in-app path starting with a single `/` or an absolute `https://`
                 URL — validated on write **and re-checked on read**, so a row that predates the validator, or arrived from a
                 fixture, still cannot reach an `href`. A limit or missing-feature offer lands on the screen where the purchase
-                completes (P1-121), never on the Billing index or a bare `/checkout`. Example: /billing/plan.
+                completes, never on the Billing index or a bare `/checkout`. Example: /billing/plan.
             limit_detail (None | OfferLimitDetailType0 | Unset): The allowance a near-limit offer is about, with its
                 numbers, so the card can say which one is nearly full ("Team member seats: 9 of 10 used"). Present only on an
                 offer whose signal is `near_plan_limit`; null on every other offer. `allowance` is the entitlement code the

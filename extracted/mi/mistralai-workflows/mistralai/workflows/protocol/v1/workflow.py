@@ -43,9 +43,12 @@ EXECUTION_ID_MAX_LENGTH = 256
 EXECUTION_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]+$")  # the + ensures at least one character
 DEPLOYMENT_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9_\-\.]+$")
 # Workers poll extra task queues named `{deployment}-rate-limited-{hex}` and
-# `{deployment}-sticky-worker-session-{hex}`. A deployment named with one of these endings would
-# make such a queue name ambiguous between two deployments, so the endings are reserved.
-RESERVED_DEPLOYMENT_NAME_SUFFIX_PATTERN = re.compile(r"-(?:rate-limited|sticky-worker-session)-[0-9a-fA-F]{32}$")
+# `{deployment}-sticky-worker-session-{hex}`, and key-bound queues are named `{prefix}-queue-key-{hex}`.
+# A deployment named with one of these endings would make such a queue name ambiguous between two
+# deployments, or name a key-bound queue, so the endings are reserved.
+RESERVED_DEPLOYMENT_NAME_SUFFIX_PATTERN = re.compile(
+    r"-(?:rate-limited|sticky-worker-session|queue-key)-[0-9a-fA-F]{32}$"
+)
 TRACEPARENT_PATTERN = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
 
 
@@ -65,8 +68,9 @@ def _validate_deployment_name(v: object) -> str | None:
     if RESERVED_DEPLOYMENT_NAME_SUFFIX_PATTERN.search(v):
         raise ValueError(
             f"Deployment name `{v}` is invalid. "
-            "Names cannot end with `-rate-limited-<32 hex chars>` or `-sticky-worker-session-<32 hex chars>`: "
-            "these endings are reserved for the task queues workers derive from the deployment name."
+            "Names cannot end with `-rate-limited-<32 hex chars>`, `-sticky-worker-session-<32 hex chars>` or "
+            "`-queue-key-<32 hex chars>`: these endings are reserved for the task queues workers derive from "
+            "the deployment name and for key-bound queues."
         )
     return v
 

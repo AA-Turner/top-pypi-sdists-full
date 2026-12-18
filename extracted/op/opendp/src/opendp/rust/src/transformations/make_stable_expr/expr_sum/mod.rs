@@ -6,11 +6,10 @@ use crate::metrics::{IntDistance, L01InfDistance, LpDistance};
 use crate::traits::{
     AlertingAbs, CheckAtom, ExactIntCast, InfAdd, InfCast, InfMul, InfSqrt, InfSub, Number,
     ProductOrd,
+    sum::{round_up, sum_magnitude, sum_relaxation},
 };
+use crate::transformations::int_sum_size_limit;
 use crate::transformations::traits::UnboundedMetric;
-use crate::transformations::{
-    CanFloatSumOverflow, Sequential, SumRelaxation, can_int_sum_overflow,
-};
 use num::Zero;
 use polars::prelude::*;
 use polars_plan::plans::{TypedLiteral, typed_lit};
@@ -22,7 +21,6 @@ use super::StableExpr;
 /// | input_metric                              |
 /// | ----------------------------------------- |
 /// | `PartitionDistance<SymmetricDistance>`    |
-/// | `PartitionDistance<InsertDeleteDistance>` |
 ///
 /// # Arguments
 /// * `input_domain` - ExprDomain
@@ -176,26 +174,20 @@ where
         _ => TI::Sum::inf_cast(*d_in)?.inf_mul(&l.alerting_abs()?.total_max(u)?),
     };
 
-    // 'mng_check: this invariant is used later
-    if !pp_relaxation.is_zero() && !MI::ORDERED && margin.max_groups.is_none() {
-        return fallible!(
-            MakeTransformation,
-            "max_groups must be known when the metric is not sensitive to ordering (SymmetricDistance)"
-        );
-    }
+    let max_groups = if pp_relaxation.is_zero() {
+        0
+    } else {
+        margin.max_groups.ok_or_else(|| {
+            err!(
+                MakeTransformation,
+                "max_groups must be known for floating-point sums"
+            )
+        })?
+    };
 
     Ok(StabilityMap::new_fallible(
         move |(l0, l1, l_inf): &(IntDistance, IntDistance, IntDistance)| {
-            // max changed groups
-            let mcg = if pp_relaxation.is_zero() {
-                0u32
-            } else if MI::ORDERED {
-                (*l0).min(margin.max_groups.unwrap_or(*l0))
-            } else {
-                margin.max_groups.expect("not none due to 'mng_check above")
-            };
-
-            let mcg_p = norm_map(f64::from(mcg))?;
+            let mcg_p = norm_map(f64::from(max_groups))?;
             let l0_p = norm_map(f64::from(*l0))?;
             let l1_p = f64::inf_cast(pp_map(l1)?)?;
             let l_inf_p = f64::inf_cast(pp_map(l_inf)?)?;
@@ -240,13 +232,13 @@ macro_rules! impl_accumulator_for_float {
     ($t:ty) => {
         impl Accumulator for $t {
             fn relaxation(size_limit: usize, lower: Self, upper: Self) -> Fallible<Self> {
-                if Sequential::<$t>::can_float_sum_overflow(size_limit, (lower, upper))? {
-                    return fallible!(
-                        MakeTransformation,
-                        "potential for overflow when computing function. You could resolve this by choosing tighter clipping bounds."
-                    );
-                }
-                Sequential::<$t>::relaxation(size_limit, lower, upper)
+                // ChunkAgg::sum left-folds chunk totals: N singleton chunks need depth N-1.
+                let max_depth = size_limit.saturating_sub(1);
+                round_up(sum_relaxation(
+                    size_limit,
+                    max_depth,
+                    sum_magnitude((lower, upper))?,
+                )?)
             }
         }
     };
@@ -259,7 +251,7 @@ macro_rules! impl_accumulator_for_int {
     ($($t:ty)+) => {
         $(impl Accumulator for $t {
             fn relaxation(size_limit: usize, lower: Self, upper: Self) -> Fallible<Self> {
-                if can_int_sum_overflow(size_limit, (lower, upper)) {
+                if size_limit > int_sum_size_limit((lower, upper)) {
                     return fallible!(
                         MakeTransformation,
                         "potential for overflow when computing function. You could resolve this by choosing tighter clipping bounds or by using a data type with greater bit-depth."

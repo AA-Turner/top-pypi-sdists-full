@@ -23,7 +23,7 @@ T = TypeVar("T", bound="MarketplaceValuationEstimate")
 
 @_attrs_define
 class MarketplaceValuationEstimate:
-    """an ESTIMATE of what a business might sell for, NOT ADVICE and never a promise. Annual profit (12 x
+    """An ESTIMATE of what a business might sell for, NOT ADVICE and never a promise. Annual profit (12 x
     `monthly_profit_minor`) times the multiple band for the asset class (a dated row with its `source`, picked by the
     profit in US dollars), moved by the dated adjustment rows for age, trend, concentration and verification coverage
     (`adjustments`; a factor with `bucket: null` was not given and moved nothing). Money is integer minor units in
@@ -49,7 +49,7 @@ class MarketplaceValuationEstimate:
             inputs (list[MarketplaceValuationEstimateInputsItem]):
             computed_at (datetime.datetime):
             listing_id (UUID | Unset):
-            multiple (MarketplaceListingMultipleType0 | None | Unset): the business multiple: the asking price divided by
+            multiple (MarketplaceListingMultipleType0 | None | Unset): The business multiple: the asking price divided by
                 the annual profit (12 x the listing's monthly profit), in hundredths (`250` = 2.50x). An ESTIMATE and NOT ADVICE
                 (`estimate` and `not_advice` are always true). `basis` says where the profit came from: `verified` (a reading
                 Zinn® took itself), `supplied` (a file the seller uploaded) or `declared` (typed by the seller, unverified).

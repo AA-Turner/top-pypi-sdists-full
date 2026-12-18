@@ -71,9 +71,9 @@ def sync_detailed(
 ) -> Response[CheckAdsWordPressZarazResponse200 | Error]:
     """Re-check the connected zone's token and permissions, from wp-admin (writes nothing).
 
-     za-312. Site token only; audit action `ads.zaraz_check`. When the token passes, the zone's
-    configuration is also read (nothing written) so `getAdsWordPressZaraz` knows the zone's consent
-    switch before the first install; a failed read leaves the check's answer. 404
+     Site token only; audit action `ads.zaraz_check`. When the token passes, the zone's configuration is
+    also read (nothing written) so `getAdsWordPressZaraz` knows the zone's consent switch before the
+    first install; a failed read leaves the check's answer. 404
     (`refusal.adsconnect.zaraz.noSuchConnection`) until the site's zone is connected. Refusals as
     `checkAdsZarazConnection`.
 
@@ -100,9 +100,9 @@ def sync(
 ) -> CheckAdsWordPressZarazResponse200 | Error | None:
     """Re-check the connected zone's token and permissions, from wp-admin (writes nothing).
 
-     za-312. Site token only; audit action `ads.zaraz_check`. When the token passes, the zone's
-    configuration is also read (nothing written) so `getAdsWordPressZaraz` knows the zone's consent
-    switch before the first install; a failed read leaves the check's answer. 404
+     Site token only; audit action `ads.zaraz_check`. When the token passes, the zone's configuration is
+    also read (nothing written) so `getAdsWordPressZaraz` knows the zone's consent switch before the
+    first install; a failed read leaves the check's answer. 404
     (`refusal.adsconnect.zaraz.noSuchConnection`) until the site's zone is connected. Refusals as
     `checkAdsZarazConnection`.
 
@@ -125,9 +125,9 @@ async def asyncio_detailed(
 ) -> Response[CheckAdsWordPressZarazResponse200 | Error]:
     """Re-check the connected zone's token and permissions, from wp-admin (writes nothing).
 
-     za-312. Site token only; audit action `ads.zaraz_check`. When the token passes, the zone's
-    configuration is also read (nothing written) so `getAdsWordPressZaraz` knows the zone's consent
-    switch before the first install; a failed read leaves the check's answer. 404
+     Site token only; audit action `ads.zaraz_check`. When the token passes, the zone's configuration is
+    also read (nothing written) so `getAdsWordPressZaraz` knows the zone's consent switch before the
+    first install; a failed read leaves the check's answer. 404
     (`refusal.adsconnect.zaraz.noSuchConnection`) until the site's zone is connected. Refusals as
     `checkAdsZarazConnection`.
 
@@ -152,9 +152,9 @@ async def asyncio(
 ) -> CheckAdsWordPressZarazResponse200 | Error | None:
     """Re-check the connected zone's token and permissions, from wp-admin (writes nothing).
 
-     za-312. Site token only; audit action `ads.zaraz_check`. When the token passes, the zone's
-    configuration is also read (nothing written) so `getAdsWordPressZaraz` knows the zone's consent
-    switch before the first install; a failed read leaves the check's answer. 404
+     Site token only; audit action `ads.zaraz_check`. When the token passes, the zone's configuration is
+    also read (nothing written) so `getAdsWordPressZaraz` knows the zone's consent switch before the
+    first install; a failed read leaves the check's answer. 404
     (`refusal.adsconnect.zaraz.noSuchConnection`) until the site's zone is connected. Refusals as
     `checkAdsZarazConnection`.
 

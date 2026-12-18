@@ -86,7 +86,7 @@ def sync_detailed(
 ) -> Response[EmailMarketingCampaign | Error]:
     """Put an archived campaign back in the list.
 
-     Gated on `email_marketing.manage`. P5-012: clears `archived_at`; a campaign that is not archived is
+     Gated on `email_marketing.manage`.: clears `archived_at`; a campaign that is not archived is
     returned unchanged. Audit-logged as `email_marketing.campaign.unarchive`.
 
     Args:
@@ -122,7 +122,7 @@ def sync(
 ) -> EmailMarketingCampaign | Error | None:
     """Put an archived campaign back in the list.
 
-     Gated on `email_marketing.manage`. P5-012: clears `archived_at`; a campaign that is not archived is
+     Gated on `email_marketing.manage`.: clears `archived_at`; a campaign that is not archived is
     returned unchanged. Audit-logged as `email_marketing.campaign.unarchive`.
 
     Args:
@@ -153,7 +153,7 @@ async def asyncio_detailed(
 ) -> Response[EmailMarketingCampaign | Error]:
     """Put an archived campaign back in the list.
 
-     Gated on `email_marketing.manage`. P5-012: clears `archived_at`; a campaign that is not archived is
+     Gated on `email_marketing.manage`.: clears `archived_at`; a campaign that is not archived is
     returned unchanged. Audit-logged as `email_marketing.campaign.unarchive`.
 
     Args:
@@ -187,7 +187,7 @@ async def asyncio(
 ) -> EmailMarketingCampaign | Error | None:
     """Put an archived campaign back in the list.
 
-     Gated on `email_marketing.manage`. P5-012: clears `archived_at`; a campaign that is not archived is
+     Gated on `email_marketing.manage`.: clears `archived_at`; a campaign that is not archived is
     returned unchanged. Audit-logged as `email_marketing.campaign.unarchive`.
 
     Args:

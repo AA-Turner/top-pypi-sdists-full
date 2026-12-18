@@ -81,7 +81,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SendAdsSavedViewNowResponse200]:
-    """E-mail a saved view to its recipients now (za-286).
+    """E-mail a saved view to its recipients now.
 
      Gated on `ads.manage`; audit action `ads.saved_view.send`. Does not move the schedule. Refused (`422
     notInGoodStanding`) when the organisation is not in good standing, `422 viewRecipients` when the
@@ -115,7 +115,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SendAdsSavedViewNowResponse200 | None:
-    """E-mail a saved view to its recipients now (za-286).
+    """E-mail a saved view to its recipients now.
 
      Gated on `ads.manage`; audit action `ads.saved_view.send`. Does not move the schedule. Refused (`422
     notInGoodStanding`) when the organisation is not in good standing, `422 viewRecipients` when the
@@ -144,7 +144,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SendAdsSavedViewNowResponse200]:
-    """E-mail a saved view to its recipients now (za-286).
+    """E-mail a saved view to its recipients now.
 
      Gated on `ads.manage`; audit action `ads.saved_view.send`. Does not move the schedule. Refused (`422
     notInGoodStanding`) when the organisation is not in good standing, `422 viewRecipients` when the
@@ -176,7 +176,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SendAdsSavedViewNowResponse200 | None:
-    """E-mail a saved view to its recipients now (za-286).
+    """E-mail a saved view to its recipients now.
 
      Gated on `ads.manage`; audit action `ads.saved_view.send`. Does not move the schedule. Refused (`422
     notInGoodStanding`) when the organisation is not in good standing, `422 viewRecipients` when the

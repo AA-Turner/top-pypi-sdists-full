@@ -38,8 +38,8 @@ class MarketplacePayoutStatement:
             fee_minor (int):
             paid_minor (int):
             method (str):
-            credit_only (bool): True when paid as Zinn® account credit — spend-only (owner ruling 2026-10-25): it is spent
-                on hosting, plugins and services and is never withdrawn or converted to cash.
+            credit_only (bool): True when paid as Zinn® account credit — spend-only: it is spent on hosting, plugins and
+                services and is never withdrawn or converted to cash.
             destination (str | Unset): The destination MASKED — never the full address.
             external_ref (str | Unset):
     """

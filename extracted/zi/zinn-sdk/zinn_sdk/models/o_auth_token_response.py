@@ -19,7 +19,7 @@ class OAuthTokenResponse:
         token_type (OAuthTokenResponseTokenType):
         expires_in (int):  Example: 3600.
         refresh_token (str): `zort_…` — single use; rotates on every refresh.
-        scope (str): The granted permission keys
+        scope (str): The granted permission keys, space-separated.
     """
 
     access_token: str

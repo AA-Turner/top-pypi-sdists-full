@@ -16,8 +16,8 @@ T = TypeVar("T", bound="AdsBudgetFlag")
 
 @_attrs_define
 class AdsBudgetFlag:
-    """za-142 — one campaign its budget holds back while it converts at or below the account's cost per conversion. Money
-    is in micros of `currency` (the ad account's).
+    """One campaign its budget holds back while it converts at or below the account's cost per conversion. Money is in
+    micros of `currency` (the ad account's).
 
         Attributes:
             id (UUID):
@@ -27,20 +27,20 @@ class AdsBudgetFlag:
             state (AdsBudgetFlagState): `raised` automatically · `suggested` (a pending change: the one click approves it) ·
                 `ceiling` (the spend ceiling stops the raise) · `recent` (its budget changed in the last 7 days) · `flagged`
                 (budget raises off for it) · `held` (an automatic raise waits: no sale yet, the ROAS target or unreliable
-                tracking) · `quality` (za-157: the campaign turns fewer sign-ups into activations, or paying customers, than the
-                account average — no automatic raise and no suggestion; see `quality_*`).
+                tracking) · `quality` (: the campaign turns fewer sign-ups into activations, or paying customers, than the
+                account average — no automatic raise and no suggestion, see `quality_*`).
             currency (str):
             budget_micros (int):
             raise_to_micros (int):
             lost_budget (float): Share of impressions lost to budget (7 days).
             cpa_micros (int):
             account_cpa_micros (int):
-            quality_signal (AdsBudgetFlagQualitySignal): what the quality gate on automatic raises judged on: `activation`
+            quality_signal (AdsBudgetFlagQualitySignal): What the quality gate on automatic raises judged on: `activation`
                 (stage-2 signals per sign-up), `paid` once the account has paid data, or empty while no stage-2 data exists yet
                 (the gate is open and never holds).
             quality_rate (float): The campaign's `quality_signal` signals per sign-up (7 days, 0-1+).
             quality_account_rate (float): The account average of the same rate; a raise needs `quality_rate` ≥ it.
-            zinn_built (bool): za-111 — Zinn® Ads built this campaign, so it is raised by itself while the autopilot and
+            zinn_built (bool): Zinn® Ads built this campaign, so it is raised by itself while the autopilot and
                 `budget_raise_built` are on (inside the ceiling and every guard); the customer's own campaigns get the one-click
                 suggestion.
             change_id (None | UUID):

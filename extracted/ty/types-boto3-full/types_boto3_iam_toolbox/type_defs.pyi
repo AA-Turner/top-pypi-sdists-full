@@ -17,6 +17,7 @@ Usage::
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .literals import (
@@ -45,7 +46,10 @@ __all__ = (
     "MatchedStatementTypeDef",
     "PaginatorConfigTypeDef",
     "PolicyInfoTypeDef",
+    "PolicyOverrideTypeDef",
     "ResponseMetadataTypeDef",
+    "TestRequestAuthorizationPoliciesInputTypeDef",
+    "TestRequestAuthorizationPoliciesOutputTypeDef",
 )
 
 class AttachedToTypeDef(TypedDict):
@@ -75,6 +79,10 @@ class MatchedStatementTypeDef(TypedDict):
     sid: NotRequired[str]
     evaluatedEffect: NotRequired[StatementEffectType]
 
+class PolicyOverrideTypeDef(TypedDict):
+    policyUri: str
+    policyDocument: Mapping[str, Any]
+
 PolicyInfoTypeDef = TypedDict(
     "PolicyInfoTypeDef",
     {
@@ -98,6 +106,10 @@ class MatchedPolicyTypeDef(TypedDict):
     uri: str
     matchedStatements: NotRequired[list[MatchedStatementTypeDef]]
 
+class TestRequestAuthorizationPoliciesInputTypeDef(TypedDict):
+    authorizationId: str
+    policyOverrides: Sequence[PolicyOverrideTypeDef]
+
 class CheckTypeDef(TypedDict):
     checkType: CheckTypeType
     evaluatedEffect: CheckEffectType
@@ -119,3 +131,8 @@ class GetRequestAuthorizationDetailsOutputTypeDef(TypedDict):
     policies: list[PolicyInfoTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class TestRequestAuthorizationPoliciesOutputTypeDef(TypedDict):
+    requestContext: dict[str, dict[str, Any]]
+    evaluations: list[EvaluationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef

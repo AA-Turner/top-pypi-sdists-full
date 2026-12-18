@@ -14,7 +14,8 @@ fn replacement_ready_marker_is_emitted_only_after_wait_success() {
     let _lock = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let root = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
     let marker = root.path().join("replacement-ready");
-    let _marker_env = crate::EnvVarGuard::remove(MARKER_ENV);
+    let _marker_env =
+        crate::EnvVarGuard::remove(crate::core::EnvKey::SoldrTestKnownBadReplacementReadyFile);
 
     test_mark_replacement_ready_after_wait(Ok(())).expect("unconfigured marker is a no-op");
     assert!(
@@ -22,7 +23,10 @@ fn replacement_ready_marker_is_emitted_only_after_wait_success() {
         "a successful replacement must not create a marker without its test-only env"
     );
 
-    let _marker_env = crate::EnvVarGuard::set(MARKER_ENV, &marker);
+    let _marker_env = crate::EnvVarGuard::set(
+        crate::core::EnvKey::SoldrTestKnownBadReplacementReadyFile,
+        &marker,
+    );
     let error = test_mark_replacement_ready_after_wait(Err(
         "stable broker did not answer readiness".to_string(),
     ))
@@ -397,4 +401,52 @@ fn short_broker_identity_keeps_version_and_digest_prefix() {
         "0.9.44-feecbd53"
     );
     assert_eq!(short_broker_identity("opaque"), "opaque");
+}
+
+#[test]
+fn durable_cwd_candidates_prioritize_preferred_then_temp_then_root() {
+    let preferred = std::path::PathBuf::from("/opt/forge/soldr");
+    let with_pref = crate::platform::process::spawn::durable_cwd_candidates(Some(&preferred));
+    assert_eq!(with_pref[0], preferred);
+    assert_eq!(with_pref[1], std::env::temp_dir());
+    let expect_unix_root = !matches!(
+        crate::platform::host::facts::os(),
+        crate::platform::host::facts::HostOs::Windows
+    );
+    if expect_unix_root {
+        assert_eq!(with_pref.last(), Some(&std::path::PathBuf::from("/")));
+    }
+
+    let without_pref = crate::platform::process::spawn::durable_cwd_candidates(None);
+    assert_eq!(without_pref[0], std::env::temp_dir());
+    if expect_unix_root {
+        assert_eq!(without_pref.last(), Some(&std::path::PathBuf::from("/")));
+    }
+}
+
+#[test]
+fn spawn_and_resurrection_wait_budgets_stretch_under_pressure() {
+    let deadlines = crate::broker_deadlines::BrokerDeadlines::defaults();
+    let calm = crate::broker_deadlines::PressureReading::default();
+    assert_eq!(spawn_wait_budget(&deadlines, calm), SPAWN_WAIT_TIMEOUT);
+    assert_eq!(
+        resurrection_wait_budget(&deadlines, calm),
+        RESURRECTION_WAIT_TIMEOUT
+    );
+
+    let throttled = crate::broker_deadlines::PressureReading {
+        cpu_throttled: Some(0.24),
+        ..crate::broker_deadlines::PressureReading::default()
+    };
+    let stretched_spawn = spawn_wait_budget(&deadlines, throttled);
+    let stretched_resurrection = resurrection_wait_budget(&deadlines, throttled);
+    assert!(
+        stretched_spawn > SPAWN_WAIT_TIMEOUT && stretched_spawn < deadlines.route_ceiling,
+        "expected stretched spawn wait budget between 5s and route ceiling, got {stretched_spawn:?}"
+    );
+    assert!(
+        stretched_resurrection > RESURRECTION_WAIT_TIMEOUT
+            && stretched_resurrection < deadlines.route_ceiling,
+        "expected stretched resurrection wait budget between 12s and route ceiling, got {stretched_resurrection:?}"
+    );
 }

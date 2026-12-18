@@ -11,7 +11,7 @@ import time
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,18 +24,18 @@ from muxtower.concierge.store import CONCIERGE_FILES
 from muxtower.continuing.login import check_login
 from muxtower.errors import Conflict, ConflictCode, Invalid, NotFound, Unauthorized, Unavailable
 from muxtower.hooks.events import HookEvent, apply_event
-from muxtower.hooks.file_events import FILE_HOOKS
+from muxtower.hooks.file_events import FILE_HOOKS, LocalReport
 from muxtower.hooks.guard_file import guard_file, guard_text, read_guard
 from muxtower.hooks.harnesses import harness
 from muxtower.hooks.linked import LinkedEvent, apply_linked
-from muxtower.hooks.ports import HOOK_TOKEN_ENV, MCP_SERVER, MCP_TOKEN_ENV, HookLaunch, session_token
+from muxtower.hooks.ports import HOOK_TOKEN_ENV, MCP_SERVER, MCP_TOKEN_ENV, HookLaunch, LaunchEnvironment, session_token
 from muxtower.hooks.relay import sweep_private, write_private
 from muxtower.infra.requirements import tmux_missing
 from muxtower.runtimes.concierge_config import MUXTOWER_TOOLS
 from muxtower.runtimes.mcp_env import mcp_env
 from muxtower.runtimes.models import ATTENTION_STATES, AgentState
 from muxtower.runtimes.spec import Runtime, RuntimeConfig
-from muxtower.sessions.interrupted import launch_options
+from muxtower.sessions.interrupted import stored_options
 from muxtower.sessions.launch import launch_args
 from muxtower.sessions.launch_files import LAUNCH_FILE_MAX_AGE, LaunchFiles
 from muxtower.sessions.link_files import LinkFiles
@@ -177,8 +177,6 @@ class SessionService:
             if raw:
                 fresh.hook = HookState.load(raw)
                 fresh.last_message = fresh.hook.last_message
-                # Last active when its last hook fired, not when this daemon started.
-                fresh.updated_at = datetime.now(UTC) - timedelta(seconds=time.monotonic() - fresh.hook.at)
             # One per session even when two threads ask at once (a hook, a link): its `writing` lock is shared.
             live = self.live.setdefault(session_id, fresh)
         return live
@@ -366,7 +364,11 @@ class SessionService:
             allowed = guarded_tools(runtime, concierge, self.muxtower_tools)  # before anything starts
             if harnessed:
                 url = f"{self.config.local_url}/v1/hooks/{harnessed.name}"
-                argv += harnessed.launch_args(HookLaunch(session_id, hook_token, url, self.hook_files, mcp, allowed))
+                launch = HookLaunch(session_id, hook_token, url, self.hook_files, mcp, allowed)
+                argv += harnessed.launch_args(launch)
+                if isinstance(harnessed, LaunchEnvironment):
+                    secret = harnessed.launch_env(launch)
+                    mcp = None  # The harness already chose which credentials to supply.
             if mcp and (harnessed or runtime.config.mcp_env):
                 # An `mcp_env` value may carry the owner's own config (merged in): a secret too.
                 secret.update(mcp_env(runtime.config, mcp, lambda key: self.tmux.inherited(self.config.socket, key)))
@@ -403,6 +405,9 @@ class SessionService:
             except BaseException:
                 self.launch_files.remove(launch_file)
                 raise
+            # Explicitly reopening an archive is new activity. Recovery retains the existing row.
+            now = datetime.now(UTC)
+            activity = again.activity_at if again and again.interrupted_at else now
             record = SessionRecord(
                 id=session_id,
                 name=again.name if again else name or os.path.basename(cwd.rstrip("/")) or cwd,
@@ -413,10 +418,11 @@ class SessionService:
                 tmux_session=tmux_session,
                 hook_token_hash=_hash(hook_token),
                 auto_approve=again.auto_approve if again else False,
-                created_at=again.created_at if again else datetime.now(UTC),
+                created_at=again.created_at if again else now,
+                activity_at=activity if again else None,
                 named=again.named if again else False,  # a name given at launch is no rename (`naming.py`)
-                named_at=again.named_at if again else (datetime.now(UTC) if name else None),
-                launch_args=again.launch_args if again else launch_options(list(args), runtime.config),
+                named_at=again.named_at if again else (now if name else None),
+                launch_args=stored_options(list(args), runtime.config, again),
                 agent_id=again.agent_id if again else resume,
                 account=binding,
                 launch_home=str(home.root) if home else None,
@@ -438,8 +444,11 @@ class SessionService:
         if self.names and name and not again:
             self.names.note(session_id, record.name, MUXTOWER)
         if again:  # what it was before it was interrupted is no more
-            self.repo.save_hook_state(session_id, None)
+            # A conflicting metadata upsert deliberately leaves activity alone. Only a successful
+            # archive reopen advances it here, and never over a newer hook received during launch.
+            self.repo.save_hook_state(session_id, None, now if not again.interrupted_at else None)
             self.live.pop(session_id, None)
+            record = self.record(session_id)
         if password is not None and self.linker is not None:
             self.linker.launched(record, password)
         return self.view(record)
@@ -611,25 +620,49 @@ class SessionService:
             raise NotFound("unknown session")
         if not self.holds_token(session_id, hook_token):
             raise Unauthorized("bad hook token")
+        runtime = self.runtime_of(record)
+        key = runtime.config.hooks if runtime else None
+        # A different harness would accept raw transcript_path without local validation.
+        if isinstance(event, LocalReport):
+            if record.source != SessionSource.LAUNCHED or record.interrupted_at is not None:
+                raise Unauthorized("inactive hook session")
+            if event.harness != key or key not in FILE_HOOKS:
+                raise Unauthorized("wrong hook harness")
+        elif key in FILE_HOOKS:
+            raise Unauthorized("wrong hook harness")
         if self.helper_transcript(record, event.transcript_path):
             return False
         live = self.live_of(session_id)
         if event.transcript_path:
             live.hook_transcript = event.transcript_path
-        hooks = harness(runtime.config.hooks) if (runtime := self.runtime_of(record)) else None
+        hooks = harness(key)
         if runtime and runtime.config.submit and event.hook_event_name in runtime.config.submit.hook_events:
             self.prompt_submitted(session_id)
         if event.hook_event_name == "SessionStart" and self.fresh_starts is not None:
             self.fresh_starts.session_started(session_id, event)
         with live.writing:
             before = self.effective(record).state
+            if isinstance(event, LocalReport) and record.account is None and record.launch_home is None:
+                live.hook_transcript = event.remember(self.hook_files / f"{record.id}.events", live.hook_transcript)
+            previous = live.hook
             live.hook = apply_event(live.hook, event, hooks.asking) if hooks else apply_event(live.hook, event)
             if live.hook is not None and live.hook.last_message:
                 live.last_message = live.hook.last_message
-            self.repo.save_hook_state(session_id, live.hook.dump() if live.hook else None)
+            active = (
+                live.hook is not previous
+                and event.hook_event_name not in ("SessionStart", "SessionEnd")
+                and not (event.hook_event_name == "Notification" and event.notification_type == "idle_prompt")
+            )
+            self._save_hook(session_id, live, active)
             return self.refresh(record, live, before)
 
-    def apply_linked(self, session_id: str, event: LinkedEvent | None) -> bool | None:
+    def _save_hook(self, session_id: str, live: LiveSession, active: bool) -> None:
+        at = datetime.now(UTC) if active else None
+        self.repo.save_hook_state(session_id, live.hook.dump() if live.hook else None, at)
+        if at:
+            live.advance(at)
+
+    def apply_linked(self, session_id: str, event: LinkedEvent | None, *, resync: bool = False) -> bool | None:
         """What its pane's linked server said (`hooks/linked.py`); None withdraws it (the link is down). Whether
         the session entered an attention state; None when it is no session of ours."""
         record = self.repo.get(session_id)
@@ -642,13 +675,11 @@ class SessionService:
             live.linked = event is not None
             if live.hook is not None and live.hook.last_message:
                 live.last_message = live.hook.last_message
-            self.repo.save_hook_state(session_id, live.hook.dump() if live.hook else None)
+            self._save_hook(session_id, live, event is not None and not resync)
             return self.refresh(record, live, before)
 
     def refresh(self, record: SessionRecord, live: LiveSession, before: AgentState) -> bool:
         effective = self._merge(record, live)
-        if effective != live.effective:
-            live.updated_at = datetime.now(UTC)
         live.effective = effective
         after = effective.state
         return after != before and after in ATTENTION_STATES

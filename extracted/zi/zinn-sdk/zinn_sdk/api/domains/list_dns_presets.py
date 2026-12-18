@@ -56,7 +56,7 @@ def sync_detailed(
 ) -> Response[DnsPresetCatalogue | Error]:
     """List the built-in DNS presets.
 
-     P4-063. Site builders (Squarespace, Shopify, GitHub Pages, Vercel, Netlify) and verification records
+     Site builders (Squarespace, Shopify, GitHub Pages, Vercel, Netlify) and verification records
     (Google, Microsoft, Facebook, Apple, Bluesky), each with the parameters it needs and the records it
     writes, names relative to the zone. There is no MX preset (mail records belong to the mail settings)
     and no CAA preset.
@@ -84,7 +84,7 @@ def sync(
 ) -> DnsPresetCatalogue | Error | None:
     """List the built-in DNS presets.
 
-     P4-063. Site builders (Squarespace, Shopify, GitHub Pages, Vercel, Netlify) and verification records
+     Site builders (Squarespace, Shopify, GitHub Pages, Vercel, Netlify) and verification records
     (Google, Microsoft, Facebook, Apple, Bluesky), each with the parameters it needs and the records it
     writes, names relative to the zone. There is no MX preset (mail records belong to the mail settings)
     and no CAA preset.
@@ -108,7 +108,7 @@ async def asyncio_detailed(
 ) -> Response[DnsPresetCatalogue | Error]:
     """List the built-in DNS presets.
 
-     P4-063. Site builders (Squarespace, Shopify, GitHub Pages, Vercel, Netlify) and verification records
+     Site builders (Squarespace, Shopify, GitHub Pages, Vercel, Netlify) and verification records
     (Google, Microsoft, Facebook, Apple, Bluesky), each with the parameters it needs and the records it
     writes, names relative to the zone. There is no MX preset (mail records belong to the mail settings)
     and no CAA preset.
@@ -134,7 +134,7 @@ async def asyncio(
 ) -> DnsPresetCatalogue | Error | None:
     """List the built-in DNS presets.
 
-     P4-063. Site builders (Squarespace, Shopify, GitHub Pages, Vercel, Netlify) and verification records
+     Site builders (Squarespace, Shopify, GitHub Pages, Vercel, Netlify) and verification records
     (Google, Microsoft, Facebook, Apple, Bluesky), each with the parameters it needs and the records it
     writes, names relative to the zone. There is no MX preset (mail records belong to the mail settings)
     and no CAA preset.

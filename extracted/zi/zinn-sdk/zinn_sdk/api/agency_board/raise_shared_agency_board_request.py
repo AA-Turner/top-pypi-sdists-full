@@ -88,10 +88,10 @@ def sync_detailed(
 ) -> Response[Error | SharedAgencyBoardCard]:
     """Raise a request with the agency.
 
-     ⚖️ Owner ruling 2026-08-31 — a client may raise a card, in the board's single intake column and
-    nowhere else. The request body carries a title and a body and nothing that could steer it elsewhere:
-    the column and the visibility are set by the engine, not accepted and overridden, because a field
-    accepted and overridden is a field somebody later stops overriding.
+     A client may raise a card, in the board's single intake column and nowhere else. The request body
+    carries a title and a body and nothing that could steer it elsewhere: the column and the visibility
+    are set by the engine, not accepted and overridden, because a field accepted and overridden is a
+    field somebody later stops overriding.
 
     Args:
         board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -126,10 +126,10 @@ def sync(
 ) -> Error | SharedAgencyBoardCard | None:
     """Raise a request with the agency.
 
-     ⚖️ Owner ruling 2026-08-31 — a client may raise a card, in the board's single intake column and
-    nowhere else. The request body carries a title and a body and nothing that could steer it elsewhere:
-    the column and the visibility are set by the engine, not accepted and overridden, because a field
-    accepted and overridden is a field somebody later stops overriding.
+     A client may raise a card, in the board's single intake column and nowhere else. The request body
+    carries a title and a body and nothing that could steer it elsewhere: the column and the visibility
+    are set by the engine, not accepted and overridden, because a field accepted and overridden is a
+    field somebody later stops overriding.
 
     Args:
         board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -159,10 +159,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SharedAgencyBoardCard]:
     """Raise a request with the agency.
 
-     ⚖️ Owner ruling 2026-08-31 — a client may raise a card, in the board's single intake column and
-    nowhere else. The request body carries a title and a body and nothing that could steer it elsewhere:
-    the column and the visibility are set by the engine, not accepted and overridden, because a field
-    accepted and overridden is a field somebody later stops overriding.
+     A client may raise a card, in the board's single intake column and nowhere else. The request body
+    carries a title and a body and nothing that could steer it elsewhere: the column and the visibility
+    are set by the engine, not accepted and overridden, because a field accepted and overridden is a
+    field somebody later stops overriding.
 
     Args:
         board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -195,10 +195,10 @@ async def asyncio(
 ) -> Error | SharedAgencyBoardCard | None:
     """Raise a request with the agency.
 
-     ⚖️ Owner ruling 2026-08-31 — a client may raise a card, in the board's single intake column and
-    nowhere else. The request body carries a title and a body and nothing that could steer it elsewhere:
-    the column and the visibility are set by the engine, not accepted and overridden, because a field
-    accepted and overridden is a field somebody later stops overriding.
+     A client may raise a card, in the board's single intake column and nowhere else. The request body
+    carries a title and a body and nothing that could steer it elsewhere: the column and the visibility
+    are set by the engine, not accepted and overridden, because a field accepted and overridden is a
+    field somebody later stops overriding.
 
     Args:
         board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

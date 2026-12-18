@@ -17,12 +17,12 @@ class ReportTrialGuestBody:
         cpu_percent (int): Whole-machine CPU busy percent over the last sample interval.
         cores (int | Unset):
         pool_connections (int | Unset): ESTABLISHED TCP connections whose remote port is a common mining-pool port. Sent
-            as 0 by a machine not paid for by the trial credit (DAY-0466).
-        memory_used_percent (int | None | Unset): DAY-0466 graph reading: memory in use (total less available), 0-100.
-            `null` or absent = not measured this time, drawn as a gap.
-        disk_used_percent (int | None | Unset): DAY-0466 graph reading, the root filesystem's used share, 0-100.
-        network_in_bps (int | None | Unset): DAY-0466 graph reading, bytes per second received since the previous report
-            (`null` on the first report and after a counter reset).
+            as 0 by a machine not paid for by the trial credit.
+        memory_used_percent (int | None | Unset): graph reading: memory in use (total less available), 0-100. `null` or
+            absent = not measured this time, drawn as a gap.
+        disk_used_percent (int | None | Unset): graph reading, the root filesystem's used share, 0-100.
+        network_in_bps (int | None | Unset): graph reading, bytes per second received since the previous report (`null`
+            on the first report and after a counter reset).
         network_out_bps (int | None | Unset):
         disk_read_bps (int | None | Unset):
         disk_write_bps (int | None | Unset):

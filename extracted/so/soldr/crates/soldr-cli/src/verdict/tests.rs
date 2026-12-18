@@ -1,10 +1,12 @@
+use crate::core::CommandEnvExt as _;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::context::Context;
 use super::gate::strip_cargo_status;
 use super::key::{
-    digest_components, is_exact_channel, normalize_args, parse_ls_files, parse_status, Dirty,
+    digest_components, env_component, is_exact_channel, normalize_args, parse_ls_files,
+    parse_status, probe_command, Dirty,
 };
 use super::profiles::{self, match_invocation, Match};
 use super::record::{Record, MAX_OUTPUT_BYTES, SCHEMA};
@@ -119,6 +121,65 @@ fn normalization_drops_presentation_flags_only() {
 }
 
 #[test]
+fn nextest_thread_count_is_not_part_of_the_key() {
+    // soldr#4637: the ci-test nextest stage argv, at two thread counts.
+    let stage =
+        "nextest run --no-fail-fast --workspace --lib --tests --target x86_64-unknown-linux-gnu";
+    assert_eq!(
+        normalize_args(&argv(&format!("{stage} --test-threads 4"))),
+        normalize_args(&argv(&format!("{stage} --test-threads 8"))),
+    );
+    assert_eq!(
+        normalize_args(&argv(&format!("{stage} --test-threads=4"))),
+        normalize_args(&argv(stage)),
+    );
+    assert_ne!(
+        normalize_args(&argv(&format!("{stage} --test-threads 4"))),
+        normalize_args(&argv(&format!("{stage} --test-threads 4 --ignored"))),
+        "a real selection flag still changes the key"
+    );
+}
+
+#[test]
+fn nextest_env_key_ignores_thread_count_but_not_other_nextest_vars() {
+    let profiles = profiles::builtin();
+    let nextest = profiles.iter().find(|p| p.name == "nextest").unwrap();
+    let env = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    };
+    assert_eq!(
+        env_component(nextest, Some(&env(&[("NEXTEST_TEST_THREADS", "4")]))),
+        env_component(nextest, Some(&env(&[("NEXTEST_TEST_THREADS", "8")]))),
+    );
+    assert_ne!(
+        env_component(nextest, Some(&env(&[("NEXTEST_PROFILE", "ci")]))),
+        env_component(nextest, Some(&env(&[("NEXTEST_PROFILE", "default")]))),
+        "every other NEXTEST_* variable stays in the key"
+    );
+}
+
+#[test]
+fn cargo_identity_probe_carries_the_sanctioned_self_spawn_edge() {
+    // soldr#4637: without the edge the re-entrancy guard rejected
+    // `soldr cargo nextest --version`, so the nextest adapter never gated.
+    let edge = std::ffi::OsStr::new(soldr_core::self_relocate::SELF_SPAWN_EDGE_ENV_VAR);
+    let has_edge = |line: &str| {
+        probe_command(line, Path::new("."))
+            .unwrap()
+            .get_envs()
+            .any(|(key, value)| key == edge && value.is_some())
+    };
+    assert!(has_edge("cargo nextest --version"));
+    assert!(
+        !has_edge("git --version"),
+        "only a soldr self-spawn gets it"
+    );
+}
+
+#[test]
 fn clippy_batch_identity_includes_every_explicit_target() {
     let first = argv("clippy --target aarch64-unknown-linux-gnu");
     let batch =
@@ -181,6 +242,7 @@ fn record_validation_rejects_mismatches() {
         created: 0,
         output: None,
         output_captured: false,
+        components: BTreeMap::new(),
     };
     let text = serde_json::to_string(&record).unwrap();
     assert!(Record::parse_for(&text, "k").is_some());
@@ -270,6 +332,7 @@ fn store_round_trips_and_gc_keeps_newest() {
             created: i,
             output: None,
             output_captured: false,
+            components: BTreeMap::new(),
         };
         store.put(&record).unwrap();
         let file = store.records_dir().join(format!("k{i}.json"));
@@ -308,11 +371,11 @@ fn git(dir: &Path, args: &[&str]) {
         .arg("-C")
         .arg(dir)
         .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@t")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@t");
+        .env_key(crate::core::EnvKey::GitConfigNosystem, "1")
+        .env_key(crate::core::EnvKey::GitAuthorName, "t")
+        .env_key(crate::core::EnvKey::GitAuthorEmail, "t@t")
+        .env_key(crate::core::EnvKey::GitCommitterName, "t")
+        .env_key(crate::core::EnvKey::GitCommitterEmail, "t@t");
     let status = crate::core::command_output_with_timeout_duration(
         &mut command,
         "test git",
@@ -774,4 +837,133 @@ fn nextest_external_inputs_and_nonworkspace_runs_stay_ungated() {
     ] {
         assert_eq!(matched(invocation), None, "{invocation}");
     }
+}
+
+/// soldr#4952: table-driven invariance suite proving scheduling/presentation/
+/// machine-root perturbations do NOT change the verdict key while semantic
+/// perturbations DO change it, and misses explain the differing components.
+#[test]
+fn key_policy_invariance_table_and_miss_diff() {
+    use super::policy::{diff_components, select_env, KeyClass, PathRoots};
+
+    let nextest = profiles::builtin()
+        .into_iter()
+        .find(|p| p.name == "nextest")
+        .unwrap();
+
+    // 1. Path normalization across two different checkouts and soldr roots:
+    let roots_a = PathRoots {
+        repo_root: Some(std::path::PathBuf::from("/work/slot-a")),
+        soldr_root: Some(std::path::PathBuf::from("/home/alice/.soldr")),
+        cargo_home: Some(std::path::PathBuf::from("/home/alice/.cargo")),
+        rustup_home: Some(std::path::PathBuf::from("/home/alice/.rustup")),
+    };
+    let roots_b = PathRoots {
+        repo_root: Some(std::path::PathBuf::from("/ci/checkout-b")),
+        soldr_root: Some(std::path::PathBuf::from("/opt/soldr-root")),
+        cargo_home: Some(std::path::PathBuf::from("/opt/cargo")),
+        rustup_home: Some(std::path::PathBuf::from("/opt/rustup")),
+    };
+    let env_a = vec![
+        (
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER".into(),
+            "/home/alice/.soldr/bin/runner".into(),
+        ),
+        (
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER".into(),
+            "/work/slot-a/tools/ld".into(),
+        ),
+        ("NEXTEST_TEST_THREADS".into(), "4".into()),
+        ("CARGO_BUILD_JOBS".into(), "4".into()),
+        ("CARGO_TARGET_DIR".into(), "/work/slot-a/target".into()),
+        ("NEXTEST_PROFILE".into(), "ci".into()),
+        ("RUSTFLAGS".into(), "-D warnings".into()),
+    ];
+    let env_b = vec![
+        (
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER".into(),
+            "/opt/soldr-root/bin/runner".into(),
+        ),
+        (
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER".into(),
+            "/ci/checkout-b/tools/ld".into(),
+        ),
+        ("NEXTEST_TEST_THREADS".into(), "32".into()),
+        ("CARGO_BUILD_JOBS".into(), "16".into()),
+        (
+            "CARGO_TARGET_DIR".into(),
+            "/ci/checkout-b/target-alt".into(),
+        ),
+        ("NEXTEST_PROFILE".into(), "ci".into()),
+        ("RUSTFLAGS".into(), "-D warnings".into()),
+    ];
+    let sel_a = select_env(&nextest, env_a, &roots_a);
+    let sel_b = select_env(&nextest, env_b, &roots_b);
+    assert_eq!(sel_a.values, sel_b.values);
+    assert!(sel_a.unclassified.is_empty());
+    assert_eq!(
+        sel_a.values["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER"],
+        "<soldr>/bin/runner"
+    );
+    assert_eq!(
+        sel_a.values["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"],
+        "<repo>/tools/ld"
+    );
+
+    // 2. Unknown swept-prefix variable stays keyed (path-normalized) AND
+    //    is flagged in `unclassified`.
+    let sel_unknown = select_env(
+        &nextest,
+        vec![("NEXTEST_FUTURE_FLAG".into(), "/work/slot-a/foo".into())],
+        &roots_a,
+    );
+    assert_eq!(sel_unknown.unclassified, vec!["NEXTEST_FUTURE_FLAG"]);
+    assert_eq!(sel_unknown.values["NEXTEST_FUTURE_FLAG"], "<repo>/foo");
+    assert_eq!(
+        super::policy::classify_env("NEXTEST_FUTURE_FLAG", &nextest),
+        Some(KeyClass::Unknown)
+    );
+
+    // 3. Argv invariance table: scheduling/presentation flags must not change
+    //    normalized argv; semantic flags must.
+    let base_args = super::key::normalize_args(&argv("nextest run --workspace"));
+    for invariant in [
+        "nextest run --workspace --test-threads 4",
+        "nextest run --workspace --test-threads=16 -j8",
+        "nextest run --workspace --jobs 2 --target-dir /tmp/alt --color always -vv --timings",
+    ] {
+        assert_eq!(
+            super::key::normalize_args(&argv(invariant)),
+            base_args,
+            "must be invariant: {invariant}"
+        );
+    }
+    for semantic in [
+        "nextest run --workspace --features extra",
+        "nextest run --workspace --profile release",
+        "nextest run --workspace --run-ignored all",
+    ] {
+        assert_ne!(
+            super::key::normalize_args(&argv(semantic)),
+            base_args,
+            "must change key: {semantic}"
+        );
+    }
+}
+
+#[test]
+fn key_policy_miss_diff_reports_changed_component() {
+    // Miss component diff names the exact changed component.
+    let prior = std::collections::BTreeMap::from([
+        ("toolchain".into(), "pin:1.100.1".into()),
+        ("env:NEXTEST_PROFILE".into(), "default".into()),
+    ]);
+    let current = std::collections::BTreeMap::from([
+        ("toolchain".into(), "pin:1.100.1".into()),
+        ("env:NEXTEST_PROFILE".into(), "ci".into()),
+    ]);
+    assert_eq!(
+        super::policy::diff_components(&prior, &current),
+        vec!["env:NEXTEST_PROFILE changed"]
+    );
 }

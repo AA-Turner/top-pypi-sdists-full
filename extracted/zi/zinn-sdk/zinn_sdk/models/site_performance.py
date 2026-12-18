@@ -31,7 +31,7 @@ class SitePerformance:
             ⛔ A **capability**, never a health reading. `false` means *this site's stack is not ours to configure*; it does
             **not** mean the cache is broken, and a client that renders it as a fault says the opposite of the truth. The
             fields below stay present and keep reporting the stored row — staff read them, and an absent field is
-            indistinguishable from one we failed to compute (§2.44).
+            indistinguishable from one we failed to compute.
         lscache_enabled (bool): LiteSpeed LSCache full-page cache. Free, native to the fleet.
         object_cache_enabled (bool): Redis per-site object cache. Free.
         object_cache_max_ttl (int): How long an object-cache entry may live, in seconds. `0` uses the plugin's own

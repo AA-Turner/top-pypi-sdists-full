@@ -59,7 +59,8 @@ fn broker_image_digest(
 }
 
 fn broker_server_instance_id() -> io::Result<String> {
-    if let Some(instance_id) = std::env::var(BROKER_INSTANCE_ID_ENV)
+    if let Some(instance_id) = crate::core::EnvKey::SoldrInternalBrokerInstanceId
+        .var()
         .ok()
         .filter(|value| !value.is_empty())
     {
@@ -176,6 +177,36 @@ impl BrokerState {
             .with_spawn_coordinator(&self.spawn_coordinator)
             .with_backend_launcher(&self.launcher);
         router.handle_frame(frame, peer)
+    }
+
+    /// soldr#4902: the registry is a std mutex that route work and the reaper
+    /// take; locking it on a tokio worker parks that worker for as long as the
+    /// holder runs. Enough parked workers and the accept loop, the first
+    /// progress frame and every other connection stall together, which the
+    /// client reports as `first-response deadline ... [no progress received]`.
+    /// Anything async that needs the registry goes through these.
+    async fn snapshot_off_worker(self: &Arc<Self>) -> io::Result<AdminSnapshot> {
+        let state = Arc::clone(self);
+        tokio::task::spawn_blocking(move || state.snapshot())
+            .await
+            .map_err(|error| io::Error::other(format!("admin snapshot worker failed: {error}")))
+    }
+
+    async fn instance_for_route_off_worker(
+        self: &Arc<Self>,
+        service_name: &str,
+        service_version: &str,
+        backend_pipe: &str,
+    ) -> io::Result<Option<BrokerInstanceKey>> {
+        let state = Arc::clone(self);
+        let (name, version, pipe) = (
+            service_name.to_string(),
+            service_version.to_string(),
+            backend_pipe.to_string(),
+        );
+        tokio::task::spawn_blocking(move || state.instance_for_route(&name, &version, &pipe))
+            .await
+            .map_err(|error| io::Error::other(format!("route lookup worker failed: {error}")))
     }
 
     fn snapshot(&self) -> AdminSnapshot {
@@ -314,6 +345,9 @@ fn serve_on_runtime_thread(
     endpoint
         .create_owner_only_directories()
         .map_err(io::Error::other)?;
+    // soldr#4763: even when invoked manually (or from an older starter),
+    // detach the long-lived broker from the caller's working directory.
+    crate::platform::process::spawn::release_process_cwd(endpoint.executable_path.parent());
     if let Some(diagnostic) = endpoint.fallback_diagnostic() {
         eprintln!("soldr broker: {diagnostic}");
     }
@@ -453,12 +487,13 @@ async fn serve_loop(
                     eprintln!("soldr broker: rejected foreign peer pid={}", peer.pid);
                     continue;
                 }
+                let accepted_at = Instant::now();
                 state.connections_open.fetch_add(1, Ordering::Relaxed);
                 let state = Arc::clone(&state);
                 let shutdown = Arc::clone(&shutdown);
                 connections.spawn(async move {
                     let _open = OpenConnection(Arc::clone(&state));
-                    if let Err(error) = handle_connection(stream, peer, state, shutdown).await {
+                    if let Err(error) = handle_connection(stream, peer, state, shutdown, accepted_at).await {
                         eprintln!("soldr broker: connection ended: {error}");
                     }
                 });
@@ -500,6 +535,7 @@ async fn handle_connection(
     peer: running_process::broker::server::PeerIdentity,
     state: Arc<BrokerState>,
     shutdown: Arc<crate::daemon::shutdown_signal::ShutdownSignal>,
+    accepted_at: Instant,
 ) -> io::Result<()> {
     let deadlines = BrokerDeadlines::from_env();
     let body = tokio::time::timeout(deadlines.first_response, read_frame_async(&mut stream))
@@ -520,8 +556,9 @@ async fn handle_connection(
     if request.payload_protocol == ADMIN_PAYLOAD_PROTOCOL {
         let admin = AdminRequest::decode(request.payload.as_slice())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let snapshot = state.snapshot_off_worker().await?;
         let response =
-            running_process::broker::server::admin::handle_admin_frame(request, &state.snapshot())
+            running_process::broker::server::admin::handle_admin_frame(request, &snapshot)
                 .map_err(io::Error::other)?;
         write_frame_async(&mut stream, &response).await?;
         if AdminVerb::try_from(admin.verb) == Ok(AdminVerb::Shutdown) {
@@ -553,6 +590,7 @@ async fn handle_connection(
         std::time::Instant::now() + deadlines.route_ceiling,
     );
     let mut observed_progress = state.launcher.subscribe_progress();
+    let mut watch = crate::broker_deadlines::RouteWatch::new(&deadlines);
     let mut latest_route_result = "broker accepted the route request".to_string();
     let heartbeat_interval = route_progress_heartbeat_interval(deadlines.progress_silence);
     let mut heartbeat = tokio::time::interval_at(
@@ -572,6 +610,11 @@ async fn handle_connection(
         },
     )
     .await?;
+    crate::broker_bringup::report_slow_first_progress(
+        &hello.service_name,
+        accepted_at.elapsed(),
+        &state.connections_open,
+    );
     // soldr#3054: record who asked, before the route is acquired rather than
     // after, so a caller that dies mid-acquisition still leaves the route
     // attributable and therefore reapable.
@@ -593,6 +636,7 @@ async fn handle_connection(
                 progress = observed_progress.recv() => {
                     match progress {
                         Ok(progress) if progress.service_name == hello.service_name => {
+                            watch.frame(&hello.service_name);
                             latest_route_result = progress.latest_result.clone();
                             write_progress(&mut stream, &request, RouteProgress {
                                 stage: progress.stage.into(),
@@ -609,6 +653,7 @@ async fn handle_connection(
                     }
                 }
                 _ = heartbeat.tick() => {
+                    watch.frame(&hello.service_name);
                     write_progress(&mut stream, &request, RouteProgress {
                         stage: "route-wait".into(),
                         attempt,
@@ -619,6 +664,7 @@ async fn handle_connection(
                 }
                 _ = tokio::time::sleep_until(route_ceiling) => {
                     route.abort();
+                    watch.ceiling_expired(&hello.service_name, attempt);
                     break 'acquire refused(
                         ErrorCode::ErrorBackendSpawnFailed,
                         format!(
@@ -633,8 +679,11 @@ async fn handle_connection(
         let Some((latest_result, retry_after_ms)) = retryable_route_refusal(&reply) else {
             break reply;
         };
-        latest_route_result = latest_result.clone();
         let delay = route_retry_delay(effective_retry_after_ms(&latest_result, retry_after_ms));
+        latest_route_result = format!(
+            "{latest_result}; {}",
+            state.launcher.spawner_diagnostic(&hello.service_name)
+        );
         write_progress(
             &mut stream,
             &request,
@@ -642,7 +691,7 @@ async fn handle_connection(
                 stage: "single-flight-wait".into(),
                 attempt,
                 elapsed_ms: route_started.elapsed().as_millis() as u64,
-                latest_result,
+                latest_result: latest_route_result.clone(),
                 retry_after_ms: delay.as_millis() as u64,
             },
         )
@@ -652,6 +701,10 @@ async fn handle_connection(
             tokio::select! {
                 _ = tokio::time::sleep_until(retry_deadline) => break,
                 _ = heartbeat.tick() => {
+                    latest_route_result = format!(
+                        "{latest_result}; {}",
+                        state.launcher.spawner_diagnostic(&hello.service_name)
+                    );
                     write_progress(&mut stream, &request, RouteProgress {
                         stage: "single-flight-wait".into(),
                         attempt,
@@ -687,11 +740,7 @@ async fn handle_connection(
         return Ok(());
     }
 
-    write_handoff_fallback(&mut stream, &request, negotiated).await?;
-
-    // Portable fallback: no reconnect. The exact accepted stream that carried
-    // Hello now carries SessionStart and the complete compile exchange.
-    running_process::broker::session_relay::relay_session(stream, &negotiated.backend_pipe).await
+    relay_after_handoff_fallback(stream, &request, &state, &hello.service_name, negotiated).await
 }
 
 /// Latch the stop request and wake every loop parked on it (soldr#3158).
@@ -719,15 +768,16 @@ async fn handle_daemon_control_tunnel(
     let requested_service = request.service_name.clone();
     let existing_endpoint =
         if request.machine_id == local.machine_id && request.boot_id == local.boot_id {
+            let lookup_state = Arc::clone(&state);
             tokio::task::spawn_blocking(move || {
-                state.private_control_endpoint_for_service(&requested_service)
+                lookup_state.private_control_endpoint_for_service(&requested_service)
             })
             .await
             .map_err(|error| io::Error::other(format!("control adoption worker failed: {error}")))?
         } else {
             None
         };
-    let (reply, endpoint) = if request.machine_id != local.machine_id
+    let (reply, backend) = if request.machine_id != local.machine_id
         || request.boot_id != local.boot_id
     {
         (
@@ -739,14 +789,7 @@ async fn handle_daemon_control_tunnel(
             None,
         )
     } else if let Some(endpoint) = existing_endpoint {
-        (
-            DaemonControlTunnelReply {
-                accepted: true,
-                error_detail: String::new(),
-                not_running: false,
-            },
-            Some(endpoint),
-        )
+        dial_control_tunnel_backend(&state, &request.service_name, &endpoint).await
     } else {
         (
             DaemonControlTunnelReply {
@@ -775,10 +818,11 @@ async fn handle_daemon_control_tunnel(
         },
     )
     .await?;
-    let Some(endpoint) = endpoint else {
+    let Some(mut backend) = backend else {
         return Ok(());
     };
-    running_process::broker::session_relay::relay_session(stream, &endpoint).await
+    tokio::io::copy_bidirectional(&mut stream, &mut backend).await?;
+    Ok(())
 }
 
 fn retryable_route_refusal(reply: &HelloReply) -> Option<(String, u64)> {
@@ -854,11 +898,14 @@ async fn try_direct_handoff(
     if crate::core::flag(crate::broker_debug::TEST_DISABLE_HANDOFF_ENV_VAR) {
         return Ok(false);
     }
-    let Some(instance) = state.instance_for_route(
-        service_name,
-        &negotiated.daemon_version,
-        &negotiated.backend_pipe,
-    ) else {
+    let Some(instance) = state
+        .instance_for_route_off_worker(
+            service_name,
+            &negotiated.daemon_version,
+            &negotiated.backend_pipe,
+        )
+        .await?
+    else {
         return Ok(false);
     };
     let Ok(mut handoff_client) = duplicate_handoff_stream(stream) else {

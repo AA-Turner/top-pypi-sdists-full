@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from . import items, threads, verdicts
 from .gh_fakes import ARGS
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "github-issue-triage" / "scripts" / "triage_state.py"
@@ -91,16 +92,22 @@ def comment(body: str, at: str = "2026-09-10T10:00:00Z") -> dict[str, Any]:
     return {"body": body, "createdAt": at, **NOBODY}
 
 
+def body_read(number: int) -> dict[str, Any]:
+    """S-160-22: the readings comment that reads amy's body as holding nothing, so it owes none"""
+    return {**comment(threads.reading(None, "2026-01-01T00:00:00Z", repo="o/r")), "databaseId": 9000 + number}
+
+
 def issue(number: int, body: str = "", comments: list[dict[str, Any]] | None = None, **extra: Any) -> dict[str, Any]:
     return {
         "number": number,
         "title": f"issue {number}",
         "body": body,
+        "createdAt": "2026-01-01T00:00:00Z",  # as the read asks: the body's facts hold its item pair (spec 160)
         **NOBODY,
         "milestone": None,
         "labels": {"pageInfo": {"hasNextPage": False}, "nodes": extra.pop("labels", [])},
         "assignees": {"nodes": []},
-        "comments": {"nodes": comments or []},
+        "comments": {"nodes": [*(comments or []), body_read(number)]},
         "timelineItems": extra.pop("timeline", {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}),
         "blockedBy": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []},
         "subIssues": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []},
@@ -108,8 +115,8 @@ def issue(number: int, body: str = "", comments: list[dict[str, Any]] | None = N
     }
 
 
-def postponed(number: int, at: str, paths: str) -> dict[str, Any]:
-    body = f"Triage: postpone, no goal it serves yet.\n\nRevisit on: {paths}"
+def postponed(number: int, at: str, *paths: str) -> dict[str, Any]:
+    body = verdicts.postponed(", no goal it serves yet.", *paths)
     return issue(number, comments=[comment(body, at)], labels=[{"name": "postponed"}])
 
 
@@ -124,7 +131,7 @@ def answers() -> dict[str, Any]:
     pr = {"number": 20, "state": "MERGED", "title": "Fix it", "body": "Fixes #11", "isDraft": False}
     pr |= {"author": {"__typename": "User", "login": "amy"}, "labels": {"nodes": []}}
     crossed = {"willCloseTarget": True, "isCrossRepository": False, "source": pr}
-    build = issue(14, body="Builds part of spec S-001, `docs/specs/001-x.md`: one part")
+    build = issue(14, body=items.build("docs/specs/001-x.md", "one part"))
     first = {
         "open": {"pageInfo": {"hasNextPage": True, "endCursor": "p1"}, "nodes": [many, linked]},
         "tags": {
@@ -134,11 +141,11 @@ def answers() -> dict[str, Any]:
         "closed": {"nodes": []},
         "vetoable": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []},
     }
-    later = [postponed(12, "2026-09-10T10:00:00Z", "`src/a/**`"), postponed(13, "2026-08-10T10:00:00Z", "`docs/**`")]
+    later = [postponed(12, "2026-09-10T10:00:00Z", "src/a/**"), postponed(13, "2026-08-10T10:00:00Z", "docs/**")]
     second = {"open": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [*later, build]}}
     every = {
         "pageInfo": {"hasPreviousPage": False, "startCursor": None},
-        "nodes": [comment("Triage: implement."), *notes],
+        "nodes": [comment(verdicts.verdict("implement", ".")), *notes, body_read(10)],
     }
     decided = {"decided": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}
     page = "?per_page=100&page=1"
@@ -156,10 +163,10 @@ def answers() -> dict[str, Any]:
 
 # spec 127: each line carries its state's tier, place, holder and step
 ROWS: dict[str, dict[str, Any]] = {
-    "DONE_NOT_CLOSED": {"tier": 6, "place": 7, "holder": "agent", "step": "triage"},
-    "REVISIT": {"tier": 6, "place": 22, "holder": "agent", "step": "triage"},
-    "NEW": {"tier": 6, "place": 1, "holder": "agent", "step": "triage"},
-    "NEEDS_PR": {"tier": 6, "place": 3, "holder": "agent", "step": "build"},
+    "DONE_NOT_CLOSED": {"tier": 6, "place": 10, "holder": "agent", "step": "triage"},
+    "REVISIT": {"tier": 6, "place": 25, "holder": "agent", "step": "triage"},
+    "NEW": {"tier": 6, "place": 4, "holder": "agent", "step": "triage"},
+    "NEEDS_PR": {"tier": 6, "place": 6, "holder": "agent", "step": "build"},
     "POSTPONED": {"tier": None, "place": None, "holder": "postponed", "step": None},
 }
 LINES: list[dict[str, Any]] = [
@@ -271,7 +278,7 @@ def test_1469_compares_started_ahead_fail_in_the_order_the_run_reads_them(
     ahead = ts.Ahead(gh)
     connection = data["first"][1]["data"]["repository"]["tags"]
     revisits = ts.Revisits("o", "r", connection, execute=ahead)
-    items = [postponed(13, "2026-08-10T10:00:00Z", "`docs/**`"), postponed(12, "2026-09-10T10:00:00Z", "`src/a/**`")]
+    items = [postponed(13, "2026-08-10T10:00:00Z", "docs/**"), postponed(12, "2026-09-10T10:00:00Z", "src/a/**")]
     revisits.start(ahead, items, "Triage:", "postponed")
     stable = ts.latest_stable(connection["nodes"])
     with pytest.raises(SystemExit) as exc:

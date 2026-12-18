@@ -17,7 +17,7 @@ T = TypeVar("T", bound="SocialBulkRequest")
 class SocialBulkRequest:
     """
     Attributes:
-        csv (str): The CSV file text
+        csv (str): The CSV file text, header row first.
         org_id (UUID | Unset):
         timezone (str | Unset): IANA zone for a time with no offset when the row has no timezone column. Default: 'UTC'.
         blank_time (SocialBulkRequestBlankTime | Unset): What a row with no time becomes, the next free queue slot or a

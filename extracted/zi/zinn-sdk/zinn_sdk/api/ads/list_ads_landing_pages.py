@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsLandingPagesResponse200]:
-    """Every ad final URL's last landing-page check (LPDIAG2, za-205/za-209).
+    """Every ad final URL's last landing-page check.
 
      Gated on `ads.view`. The daily audit renders each enabled ad's final URL once on a phone (390x844)
     through our own Lighthouse runner and judges it: the status and where it redirects, the page's
@@ -113,7 +113,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsLandingPagesResponse200 | None:
-    """Every ad final URL's last landing-page check (LPDIAG2, za-205/za-209).
+    """Every ad final URL's last landing-page check.
 
      Gated on `ads.view`. The daily audit renders each enabled ad's final URL once on a phone (390x844)
     through our own Lighthouse runner and judges it: the status and where it redirects, the page's
@@ -145,7 +145,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsLandingPagesResponse200]:
-    """Every ad final URL's last landing-page check (LPDIAG2, za-205/za-209).
+    """Every ad final URL's last landing-page check.
 
      Gated on `ads.view`. The daily audit renders each enabled ad's final URL once on a phone (390x844)
     through our own Lighthouse runner and judges it: the status and where it redirects, the page's
@@ -180,7 +180,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsLandingPagesResponse200 | None:
-    """Every ad final URL's last landing-page check (LPDIAG2, za-205/za-209).
+    """Every ad final URL's last landing-page check.
 
      Gated on `ads.view`. The daily audit renders each enabled ad's final URL once on a phone (390x844)
     through our own Lighthouse runner and judges it: the status and where it redirects, the page's

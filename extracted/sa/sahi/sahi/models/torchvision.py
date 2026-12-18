@@ -4,7 +4,8 @@ Provides integration with PyTorch's TorchVision library for object detection
 and instance segmentation models.
 """
 
-from typing import Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import yaml
@@ -13,8 +14,12 @@ from sahi.constants import COCO_CLASSES
 from sahi.logger import logger
 from sahi.models.base import DetectionModel
 from sahi.prediction import ObjectPrediction
+from sahi.utils.compatibility import fix_full_shape_list, fix_shift_amount_list
 from sahi.utils.cv import get_coco_segmentation_from_bool_mask
 from sahi.utils.torchvision import MODEL_NAME_TO_CONSTRUCTOR
+
+if TYPE_CHECKING:
+    import torch
 
 
 class TorchVisionDetectionModel(DetectionModel):
@@ -23,11 +28,13 @@ class TorchVisionDetectionModel(DetectionModel):
     Supports various TorchVision detection models like Faster R-CNN, Mask R-CNN, etc.
     """
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
+    requires_contiguous_input = False
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize TorchVision detection model."""
         existing_packages = getattr(self, "required_packages", None) or []
         self.required_packages = [*list(existing_packages), "torch", "torchvision"]
-        super().__init__(*args, **kwargs)  # type: ignore[misc, arg-type]
+        super().__init__(*args, **kwargs)
 
     def load_model(self) -> None:
         """Load TorchVision model from config and weights."""
@@ -81,8 +88,8 @@ class TorchVisionDetectionModel(DetectionModel):
             **kwargs: Any
                 Additional keyword arguments for model setup.
         """
-        model.eval()  # type: ignore[attr-defined]
-        self.model = model.to(self.device)  # type: ignore[attr-defined]
+        model.eval()
+        self.model = model.to(self.device)
 
         # set category_mapping
 
@@ -99,24 +106,49 @@ class TorchVisionDetectionModel(DetectionModel):
             image_size: int
                 Inference input size.
         """
-        from sahi.utils.torch_utils import to_float_tensor
+        import torch
 
-        # arrange model input size
+        self._predict_tensor_batch(
+            torch.from_numpy(np.require(image, requirements=["C", "W"])).unsqueeze(0).to(self.device)
+        )
+
+    def perform_batch_inference(self, images: list[np.ndarray]) -> None:
+        """Run equally sized tiles together, preserving per-image resizing and padding for mixed shapes."""
+        import torch
+
+        if (
+            type(self).perform_inference is not TorchVisionDetectionModel.perform_inference
+            or not images
+            or any(image.shape != images[0].shape for image in images)
+        ):
+            super().perform_batch_inference(images)
+            return
+        self._predict_tensor_batch(torch.from_numpy(np.stack(images)).to(self.device))
+
+    def _predict_tensor_batch(self, batch: "torch.Tensor") -> None:
+        """Normalize the tile intensities independently and run one forward pass."""
+        import torch
+
+        self._original_shapes = [tuple(batch.shape[1:])] * len(batch)
+        self._batch_images = None
         assert self.model is not None
         if self.image_size is not None:
-            # get min and max of image height and width
-            min_shape, max_shape = min(image.shape[:2]), max(image.shape[:2])
-            # torchvision resize transform scales the shorter dimension to the target size
-            # we want to scale the longer dimension to the target size
-            image_size = self.image_size * min_shape / max_shape
-            self.model.transform.min_size = (image_size,)  # default is (800,)
-            self.model.transform.max_size = self.image_size  # default is 1333
+            height, width = batch.shape[1:3]
+            self.model.transform.min_size = (self.image_size * min(height, width) / max(height, width),)
+            self.model.transform.max_size = self.image_size
 
-        image_tensor = to_float_tensor(image)
-        image_tensor = image_tensor.to(self.device)
-        prediction_result = self.model([image_tensor])
+        with torch.no_grad():
+            batch = batch.permute(0, 3, 1, 2).float()
+            scale = torch.where(batch.amax(dim=(1, 2, 3), keepdim=True) > 1, 255.0, 1.0)
+            self._original_predictions = self.model(list((batch / scale).unbind()))
 
-        self._original_predictions = prediction_result
+    def _tensor_slice_predictor(self, tile_shape: tuple[int, ...]) -> Callable | None:
+        """Run a batch of same-sized RGB views without copying each tile from the host."""
+        import torch
+
+        if type(self) is TorchVisionDetectionModel:
+            return lambda tiles, _: self._predict_tensor_batch(torch.stack(tiles))
+        return None
 
     @property
     def num_categories(self) -> int:
@@ -127,7 +159,7 @@ class TorchVisionDetectionModel(DetectionModel):
     @property
     def has_mask(self) -> bool:
         """Returns if model output contains segmentation mask."""
-        return hasattr(self.model, "roi_heads") and hasattr(self.model.roi_heads, "mask_predictor")  # type: ignore[attr-defined]
+        return hasattr(self.model, "roi_heads") and hasattr(self.model.roi_heads, "mask_predictor")
 
     @property
     def category_names(self) -> list:
@@ -155,11 +187,9 @@ class TorchVisionDetectionModel(DetectionModel):
         """
         original_predictions = self._original_predictions
 
-        # compatilibty for sahi v0.8.20
-        if shift_amount_list is not None and isinstance(shift_amount_list[0], int):
-            shift_amount_list = [shift_amount_list]  # type: ignore[list-item]
-        if full_shape_list is not None and isinstance(full_shape_list[0], int):
-            full_shape_list = [full_shape_list]  # type: ignore[list-item]
+        # compatilibty for sahi v0.8.15
+        shift_amount_list = fix_shift_amount_list(shift_amount_list)
+        full_shape_list = fix_full_shape_list(full_shape_list)
 
         object_prediction_list_per_image = []
         for image_ind, image_predictions in enumerate(original_predictions):
@@ -197,7 +227,7 @@ class TorchVisionDetectionModel(DetectionModel):
                     bbox=boxes[ind],
                     segmentation=segmentation,
                     category_id=int(category_ids[ind]),
-                    category_name=self.category_mapping[str(int(category_ids[ind]))] if self.category_mapping else "",  # type: ignore[index]
+                    category_name=self.category_mapping[str(int(category_ids[ind]))] if self.category_mapping else "",
                     shift_amount=shift_amount,
                     score=scores[ind],
                     full_shape=full_shape,

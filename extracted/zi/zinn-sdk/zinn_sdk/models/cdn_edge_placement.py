@@ -16,13 +16,13 @@ T = TypeVar("T", bound="CdnEdgePlacement")
 
 @_attrs_define
 class CdnEdgePlacement:
-    """s1014 CDNDNS r19 (2026-11-29). Whether our edge was placed in front of a site. Never carries the vendor's name or
-    its own error text (§2.57).
+    """r19 (2026-11-29). Whether our edge was placed in front of a site. Never carries the vendor's name or its own error
+    text.
 
         Attributes:
-            state (CdnEdgePlacementState): `removed` (DAY-0927) — our edge was in front, and it was taken down because the
-                domain no longer points at us; it is re-created when the domain points back. `off` — no CDN tier (or no CDN row
-                yet). `pending` — a tier is set and placement has not been tried yet. `placed` — an edge exists (a zone, or the
+            state (CdnEdgePlacementState): `removed` — our edge was in front, and it was taken down because the domain no
+                longer points at us; it is re-created when the domain points back. `off` — no CDN tier (or no CDN row yet).
+                `pending` — a tier is set and placement has not been tried yet. `placed` — an edge exists (a zone, or the
                 customer's own edge on `passthrough`). `never_placed` — placement was tried and nothing landed; the site is
                 served directly from its server. See `reason`.
             reason (CdnEdgePlacementReasonType1 | CdnEdgePlacementReasonType2Type1 | CdnEdgePlacementReasonType3Type1 |

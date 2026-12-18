@@ -17,9 +17,9 @@ class ConfirmMyEmailChangeBody:
     Attributes:
         ticket (str):
         code (str): The code mailed to the NEW address.
-        old_code (str | Unset): ANS-098. The code mailed to the CURRENT address; both are required, so a stolen session
-            alone cannot move the account. Omitted only when the start returned old_code_required false (that address was
-            never confirmed).
+        old_code (str | Unset): The code mailed to the CURRENT address; both are required, so a stolen session alone
+            cannot move the account. Omitted only when the start returned old_code_required false (that address was never
+            confirmed).
     """
 
     ticket: str

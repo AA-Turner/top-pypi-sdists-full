@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from concurrent.futures import ThreadPoolExecutor
 
@@ -16,11 +17,19 @@ from dreamscale.constants import (
 )
 from dreamscale.hardware.rig import MeasuredState
 
-from .camera_sources import CameraError, CameraReaders, lagging_latest, wait_for_frames
+from .camera_sources import (
+    CameraError,
+    CameraReaders,
+    ProcessCameraSource,
+    lagging_latest,
+    wait_for_frames,
+)
 from .joint_rig import JointRig
 from .yam_config import DEFAULT_HOME_POSE, ROLES, YamConfig
 from .yam_hold import PersistentArm
 from .yam_native import YamHardwareError, _validate_limits
+
+logger = logging.getLogger(__name__)
 
 # Joints within this many radians (grippers within this normalized travel)
 # are already home: less than one 30 Hz ramp tick at the default 1 rad/s.
@@ -92,8 +101,11 @@ class YamRig(JointRig):
         self.camera_ready_timeout_s = camera_ready_timeout_s
         self.arms = {}
         self.readers = None
+        # The cameras were opened with capture's taps (camera_tap).
+        self.capture = False
 
-    def open(self, *, attended=False, cameras=True):
+    def open(self, *, attended=False, cameras=True, capture=False):
+        """``capture``: the session records or streams the cameras (policy.capture)."""
         if not attended:
             raise YamHardwareError(
                 "Attended consent required: connecting sends motor traffic and calibrates grippers."
@@ -104,16 +116,7 @@ class YamRig(JointRig):
             self.faulted = False
             self.held_on_close = {}
             if cameras:
-                self.readers = self.readers_factory(
-                    [s for s in self.config.cameras if s.id in self.config.roles.values()]
-                )
-                self.readers.open()
-                wait_for_frames(
-                    self.readers,
-                    self.config.roles,
-                    timeout_s=self.camera_ready_timeout_s,
-                    max_age_s=self.max_camera_age_s,
-                )
+                self.readers = self._open_cameras(capture)
             def connect_arm(side):
                 arm = self.arm_factory(self.config.arms[side])
                 # Register inside the worker so exception/interrupt cleanup also
@@ -205,6 +208,64 @@ class YamRig(JointRig):
         keys = {"top": CAMERA_KEY_BIMANUAL_YAM_TOP, "left": CAMERA_KEY_BIMANUAL_YAM_LEFT,
                 "right": CAMERA_KEY_BIMANUAL_YAM_RIGHT}
         return {keys[role]: readers.latest(self.config.roles[role]) for role in ROLES}
+
+    def _open_cameras(self, capture):
+        readers = self.readers_factory(
+            [s for s in self.config.cameras if s.id in self.config.roles.values()]
+        )
+        try:
+            readers.open(**({"capture": True} if capture else {}))
+            wait_for_frames(
+                readers,
+                self.config.roles,
+                timeout_s=self.camera_ready_timeout_s,
+                max_age_s=self.max_camera_age_s,
+            )
+        except BaseException:
+            readers.close()
+            raise
+        self.capture = bool(capture)
+        return readers
+
+    def enable_capture(self, *, interrupted=None):
+        """A later task's session records or streams the cameras, opened without capture's taps:
+        reopen them with the taps, before anything moves (the arms hold meanwhile). True when
+        the cameras have the taps. If they cannot be opened with them, they reopen as before
+        and the task runs without capture; only a rig left without cameras raises."""
+        if self.readers is None or self.capture:
+            return self.capture
+        if interrupted is not None and interrupted():
+            return False
+        with self._lock:
+            readers, self.readers = self.readers, None
+            self.capture = False
+        readers.close()
+        try:
+            opened = self._open_cameras(True)
+        except Exception:
+            if interrupted is not None and interrupted():
+                raise
+            logger.warning("Cameras could not be reopened for capture; reopening them without it.",
+                           exc_info=True)
+            try:
+                opened = self._open_cameras(False)
+            except BaseException:
+                with self._lock:
+                    self.readers = None
+                    self.capture = False
+                raise
+        with self._lock:
+            self.readers = opened
+        return self.capture
+
+    def capture_sources(self):
+        """Each role's capture process (ProcessCameraSource), which a session's camera tap
+        records or streams from at native rate; roles on custom sources have none."""
+        readers = self.readers
+        if readers is None:
+            return {}
+        sources = {role: readers.sources.get(self.config.roles[role]) for role in ROLES}
+        return {role: s for role, s in sources.items() if isinstance(s, ProcessCameraSource)}
 
     def observe(self, ctx=None):
         with self._lock:
@@ -356,6 +417,7 @@ class YamRig(JointRig):
                 except BaseException as exc:
                     errors.append(f"cameras: {exc}")
                 self.readers = None
+                self.capture = False
         if errors:
             raise YamHardwareError(
                 "Arm hold or disconnect unconfirmed; check hardware E-stop. " + "; ".join(errors)

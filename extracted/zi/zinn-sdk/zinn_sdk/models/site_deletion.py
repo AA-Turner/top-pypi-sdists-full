@@ -26,7 +26,7 @@ class SiteDeletion:
                 Read it from here rather than from a `Site` object already on screen: one value on both sides is what stops the
                 instruction and the check drifting apart. Example: example.com.
             state (SiteDeletionState): Where the site is in its lifecycle. A stable machine value the client turns into a
-                localised sentence — never English composed by the engine (§2.19).
+                localised sentence — never English composed by the engine.
 
                 ⛔ `stalled` is `running` that has stopped moving — the site row is still `status: deleting`, so this is a
                 statement about elapsed time, not a different row state. It appears once a teardown has been running longer than

@@ -21,19 +21,20 @@ use std::time::UNIX_EPOCH;
 use std::time::{Duration, SystemTime};
 
 mod activity;
+mod build_safe_gc;
+mod eager_prune;
 mod persistence;
 mod retired_status;
 mod state_db_purge;
 mod toolchain_backfill;
 pub use activity::MaintenanceActivity;
 use persistence::{
-    atomic_write, filesystem_space, persist_status, read_last_full, read_last_full_attempt,
-    record_last_full, record_last_full_attempt, store_marker_dir, unix_millis,
+    atomic_write, filesystem_space, maintenance_dir, persist_status, read_last_full,
+    read_last_full_attempt, record_last_full, record_last_full_attempt, store_marker_dir,
+    unix_millis,
 };
 #[cfg(test)]
-use persistence::{
-    carry_forward_zccache_measurement, full_attempt_marker_path, full_marker_path, maintenance_dir,
-};
+use persistence::{carry_forward_zccache_measurement, full_attempt_marker_path, full_marker_path};
 
 pub const PRESSURE_INTERVAL: Duration = Duration::from_secs(5 * 60);
 pub const FULL_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -113,6 +114,19 @@ pub struct MaintenanceStatus {
     /// Absent in status files written before this field existed.
     #[serde(default)]
     pub toolchain_store: ComponentOutcome,
+    /// Shared Dylint library store (`<root>/dylint/libraries/`) GC outcome (soldr#4746).
+    #[serde(default)]
+    pub dylint_libraries: ComponentOutcome,
+    /// Non-PEP517 `<root>/cargo-target/*` GC outcome (soldr#4746).
+    #[serde(default)]
+    pub cargo_targets: ComponentOutcome,
+    /// Retired `<root>/v<X.Y.Z>` version directory GC outcome (soldr#4746).
+    #[serde(default)]
+    pub retired_versions: ComponentOutcome,
+    /// Eager keep-latest pruning of idle Cargo `target/` directories (soldr#3809).
+    /// Absent in status files written before this field existed.
+    #[serde(default)]
+    pub eager_prune: ComponentOutcome,
     /// Bytes held by retired embedded zccache version stores, measured before
     /// this pass swept them (soldr#3329). Retired stores sit beside the live
     /// store, so `zccache.usage_before_bytes` alone understates the footprint.
@@ -163,6 +177,10 @@ impl MaintenanceStatus {
             verdicts: ComponentOutcome::default(),
             legacy_zccache: ComponentOutcome::default(),
             toolchain_store: ComponentOutcome::default(),
+            dylint_libraries: ComponentOutcome::default(),
+            cargo_targets: ComponentOutcome::default(),
+            retired_versions: ComponentOutcome::default(),
+            eager_prune: ComponentOutcome::default(),
             retired_store_bytes: None,
             retired_store_count: None,
             consecutive_full_deferrals: 0,
@@ -294,6 +312,10 @@ fn local_components_succeeded(status: &MaintenanceStatus) -> bool {
             &status.verdicts,
             &status.legacy_zccache,
             &status.toolchain_store,
+            &status.dylint_libraries,
+            &status.cargo_targets,
+            &status.retired_versions,
+            &status.eager_prune,
         ]
         .iter()
         .all(|component| component.error.is_none())
@@ -325,23 +347,16 @@ async fn run_once_with_lease_state(
     .await;
     let maintenance_lease = match acquire {
         Ok(None) => {
-            // Builds defer destructive collectors, but the store coordinates
-            // with builds independently (soldr#3251).
-            status.deferred_reason = Some("build_active".to_string());
-            let mut escape = false;
-            if kind == MaintenanceKind::Full {
-                status.consecutive_full_deferrals = previous_deferrals.saturating_add(1);
-                // Run the build-safe store and retired-store sweeps once per
-                // threshold on continuously building hosts (soldr#3329).
-                if status.consecutive_full_deferrals >= FULL_STARVATION_DEFERRALS {
-                    escape = true;
-                    status.consecutive_full_deferrals = 0;
-                    status.deferred_reason = Some("build_active_starvation_escape".to_string());
-                }
-            }
-            if escape || store_pass_due(previous.as_ref(), now) {
-                run_store_pass(context, kind, now, force_toolchain_backfill, &mut status).await;
-            }
+            let previous = previous.as_ref();
+            run_build_deferred_pass(
+                context,
+                kind,
+                now,
+                previous,
+                force_toolchain_backfill,
+                &mut status,
+            )
+            .await;
             return RunOnceOutcome {
                 status,
                 lease_acquired: false,
@@ -372,7 +387,7 @@ async fn run_once_with_lease_state(
     let do_pressure_cleanup = kind == MaintenanceKind::Full || zccache_pressure || local_pressure;
 
     let paths = context.paths.clone();
-    let db_path = context.db_path.clone();
+    let db_path = crate::cache_lib::targets_db_path(&context.paths);
     let shutdown = Arc::clone(&context.shutdown);
     let local = context
         .activity
@@ -389,6 +404,9 @@ async fn run_once_with_lease_state(
             )
         })
         .await;
+    // `maintenance_lease` is dropped before eager prune starts so per-target
+    // pruning never holds `root-maintenance.lock` (soldr#3809 / #4489).
+    run_eager_prune_pass(context, now, force_toolchain_backfill, &mut status).await;
     match local {
         Ok(local) => apply_local_outcomes(context, kind, now, scheduled, local, &mut status),
         Err(error) => {
@@ -399,6 +417,52 @@ async fn run_once_with_lease_state(
         status,
         lease_acquired: true,
     }
+}
+
+/// The `build_active` branch of [`run_once_with_lease_state`]: destructive
+/// collectors are deferred, but the build-safe passes and the per-target eager
+/// prune still run. `status.consecutive_full_deferrals` must already hold the
+/// previous pass's count.
+async fn run_build_deferred_pass(
+    context: &MaintenanceContext,
+    kind: MaintenanceKind,
+    now: SystemTime,
+    previous: Option<&MaintenanceStatus>,
+    force_toolchain_backfill: bool,
+    status: &mut MaintenanceStatus,
+) {
+    // Builds defer destructive collectors, but the store coordinates
+    // with builds independently (soldr#3251).
+    status.deferred_reason = Some("build_active".to_string());
+    let mut escape = false;
+    if kind == MaintenanceKind::Full {
+        status.consecutive_full_deferrals = status.consecutive_full_deferrals.saturating_add(1);
+        // Run the build-safe store and retired-store sweeps once per
+        // threshold on continuously building hosts (soldr#3329).
+        if status.consecutive_full_deferrals >= FULL_STARVATION_DEFERRALS {
+            escape = true;
+            status.consecutive_full_deferrals = 0;
+            status.deferred_reason = Some("build_active_starvation_escape".to_string());
+        }
+    }
+    let store_due = escape || store_pass_due(previous, now);
+    let build_safe_due =
+        escape || force_toolchain_backfill || build_safe_gc::is_due(&context.paths, now);
+    if store_due || build_safe_due {
+        build_safe_gc::run_deferred_build_safe_pass(
+            context,
+            kind,
+            now,
+            store_due,
+            force_toolchain_backfill,
+            status,
+        )
+        .await;
+    }
+    // soldr#3809 / #4489: eager prune locks per target dir and never
+    // waits on host-wide `build_active`, so idle targets still prune
+    // while another checkout is actively building.
+    run_eager_prune_pass(context, now, force_toolchain_backfill, status).await;
 }
 
 fn apply_local_outcomes(
@@ -419,6 +483,9 @@ fn apply_local_outcomes(
     status.verdicts = local.verdicts;
     status.legacy_zccache = local.legacy_zccache;
     status.toolchain_store = local.toolchain_store;
+    status.dylint_libraries = local.dylint_libraries;
+    status.cargo_targets = local.cargo_targets;
+    status.retired_versions = local.retired_versions;
     if local_components_succeeded(status) {
         status.successful_at_ms = Some(unix_millis(now));
         if kind == MaintenanceKind::Full
@@ -468,13 +535,12 @@ pub async fn run_manual_root(root: PathBuf) -> Result<MaintenanceStatus, String>
     }
     std::fs::create_dir_all(&paths.cache)
         .map_err(|error| format!("create maintenance cache root: {error}"))?;
-    let db_path = crate::cache_lib::data_db_path(&paths);
-    TargetRegistry::open(&db_path)
-        .map_err(|error| format!("open maintenance state database: {error}"))?;
-    let identity = crate::daemon::backend_handle_adoption::current_daemon_process(&paths, None)
-        .map_err(|error| format!("resolve manual maintenance identity: {error}"))?;
+    let db_path = crate::cache_lib::builds_db_path(&paths);
+    let targets_db = crate::cache_lib::targets_db_path(&paths);
+    TargetRegistry::open(&targets_db)
+        .map_err(|error| format!("open maintenance targets database: {error}"))?;
     let service = Arc::new(
-        SoldrZccacheService::start(&paths, &identity)
+        SoldrZccacheService::start(&paths)
             .await
             .map_err(|error| error.to_string())?,
     );
@@ -501,6 +567,33 @@ pub async fn run_manual_root(root: PathBuf) -> Result<MaintenanceStatus, String>
             .map_err(|error| error.to_string())?;
     }
     Ok(status)
+}
+
+/// Build-safe, lease-free eager keep-latest prune pass (soldr#3809).
+async fn run_eager_prune_pass(
+    context: &MaintenanceContext,
+    now: SystemTime,
+    force: bool,
+    status: &mut MaintenanceStatus,
+) {
+    if !force && !eager_prune::is_due(&context.paths, now) {
+        return;
+    }
+    let paths = context.paths.clone();
+    let db_path = crate::cache_lib::targets_db_path(&context.paths);
+    let shutdown = Arc::clone(&context.shutdown);
+    match context
+        .activity
+        .worker(None, move || {
+            eager_prune::run_if_due(&paths, &db_path, now, force, &|| shutdown.is_requested())
+        })
+        .await
+    {
+        Ok(outcome) => status.eager_prune = outcome,
+        Err(error) => {
+            status.eager_prune.error = Some(format!("eager_prune_worker_failed: {error}"));
+        }
+    }
 }
 
 /// Run the embedded store's disk pass and record its report or error.
@@ -544,54 +637,6 @@ fn store_pass_due(previous: Option<&MaintenanceStatus>, now: SystemTime) -> bool
         return true;
     }
     unix_millis(now).saturating_sub(measured_at) >= STORE_PASS_INTERVAL.as_millis() as i64
-}
-
-/// The part of a pass that is safe while builds hold the root lease
-/// (soldr#3251).
-///
-/// The embedded store serializes its own eviction against publication and cache
-/// hits (zccache#1148), which is why zccache runs it during compiles whenever it
-/// owns scheduling. Retired version stores are never the current version and
-/// are refused while their writer lock is held. Neither needs the exclusive root
-/// lease that soldr's own destructive collectors take.
-async fn run_store_pass(
-    context: &MaintenanceContext,
-    kind: MaintenanceKind,
-    now: SystemTime,
-    force_toolchain_backfill: bool,
-    status: &mut MaintenanceStatus,
-) {
-    if status.zccache_measured_at_ms.is_none() && status.zccache_error.is_none() {
-        measure_store(context, false, now, status).await;
-    }
-    let paths = context.paths.clone();
-    let shutdown = Arc::clone(&context.shutdown);
-    let work = context
-        .activity
-        .worker(None, move || {
-            let config = paths.load_config().unwrap_or_default();
-            let legacy =
-                legacy_zccache_outcome(&paths, kind, now, &daemon_policy_actions(config, kind));
-            let toolchain =
-                toolchain_backfill::run_if_due(&paths, now, force_toolchain_backfill, &|| {
-                    shutdown.is_requested()
-                });
-            (legacy, toolchain)
-        })
-        .await;
-    match work {
-        Ok((legacy, toolchain)) => {
-            if let Some(outcome) = legacy {
-                status.legacy_zccache = outcome;
-            }
-            status.toolchain_store = toolchain;
-        }
-        Err(error) => {
-            status.legacy_zccache.error = Some(format!("legacy_sweep_worker_failed: {error}"));
-            status.toolchain_store.error =
-                Some(format!("toolchain_backfill_worker_failed: {error}"));
-        }
-    }
 }
 
 /// The daemon's reclamation plan for one tick kind.
@@ -654,6 +699,9 @@ struct LocalOutcomes {
     verdicts: ComponentOutcome,
     legacy_zccache: ComponentOutcome,
     toolchain_store: ComponentOutcome,
+    dylint_libraries: ComponentOutcome,
+    cargo_targets: ComponentOutcome,
+    retired_versions: ComponentOutcome,
 }
 
 #[expect(
@@ -684,6 +732,19 @@ fn run_local_components(
         toolchain_backfill::run_if_due(paths, now, force_toolchain_backfill, &|| {
             shutdown.is_requested()
         });
+    // soldr#4746: throttled, build-safe GC for dylint libraries, non-PEP517
+    // cargo-target buckets, and retired v<X.Y.Z> dirs.
+    let build_safe = build_safe_gc::run_if_due(
+        paths,
+        now,
+        force_toolchain_backfill,
+        &policy_actions,
+        false,
+        &|| shutdown.is_requested(),
+    );
+    out.dylint_libraries = build_safe.dylint_libraries;
+    out.cargo_targets = build_safe.cargo_targets;
+    out.retired_versions = build_safe.retired_versions;
     match &config {
         Ok(config) if has_action("cook") => {
             let cook = crate::cache_lib::cook_gc::cook_evict_pass_with_absolute_age(
@@ -729,23 +790,8 @@ fn run_local_components(
     };
 
     if has_action("pep517_targets") {
-        let max_age = policy_actions
-            .iter()
-            .find(|action| action.category_id == "pep517_targets")
-            .and_then(|action| action.older_than)
-            .unwrap_or(crate::cache_lib::pep517_gc::PRESSURE_MAX_AGE);
-        let pep = crate::cache_lib::pep517_gc::sweep(paths, now, max_age);
-        out.pep517_targets = ComponentOutcome {
-            items_removed: pep.removed as u64,
-            bytes_reclaimed: pep.bytes_reclaimed,
-            error: (pep.failed > 0).then(|| format!("{} PEP517 target errors", pep.failed)),
-        };
-        let wheels = crate::cache_lib::pep517_gc::sweep_wheels(paths, now, max_age);
-        out.pep517_wheels = ComponentOutcome {
-            items_removed: wheels.removed as u64,
-            bytes_reclaimed: wheels.bytes_reclaimed,
-            error: (wheels.failed > 0).then(|| format!("{} PEP517 wheel errors", wheels.failed)),
-        };
+        (out.pep517_targets, out.pep517_wheels) =
+            build_safe_gc::sweep_pep517(paths, now, &policy_actions);
     }
 
     if has_action("trash") {
@@ -793,7 +839,7 @@ pub(crate) fn sweep_workspace_targets(
     config: &crate::core::SoldrConfig,
     kind: MaintenanceKind,
 ) -> ComponentOutcome {
-    let db_path = crate::cache_lib::data_db_path(paths);
+    let db_path = crate::cache_lib::targets_db_path(paths);
     let options = GcOptions {
         older_than_seconds: if kind == MaintenanceKind::Full {
             FULL_STALE_AGE.as_secs()
@@ -863,7 +909,10 @@ pub(crate) fn sweep_workspace_targets(
 /// no-op below.
 #[cfg(test)]
 fn fs_phase_barrier() {
-    let Some(dir) = std::env::var_os(tests::FS_BARRIER_DIR_ENV).map(PathBuf::from) else {
+    let Some(dir) = soldr_core::core::EnvKey::SoldrTestSweepFsBarrierDir
+        .get_os()
+        .map(PathBuf::from)
+    else {
         return;
     };
     let _ = std::fs::write(dir.join("sweeping"), b"");

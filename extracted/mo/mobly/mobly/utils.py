@@ -15,9 +15,7 @@
 import base64
 import concurrent.futures
 import datetime
-import errno
 import inspect
-import io
 import logging
 import os
 import platform
@@ -31,13 +29,9 @@ import time
 import traceback
 from typing import Literal, overload
 
-import portpicker
-
 # File name length is limited to 255 chars on some OS, so we need to make sure
 # the file names we output fits within the limit.
 MAX_FILENAME_LEN = 255
-# Number of times to retry to get available port
-MAX_PORT_ALLOCATION_RETRY = 50
 
 ascii_letters_and_digits = string.ascii_letters + string.digits
 valid_filename_chars = f'-_.{ascii_letters_and_digits}'
@@ -93,14 +87,7 @@ def create_dir(path):
   Args:
     path: The path of the directory to create.
   """
-  full_path = abs_path(path)
-  if not os.path.exists(full_path):
-    try:
-      os.makedirs(full_path)
-    except OSError as e:
-      # ignore the error for dir already exist.
-      if e.errno != errno.EEXIST:
-        raise
+  os.makedirs(abs_path(path), exist_ok=True)
 
 
 def create_alias(target_path, alias_path):
@@ -215,7 +202,7 @@ def load_file_to_base64_str(f_path):
     A base64 string representing the content of the file in utf-8 encoding.
   """
   path = abs_path(f_path)
-  with io.open(path, 'rb') as f:
+  with open(path, 'rb') as f:
     f_bytes = f.read()
     base64_str = base64.b64encode(f_bytes).decode('utf-8')
     return base64_str
@@ -368,9 +355,7 @@ def concurrent_exec(func, param_list, max_workers=30, raise_on_exception=False):
       try:
         return_vals.append(future.result())
       except Exception as exc:  # pylint: disable=broad-except
-        logging.exception(
-            '%s generated an exception: %s', params, traceback.format_exc()
-        )
+        logging.exception('%s generated an exception.', params)
         return_vals.append(exc)
         exceptions.append(exc)
     if raise_on_exception and exceptions:
@@ -397,7 +382,8 @@ def run_command(
     timeout=...,
     cwd=...,
     env=...,
-    universal_newlines: Literal[False] = ...,
+    text: Literal[False] = ...,
+    universal_newlines: Literal[False] | None = ...,
 ) -> tuple[int, bytes, bytes]:
   ...
 
@@ -411,7 +397,8 @@ def run_command(
     timeout=...,
     cwd=...,
     env=...,
-    universal_newlines: Literal[True] = ...,
+    text: Literal[True] = ...,
+    universal_newlines: Literal[True] | None = ...,
 ) -> tuple[int, str, str]:
   ...
 
@@ -424,7 +411,8 @@ def run_command(
     timeout=None,
     cwd=None,
     env=None,
-    universal_newlines=False,
+    text=False,
+    universal_newlines=None,
 ):
   """Runs a command in a subprocess.
 
@@ -452,8 +440,9 @@ def run_command(
     env: dict, a mapping that defines the environment variables for the
       new process. Default behavior is inheriting the current process'
       environment.
-    universal_newlines: bool, True to open file objects in text mode, False in
+    text: bool, True to open file objects in text mode, False in
       binary mode.
+    universal_newlines: bool, legacy alias for `text`.
 
   Returns:
     A 3-tuple of the consisting of the return code, the std output, and the
@@ -462,6 +451,8 @@ def run_command(
   Raises:
     subprocess.TimeoutExpired: The command timed out.
   """
+  if universal_newlines is not None:
+    text = universal_newlines
   if stdout is None:
     stdout = subprocess.PIPE
   if stderr is None:
@@ -473,7 +464,7 @@ def run_command(
       shell=shell,
       cwd=cwd,
       env=env,
-      text=universal_newlines,  # "text" is introdcued in Python 3.7.
+      text=text,
   )
   out, err = None, None
   try:
@@ -589,49 +580,11 @@ def wait_for_standing_subprocess(proc, timeout=None):
   and this method is called with a timeout value, then the command can hang
   indefinitely. See http://go/pylib/subprocess.html#subprocess.Popen.wait
 
-  This function does not support Python 2.
-
   Args:
-    p: Subprocess to wait for.
+    proc: Subprocess to wait for.
     timeout: An integer number of seconds to wait before timing out.
   """
   proc.wait(timeout)
-
-
-def get_available_host_port():
-  """Gets a host port number available for adb forward.
-
-  DEPRECATED: This method is unreliable. Pass `tcp:0` to adb forward instead.
-
-  Returns:
-    An integer representing a port number on the host available for adb
-    forward.
-
-  Raises:
-    Error: when no port is found after MAX_PORT_ALLOCATION_RETRY times.
-  """
-  logging.warning(
-      'The method mobly.utils.get_available_host_port is deprecated because it '
-      'is unreliable. Pass "tcp:0" to adb forward instead.'
-  )
-
-  # Only import adb module if needed.
-  from mobly.controllers.android_device_lib import adb
-
-  port = portpicker.pick_unused_port()
-  if not adb.is_adb_available():
-    return port
-  for _ in range(MAX_PORT_ALLOCATION_RETRY):
-    # Make sure adb is not using this port so we don't accidentally
-    # interrupt ongoing runs by trying to bind to the port.
-    if port not in adb.list_occupied_adb_ports():
-      return port
-    port = portpicker.pick_unused_port()
-  raise Error(
-      'Failed to find available port after {} retries'.format(
-          MAX_PORT_ALLOCATION_RETRY
-      )
-  )
 
 
 def grep(regex, output):

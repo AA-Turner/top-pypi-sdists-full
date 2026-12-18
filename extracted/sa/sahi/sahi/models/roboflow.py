@@ -68,7 +68,8 @@ class RoboflowDetectionModel(DetectionModel):
             category_mapping: dict: str to str
                 Mapping from category id (str) to category name (str) e.g. {"1": "pedestrian"}
             category_remapping: dict: str to int
-                Remap category ids based on category names, after performing inference e.g. {"car": 3}
+                Remap category ids after performing inference. Keys are the model's category ids as strings, values
+                the new ids, e.g. {"0": 3}. Category names are kept. Every predicted id needs a key.
             load_at_init: bool
                 If True, automatically loads the model at initialization
             image_size: int
@@ -150,7 +151,8 @@ class RoboflowDetectionModel(DetectionModel):
             if isinstance(model, str) and model in model_names:
                 model = getattr(rfdetr.detr, model)
 
-            if hasattr(model, "__name__") and model.__name__ in model_names:
+            # deprecated rfdetr classes are wrapped, so match by name rather than isinstance(model, type)
+            if callable(model) and getattr(model, "__name__", None) in model_names:
                 model_params = dict(
                     device=self._device,
                     num_classes=len(self.category_mapping.keys()) if self.category_mapping else None,
@@ -160,7 +162,7 @@ class RoboflowDetectionModel(DetectionModel):
                     if self.image_size:
                         model_params["resolution"] = int(self.image_size)
 
-                model = model(**model_params)  # type: ignore[operator]
+                model = model(**model_params)
             elif isinstance(model, model_types):
                 model = model
             else:

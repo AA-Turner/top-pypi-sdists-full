@@ -93,7 +93,7 @@ def sync_detailed(
 ) -> Response[Error | SiteWordPressStaging]:
     """Copy a live site onto its staging copy (any stageable hosting type).
 
-     P3-078: on a WordPress multisite network a staging copy is refused with `422` and the refusal key
+     On a WordPress multisite network a staging copy is refused with `422` and the refusal key
     `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
@@ -117,15 +117,14 @@ def sync_detailed(
     `404` for a site whose platform has no staging to manage. `409` when another staging operation is
     already running for the site. Requires `sites.view` and `sites.panel_access`.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05). Despite the `wordpress`
-    segment, which is kept so existing SDKs and integrations keep working, this path serves WordPress,
-    WooCommerce, plain PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click
-    PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. WordPress and WooCommerce (and a PHP
-    site with a WordPress inside it) are copied with WordPress's own tools; every other stack is copied
-    as a whole application (files, its own database and database user, and its stored address moved to
-    the staging address). A stack that cannot have a staging copy is refused `422` with a sentence that
-    names the reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn®
-    fleet.
+    ⭐ **Every stageable hosting type, not only WordPress**. Despite the `wordpress` segment, which is
+    kept so existing SDKs and integrations keep working, this path serves WordPress, WooCommerce, plain
+    PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click PHP applications,
+    Nextcloud, ownCloud, Python, Ruby and.NET. WordPress and WooCommerce (and a PHP site with a
+    WordPress inside it) are copied with WordPress's own tools; every other stack is copied as a whole
+    application (files, its own database and database user, and its stored address moved to the staging
+    address). A stack that cannot have a staging copy is refused `422` with a sentence that names the
+    reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn® fleet.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -157,7 +156,7 @@ def sync(
 ) -> Error | SiteWordPressStaging | None:
     """Copy a live site onto its staging copy (any stageable hosting type).
 
-     P3-078: on a WordPress multisite network a staging copy is refused with `422` and the refusal key
+     On a WordPress multisite network a staging copy is refused with `422` and the refusal key
     `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
@@ -181,15 +180,14 @@ def sync(
     `404` for a site whose platform has no staging to manage. `409` when another staging operation is
     already running for the site. Requires `sites.view` and `sites.panel_access`.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05). Despite the `wordpress`
-    segment, which is kept so existing SDKs and integrations keep working, this path serves WordPress,
-    WooCommerce, plain PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click
-    PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. WordPress and WooCommerce (and a PHP
-    site with a WordPress inside it) are copied with WordPress's own tools; every other stack is copied
-    as a whole application (files, its own database and database user, and its stored address moved to
-    the staging address). A stack that cannot have a staging copy is refused `422` with a sentence that
-    names the reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn®
-    fleet.
+    ⭐ **Every stageable hosting type, not only WordPress**. Despite the `wordpress` segment, which is
+    kept so existing SDKs and integrations keep working, this path serves WordPress, WooCommerce, plain
+    PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click PHP applications,
+    Nextcloud, ownCloud, Python, Ruby and.NET. WordPress and WooCommerce (and a PHP site with a
+    WordPress inside it) are copied with WordPress's own tools; every other stack is copied as a whole
+    application (files, its own database and database user, and its stored address moved to the staging
+    address). A stack that cannot have a staging copy is refused `422` with a sentence that names the
+    reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn® fleet.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -216,7 +214,7 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteWordPressStaging]:
     """Copy a live site onto its staging copy (any stageable hosting type).
 
-     P3-078: on a WordPress multisite network a staging copy is refused with `422` and the refusal key
+     On a WordPress multisite network a staging copy is refused with `422` and the refusal key
     `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
@@ -240,15 +238,14 @@ async def asyncio_detailed(
     `404` for a site whose platform has no staging to manage. `409` when another staging operation is
     already running for the site. Requires `sites.view` and `sites.panel_access`.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05). Despite the `wordpress`
-    segment, which is kept so existing SDKs and integrations keep working, this path serves WordPress,
-    WooCommerce, plain PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click
-    PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. WordPress and WooCommerce (and a PHP
-    site with a WordPress inside it) are copied with WordPress's own tools; every other stack is copied
-    as a whole application (files, its own database and database user, and its stored address moved to
-    the staging address). A stack that cannot have a staging copy is refused `422` with a sentence that
-    names the reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn®
-    fleet.
+    ⭐ **Every stageable hosting type, not only WordPress**. Despite the `wordpress` segment, which is
+    kept so existing SDKs and integrations keep working, this path serves WordPress, WooCommerce, plain
+    PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click PHP applications,
+    Nextcloud, ownCloud, Python, Ruby and.NET. WordPress and WooCommerce (and a PHP site with a
+    WordPress inside it) are copied with WordPress's own tools; every other stack is copied as a whole
+    application (files, its own database and database user, and its stored address moved to the staging
+    address). A stack that cannot have a staging copy is refused `422` with a sentence that names the
+    reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn® fleet.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -278,7 +275,7 @@ async def asyncio(
 ) -> Error | SiteWordPressStaging | None:
     """Copy a live site onto its staging copy (any stageable hosting type).
 
-     P3-078: on a WordPress multisite network a staging copy is refused with `422` and the refusal key
+     On a WordPress multisite network a staging copy is refused with `422` and the refusal key
     `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
@@ -302,15 +299,14 @@ async def asyncio(
     `404` for a site whose platform has no staging to manage. `409` when another staging operation is
     already running for the site. Requires `sites.view` and `sites.panel_access`.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05). Despite the `wordpress`
-    segment, which is kept so existing SDKs and integrations keep working, this path serves WordPress,
-    WooCommerce, plain PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click
-    PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. WordPress and WooCommerce (and a PHP
-    site with a WordPress inside it) are copied with WordPress's own tools; every other stack is copied
-    as a whole application (files, its own database and database user, and its stored address moved to
-    the staging address). A stack that cannot have a staging copy is refused `422` with a sentence that
-    names the reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn®
-    fleet.
+    ⭐ **Every stageable hosting type, not only WordPress**. Despite the `wordpress` segment, which is
+    kept so existing SDKs and integrations keep working, this path serves WordPress, WooCommerce, plain
+    PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click PHP applications,
+    Nextcloud, ownCloud, Python, Ruby and.NET. WordPress and WooCommerce (and a PHP site with a
+    WordPress inside it) are copied with WordPress's own tools; every other stack is copied as a whole
+    application (files, its own database and database user, and its stored address moved to the staging
+    address). A stack that cannot have a staging copy is refused `422` with a sentence that names the
+    reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn® fleet.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

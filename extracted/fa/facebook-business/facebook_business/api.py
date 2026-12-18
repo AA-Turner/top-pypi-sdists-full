@@ -83,6 +83,9 @@ class FacebookResponse(object):
     def is_success(self):
         """Returns boolean indicating if the call was successful."""
 
+        if self._http_status is not None and self._http_status >= 400:
+            return False
+
         json_body = self.json()
 
         if isinstance(json_body, collections_abc.Mapping) and 'error' in json_body:
@@ -318,7 +321,14 @@ class FacebookAdsApi(object):
             )
         if self._enable_debug_logger:
             import curlify
-            print(curlify.to_curl(response.request))
+            try:
+                curl_command = curlify.to_curl(response.request)
+            except UnicodeDecodeError:
+                curl_command = (
+                    'Unable to format curl debug output: '
+                    'request contains binary data.'
+                )
+            print(curl_command)
         fb_response = FacebookResponse(
             body=response.text,
             headers=response.headers,

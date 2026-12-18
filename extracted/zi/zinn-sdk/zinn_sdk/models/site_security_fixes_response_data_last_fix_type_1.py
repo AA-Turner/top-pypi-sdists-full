@@ -20,8 +20,8 @@ class SiteSecurityFixesResponseDataLastFixType1:
     Attributes:
         id (UUID):
         status (SiteSecurityFixesResponseDataLastFixType1Status):
-        restore_point (None | str): P3-074. The backup taken just before the fix reached live (restorable from the
-            Backups tab), or null when none was taken (not yet applied, or a platform that cannot take one).
+        restore_point (None | str): The backup taken just before the fix reached live (restorable from the Backups tab),
+            or null when none was taken (not yet applied, or a platform that cannot take one).
         plugins (list[str]):
         themes (list[str]):
         created_at (datetime.datetime):

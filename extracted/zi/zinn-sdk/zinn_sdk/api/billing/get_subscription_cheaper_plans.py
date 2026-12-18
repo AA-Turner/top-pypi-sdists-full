@@ -83,8 +83,8 @@ def sync_detailed(
 ) -> Response[Error | SubscriptionCheaperPlans]:
     """List the cheaper plans offered in place of cancelling.
 
-     The cancel flow's one alternative (owner answer A222): before renewal is switched off, the customer
-    is offered a cheaper plan in the SAME product line, never a discount and never a pause. Drawn from
+     The cancel flow's one alternative: before renewal is switched off, the customer is offered a cheaper
+    plan in the SAME product line, never a discount and never a pause. Drawn from
     `getSubscriptionPlanChoices`, keeping only options that are `eligible`, in the same currency and
     billing interval, priced below the current plan and on the subscription's own product line; closest
     in price first.
@@ -125,8 +125,8 @@ def sync(
 ) -> Error | SubscriptionCheaperPlans | None:
     """List the cheaper plans offered in place of cancelling.
 
-     The cancel flow's one alternative (owner answer A222): before renewal is switched off, the customer
-    is offered a cheaper plan in the SAME product line, never a discount and never a pause. Drawn from
+     The cancel flow's one alternative: before renewal is switched off, the customer is offered a cheaper
+    plan in the SAME product line, never a discount and never a pause. Drawn from
     `getSubscriptionPlanChoices`, keeping only options that are `eligible`, in the same currency and
     billing interval, priced below the current plan and on the subscription's own product line; closest
     in price first.
@@ -162,8 +162,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SubscriptionCheaperPlans]:
     """List the cheaper plans offered in place of cancelling.
 
-     The cancel flow's one alternative (owner answer A222): before renewal is switched off, the customer
-    is offered a cheaper plan in the SAME product line, never a discount and never a pause. Drawn from
+     The cancel flow's one alternative: before renewal is switched off, the customer is offered a cheaper
+    plan in the SAME product line, never a discount and never a pause. Drawn from
     `getSubscriptionPlanChoices`, keeping only options that are `eligible`, in the same currency and
     billing interval, priced below the current plan and on the subscription's own product line; closest
     in price first.
@@ -202,8 +202,8 @@ async def asyncio(
 ) -> Error | SubscriptionCheaperPlans | None:
     """List the cheaper plans offered in place of cancelling.
 
-     The cancel flow's one alternative (owner answer A222): before renewal is switched off, the customer
-    is offered a cheaper plan in the SAME product line, never a discount and never a pause. Drawn from
+     The cancel flow's one alternative: before renewal is switched off, the customer is offered a cheaper
+    plan in the SAME product line, never a discount and never a pause. Drawn from
     `getSubscriptionPlanChoices`, keeping only options that are `eligible`, in the same currency and
     billing interval, priced below the current plan and on the subscription's own product line; closest
     in price first.

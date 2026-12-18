@@ -86,6 +86,9 @@ class Session:
     # Transport v2 (DSL-411): the QUIC profile the control plane names for this session,
     # {"name": ..., "levers_off": [...]}; absent means today's upload rules.
     transport_profile: dict[str, Any] | None = None
+    # Transport 4.1: the control plane offers this session the live link, {"video": bool};
+    # absent means punched QUIC only.
+    live_link: dict[str, bool] | None = None
     # Shared models: this session's place in its pool's queue (1 = next).
     queue_position: int | None = None
     queue_eta_s: int | None = None
@@ -93,6 +96,8 @@ class Session:
     # fallback): that region, and what the control plane says about it.
     starting_region: str | None = None
     starting_note: str | None = None
+    # The checkpoint the session serves (its id), when the control plane names one.
+    checkpoint: str | None = None
     # π0.5 deployment sessions: the robot the deployment serves ({id, preset, cameras,
     # state_dim, action_dim, executed_actions, action_hz, rtc_method}), as the server sent it.
     deployment: dict[str, Any] | None = None
@@ -102,6 +107,8 @@ class Session:
     # Kept for compatibility: what the server says of the session's engine, if anything.
     engine: str | None = None
     engine_reason: str | None = None
+    # Bagel rollout recording, present only while the org shares this family's data:
+    # {"family": <the family's id>, "consent_period_id": ...} (dreamscale.policy.rollout_recorder).
     rollout_archival: dict[str, Any] | None = None
 
     @classmethod
@@ -113,6 +120,9 @@ class Session:
             model=internal_model(data["model"]) if data.get("model") else data.get("model"),
             region=data.get("region"),
             target_key=data.get("target_key"),
+            checkpoint=(data["checkpoint"]
+                        if isinstance(data.get("checkpoint"), str) and data["checkpoint"]
+                        else None),
             provider=data.get("provider"),
             requested_provider=data.get("requested_provider"),
             speed=data.get("speed"),
@@ -152,6 +162,7 @@ class Session:
                 data["modal_quic"] if data.get("modal_quic") in ("standard", "steady") else None
             ),
             transport_profile=_transport_profile(data.get("transport_profile")),
+            live_link=_live_link(data.get("live_link")),
             queue_position=data.get("queue_position"),
             queue_eta_s=data.get("queue_eta_s"),
             starting_region=(
@@ -196,6 +207,7 @@ UPLOADS_PATH = "/v1/uploads"
 DATASETS_PATH = "/v1/datasets"
 HUGGING_FACE_PATH = "/v1/integrations/hugging-face"
 DATA_SHARING_PATH = "/v1/data-sharing"
+MODEL_TERMS_PATH = "/v1/model-terms"
 
 # Who is calling, for the control plane's usage analytics: the command line sets "cli" when it
 # starts (cli.main); Python code using the SDK stays "sdk". Sent with the version, nothing else.
@@ -326,6 +338,7 @@ class ControlPlaneClient:
         session_id: str,
         *,
         transport_protocol: str,
+        live_link: bool = False,
         fallback_used: bool = False,
         fallback_reason: str | None = None,
         primary_preflight_status: str | None = None,
@@ -335,6 +348,7 @@ class ControlPlaneClient:
             f"/v1/sessions/{session_id}/transport",
             json={
                 "transport_protocol": transport_protocol,
+                **({"live_link": True} if live_link else {}),
                 "fallback_used": fallback_used,
                 "fallback_reason": fallback_reason,
                 "primary_preflight_status": primary_preflight_status,
@@ -1129,6 +1143,31 @@ class ControlPlaneClient:
     async def stop_data_sharing(self, family: str) -> dict[str, Any]:
         return await self._data_sharing_call("POST", "/stop", json={"family": family})
 
+    # --- model terms: licence terms a model needs, the organization's acceptance ------------
+
+    async def _model_terms_call(self, method: str, path: str = "", **kwargs: Any) -> dict:
+        resp = await self._client.request(method, MODEL_TERMS_PATH + path, **kwargs)
+        _raise_for_auth(resp)
+        code = _error_code(resp)
+        if resp.status_code >= 400 and code and code not in ("internal_error", "not_found"):
+            # model_terms_not_found, model_terms_changed, impersonation_read_only.
+            raise errors.from_payload(resp.json())
+        _raise_for_status(resp)
+        return resp.json()
+
+    async def model_terms_status(self) -> dict[str, Any]:
+        """``{"terms": [...]}``: each licence terms a model your organization can run needs:
+        its id, version, title, links, the models needing it, and whether your organization
+        accepted that version."""
+        return await self._model_terms_call("GET")
+
+    async def accept_model_terms(self, terms: str, version: str) -> dict[str, Any]:
+        """Accept version ``version`` of the terms ``terms`` for your organization; answers as
+        ``model_terms_status``."""
+        return await self._model_terms_call(
+            "POST", "/accept", json={"terms": terms, "version": version}
+        )
+
     # --- hosted benchmarks: runs on Dreamscale's simulators (dreamscale.sim.hosted) -----------
 
     async def sim_runs_request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
@@ -1304,6 +1343,13 @@ def _unprocessable(
     return errors.from_payload(payload)
 
 
+def _live_link(raw: object) -> dict[str, bool] | None:
+    """The session response's ``live_link`` (``{"video": bool}``); anything else offers none."""
+    if not isinstance(raw, dict) or set(raw) != {"video"} or not isinstance(raw["video"], bool):
+        return None
+    return {"video": raw["video"]}
+
+
 def _transport_profile(raw: object) -> dict[str, Any] | None:
     """The session's transport v2 profile, or None for anything malformed."""
     if not isinstance(raw, dict) or not isinstance(raw.get("name"), str):
@@ -1317,13 +1363,13 @@ def _transport_profile(raw: object) -> dict[str, Any] | None:
 
 
 def _rollout_archival(raw: object) -> dict[str, Any] | None:
+    """The session's rollout recording grant: only one naming a family and the consent period
+    it records under; anything else records nothing."""
     if not isinstance(raw, dict):
         return None
-    enabled = raw.get("enabled")
-    family = raw.get("family")
-    if type(enabled) is not bool:
+    family, period = raw.get("family"), raw.get("consent_period_id")
+    if not isinstance(family, str) or not family.strip():
         return None
-    out: dict[str, Any] = {"enabled": enabled}
-    if isinstance(family, str) and family.strip():
-        out["family"] = family.strip()
-    return out
+    if not isinstance(period, str) or not period.strip():
+        return None
+    return {**raw, "family": family.strip(), "consent_period_id": period.strip()}

@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AdsExperimentSpec")
 
 @_attrs_define
 class AdsExperimentSpec:
-    """A dated budget test (za-193). Closed ranges; anything outside is refused.
+    """A dated budget test. Closed ranges; anything outside is refused.
 
     Attributes:
         name (str):

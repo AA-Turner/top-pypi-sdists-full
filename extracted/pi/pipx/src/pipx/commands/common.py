@@ -209,9 +209,9 @@ def expose_shared_resources_in_order(
     """
     # a path several environments of a fan-out expose must end up where a one-at-a-time run leaves it, so they expose
     # it in task order; only shared paths wait, as a task waiting for its turn holds one of the fan-out's workers
-    counts: Final[Counter[Path]] = Counter(
-        path for metadata in venvs_metadata for path in _shareable_paths(metadata, local_bin_dir, local_man_dir)
-    )
+    counts: Final[Counter[Path]] = Counter()
+    for metadata in venvs_metadata:
+        counts.update(shareable_paths(metadata, local_bin_dir, local_man_dir))
     token: Final[Token[frozenset[Path]]] = _SHARED_RESOURCES.set(
         frozenset(path for path, count in counts.items() if count > 1)
     )
@@ -221,7 +221,14 @@ def expose_shared_resources_in_order(
         _SHARED_RESOURCES.reset(token)
 
 
-def _shareable_paths(metadata: PipxMetadata, local_bin_dir: Path, local_man_dir: Path) -> set[Path]:
+def shareable_paths(metadata: PipxMetadata, local_bin_dir: Path, local_man_dir: Path) -> set[Path]:
+    """Return destinations an environment can share with another install.
+
+    :param metadata: the environment's installation record.
+    :param local_bin_dir: the directory for apps.
+    :param local_man_dir: the directory for manual pages.
+    :returns: the expected destinations, or an empty set for an unreadable record.
+    """
     try:
         return _expected_resource_paths(
             metadata, (metadata.main_package, *metadata.injected_packages.values()), local_bin_dir, local_man_dir
@@ -821,11 +828,18 @@ def _backup_preserves_link(venv_dir: Path, target: Path) -> bool:
 
 def _summary_source_matches(destination: Path, source: Path) -> bool:
     try:
+        owner: Final[Path] = source.parent.resolve() / source.name
         if destination.is_symlink():
-            return destination.samefile(source)
-        return copy_source(destination) == source.parent.resolve() / source.name
-    except OSError:
+            return destination.exists() and _link_target(destination) == owner
+        return copy_source(destination) == owner
+    except (OSError, RuntimeError):  # Path.resolve() raises RuntimeError on symlink loops before Python 3.13
         return False
+
+
+def _link_target(link: Path) -> Path:
+    # with UV_LINK_MODE=symlink the venv's own file links on into uv's cache, so only the first hop names the venv
+    target: Final[Path] = link.parent / _without_extended_prefix(str(link.readlink()))
+    return target.parent.resolve() / target.name
 
 
 def _warn_kept_link(symlink_path: Path, path: Path, *, exists: bool) -> None:
@@ -903,12 +917,6 @@ def exposed_app_names(name: str, suffix: str) -> set[str]:
     # keeps that name until pipx exposes it again
     app: Final[Path] = Path(name)
     return {add_suffix(name, suffix), f"{app.stem}{suffix}{app.suffix}"}
-
-
-def _link_target(link: Path) -> Path:
-    # with UV_LINK_MODE=symlink the venv's own file links on into uv's cache, so only the first hop names the venv
-    target: Final[Path] = link.parent / _without_extended_prefix(str(link.readlink()))
-    return target.parent.resolve() / target.name
 
 
 def _remove_refused_copies(directory: Path, refused: set[Path]) -> None:
@@ -1420,7 +1428,7 @@ def _list_completion_lines(venv: Venv) -> list[str]:
     for package in packages:
         for source in package.completion_paths_to_expose:
             name = f"{source.parent.parent.name}/{source.parent.name}/{source.name}"
-            if name in expected and _completion_is_exposed(CTX.completion_dir / name, source):
+            if name in expected and _resource_is_exposed(CTX.completion_dir / name, source):
                 exposed.add(name)
     return [
         "    Shell completions:",
@@ -1432,7 +1440,7 @@ def _list_completion_lines(venv: Venv) -> list[str]:
     ]
 
 
-def _completion_is_exposed(destination: Path, source: Path) -> bool:
+def _resource_is_exposed(destination: Path, source: Path) -> bool:
     try:
         if not destination.is_file() or not source.is_file():
             return False
@@ -1441,6 +1449,28 @@ def _completion_is_exposed(destination: Path, source: Path) -> bool:
         return copy_source(destination) == source.parent.resolve() / source.name
     except (OSError, RuntimeError):  # Path.resolve() raises RuntimeError on symlink loops before Python 3.13
         return False
+
+
+def unavailable_shared_resources(metadata: PipxMetadata, local_man_dir: Path) -> set[Path]:
+    """Find missing manual pages and completions, whose names do not take an environment suffix.
+
+    :param metadata: the environment's installation record.
+    :param local_man_dir: the directory for manual pages.
+    :returns: destinations missing or pointing to the wrong source.
+    """
+    if not metadata.exposure_enabled:
+        return set()
+    unavailable: Final[set[Path]] = set()
+    for package in (metadata.main_package, *metadata.injected_packages.values()):
+        for kind, directory, paths in (
+            ("man", local_man_dir, package.man_paths_to_expose),
+            ("completion", CTX.completion_dir, package.completion_paths_to_expose),
+        ):
+            for source in paths:
+                destination: Final[Path] = _resource_destination_dir(kind, directory, source) / source.name
+                if not _resource_is_exposed(destination, source):
+                    unavailable.add(destination)
+    return unavailable
 
 
 def exposed_app_launchers(venv: Venv) -> dict[Path, AppLauncher]:
@@ -1718,6 +1748,8 @@ __all__ = [
     "resolve_recorded_path",
     "reuse_resource_dir_scans",
     "run_post_install_actions",
+    "shareable_paths",
+    "unavailable_shared_resources",
     "validate_expected_apps",
     "validate_suffix",
     "venv_health_check",

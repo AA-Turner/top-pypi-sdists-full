@@ -25,9 +25,9 @@ class AiMoveEligibility:
         plan_name (str):
         terms_version (str): The consent line's version the intake records.
         own_cdn_connected (bool): The account has its own CDN connected (offered as the default edge).
-        plans (list[AiMoveEligibilityPlansItem]): P2b-092: the plans a NEW moved site can land on, one per site-hosting
-            line, in the order the engine picks when the customer does not choose (room first, then Managed hosting). Send
-            the chosen entry's product_line as the intake's product_line. Empty unless eligible.
+        plans (list[AiMoveEligibilityPlansItem]): The plans a NEW moved site can land on, one per site-hosting line, in
+            the order the engine picks when the customer does not choose (room first, then Managed hosting). Send the chosen
+            entry's product_line as the intake's product_line. Empty unless eligible.
     """
 
     offered: bool

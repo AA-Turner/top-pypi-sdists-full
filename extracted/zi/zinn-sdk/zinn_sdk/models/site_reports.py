@@ -35,7 +35,7 @@ class SiteReports:
         sinks (list[ClientReportSink]):
         portal_links (list[ClientPortalLink]):
         app_reports_url (str): The app's Reports screen (every client).
-        app_agency_url (str): zs-422: the agency overview of every connected site in the app.
+        app_agency_url (str): The agency overview of every connected site in the app.
     """
 
     site: str

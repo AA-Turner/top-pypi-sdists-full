@@ -8,9 +8,9 @@ cmake_minimum_required(VERSION 3.22)
 project(
   scs
   LANGUAGES C
-  VERSION 3.3.2)
+  VERSION 3.4.0)
 
-# ABI version, the loader identity of the shared libraries (libscsdir.so.3.3):
+# ABI version, the loader identity of the shared libraries (libscsdir.so.3.4):
 # bump on ABI breaks, never on patch releases. scs.mk derives the same value
 # from SCS_VERSION in include/glbopts.h.
 set(SCS_ABI_VERSION "${scs_VERSION_MAJOR}.${scs_VERSION_MINOR}")
@@ -270,6 +270,7 @@ message(STATUS "CMAKE_C_FLAGS = ${CMAKE_C_FLAGS}")
 set(SCS_BUILD_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/include")
 set(SCS_GENERATED_TYPES_HDR "${SCS_BUILD_INCLUDE_DIR}/scs_types.h")
 file(MAKE_DIRECTORY "${SCS_BUILD_INCLUDE_DIR}")
+set(SPECTRAL_TIMING_FLAG ${USE_SPECTRAL_TIMING_FLAG})
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/scs_types.h.in
                ${SCS_GENERATED_TYPES_HDR} NEWLINE_STYLE LF)
 
@@ -320,6 +321,7 @@ set(${PROJECT_NAME}_SRC
     src/scs_version.c
     src/util.c
     ${LINSYS}/csparse.c
+    ${LINSYS}/eigcg.c
     ${LINSYS}/scs_matrix.c)
 
 # Spectral source files
@@ -344,6 +346,7 @@ set(${PROJECT_NAME}_HDR
     ${SCS_BUILD_INCLUDE_HDR}
     ${SCS_GENERATED_TYPES_HDR}
     ${LINSYS}/csparse.h
+    ${LINSYS}/eigcg.h
     ${LINSYS}/scs_matrix.h)
 
 # Spectral header files
@@ -501,6 +504,7 @@ if(USE_LAPACK)
   set_property(GLOBAL APPEND PROPERTY SCS_TARGETS ${${PROJECT_NAME}_DENSE})
 endif()
 
+set(SCS_MKL_USES_CONFIG FALSE)
 # MKL Pardiso library (optional, requires MKLROOT environment variable).
 if(DEFINED ENV{MKLROOT})
 
@@ -619,7 +623,8 @@ if(USE_CUDSS)
 
   target_link_libraries(
     ${${PROJECT_NAME}_CUDSS}
-    PRIVATE CUDA::cudart cudss $<$<NOT:$<PLATFORM_ID:Windows>>:m>
+    PRIVATE CUDA::cudart CUDA::cublas CUDA::cusparse cudss
+            $<$<NOT:$<PLATFORM_ID:Windows>>:m>
             ${LAPACK_LINK_LIBRARIES}
             Threads::Threads)
 
@@ -711,6 +716,12 @@ if(APPLE AND USE_APPLE_ACCELERATE)
     message(
       FATAL_ERROR
         "Apple Accelerate requires 32-bit integers. Set DLONG=OFF or do not use -DDLONG=ON"
+    )
+  endif()
+  if(BLAS64)
+    message(
+      FATAL_ERROR
+        "Apple Accelerate requires 32-bit BLAS integers. Set BLAS64=OFF or do not use -DBLAS64=ON"
     )
   endif()
 

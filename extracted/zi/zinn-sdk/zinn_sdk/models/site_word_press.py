@@ -56,14 +56,14 @@ class SiteWordPress:
             exactly as a `404` on this resource is rendered. Example: database.
         capabilities (SiteWordPressCapabilities): Which of the eleven WordPress operations this package type permits,
             keyed by our **stable machine identifiers** — never a vendor string and never display text, so they are usable
-            as i18n key suffixes (§2.7). One read gates eleven buttons, so a customer never learns their plan's shape by
-            pressing one and reading a refusal. A map rather than eleven fields because a twelfth capability then costs a
-            catalogue entry rather than a change to this shape, the SDK and every client that parses it. Example:
-            {'wp_plugins': True, 'wp_themes': True, 'wp_users': True, 'wp_admin_users': True, 'wp_search_replace': True,
-            'wp_site_settings': True, 'wp_staging': True, 'wp_updates': True, 'wp_checksum': True, 'wp_database': True,
-            'platform_reinstall': False}.
-        restore_point (None | Unset | UUID): P3-066: on the response to a manual update only, the id of the backup taken
-            just before it (one point covers a burst of updates made within 15 minutes, so "update all" restores to the site
+            as i18n key suffixes. One read gates eleven buttons, so a customer never learns their plan's shape by pressing
+            one and reading a refusal. A map rather than eleven fields because a twelfth capability then costs a catalogue
+            entry rather than a change to this shape, the SDK and every client that parses it. Example: {'wp_plugins': True,
+            'wp_themes': True, 'wp_users': True, 'wp_admin_users': True, 'wp_search_replace': True, 'wp_site_settings':
+            True, 'wp_staging': True, 'wp_updates': True, 'wp_checksum': True, 'wp_database': True, 'platform_reinstall':
+            False}.
+        restore_point (None | Unset | UUID): On the response to a manual update only, the id of the backup taken just
+            before it (one point covers a burst of updates made within 15 minutes, so "update all" restores to the site
             before the first). `POST /v1/sites/{siteId}/backups/restore` with this id is "Undo this update". `null` where
             the platform cannot take one. Never set on a plain read.
     """

@@ -7,7 +7,7 @@ fn fixture(body: &str) -> toml::Value {
 #[test]
 fn parse_expands_aliases_without_tools_on_path() {
     let empty = kernal_api::fs::TemporaryDirectory::new().unwrap();
-    let _path = crate::EnvVarGuard::set("PATH", empty.path());
+    let _path = crate::EnvVarGuard::set(crate::core::EnvKey::Path, empty.path());
     let mut value = fixture(
         r#"schema = 1
 checks = [{ id = "rust/{target}/clippy", step = "clippy", targets = "cross" }]"#,
@@ -222,7 +222,7 @@ async fn dirty_attestation_exits_three_before_running_commands() {
     let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
     git_ok(temp.path(), &["init", "--quiet"]);
     std::fs::write(temp.path().join("Cargo.toml"), "[workspace]\n").unwrap();
-    assert_eq!(run_at(temp.path(), true, false).await.unwrap(), 3);
+    assert_eq!(run_at(temp.path(), true, false, false).await.unwrap(), 3);
 }
 
 #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
@@ -233,7 +233,7 @@ async fn bad_declaration_and_usage_exit_two() {
         "[workspace.metadata.soldr.attest]\nschema=2\nchecks=[]\n",
     )
     .unwrap();
-    assert_eq!(run_at(temp.path(), true, false).await.unwrap(), 2);
+    assert_eq!(run_at(temp.path(), true, false, false).await.unwrap(), 2);
     assert_eq!(
         run(&["deps".into(), "--attest".into()], true, false)
             .await
@@ -315,7 +315,7 @@ fn execution_transports_verdict_keys_and_persists_each_outcome() {
                 tree.clone(),
                 state.path(),
                 &runner,
-                (true, false)
+                (true, false, false)
             )
             .unwrap(),
             code
@@ -340,8 +340,8 @@ fn execution_transports_verdict_keys_and_persists_each_outcome() {
 fn offline_attestation_refuses_missing_plugins_without_fetching() {
     let _lock = crate::TEST_PROCESS_ENV_LOCK.lock();
     let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
-    let _path = crate::EnvVarGuard::set("PATH", temp.path());
-    let _offline = crate::EnvVarGuard::set("SOLDR_ATTEST_OFFLINE", "1");
+    let _path = crate::EnvVarGuard::set(crate::core::EnvKey::Path, temp.path());
+    let _offline = crate::EnvVarGuard::set(crate::core::EnvKey::SoldrAttestOffline, "1");
     let paths = SoldrPaths::with_root(temp.path().join("state"));
     let runtime = kernal_api::rt::tokio::runtime::Runtime::new().unwrap();
     for sub in ["nextest", "dylint"] {
@@ -432,7 +432,7 @@ fn attestation_deduplicates_and_overlaps_disjoint_trees() {
         return;
     }
     let _lock = crate::TEST_PROCESS_ENV_LOCK.lock();
-    let _parallelism = crate::EnvVarGuard::set(lint_steps_parallel::LINT_PARALLELISM_ENV, "2");
+    let _parallelism = crate::EnvVarGuard::set(crate::core::EnvKey::SoldrLintParallelism, "2");
     let repo = committed_attestation_repo();
     let state = kernal_api::fs::TemporaryDirectory::new().unwrap();
     let tree = clean_tree(repo.path()).unwrap().unwrap();
@@ -463,7 +463,7 @@ fn attestation_deduplicates_and_overlaps_disjoint_trees() {
             tree.clone(),
             state.path(),
             &runner,
-            (true, false)
+            (true, false, false)
         )
         .unwrap(),
         0
@@ -490,7 +490,7 @@ fn attestation_deduplicates_and_overlaps_disjoint_trees() {
             tree.clone(),
             fresh.path(),
             &runner,
-            (true, false)
+            (true, false, false)
         )
         .unwrap(),
         1
@@ -511,7 +511,7 @@ fn attestation_deduplicates_and_overlaps_disjoint_trees() {
             tree.clone(),
             changed.path(),
             &runner,
-            (true, false)
+            (true, false, false)
         )
         .unwrap(),
         3

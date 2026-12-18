@@ -11,10 +11,10 @@ T = TypeVar("T", bound="AdsAuditRunSummaryLearningHeld")
 
 @_attrs_define
 class AdsAuditRunSummaryLearningHeld:
-    """za-326: the proposals a learning rule held, per rule code — `bid_strategy` (our 14-day freeze after a bid-strategy
-    switch), `meta_learning_phase` (Meta reports the ad set as learning), `tiktok_learning_phase` (TikTok's first 7 days
-    / 25 results). Each network's rule comes from the network registry; a Google negative or exclusion is never held
-    (Google: targeting changes never trigger Learning). Absent when none.
+    """The proposals a learning rule held, per rule code — `bid_strategy` (our 14-day freeze after a bid-strategy switch),
+    `meta_learning_phase` (Meta reports the ad set as learning), `tiktok_learning_phase` (TikTok's first 7 days / 25
+    results). Each network's rule comes from the network registry; a Google negative or exclusion is never held (Google:
+    targeting changes never trigger Learning). Absent when none.
 
     """
 

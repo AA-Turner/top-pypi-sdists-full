@@ -3,9 +3,11 @@ server handed the run (T9.24), so a server job drains it into the run once this 
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import tarfile
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
@@ -28,6 +30,27 @@ _FORMAT = tarfile.PAX_FORMAT
 _BYTES_FOLDERS = ("blobs", "waiting", "multipart/staged")
 #: The receipt namespace under a queue (`contract.V1_RECEIPTS`), packed with it.
 _RECEIPTS = "delivery-v1"
+#: What a spill runs (`send_spill`, the plan it packs, its PUT's transport): loaded on a thread once a run keeps a spill
+#: URL (`start_loading_spill_code`), so a close on a home that stopped answering never imports from its venv on the
+#: job's thread (cluster smoke S6: `finish()` waited 127-131 s on a lazy `httpx` import).
+_SPILL_MODULES = ("encodings.idna", "probe.sdk.artifact.storage_handlers.multipart", "probe.sdk.delivery.journal.journal",
+                  "probe.sdk.delivery.journal.contract", "probe.sdk.delivery.ops.ops")
+#: How long a spill waits for that load (begun when the run opened, so long done unless the home froze); past it the
+#: spill is skipped and the close says why.
+SPILL_LOAD_WAIT_S = 5.0
+
+
+class _SpillLoad:
+    """One load of what a spill runs: ``done`` once it ended, ``error`` how it failed (None: loaded)."""
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.error: str | None = None
+
+
+#: The load under way or last done: one at a time per process, again after one that failed.
+_spill_load: _SpillLoad | None = None
+_spill_load_lock = threading.Lock()
 #: The loss report's fixed reason for files in a queue folder at no path of the v1 layout (`contract.is_off_v1_layout`):
 #: never packed, so they stay on this machine (review of #6879 S3). Counted, never named: a person's or a newer writer's.
 UNLISTED_DETAIL = "left on this machine: a queue file at no path the outbox spill packs (spill_unlisted)"
@@ -281,6 +304,9 @@ def _read_member(member: _Member, deadline: float) -> Iterator[bytes]:
 def send_spill(queue: Path, url: str, *, deadline: float) -> SpillResult:
     """Tar ``queue`` (one credential's queue) and PUT it to ``url``; never raises (a failed spill leaves the run's
     loss as it was)."""
+    unloaded = _wait_for_spill_code(deadline)
+    if unloaded is not None:
+        return SpillResult(False, error=unloaded)
     import httpx
 
     from probe.foundation.tls.tls import ssl_context
@@ -300,6 +326,66 @@ def send_spill(queue: Path, url: str, *, deadline: float) -> SpillResult:
         return SpillResult(True, tuple(plan.left_out), unlisted=plan.unlisted)
     except Exception as exc:  # noqa: BLE001 -- best effort: the close already went
         return SpillResult(False, error=f"{type(exc).__name__}: {exc}"[:200])
+
+
+def start_loading_spill_code() -> _SpillLoad | None:
+    """Load what a spill runs (`_SPILL_MODULES`, httpx and its transport, certifi's bundle) on a thread: one load a
+    process, begun again once one failed. That load, or None with no thread to load with."""
+    global _spill_load
+    with _spill_load_lock:
+        load = _spill_load
+        if load is not None and (not load.done.is_set() or load.error is None):
+            return load
+        load = _spill_load = _SpillLoad()
+    try:
+        threading.Thread(target=_load_spill_code, args=(load,), name="probe-spill-load", daemon=True).start()
+    except RuntimeError:  # no thread (the interpreter exiting): the spill loads it, as before
+        with _spill_load_lock:
+            if _spill_load is load:
+                _spill_load = None
+        return None
+    return load
+
+
+def _load_spill_code(load: _SpillLoad) -> None:
+    try:
+        for name in _SPILL_MODULES:
+            importlib.import_module(name)
+        import httpx
+
+        from probe.foundation.tls.tls import keep_certifi_bundle, ssl_context
+
+        keep_certifi_bundle()
+        httpx.Client(verify=ssl_context()).close()  # httpx imports its transport (httpcore, h11) only here
+    except Exception as exc:  # noqa: BLE001 -- said by the spill that needed it
+        load.error = f"{type(exc).__name__}: {exc}"[:200]
+    finally:
+        load.done.set()
+
+
+def _wait_for_spill_code(deadline: float) -> str | None:
+    """None once what a spill runs is loaded (`start_loading_spill_code`, started now if no run kept a URL before, or
+    the last load failed), waited for SPILL_LOAD_WAIT_S at most; else why the spill is skipped."""
+    load = start_loading_spill_code()
+    if load is None:
+        return None
+    if not load.done.wait(max(0.0, min(SPILL_LOAD_WAIT_S, deadline - time.monotonic()))):
+        return "its code could not be loaded in time (the folder Probe is installed in did not answer)"
+    if load.error is not None:
+        return f"its code could not be loaded: {load.error}"
+    return None
+
+
+def _forget_spill_load_after_fork() -> None:
+    """A child forked mid-load: that load's thread is the parent's, so the child's next spill loads again."""
+    global _spill_load, _spill_load_lock
+    _spill_load_lock = threading.Lock()
+    if _spill_load is not None and not _spill_load.done.is_set():
+        _spill_load = None
+
+
+if hasattr(os, "register_at_fork"):  # POSIX only
+    os.register_at_fork(after_in_child=_forget_spill_load_after_fork)
 
 
 def _resolve_changed_versions(queue: Path) -> None:
@@ -327,6 +413,7 @@ def save_spill_url(run: Any, answer: Any, *, is_beat_answer: bool = False) -> No
     url = answer.pop("spill_url", None) if isinstance(answer, dict) else None
     if isinstance(url, str) and url:
         run._spill_url, run._spill_url_at = url, time.monotonic()
+        start_loading_spill_code()  # a throwaway disk's close may spill: loaded now, off the job's thread
     elif is_beat_answer and isinstance(answer, dict) and getattr(run, "_is_asking_spill_url", False):
         run._spill_url_refused_at = time.monotonic()
     if is_beat_answer:

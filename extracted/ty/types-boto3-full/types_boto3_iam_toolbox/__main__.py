@@ -12,11 +12,11 @@ def print_info() -> None:
     Print package info to stdout.
     """
     sys.stdout.write(
-        "Type annotations for boto3 IAMToolboxPreview 1.45.2\n"
-        "Version:         1.45.2\n"
+        "Type annotations for boto3 IAMToolbox 1.45.3\n"
+        "Version:         1.45.3\n"
         "Builder version: 8.12.0\n"
         "Docs:            https://youtype.github.io/types_boto3_docs/types_boto3_iam_toolbox//\n"
-        "Boto3 docs:      https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iam-toolbox.html#iamtoolboxpreview\n"
+        "Boto3 docs:      https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iam-toolbox.html#iamtoolbox\n"
         "Other services:  https://pypi.org/project/boto3-stubs/\n"
         "Changelog:       https://github.com/youtype/mypy_boto3_builder/releases\n"
     )
@@ -26,7 +26,7 @@ def print_version() -> None:
     """
     Print package version to stdout.
     """
-    sys.stdout.write("1.45.2\n")
+    sys.stdout.write("1.45.3\n")
 
 
 def main() -> None:

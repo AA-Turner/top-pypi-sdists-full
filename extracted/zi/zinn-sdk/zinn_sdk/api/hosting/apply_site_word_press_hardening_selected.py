@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ApplySiteWordPressHardeningSelectedBody,
 ) -> Response[Error | SiteWordPressHardeningBatch]:
-    """Apply several hardening measures at once (P3-070, "Apply selected").
+    """Apply several hardening measures at once ("Apply selected").
 
      Applies each measure in turn; one failure does not stop the rest. `results` has one entry per
     measure: `applied`, `already` (in place, nothing written) or `failed` with the reason. Requires
@@ -128,7 +128,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ApplySiteWordPressHardeningSelectedBody,
 ) -> Error | SiteWordPressHardeningBatch | None:
-    """Apply several hardening measures at once (P3-070, "Apply selected").
+    """Apply several hardening measures at once ("Apply selected").
 
      Applies each measure in turn; one failure does not stop the rest. `results` has one entry per
     measure: `applied`, `already` (in place, nothing written) or `failed` with the reason. Requires
@@ -160,7 +160,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ApplySiteWordPressHardeningSelectedBody,
 ) -> Response[Error | SiteWordPressHardeningBatch]:
-    """Apply several hardening measures at once (P3-070, "Apply selected").
+    """Apply several hardening measures at once ("Apply selected").
 
      Applies each measure in turn; one failure does not stop the rest. `results` has one entry per
     measure: `applied`, `already` (in place, nothing written) or `failed` with the reason. Requires
@@ -195,7 +195,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ApplySiteWordPressHardeningSelectedBody,
 ) -> Error | SiteWordPressHardeningBatch | None:
-    """Apply several hardening measures at once (P3-070, "Apply selected").
+    """Apply several hardening measures at once ("Apply selected").
 
      Applies each measure in turn; one failure does not stop the rest. `results` has one entry per
     measure: `applied`, `already` (in place, nothing written) or `failed` with the reason. Requires

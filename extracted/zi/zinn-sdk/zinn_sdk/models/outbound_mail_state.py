@@ -36,9 +36,9 @@ class OutboundMailState:
                 of the contract rather than presentation - an empty state that does not say who is paying reads as "nothing to
                 do here".
             client_orgs_held (int): How many client organisations under this one currently have their non-essential
-                notifications held because no own mail provider is connected (owner ruling 2026-09-03). `0` when a usable
-                account is attached, when the organisation has no clients, or when its plan does not include an own sending
-                identity. Mail a client must receive to use their account - password resets, invoices - is never held.
+                notifications held because no own mail provider is connected. `0` when a usable account is attached, when the
+                organisation has no clients, or when its plan does not include an own sending identity. Mail a client must
+                receive to use their account - password resets, invoices - is never held.
     """
 
     can_configure: bool

@@ -63,7 +63,7 @@ class TicketMessage:
                 on a message whose `body` is the English translation). Never on the customer surface. Stored text is never
                 rewritten.
             ai_authored (bool | Unset): The words are an AI's: the support agent, the triage draft or auto-send, the advice
-                reply, the fixed notice, or a reseller's AI (P1-172). **Staff surface only**: absent on the customer surface.
+                reply, the fixed notice, or a reseller's AI. **Staff surface only**: absent on the customer surface.
                 `author_type` stays `staff`/`system`, so an AI reply still counts as our answer everywhere that asks. False on
                 messages written before 2026-12-02 (the flag was not recorded then).
     """

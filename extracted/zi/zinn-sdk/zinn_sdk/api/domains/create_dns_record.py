@@ -120,7 +120,7 @@ def sync_detailed(
     an A/AAAA record (or a `CNAME` to an IP literal, which resolves to one) is refused with a 422 —
     those are platform-managed. A `CNAME` at the zone apex (`@`) is refused with a 422
     (`refusal.dns.apexAliasNotSupported`) unless the record list's `apex_alias` is `true` for this
-    zone's network (P6e-023).
+    zone's network.
 
     **Adding an apex `MX` is not additive**. MX preference is lowest-number-wins, so a new record at or
     below the best existing preference takes delivery away from the host the customer's mail reaches
@@ -172,7 +172,7 @@ def sync(
     an A/AAAA record (or a `CNAME` to an IP literal, which resolves to one) is refused with a 422 —
     those are platform-managed. A `CNAME` at the zone apex (`@`) is refused with a 422
     (`refusal.dns.apexAliasNotSupported`) unless the record list's `apex_alias` is `true` for this
-    zone's network (P6e-023).
+    zone's network.
 
     **Adding an apex `MX` is not additive**. MX preference is lowest-number-wins, so a new record at or
     below the best existing preference takes delivery away from the host the customer's mail reaches
@@ -219,7 +219,7 @@ async def asyncio_detailed(
     an A/AAAA record (or a `CNAME` to an IP literal, which resolves to one) is refused with a 422 —
     those are platform-managed. A `CNAME` at the zone apex (`@`) is refused with a 422
     (`refusal.dns.apexAliasNotSupported`) unless the record list's `apex_alias` is `true` for this
-    zone's network (P6e-023).
+    zone's network.
 
     **Adding an apex `MX` is not additive**. MX preference is lowest-number-wins, so a new record at or
     below the best existing preference takes delivery away from the host the customer's mail reaches
@@ -269,7 +269,7 @@ async def asyncio(
     an A/AAAA record (or a `CNAME` to an IP literal, which resolves to one) is refused with a 422 —
     those are platform-managed. A `CNAME` at the zone apex (`@`) is refused with a 422
     (`refusal.dns.apexAliasNotSupported`) unless the record list's `apex_alias` is `true` for this
-    zone's network (P6e-023).
+    zone's network.
 
     **Adding an apex `MX` is not additive**. MX preference is lowest-number-wins, so a new record at or
     below the best existing preference takes delivery away from the host the customer's mail reaches

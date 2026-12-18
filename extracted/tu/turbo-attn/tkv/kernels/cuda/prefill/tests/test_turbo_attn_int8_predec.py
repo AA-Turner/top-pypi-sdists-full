@@ -26,8 +26,13 @@ RINGS = ({"predec": 1, "stages": 2}, {"predec": 1, "stages": 3})
 
 @pytest.fixture(autouse=True)
 def _bf16_fresh_phase(monkeypatch):
-    "Ensure hybrid tests use the bf16 fresh phase."
+    "Ensure hybrid tests use the bf16 fresh phase and identical split partitions."
     monkeypatch.setenv("TKV_PREFILL_INT8_FRESH_S8", "0")
+    # Split-KV pooling (ni8_pool_build) only runs on the in-loop flat build (vmax_runs),
+    # never on predec=1. On lower-SM cards (e.g. 64-SM sm_86), pooling picks fewer wider
+    # splits than unpooled fixed splits, so comparing predec=1 vs predec=0 with pooling
+    # enabled would compare two different split reductions.
+    monkeypatch.setenv("TKV_MTP_PREFILL_SPLIT_POOL", "0")
     _ti8.refresh_env_cache()
     yield
     monkeypatch.undo()

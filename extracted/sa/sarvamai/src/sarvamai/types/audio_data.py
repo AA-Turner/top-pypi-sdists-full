@@ -14,13 +14,7 @@ class AudioData(UniversalBaseModel):
 
     sample_rate: int = pydantic.Field()
     """
-    Audio sample rate in Hz for individual audio messages. 
-    
-    **Backward Compatibility**: This property is maintained for legacy support.
-    **Recommended**: Use the connection-level sample_rate parameter instead.
-    **Note**: 8kHz is only supported via connection parameter, not in AudioData messages.
-    
-    Supported values: 16kHz (preferred), 22.05kHz, 24kHz
+    Audio sample rate in Hz for this audio message. It must match the connection's `sample_rate`: `16000` by default, or `8000` if you connected with `sample_rate=8000`. Any other value returns an error.
     """
 
     encoding: typing.Literal["audio/wav"] = pydantic.Field(default="audio/wav")

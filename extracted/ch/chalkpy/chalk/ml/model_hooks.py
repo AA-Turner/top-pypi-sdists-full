@@ -91,6 +91,23 @@ class XGBoostRankerInference(ModelInference):
         return model.predict(X)
 
 
+def load_torchscript(path: str) -> Any:
+    """Load a TorchScript archive. Keep this function self-contained for generated model images."""
+    import torch  # pyright: ignore[reportMissingImports]
+
+    load = getattr(torch.jit, "load", None)
+    if load is None:
+        # PyTorch 2.16 removed the public alias. torch.load no longer accepts TorchScript archives either.
+        try:
+            from torch.jit._serialization import load  # pyright: ignore[reportMissingImports]
+        except ImportError as exc:
+            raise RuntimeError(
+                "TorchScript loading is unavailable. Use torch<2.16 or re-export the original model."
+            ) from exc
+
+    return load(path)
+
+
 class PyTorchInference(ModelInference):
     """Model inference for PyTorch models."""
 
@@ -99,8 +116,7 @@ class PyTorchInference(ModelInference):
 
         torch.set_grad_enabled(False)
 
-        # Load the model
-        model = torch.jit.load(path)
+        model = load_torchscript(path)
 
         # If resource_hint is "gpu", move model to GPU
         if resource_hint == "gpu" and torch.cuda.is_available():

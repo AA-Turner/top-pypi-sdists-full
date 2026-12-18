@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsGeoHoldoutSettingsResponse200]:
-    """The customer's geo hold-out thresholds, with the Recommended values (za-202).
+    """The customer's geo hold-out thresholds, with the Recommended values.
 
      Gated on `ads.view`. The stored values (Recommended where never set) and their bounds.
 
@@ -107,7 +107,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsGeoHoldoutSettingsResponse200 | None:
-    """The customer's geo hold-out thresholds, with the Recommended values (za-202).
+    """The customer's geo hold-out thresholds, with the Recommended values.
 
      Gated on `ads.view`. The stored values (Recommended where never set) and their bounds.
 
@@ -133,7 +133,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsGeoHoldoutSettingsResponse200]:
-    """The customer's geo hold-out thresholds, with the Recommended values (za-202).
+    """The customer's geo hold-out thresholds, with the Recommended values.
 
      Gated on `ads.view`. The stored values (Recommended where never set) and their bounds.
 
@@ -162,7 +162,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsGeoHoldoutSettingsResponse200 | None:
-    """The customer's geo hold-out thresholds, with the Recommended values (za-202).
+    """The customer's geo hold-out thresholds, with the Recommended values.
 
      Gated on `ads.view`. The stored values (Recommended where never set) and their bounds.
 

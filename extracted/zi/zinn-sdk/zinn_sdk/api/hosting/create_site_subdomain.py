@@ -108,12 +108,12 @@ def sync_detailed(
     ⛔ The response is the row **the platform stored**, not the name that was requested — the vendor
     normalises and namespaces it, so the client shows what came back.
 
-    ⚖️ **On our own fleet this spends one of the plan's site slots** (owner ruling 2026-09-01), so the
-    refusal at the cap is the same event as it is on site create and carries the same
-    `SITE_QUOTA_EXCEEDED` code and figures. The row comes back `pending`: the DNS record, the virtual
-    host and the chosen stack are built by a durable workflow, and the row reaches `active` when the
-    name is serving. A build that cannot be done — a hostname whose DNS we do not control, or one this
-    server's certificate cannot cover — lands in `failed` with the reason in `status_detail`.
+    ⚖️ **On our own fleet this spends one of the plan's site slots**, so the refusal at the cap is the
+    same event as it is on site create and carries the same `SITE_QUOTA_EXCEEDED` code and figures. The
+    row comes back `pending`: the DNS record, the virtual host and the chosen stack are built by a
+    durable workflow, and the row reaches `active` when the name is serving. A build that cannot be done
+    — a hostname whose DNS we do not control, or one this server's certificate cannot cover — lands in
+    `failed` with the reason in `status_detail`.
 
     `404` for a site with no managed hosting package and no own-fleet placement. Requires `sites.view`
     and `sites.panel_access`.
@@ -158,12 +158,12 @@ def sync(
     ⛔ The response is the row **the platform stored**, not the name that was requested — the vendor
     normalises and namespaces it, so the client shows what came back.
 
-    ⚖️ **On our own fleet this spends one of the plan's site slots** (owner ruling 2026-09-01), so the
-    refusal at the cap is the same event as it is on site create and carries the same
-    `SITE_QUOTA_EXCEEDED` code and figures. The row comes back `pending`: the DNS record, the virtual
-    host and the chosen stack are built by a durable workflow, and the row reaches `active` when the
-    name is serving. A build that cannot be done — a hostname whose DNS we do not control, or one this
-    server's certificate cannot cover — lands in `failed` with the reason in `status_detail`.
+    ⚖️ **On our own fleet this spends one of the plan's site slots**, so the refusal at the cap is the
+    same event as it is on site create and carries the same `SITE_QUOTA_EXCEEDED` code and figures. The
+    row comes back `pending`: the DNS record, the virtual host and the chosen stack are built by a
+    durable workflow, and the row reaches `active` when the name is serving. A build that cannot be done
+    — a hostname whose DNS we do not control, or one this server's certificate cannot cover — lands in
+    `failed` with the reason in `status_detail`.
 
     `404` for a site with no managed hosting package and no own-fleet placement. Requires `sites.view`
     and `sites.panel_access`.
@@ -203,12 +203,12 @@ async def asyncio_detailed(
     ⛔ The response is the row **the platform stored**, not the name that was requested — the vendor
     normalises and namespaces it, so the client shows what came back.
 
-    ⚖️ **On our own fleet this spends one of the plan's site slots** (owner ruling 2026-09-01), so the
-    refusal at the cap is the same event as it is on site create and carries the same
-    `SITE_QUOTA_EXCEEDED` code and figures. The row comes back `pending`: the DNS record, the virtual
-    host and the chosen stack are built by a durable workflow, and the row reaches `active` when the
-    name is serving. A build that cannot be done — a hostname whose DNS we do not control, or one this
-    server's certificate cannot cover — lands in `failed` with the reason in `status_detail`.
+    ⚖️ **On our own fleet this spends one of the plan's site slots**, so the refusal at the cap is the
+    same event as it is on site create and carries the same `SITE_QUOTA_EXCEEDED` code and figures. The
+    row comes back `pending`: the DNS record, the virtual host and the chosen stack are built by a
+    durable workflow, and the row reaches `active` when the name is serving. A build that cannot be done
+    — a hostname whose DNS we do not control, or one this server's certificate cannot cover — lands in
+    `failed` with the reason in `status_detail`.
 
     `404` for a site with no managed hosting package and no own-fleet placement. Requires `sites.view`
     and `sites.panel_access`.
@@ -251,12 +251,12 @@ async def asyncio(
     ⛔ The response is the row **the platform stored**, not the name that was requested — the vendor
     normalises and namespaces it, so the client shows what came back.
 
-    ⚖️ **On our own fleet this spends one of the plan's site slots** (owner ruling 2026-09-01), so the
-    refusal at the cap is the same event as it is on site create and carries the same
-    `SITE_QUOTA_EXCEEDED` code and figures. The row comes back `pending`: the DNS record, the virtual
-    host and the chosen stack are built by a durable workflow, and the row reaches `active` when the
-    name is serving. A build that cannot be done — a hostname whose DNS we do not control, or one this
-    server's certificate cannot cover — lands in `failed` with the reason in `status_detail`.
+    ⚖️ **On our own fleet this spends one of the plan's site slots**, so the refusal at the cap is the
+    same event as it is on site create and carries the same `SITE_QUOTA_EXCEEDED` code and figures. The
+    row comes back `pending`: the DNS record, the virtual host and the chosen stack are built by a
+    durable workflow, and the row reaches `active` when the name is serving. A build that cannot be done
+    — a hostname whose DNS we do not control, or one this server's certificate cannot cover — lands in
+    `failed` with the reason in `status_detail`.
 
     `404` for a site with no managed hosting package and no own-fleet placement. Requires `sites.view`
     and `sites.panel_access`.

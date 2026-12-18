@@ -59,7 +59,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | ListAdsRsaTestsResponse200]:
-    """RSA A/B tests — variants rotated, winners called at the customer's confidence (za-197).
+    """RSA A/B tests — variants rotated, winners called at the customer's confidence.
 
      Gated on `ads.view`. Reads only Zinn® Ads' own rows (no network request, nothing spent). The tests
     themselves run in the connection's daily audit: an ad group with two enabled responsive search ads
@@ -67,8 +67,8 @@ def sync_detailed(
     is called only when both variants have the minimum impressions and clicks, the minimum days have
     passed and a two-sided two-proportion test is below 1 - confidence. The swap (pause the loser, add a
     new challenger built from the winner without its weakest assets) goes through the `ads` mode and the
-    za-171 gate. `settings` are the connection's stored values, `recommended` what "Reset to
-    recommended" restores; edit them with `PATCH /v1/ads/connections/{connection_id}`.
+    gate. `settings` are the connection's stored values, `recommended` what "Reset to recommended"
+    restores; edit them with `PATCH /v1/ads/connections/{connection_id}`.
 
     Args:
         connection_id (UUID):
@@ -97,7 +97,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | ListAdsRsaTestsResponse200 | None:
-    """RSA A/B tests — variants rotated, winners called at the customer's confidence (za-197).
+    """RSA A/B tests — variants rotated, winners called at the customer's confidence.
 
      Gated on `ads.view`. Reads only Zinn® Ads' own rows (no network request, nothing spent). The tests
     themselves run in the connection's daily audit: an ad group with two enabled responsive search ads
@@ -105,8 +105,8 @@ def sync(
     is called only when both variants have the minimum impressions and clicks, the minimum days have
     passed and a two-sided two-proportion test is below 1 - confidence. The swap (pause the loser, add a
     new challenger built from the winner without its weakest assets) goes through the `ads` mode and the
-    za-171 gate. `settings` are the connection's stored values, `recommended` what "Reset to
-    recommended" restores; edit them with `PATCH /v1/ads/connections/{connection_id}`.
+    gate. `settings` are the connection's stored values, `recommended` what "Reset to recommended"
+    restores; edit them with `PATCH /v1/ads/connections/{connection_id}`.
 
     Args:
         connection_id (UUID):
@@ -130,7 +130,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | ListAdsRsaTestsResponse200]:
-    """RSA A/B tests — variants rotated, winners called at the customer's confidence (za-197).
+    """RSA A/B tests — variants rotated, winners called at the customer's confidence.
 
      Gated on `ads.view`. Reads only Zinn® Ads' own rows (no network request, nothing spent). The tests
     themselves run in the connection's daily audit: an ad group with two enabled responsive search ads
@@ -138,8 +138,8 @@ async def asyncio_detailed(
     is called only when both variants have the minimum impressions and clicks, the minimum days have
     passed and a two-sided two-proportion test is below 1 - confidence. The swap (pause the loser, add a
     new challenger built from the winner without its weakest assets) goes through the `ads` mode and the
-    za-171 gate. `settings` are the connection's stored values, `recommended` what "Reset to
-    recommended" restores; edit them with `PATCH /v1/ads/connections/{connection_id}`.
+    gate. `settings` are the connection's stored values, `recommended` what "Reset to recommended"
+    restores; edit them with `PATCH /v1/ads/connections/{connection_id}`.
 
     Args:
         connection_id (UUID):
@@ -166,7 +166,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | ListAdsRsaTestsResponse200 | None:
-    """RSA A/B tests — variants rotated, winners called at the customer's confidence (za-197).
+    """RSA A/B tests — variants rotated, winners called at the customer's confidence.
 
      Gated on `ads.view`. Reads only Zinn® Ads' own rows (no network request, nothing spent). The tests
     themselves run in the connection's daily audit: an ad group with two enabled responsive search ads
@@ -174,8 +174,8 @@ async def asyncio(
     is called only when both variants have the minimum impressions and clicks, the minimum days have
     passed and a two-sided two-proportion test is below 1 - confidence. The swap (pause the loser, add a
     new challenger built from the winner without its weakest assets) goes through the `ads` mode and the
-    za-171 gate. `settings` are the connection's stored values, `recommended` what "Reset to
-    recommended" restores; edit them with `PATCH /v1/ads/connections/{connection_id}`.
+    gate. `settings` are the connection's stored values, `recommended` what "Reset to recommended"
+    restores; edit them with `PATCH /v1/ads/connections/{connection_id}`.
 
     Args:
         connection_id (UUID):

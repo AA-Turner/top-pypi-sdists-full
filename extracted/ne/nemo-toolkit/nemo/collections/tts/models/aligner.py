@@ -1,4 +1,5 @@
-# Copyright (c) 2022, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2022, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -73,9 +74,7 @@ class AlignerModel(NeedsNormalizer, ModelPT):
         self.forward_sum_loss = ForwardSumLoss()
         self.bin_loss = BinLoss()
         self.add_bin_loss = False
-        self.bin_loss_scale = 0.0
         self.bin_loss_start_ratio = cfg.bin_loss_start_ratio
-        self.bin_loss_warmup_epochs = cfg.bin_loss_warmup_epochs
 
     def _setup_tokenizer(self, cfg):
         text_tokenizer_kwargs = {}
@@ -140,9 +139,6 @@ class AlignerModel(NeedsNormalizer, ModelPT):
             logging.info(f"Using hard attentions after epoch: {self.current_epoch}")
             self.add_bin_loss = True
 
-        if self.add_bin_loss:
-            self.bin_loss_scale = min((self.current_epoch - bin_loss_start_epoch) / self.bin_loss_warmup_epochs, 1.0)
-
     def training_step(self, batch, batch_idx):
         audio, audio_len, text, text_len, attn_prior = batch
         spec, spec_len = self.preprocessor(input_signal=audio, length=audio_len)
@@ -179,7 +175,7 @@ class AlignerModel(NeedsNormalizer, ModelPT):
                         plot_alignment_to_numpy(
                             np.fliplr(np.rot90(attn_soft[i, 0, : spec_len[i], : text_len[i]].data.cpu().numpy()))
                         ),
-                        caption=f"attn soft",
+                        caption="attn soft",
                     ),
                 )
 
@@ -188,7 +184,7 @@ class AlignerModel(NeedsNormalizer, ModelPT):
                         plot_alignment_to_numpy(
                             np.fliplr(np.rot90(attn_hard[i, 0, : spec_len[i], : text_len[i]].data.cpu().numpy()))
                         ),
-                        caption=f"attn hard",
+                        caption="attn hard",
                     )
                 )
 

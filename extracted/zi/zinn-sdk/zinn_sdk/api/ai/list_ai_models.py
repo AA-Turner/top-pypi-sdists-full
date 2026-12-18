@@ -97,8 +97,7 @@ def sync_detailed(
     """The live model catalogue.
 
      Models read from each provider's own endpoint and **proven against our prompts** before being
-    offered. ⚖️ Owner instruction 2026-08-20: *"auto update of the latest models they release so it
-    stays up to date … and it must test it works with our system and prompts."*
+    offered.
 
     ⛔ Returns `verified` models only unless `status=all` is passed. A `discovered` row has been listed
     by the provider and never called by us; offering one is how a customer's scheduled run fails on a
@@ -106,8 +105,7 @@ def sync_detailed(
 
     Args:
         provider (AiProviderCode | Unset): An LLM vendor a customer may bring their own key for.
-            `xai` was added by W24-G on the owner's 2026-08-20 instruction naming Grok alongside
-            Claude and ChatGPT.
+            `xai` was added by W24-G on our decision naming Grok alongside Claude and ChatGPT.
         modality (ListAiModelsModality | Unset):
         status (ListAiModelsStatus | Unset):
 
@@ -142,8 +140,7 @@ def sync(
     """The live model catalogue.
 
      Models read from each provider's own endpoint and **proven against our prompts** before being
-    offered. ⚖️ Owner instruction 2026-08-20: *"auto update of the latest models they release so it
-    stays up to date … and it must test it works with our system and prompts."*
+    offered.
 
     ⛔ Returns `verified` models only unless `status=all` is passed. A `discovered` row has been listed
     by the provider and never called by us; offering one is how a customer's scheduled run fails on a
@@ -151,8 +148,7 @@ def sync(
 
     Args:
         provider (AiProviderCode | Unset): An LLM vendor a customer may bring their own key for.
-            `xai` was added by W24-G on the owner's 2026-08-20 instruction naming Grok alongside
-            Claude and ChatGPT.
+            `xai` was added by W24-G on our decision naming Grok alongside Claude and ChatGPT.
         modality (ListAiModelsModality | Unset):
         status (ListAiModelsStatus | Unset):
 
@@ -182,8 +178,7 @@ async def asyncio_detailed(
     """The live model catalogue.
 
      Models read from each provider's own endpoint and **proven against our prompts** before being
-    offered. ⚖️ Owner instruction 2026-08-20: *"auto update of the latest models they release so it
-    stays up to date … and it must test it works with our system and prompts."*
+    offered.
 
     ⛔ Returns `verified` models only unless `status=all` is passed. A `discovered` row has been listed
     by the provider and never called by us; offering one is how a customer's scheduled run fails on a
@@ -191,8 +186,7 @@ async def asyncio_detailed(
 
     Args:
         provider (AiProviderCode | Unset): An LLM vendor a customer may bring their own key for.
-            `xai` was added by W24-G on the owner's 2026-08-20 instruction naming Grok alongside
-            Claude and ChatGPT.
+            `xai` was added by W24-G on our decision naming Grok alongside Claude and ChatGPT.
         modality (ListAiModelsModality | Unset):
         status (ListAiModelsStatus | Unset):
 
@@ -225,8 +219,7 @@ async def asyncio(
     """The live model catalogue.
 
      Models read from each provider's own endpoint and **proven against our prompts** before being
-    offered. ⚖️ Owner instruction 2026-08-20: *"auto update of the latest models they release so it
-    stays up to date … and it must test it works with our system and prompts."*
+    offered.
 
     ⛔ Returns `verified` models only unless `status=all` is passed. A `discovered` row has been listed
     by the provider and never called by us; offering one is how a customer's scheduled run fails on a
@@ -234,8 +227,7 @@ async def asyncio(
 
     Args:
         provider (AiProviderCode | Unset): An LLM vendor a customer may bring their own key for.
-            `xai` was added by W24-G on the owner's 2026-08-20 instruction naming Grok alongside
-            Claude and ChatGPT.
+            `xai` was added by W24-G on our decision naming Grok alongside Claude and ChatGPT.
         modality (ListAiModelsModality | Unset):
         status (ListAiModelsStatus | Unset):
 

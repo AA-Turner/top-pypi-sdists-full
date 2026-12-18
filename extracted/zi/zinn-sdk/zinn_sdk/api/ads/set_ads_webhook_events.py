@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SetAdsWebhookEventsBody,
 ) -> Response[Error | SetAdsWebhookEventsResponse200]:
-    """Choose which Zinn® Ads events a webhook endpoint receives (za-192).
+    """Choose which Zinn® Ads events a webhook endpoint receives.
 
      Gated on `ads.manage`; audit action `ads.webhook_events`. `events` is a subset of
     `ads.finding.opened`, `ads.change.applied` and `ads.alert.started` (an empty list turns Zinn® Ads
@@ -129,7 +129,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SetAdsWebhookEventsBody,
 ) -> Error | SetAdsWebhookEventsResponse200 | None:
-    """Choose which Zinn® Ads events a webhook endpoint receives (za-192).
+    """Choose which Zinn® Ads events a webhook endpoint receives.
 
      Gated on `ads.manage`; audit action `ads.webhook_events`. `events` is a subset of
     `ads.finding.opened`, `ads.change.applied` and `ads.alert.started` (an empty list turns Zinn® Ads
@@ -162,7 +162,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SetAdsWebhookEventsBody,
 ) -> Response[Error | SetAdsWebhookEventsResponse200]:
-    """Choose which Zinn® Ads events a webhook endpoint receives (za-192).
+    """Choose which Zinn® Ads events a webhook endpoint receives.
 
      Gated on `ads.manage`; audit action `ads.webhook_events`. `events` is a subset of
     `ads.finding.opened`, `ads.change.applied` and `ads.alert.started` (an empty list turns Zinn® Ads
@@ -198,7 +198,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SetAdsWebhookEventsBody,
 ) -> Error | SetAdsWebhookEventsResponse200 | None:
-    """Choose which Zinn® Ads events a webhook endpoint receives (za-192).
+    """Choose which Zinn® Ads events a webhook endpoint receives.
 
      Gated on `ads.manage`; audit action `ads.webhook_events`. `events` is a subset of
     `ads.finding.opened`, `ads.change.applied` and `ads.alert.started` (an empty list turns Zinn® Ads

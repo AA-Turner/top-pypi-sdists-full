@@ -114,7 +114,10 @@ pub(crate) struct Armed {
 }
 
 fn debug(message: impl FnOnce() -> String) {
-    if std::env::var_os(DEBUG_ENV).is_some_and(|v| v == "1") {
+    if crate::core::EnvKey::SoldrVerdictDebug
+        .get_os()
+        .is_some_and(|v| v == "1")
+    {
         eprintln!("soldr: verdict: {}", message());
     }
 }
@@ -126,7 +129,7 @@ fn cwd() -> Option<PathBuf> {
 /// Gate a front-door invocation.
 pub(crate) fn open(args: &[String]) -> Gate {
     let mode = Mode::from_env();
-    if std::env::var_os(NESTED_ENV).is_some() {
+    if crate::core::EnvKey::SoldrVerdictNested.get_os().is_some() {
         return Gate::Pass;
     }
     let gate = open_top_level(args, mode);
@@ -171,17 +174,31 @@ fn open_top_level(args: &[String], mode: Mode) -> Gate {
     let (ctx, derivation) = match derived {
         Ok(pair) => pair,
         Err(reason) => {
-            debug(|| format!("running: {reason}"));
+            // soldr#4952: a failing identity probe is a configuration bug,
+            // never a silent "no skip" — report it without SOLDR_VERDICT_DEBUG.
+            if reason.contains("identity probe") || reason.contains("rustc -vV failed") {
+                eprintln!("soldr: warning: verdict gate disabled: {reason}");
+            } else {
+                debug(|| format!("running: {reason}"));
+            }
             return Gate::Pass;
         }
     };
+    if !derivation.unclassified_env.is_empty() {
+        debug(|| {
+            format!(
+                "keyed but unclassified env vars (normalized): {}",
+                derivation.unclassified_env.join(", ")
+            )
+        });
+    }
     // The lint evidence producer needs the exact key used by this invocation,
     // with its prepared toolchain environment. This is transport only.
-    if let Some(path) = std::env::var_os("SOLDR_ATTEST_KEY_FILE") {
+    if let Some(path) = crate::core::EnvKey::SoldrAttestKeyFile.get_os() {
         if let Err(error) = std::fs::write(path, &derivation.key) {
             eprintln!("soldr: cannot export verdict key: {error}");
         }
-        std::env::remove_var("SOLDR_ATTEST_KEY_FILE");
+        crate::core::EnvKey::SoldrAttestKeyFile.remove_var();
     }
     let rel_cwd = derivation.cwd.clone();
     let seen = |hit| Seen {
@@ -225,7 +242,7 @@ fn open_top_level(args: &[String], mode: Mode) -> Gate {
         return Gate::Replayed(0);
     }
     let _ = armed.store.note_seen(&seen_miss);
-    debug(|| format!("miss {}", armed.derivation.key));
+    log_verdict_miss_diff(&armed.store, &armed.derivation);
     if !missing.is_empty() && missing.len() < crate_keys.len() {
         eprintln!(
             "soldr: {}: {} of {} workspace member(s) changed; checking only {}",
@@ -240,8 +257,25 @@ fn open_top_level(args: &[String], mode: Mode) -> Gate {
         .iter()
         .filter_map(|name| crate_keys.get(name).cloned())
         .collect();
-    std::env::set_var(NESTED_ENV, "1");
+    crate::core::EnvKey::SoldrVerdictNested.set_var("1");
     Gate::Armed(Box::new(armed))
+}
+
+fn log_verdict_miss_diff(store: &Store, derivation: &super::key::Derivation) {
+    debug(|| {
+        if let Some(prior) = store.nearest_for_tool(&derivation.tool) {
+            let diffs = super::policy::diff_components(&prior.components, &derivation.components);
+            if !diffs.is_empty() {
+                return format!(
+                    "miss {} (changed vs {}: {})",
+                    derivation.key,
+                    prior.key,
+                    diffs.join(", ")
+                );
+            }
+        }
+        format!("miss {}", derivation.key)
+    });
 }
 
 fn has_user_rows() -> bool {
@@ -278,7 +312,7 @@ impl Armed {
 
     /// Record the verdict if the check passed.
     pub(crate) fn finish(self, exit_code: i32) {
-        std::env::remove_var(NESTED_ENV);
+        crate::core::EnvKey::SoldrVerdictNested.remove_var();
         let output = take_output();
         if exit_code != 0 {
             return;
@@ -320,6 +354,7 @@ impl Armed {
             created,
             output: None,
             output_captured: false,
+            components: self.derivation.components.clone(),
         }
         .with_output(output)
     }

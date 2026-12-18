@@ -67,12 +67,12 @@ def sync_detailed(
     verifies, the redirect also carries `&org=<id>` (the org the state names), so a person in several
     orgs lands on the org Connect was started from. ⛔ ALWAYS a redirect, never a JSON error (CBRETRY,
     2026-11-02): this is the browser coming back from consent. A failed code exchange (a vendor timeout,
-    a refusal, anything unexpected) redirects with `connect=failed&why=<class>`, `why` being the §2.57
-    class (`provider_outage`, `credential_problem` or `our_fault`) from the one classifier; the
-    dashboard explains it (an outage links the network's `status_url` from `listAdsNetworks`) and offers
-    a fresh Connect. The exchange retries a CONNECT failure (nothing reached the vendor) up to 5 times
-    within the request; a read timeout or a vendor answer is never replayed, because the code is single-
-    use. Every network's callback below behaves the same way.
+    a refusal, anything unexpected) redirects with `connect=failed&why=<class>`, `why` being the class
+    (`provider_outage`, `credential_problem` or `our_fault`) from the one classifier; the dashboard
+    explains it (an outage links the network's `status_url` from `listAdsNetworks`) and offers a fresh
+    Connect. The exchange retries a CONNECT failure (nothing reached the vendor) up to 5 times within
+    the request; a read timeout or a vendor answer is never replayed, because the code is single-use.
+    Every network's callback below behaves the same way.
 
     Args:
         state (str | Unset):
@@ -114,12 +114,12 @@ async def asyncio_detailed(
     verifies, the redirect also carries `&org=<id>` (the org the state names), so a person in several
     orgs lands on the org Connect was started from. ⛔ ALWAYS a redirect, never a JSON error (CBRETRY,
     2026-11-02): this is the browser coming back from consent. A failed code exchange (a vendor timeout,
-    a refusal, anything unexpected) redirects with `connect=failed&why=<class>`, `why` being the §2.57
-    class (`provider_outage`, `credential_problem` or `our_fault`) from the one classifier; the
-    dashboard explains it (an outage links the network's `status_url` from `listAdsNetworks`) and offers
-    a fresh Connect. The exchange retries a CONNECT failure (nothing reached the vendor) up to 5 times
-    within the request; a read timeout or a vendor answer is never replayed, because the code is single-
-    use. Every network's callback below behaves the same way.
+    a refusal, anything unexpected) redirects with `connect=failed&why=<class>`, `why` being the class
+    (`provider_outage`, `credential_problem` or `our_fault`) from the one classifier; the dashboard
+    explains it (an outage links the network's `status_url` from `listAdsNetworks`) and offers a fresh
+    Connect. The exchange retries a CONNECT failure (nothing reached the vendor) up to 5 times within
+    the request; a read timeout or a vendor answer is never replayed, because the code is single-use.
+    Every network's callback below behaves the same way.
 
     Args:
         state (str | Unset):

@@ -79,7 +79,7 @@ def main(argv=None):
         runner.run()
         ok = runner.results.is_all_pass and ok
       except signals.TestAbortAll:
-        pass
+        ok = runner.results.is_all_pass and ok
       except Exception:
         logging.exception('Exception when executing %s.', config.testbed_name)
         ok = False
@@ -189,19 +189,9 @@ def _print_test_names(test_class):
   cls = test_class(config_parser.TestRunConfig())
   test_names = []
   try:
-    # Executes pre-setup procedures, this is required since it might
-    # generate test methods that we want to return as well.
-    cls._pre_run()
-    if cls.tests:
-      # Specified by run list in class.
-      test_names = list(cls.tests)
-    else:
-      # No test method specified by user, list all in test class.
-      test_names = cls.get_existing_test_names()
+    test_names = cls._list_test_names()
   except Exception:
-    logging.exception('Failed to retrieve generated tests.')
-  finally:
-    cls._clean_up()
+    logging.exception('Failed to retrieve test names.')
   print('==========> %s <==========' % cls.TAG)
   for name in test_names:
     print(name)
@@ -254,6 +244,8 @@ class TestRunner:
       self._logger_start_time = None
       self._start_counter = None
       self._end_counter = None
+      self.begin_time = None
+      self.end_time = None
       self.root_output_path = log_dir
 
     def generate_test_run_log_path(self):
@@ -287,6 +279,7 @@ class TestRunner:
       This is used to calculate the total elapsed time of the test run.
       """
       self._start_counter = time.perf_counter()
+      self.begin_time = utils.get_current_epoch_time()
 
     def set_end_point(self):
       """Sets the end point of a test run.
@@ -294,6 +287,7 @@ class TestRunner:
       This is used to calculate the total elapsed time of the test run.
       """
       self._end_counter = time.perf_counter()
+      self.end_time = utils.get_current_epoch_time()
 
     @property
     def run_id(self):
@@ -310,6 +304,19 @@ class TestRunner:
         return None
       return self._end_counter - self._start_counter
 
+    def timing_dict(self):
+      """Gets the wall-clock span of the test run as a dictionary.
+
+      Returns:
+        A dict with the epoch-millisecond `Begin Time` and `End Time` of the
+        run, using the same keys as test records. Values are None if the
+        corresponding point has not been set yet.
+      """
+      return {
+          records.TestResultEnums.RECORD_BEGIN_TIME: self.begin_time,
+          records.TestResultEnums.RECORD_END_TIME: self.end_time,
+      }
+
   def get_full_test_names(self):
     """Returns the names of all tests that will be run in this test runner.
 
@@ -323,39 +330,12 @@ class TestRunner:
       test_config.test_class_name_suffix = test_run_info.test_class_name_suffix
       test = test_run_info.test_class(test_config)
 
-      tests = self._get_test_names_from_class(test)
-      if test_run_info.tests is not None:
-        # If tests is provided, verify that all tests exist in the class.
-        tests_set = set(tests)
-        for test_name in test_run_info.tests:
-          if test_name not in tests_set:
-            raise Error(
-                'Unknown test method: %s in class %s', (test_name, test.TAG)
-            )
-          test_names.append(f'{test.TAG}.{test_name}')
-      else:
-        test_names.extend([f'{test.TAG}.{n}' for n in tests])
+      test_names.extend(
+          f'{test.TAG}.{name}'
+          for name in test._list_test_names(test_run_info.tests)
+      )
 
     return test_names
-
-  def _get_test_names_from_class(self, test):
-    """Returns the names of all the tests in a test class.
-
-    Args:
-      test: module, the test module to print names from.
-    """
-    try:
-      # Executes pre-setup procedures, this is required since it might
-      # generate test methods that we want to return as well.
-      test._pre_run()
-      if test.tests:
-        # Specified by run list in class.
-        return list(test.tests)
-      else:
-        # No test method specified by user, list all in test class.
-        return test.get_existing_test_names()
-    finally:
-      test._clean_up()
 
   def __init__(self, log_dir, testbed_name):
     """Constructor for TestRunner.
@@ -521,10 +501,14 @@ class TestRunner:
           logging.warning('Abort all subsequent test classes. Reason: %s', e)
           raise
     finally:
-      summary_writer.dump(
-          self.results.summary_dict(), records.TestSummaryEntryType.SUMMARY
-      )
       self._test_run_metadata.set_end_point()
+      summary_writer.dump(
+          {
+              **self.results.summary_dict(),
+              **self._test_run_metadata.timing_dict(),
+          },
+          records.TestSummaryEntryType.SUMMARY,
+      )
       # Show the test run summary.
       summary_lines = [
           f'Summary for test run {self._test_run_metadata.run_id}:',

@@ -78,14 +78,14 @@ def sync_detailed(
 ) -> Response[AdsUniversalNegatives | Error]:
     """The ad account's one list of universal negative keywords and its sync state.
 
-     za-333. Gated on `ads.view`. The za-217 junk set (searches for a free host or a free blog platform)
-    kept as ONE account-level negative keyword list on Google (at most 1,000 entries; an existing
-    account-level list is used) and ONE shared negative keyword list associated with every campaign on
-    Microsoft (at most 5,000), instead of a copy on every campaign. Each audit reads the account, adds
-    what is missing through the change queue (approve-first, kill switches, good standing, the collision
-    replay), reads the list back, and only then removes the per-campaign copies it covers, each with its
-    Undo. `sync` is what the latest audit read and did (null before the first); read from the stored
-    audit, never from the network in this request.
+     Gated on `ads.view`. The junk set (searches for a free host or a free blog platform) kept as ONE
+    account-level negative keyword list on Google (at most 1,000 entries; an existing account-level list
+    is used) and ONE shared negative keyword list associated with every campaign on Microsoft (at most
+    5,000), instead of a copy on every campaign. Each audit reads the account, adds what is missing
+    through the change queue (approve-first, kill switches, good standing, the collision replay), reads
+    the list back, and only then removes the per-campaign copies it covers, each with its Undo. `sync`
+    is what the latest audit read and did (null before the first); read from the stored audit, never
+    from the network in this request.
 
     Args:
         connection_id (UUID):
@@ -116,14 +116,14 @@ def sync(
 ) -> AdsUniversalNegatives | Error | None:
     """The ad account's one list of universal negative keywords and its sync state.
 
-     za-333. Gated on `ads.view`. The za-217 junk set (searches for a free host or a free blog platform)
-    kept as ONE account-level negative keyword list on Google (at most 1,000 entries; an existing
-    account-level list is used) and ONE shared negative keyword list associated with every campaign on
-    Microsoft (at most 5,000), instead of a copy on every campaign. Each audit reads the account, adds
-    what is missing through the change queue (approve-first, kill switches, good standing, the collision
-    replay), reads the list back, and only then removes the per-campaign copies it covers, each with its
-    Undo. `sync` is what the latest audit read and did (null before the first); read from the stored
-    audit, never from the network in this request.
+     Gated on `ads.view`. The junk set (searches for a free host or a free blog platform) kept as ONE
+    account-level negative keyword list on Google (at most 1,000 entries; an existing account-level list
+    is used) and ONE shared negative keyword list associated with every campaign on Microsoft (at most
+    5,000), instead of a copy on every campaign. Each audit reads the account, adds what is missing
+    through the change queue (approve-first, kill switches, good standing, the collision replay), reads
+    the list back, and only then removes the per-campaign copies it covers, each with its Undo. `sync`
+    is what the latest audit read and did (null before the first); read from the stored audit, never
+    from the network in this request.
 
     Args:
         connection_id (UUID):
@@ -149,14 +149,14 @@ async def asyncio_detailed(
 ) -> Response[AdsUniversalNegatives | Error]:
     """The ad account's one list of universal negative keywords and its sync state.
 
-     za-333. Gated on `ads.view`. The za-217 junk set (searches for a free host or a free blog platform)
-    kept as ONE account-level negative keyword list on Google (at most 1,000 entries; an existing
-    account-level list is used) and ONE shared negative keyword list associated with every campaign on
-    Microsoft (at most 5,000), instead of a copy on every campaign. Each audit reads the account, adds
-    what is missing through the change queue (approve-first, kill switches, good standing, the collision
-    replay), reads the list back, and only then removes the per-campaign copies it covers, each with its
-    Undo. `sync` is what the latest audit read and did (null before the first); read from the stored
-    audit, never from the network in this request.
+     Gated on `ads.view`. The junk set (searches for a free host or a free blog platform) kept as ONE
+    account-level negative keyword list on Google (at most 1,000 entries; an existing account-level list
+    is used) and ONE shared negative keyword list associated with every campaign on Microsoft (at most
+    5,000), instead of a copy on every campaign. Each audit reads the account, adds what is missing
+    through the change queue (approve-first, kill switches, good standing, the collision replay), reads
+    the list back, and only then removes the per-campaign copies it covers, each with its Undo. `sync`
+    is what the latest audit read and did (null before the first); read from the stored audit, never
+    from the network in this request.
 
     Args:
         connection_id (UUID):
@@ -185,14 +185,14 @@ async def asyncio(
 ) -> AdsUniversalNegatives | Error | None:
     """The ad account's one list of universal negative keywords and its sync state.
 
-     za-333. Gated on `ads.view`. The za-217 junk set (searches for a free host or a free blog platform)
-    kept as ONE account-level negative keyword list on Google (at most 1,000 entries; an existing
-    account-level list is used) and ONE shared negative keyword list associated with every campaign on
-    Microsoft (at most 5,000), instead of a copy on every campaign. Each audit reads the account, adds
-    what is missing through the change queue (approve-first, kill switches, good standing, the collision
-    replay), reads the list back, and only then removes the per-campaign copies it covers, each with its
-    Undo. `sync` is what the latest audit read and did (null before the first); read from the stored
-    audit, never from the network in this request.
+     Gated on `ads.view`. The junk set (searches for a free host or a free blog platform) kept as ONE
+    account-level negative keyword list on Google (at most 1,000 entries; an existing account-level list
+    is used) and ONE shared negative keyword list associated with every campaign on Microsoft (at most
+    5,000), instead of a copy on every campaign. Each audit reads the account, adds what is missing
+    through the change queue (approve-first, kill switches, good standing, the collision replay), reads
+    the list back, and only then removes the per-campaign copies it covers, each with its Undo. `sync`
+    is what the latest audit read and did (null before the first); read from the stored audit, never
+    from the network in this request.
 
     Args:
         connection_id (UUID):

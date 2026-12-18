@@ -81,7 +81,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsOrganicResponse200]:
-    """Each paid keyword beside the same query's organic clicks and position (za-191).
+    """Each paid keyword beside the same query's organic clicks and position.
 
      Gated on `ads.view`. The Search Console property picked for this Google Ads account, whether its
     grant can read Search Console (`granted`; a grant made before the scope was offered reconnects —
@@ -118,7 +118,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsOrganicResponse200 | None:
-    """Each paid keyword beside the same query's organic clicks and position (za-191).
+    """Each paid keyword beside the same query's organic clicks and position.
 
      Gated on `ads.view`. The Search Console property picked for this Google Ads account, whether its
     grant can read Search Console (`granted`; a grant made before the scope was offered reconnects —
@@ -150,7 +150,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsOrganicResponse200]:
-    """Each paid keyword beside the same query's organic clicks and position (za-191).
+    """Each paid keyword beside the same query's organic clicks and position.
 
      Gated on `ads.view`. The Search Console property picked for this Google Ads account, whether its
     grant can read Search Console (`granted`; a grant made before the scope was offered reconnects —
@@ -185,7 +185,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsOrganicResponse200 | None:
-    """Each paid keyword beside the same query's organic clicks and position (za-191).
+    """Each paid keyword beside the same query's organic clicks and position.
 
      Gated on `ads.view`. The Search Console property picked for this Google Ads account, whether its
     grant can read Search Console (`granted`; a grant made before the scope was offered reconnects —

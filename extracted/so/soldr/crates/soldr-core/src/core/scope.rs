@@ -13,6 +13,7 @@
 //! setup-soldr#715 writes) counts as installed, and a component or
 //! target missing from it is a [`ReadOnlyLowerError`] before any rustup call.
 
+use crate::core::CommandEnvExt as _;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -96,13 +97,13 @@ pub fn scope_from_env_value(value: Option<&OsStr>) -> Option<ScopeId> {
 /// The process's active scope, if any.
 #[must_use]
 pub fn current_scope() -> Option<ScopeId> {
-    scope_from_env_value(std::env::var_os(SOLDR_SCOPE_ENV_VAR).as_deref())
+    scope_from_env_value(crate::core::EnvKey::SoldrScope.get_os().as_deref())
 }
 
 /// The process's read-only toolchain lower, if any.
 #[must_use]
 pub fn toolchain_lower() -> Option<PathBuf> {
-    super::non_empty_env_path(std::env::var_os(SOLDR_TOOLCHAIN_LOWER_ENV_VAR).as_deref())
+    super::non_empty_env_path(crate::core::EnvKey::SoldrToolchainLower.get_os().as_deref())
 }
 
 /// The stamped toolchain directory for `channel` inside `lower`, if one is
@@ -144,6 +145,14 @@ pub fn toolchain_manifest_has_component(dir: &Path, component: &str) -> bool {
 /// checking other components rely on the manifest entry.
 #[must_use]
 pub fn component_payload_present(toolchain_dir: &Path, host: &str, component: &str) -> bool {
+    // soldr#4840: rustup's own manifest for the component is authoritative
+    // when it exists; the per-component probes below remain for toolchains
+    // that carry no manifest for it.
+    if let Some(complete) =
+        super::toolchain_verify::component_payload_complete(toolchain_dir, component)
+    {
+        return complete;
+    }
     match component.trim_end_matches("-preview") {
         "rustc-dev" => {
             let lib_dir = toolchain_dir
@@ -215,8 +224,8 @@ pub fn apply_scope_id_env(command: &mut std::process::Command) -> bool {
     let Some(scope) = current_scope() else {
         return false;
     };
-    command.env(SOLDR_SCOPE_ENV_VAR, scope.as_str());
-    command.env(ZCCACHE_SCOPE_ENV_VAR, scope.as_str());
+    command.env_key(crate::core::EnvKey::SoldrScope, scope.as_str());
+    command.env_key(crate::core::EnvKey::ZccacheScope, scope.as_str());
     true
 }
 
@@ -224,7 +233,10 @@ pub fn apply_scope_id_env(command: &mut std::process::Command) -> bool {
 /// for the daemon that hosts the scope's compiler cache.
 pub fn apply_scope_daemon_env(command: &mut std::process::Command, paths: &super::SoldrPaths) {
     if apply_scope_id_env(command) {
-        command.env(ZCCACHE_CACHE_DIR_ENV_VAR, paths.cache.join("zccache"));
+        command.env_key(
+            crate::core::EnvKey::ZccacheCacheDir,
+            paths.cache.join("zccache"),
+        );
     }
 }
 

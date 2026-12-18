@@ -87,16 +87,16 @@ def sync_detailed(
 ) -> Response[Error | PublicConfirmMail]:
     """Show, resend or correct the address a new trial's Continue mail went to.
 
-     Sign-up car B (owner, 2026-12-14). The trial waiting screen's "Send again" and "Wrong address?
-    Change it". Authorised by the `status_token` the checkout returned, sent in the BODY. Allowed only
-    for a card-free order placed in the last 7 days, for the account that order created (a member of
-    that org only), and only while that account is unconfirmed AND has no password; anything else is
-    `409`. `show` returns the address; `resend` mails the Continue link again (3 an hour per order);
-    `change` moves the address, still unconfirmed, audits it and mails the new one (3 a day per order).
-    Changing the address kills every Continue link sent to the old one. Car D: `code` checks the 6-digit
-    code the same mail carries (10 tries an hour per order; a wrong or used code is `409`) and returns
-    `next`, the one-use link that confirms the address and signs in. A forged, foreign or unknown token
-    and a missing order are the same `404`.
+     Sign-up car B. The trial waiting screen's "Send again" and "Wrong address? Change it". Authorised by
+    the `status_token` the checkout returned, sent in the BODY. Allowed only for a card-free order
+    placed in the last 7 days, for the account that order created (a member of that org only), and only
+    while that account is unconfirmed AND has no password; anything else is `409`. `show` returns the
+    address; `resend` mails the Continue link again (3 an hour per order); `change` moves the address,
+    still unconfirmed, audits it and mails the new one (3 a day per order). Changing the address kills
+    every Continue link sent to the old one. Car D: `code` checks the 6-digit code the same mail carries
+    (10 tries an hour per order; a wrong or used code is `409`) and returns `next`, the one-use link
+    that confirms the address and signs in. A forged, foreign or unknown token and a missing order are
+    the same `404`.
 
     Args:
         body (PublicConfirmMailRequest):
@@ -127,16 +127,16 @@ def sync(
 ) -> Error | PublicConfirmMail | None:
     """Show, resend or correct the address a new trial's Continue mail went to.
 
-     Sign-up car B (owner, 2026-12-14). The trial waiting screen's "Send again" and "Wrong address?
-    Change it". Authorised by the `status_token` the checkout returned, sent in the BODY. Allowed only
-    for a card-free order placed in the last 7 days, for the account that order created (a member of
-    that org only), and only while that account is unconfirmed AND has no password; anything else is
-    `409`. `show` returns the address; `resend` mails the Continue link again (3 an hour per order);
-    `change` moves the address, still unconfirmed, audits it and mails the new one (3 a day per order).
-    Changing the address kills every Continue link sent to the old one. Car D: `code` checks the 6-digit
-    code the same mail carries (10 tries an hour per order; a wrong or used code is `409`) and returns
-    `next`, the one-use link that confirms the address and signs in. A forged, foreign or unknown token
-    and a missing order are the same `404`.
+     Sign-up car B. The trial waiting screen's "Send again" and "Wrong address? Change it". Authorised by
+    the `status_token` the checkout returned, sent in the BODY. Allowed only for a card-free order
+    placed in the last 7 days, for the account that order created (a member of that org only), and only
+    while that account is unconfirmed AND has no password; anything else is `409`. `show` returns the
+    address; `resend` mails the Continue link again (3 an hour per order); `change` moves the address,
+    still unconfirmed, audits it and mails the new one (3 a day per order). Changing the address kills
+    every Continue link sent to the old one. Car D: `code` checks the 6-digit code the same mail carries
+    (10 tries an hour per order; a wrong or used code is `409`) and returns `next`, the one-use link
+    that confirms the address and signs in. A forged, foreign or unknown token and a missing order are
+    the same `404`.
 
     Args:
         body (PublicConfirmMailRequest):
@@ -162,16 +162,16 @@ async def asyncio_detailed(
 ) -> Response[Error | PublicConfirmMail]:
     """Show, resend or correct the address a new trial's Continue mail went to.
 
-     Sign-up car B (owner, 2026-12-14). The trial waiting screen's "Send again" and "Wrong address?
-    Change it". Authorised by the `status_token` the checkout returned, sent in the BODY. Allowed only
-    for a card-free order placed in the last 7 days, for the account that order created (a member of
-    that org only), and only while that account is unconfirmed AND has no password; anything else is
-    `409`. `show` returns the address; `resend` mails the Continue link again (3 an hour per order);
-    `change` moves the address, still unconfirmed, audits it and mails the new one (3 a day per order).
-    Changing the address kills every Continue link sent to the old one. Car D: `code` checks the 6-digit
-    code the same mail carries (10 tries an hour per order; a wrong or used code is `409`) and returns
-    `next`, the one-use link that confirms the address and signs in. A forged, foreign or unknown token
-    and a missing order are the same `404`.
+     Sign-up car B. The trial waiting screen's "Send again" and "Wrong address? Change it". Authorised by
+    the `status_token` the checkout returned, sent in the BODY. Allowed only for a card-free order
+    placed in the last 7 days, for the account that order created (a member of that org only), and only
+    while that account is unconfirmed AND has no password; anything else is `409`. `show` returns the
+    address; `resend` mails the Continue link again (3 an hour per order); `change` moves the address,
+    still unconfirmed, audits it and mails the new one (3 a day per order). Changing the address kills
+    every Continue link sent to the old one. Car D: `code` checks the 6-digit code the same mail carries
+    (10 tries an hour per order; a wrong or used code is `409`) and returns `next`, the one-use link
+    that confirms the address and signs in. A forged, foreign or unknown token and a missing order are
+    the same `404`.
 
     Args:
         body (PublicConfirmMailRequest):
@@ -200,16 +200,16 @@ async def asyncio(
 ) -> Error | PublicConfirmMail | None:
     """Show, resend or correct the address a new trial's Continue mail went to.
 
-     Sign-up car B (owner, 2026-12-14). The trial waiting screen's "Send again" and "Wrong address?
-    Change it". Authorised by the `status_token` the checkout returned, sent in the BODY. Allowed only
-    for a card-free order placed in the last 7 days, for the account that order created (a member of
-    that org only), and only while that account is unconfirmed AND has no password; anything else is
-    `409`. `show` returns the address; `resend` mails the Continue link again (3 an hour per order);
-    `change` moves the address, still unconfirmed, audits it and mails the new one (3 a day per order).
-    Changing the address kills every Continue link sent to the old one. Car D: `code` checks the 6-digit
-    code the same mail carries (10 tries an hour per order; a wrong or used code is `409`) and returns
-    `next`, the one-use link that confirms the address and signs in. A forged, foreign or unknown token
-    and a missing order are the same `404`.
+     Sign-up car B. The trial waiting screen's "Send again" and "Wrong address? Change it". Authorised by
+    the `status_token` the checkout returned, sent in the BODY. Allowed only for a card-free order
+    placed in the last 7 days, for the account that order created (a member of that org only), and only
+    while that account is unconfirmed AND has no password; anything else is `409`. `show` returns the
+    address; `resend` mails the Continue link again (3 an hour per order); `change` moves the address,
+    still unconfirmed, audits it and mails the new one (3 a day per order). Changing the address kills
+    every Continue link sent to the old one. Car D: `code` checks the 6-digit code the same mail carries
+    (10 tries an hour per order; a wrong or used code is `409`) and returns `next`, the one-use link
+    that confirms the address and signs in. A forged, foreign or unknown token and a missing order are
+    the same `404`.
 
     Args:
         body (PublicConfirmMailRequest):

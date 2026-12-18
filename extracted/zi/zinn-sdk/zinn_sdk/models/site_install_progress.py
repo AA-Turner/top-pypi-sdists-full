@@ -24,10 +24,10 @@ class SiteInstallProgress:
             `dns`, `verify`, `activate`, `rollback`), or `null` when it could not be asked - unknown, never zero (ADR 0023).
         steps_done (int | None):
         steps_total (int | None):
-        install (SiteInstallState): Row 45 (s1014): the installing screen's honest state. `stalled` means past the
-            measured p90 for this application (never under 5 minutes) with no end; Retry then restarts it. Retry is HIDDEN
-            while running normally and after success; SHOWN but disabled (`enabled: false` with a `reason`) during the
-            3-minute cool-down after a failure and when the account is not in good standing.
+        install (SiteInstallState): Row 45: the installing screen's honest state. `stalled` means past the measured p90
+            for this application (never under 5 minutes) with no end; Retry then restarts it. Retry is HIDDEN while running
+            normally and after success; SHOWN but disabled (`enabled: false` with a `reason`) during the 3-minute cool-down
+            after a failure and when the account is not in good standing.
     """
 
     site_id: UUID

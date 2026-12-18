@@ -82,8 +82,8 @@ def sync_detailed(
 ) -> Response[Error | GuestPostShortlistPage]:
     """One shortlist with its sites (real domains, signed in), one page at a time.
 
-     ANS-132 slice 3. A site that has since been held or withdrawn is left out and counted in
-    `unavailable`. Another organisation's shortlist is 404.
+     A site that has since been held or withdrawn is left out and counted in `unavailable`. Another
+    organisation's shortlist is 404.
 
     Args:
         shortlist_id (str):
@@ -117,8 +117,8 @@ def sync(
 ) -> Error | GuestPostShortlistPage | None:
     """One shortlist with its sites (real domains, signed in), one page at a time.
 
-     ANS-132 slice 3. A site that has since been held or withdrawn is left out and counted in
-    `unavailable`. Another organisation's shortlist is 404.
+     A site that has since been held or withdrawn is left out and counted in `unavailable`. Another
+    organisation's shortlist is 404.
 
     Args:
         shortlist_id (str):
@@ -147,8 +147,8 @@ async def asyncio_detailed(
 ) -> Response[Error | GuestPostShortlistPage]:
     """One shortlist with its sites (real domains, signed in), one page at a time.
 
-     ANS-132 slice 3. A site that has since been held or withdrawn is left out and counted in
-    `unavailable`. Another organisation's shortlist is 404.
+     A site that has since been held or withdrawn is left out and counted in `unavailable`. Another
+    organisation's shortlist is 404.
 
     Args:
         shortlist_id (str):
@@ -180,8 +180,8 @@ async def asyncio(
 ) -> Error | GuestPostShortlistPage | None:
     """One shortlist with its sites (real domains, signed in), one page at a time.
 
-     ANS-132 slice 3. A site that has since been held or withdrawn is left out and counted in
-    `unavailable`. Another organisation's shortlist is 404.
+     A site that has since been held or withdrawn is left out and counted in `unavailable`. Another
+    organisation's shortlist is 404.
 
     Args:
         shortlist_id (str):

@@ -121,8 +121,8 @@ def sync_detailed(
     is answers `200` with `swap: null` and starts nothing.
 
     ⛔ There is no origin, zone or account field: every one is derived server-side from what the site is
-    placed on. A Footprint-Free site needs `footprint_acknowledged` to move **onto** its own account
-    (owner ruling G-3) and needs nothing to move back. Requires `hosting.cdn.manage`.
+    placed on. A Footprint-Free site needs `footprint_acknowledged` to move **onto** its own account and
+    needs nothing to move back. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -179,8 +179,8 @@ def sync(
     is answers `200` with `swap: null` and starts nothing.
 
     ⛔ There is no origin, zone or account field: every one is derived server-side from what the site is
-    placed on. A Footprint-Free site needs `footprint_acknowledged` to move **onto** its own account
-    (owner ruling G-3) and needs nothing to move back. Requires `hosting.cdn.manage`.
+    placed on. A Footprint-Free site needs `footprint_acknowledged` to move **onto** its own account and
+    needs nothing to move back. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -232,8 +232,8 @@ async def asyncio_detailed(
     is answers `200` with `swap: null` and starts nothing.
 
     ⛔ There is no origin, zone or account field: every one is derived server-side from what the site is
-    placed on. A Footprint-Free site needs `footprint_acknowledged` to move **onto** its own account
-    (owner ruling G-3) and needs nothing to move back. Requires `hosting.cdn.manage`.
+    placed on. A Footprint-Free site needs `footprint_acknowledged` to move **onto** its own account and
+    needs nothing to move back. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -288,8 +288,8 @@ async def asyncio(
     is answers `200` with `swap: null` and starts nothing.
 
     ⛔ There is no origin, zone or account field: every one is derived server-side from what the site is
-    placed on. A Footprint-Free site needs `footprint_acknowledged` to move **onto** its own account
-    (owner ruling G-3) and needs nothing to move back. Requires `hosting.cdn.manage`.
+    placed on. A Footprint-Free site needs `footprint_acknowledged` to move **onto** its own account and
+    needs nothing to move back. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

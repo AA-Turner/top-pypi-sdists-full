@@ -11,9 +11,9 @@ T = TypeVar("T", bound="TrialPlanType0")
 
 @_attrs_define
 class TrialPlanType0:
-    """s1014 L70. The plan this trial was started for (the one the customer clicked) and the application it installs, so
-    the create-site form opens on that application — a "Moodle Pro" trial opens on Moodle, not WordPress. `null` when no
-    plan was recorded (a staff grant); the form then keeps its own default.
+    """The plan this trial was started for (the one the customer clicked) and the application it installs, so the create-
+    site form opens on that application — a "Moodle Pro" trial opens on Moodle, not WordPress. `null` when no plan was
+    recorded (a staff grant); the form then keeps its own default.
 
         Attributes:
             plan_code (str):

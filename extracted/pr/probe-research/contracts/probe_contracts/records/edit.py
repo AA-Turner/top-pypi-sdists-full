@@ -1,5 +1,5 @@
 """RunEdit: one change to a run's recorded data (hide, shift, scale, rename, move, set config, set the pass mark,
-revert), kept with who made it and why, so it can be undone. How edits apply: app/runs/edits/DESIGN.md."""
+a name or description change, revert), kept with who made it and why, so it can be undone. How edits apply: app/runs/edits/DESIGN.md."""
 
 from __future__ import annotations
 
@@ -25,6 +25,8 @@ class EditOp(StrEnum):
     MOVE_SERIES = "move_series"
     SET_CONFIG = "set_config"
     SET_PASS_MARK = "set_pass_mark"
+    # A rename or a new description, recorded by the server from every writer (never sent as an edit).
+    SET_DISPLAY = "set_display"
     REVERT = "revert"
 
 
@@ -52,12 +54,14 @@ class EditPhase(StrEnum):
 
 
 class EditActorKind(StrEnum):
-    """Who made an edit: a person in the dashboard or CLI, a coding agent, the SDK (config, rewind), an import."""
+    """Who made an edit: a person in the dashboard or CLI, a coding agent, the SDK (config, rewind), an import, or
+    Probe itself (a generated title or description)."""
 
     PERSON = "person"
     AGENT = "agent"
     SDK = "sdk"
     IMPORT = "import"
+    PROBE = "probe"
 
 
 class EditTarget(BaseModel):
@@ -129,6 +133,23 @@ class SetPassMarkArgs(BaseModel):
     mark: float | None = Field(allow_inf_nan=False)
 
 
+class DisplayText(BaseModel):
+    """A run's name or description as it stood: its text and who composed it (`FieldSource`: `human`, `agent`,
+    `lane`; None: undeclared), and whether a model wrote it (`is_generated`: search's generation stamp; None: not read)."""
+
+    text: str | None = None
+    source: str | None = None
+    is_generated: bool | None = None
+
+
+class SetDisplayArgs(BaseModel):
+    """The run's name and description after the change, only the fields it changed (`RunEdit.display_before`
+    holds them before). The server records it; it is never sent as an edit: rename through the run's PATCH."""
+
+    name: DisplayText | None = None
+    description: DisplayText | None = None
+
+
 class RevertArgs(BaseModel):
     """Undo an earlier edit of this run."""
 
@@ -145,6 +166,7 @@ EDIT_OP_ARGS: dict[EditOp, type[BaseModel]] = {
     EditOp.MOVE_SERIES: MoveSeriesArgs,
     EditOp.SET_CONFIG: SetConfigArgs,
     EditOp.SET_PASS_MARK: SetPassMarkArgs,
+    EditOp.SET_DISPLAY: SetDisplayArgs,
     EditOp.REVERT: RevertArgs,
 }
 
@@ -193,6 +215,8 @@ class RunEdit(Record):
     counts: EditCounts
     #: `set_config`: the values the changed keys held before. `set_pass_mark`: `{"mark": <the edited mark before>}`.
     config_before: dict | None = None
+    #: `set_display`: the changed fields before it (`{"name": {"text", "source"}}`), what Undo writes back.
+    display_before: dict | None = None
     error: str | None = None
     created_at: datetime
     applied_at: datetime | None = None

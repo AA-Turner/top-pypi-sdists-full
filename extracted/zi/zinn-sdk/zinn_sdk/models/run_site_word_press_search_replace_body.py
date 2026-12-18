@@ -18,8 +18,8 @@ class RunSiteWordPressSearchReplaceBody:
             database. Example: http://example.com.
         replace (str): What to put in its place. May be empty — deleting a string throughout the database is a
             legitimate migration step. Example: https://example.com.
-        tables (list[str] | Unset): P3-094. The tables to rewrite, as the preview listed them; absent means every table
-            (`--all-tables`). Names only, MySQL's unquoted alphabet. Example: ['wp_posts', 'wp_postmeta'].
+        tables (list[str] | Unset): The tables to rewrite, as the preview listed them; absent means every table (`--all-
+            tables`). Names only, MySQL's unquoted alphabet. Example: ['wp_posts', 'wp_postmeta'].
     """
 
     search: str

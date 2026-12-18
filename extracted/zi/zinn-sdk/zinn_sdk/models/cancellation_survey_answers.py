@@ -14,7 +14,7 @@ T = TypeVar("T", bound="CancellationSurveyAnswers")
 
 @_attrs_define
 class CancellationSurveyAnswers:
-    """The exit survey sent with a cancel (DAY-0928).
+    """The exit survey sent with a cancel.
 
     Attributes:
         reasons (list[CancellationReason]): One or more reasons; an empty list is refused (`REASONS_REQUIRED`).

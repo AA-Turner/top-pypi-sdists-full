@@ -24,25 +24,26 @@ T = TypeVar("T", bound="SeoAutopilotListing")
 class SeoAutopilotListing:
     """
     Attributes:
-        how_to (list[SeoHowToShot]): The directory's how-to pictures in walk order (DAY-1110): taken by the weekly
-            recipe-health dry run on our own brand, every form field blurred, replaced when the recipe changes. Sent only
-            while the customer has a step to take here; empty when the directory has no recipe or no pictures yet. Load each
-            from `GET /v1/seo-autopilot/how-to-shots/{id}`.
-        group (SeoAutopilotListingGroup): The Listings page group (DAY-1110): needs_you = a step only the customer can
-            take is open; done = live or already there; not_for_you = skipped or refused (skip_reason says why); on_it =
-            everything we are still working on.
+        how_to (list[SeoHowToShot]): The directory's how-to pictures in walk order: taken by the weekly recipe-health
+            dry run on our own brand, every form field blurred, replaced when the recipe changes. Sent only while the
+            customer has a step to take here; empty when the directory has no recipe or no pictures yet. Load each from `GET
+            /v1/seo-autopilot/how-to-shots/{id}`.
+        group (SeoAutopilotListingGroup): The Listings page group: needs_you = a step only the customer can take is
+            open; done = live or already there; not_for_you = skipped or refused (skip_reason says why); on_it = everything
+            we are still working on.
         id (UUID):
         brand_id (UUID):
         source_domain (str):
         source_name (str):
-        state (SeoAutopilotListingState):
+        state (SeoAutopilotListingState): verified = the directory's verify mail was clicked (the account is confirmed)
+            but the public page has not been read yet; it is re-read daily and is never counted live until it is.
         skip_reason (str):
         listing_url (str):
         nap_score (int | None):
         last_checked_at (datetime.datetime | None):
         tasks (list[SeoAutopilotListingTask]):
         team_task (None | SeoAutopilotTeamTask): The oldest open step OUR team is taking on this listing (a captcha, a
-            manual submission). The customer has nothing to do; null when no staff step is open (DAY-1073).
+            manual submission). The customer has nothing to do; null when no staff step is open.
     """
 
     how_to: list[SeoHowToShot]

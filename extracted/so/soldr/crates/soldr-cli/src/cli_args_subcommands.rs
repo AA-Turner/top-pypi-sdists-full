@@ -6,6 +6,10 @@
 //! module re-exports every name below, so the `crate::cli_args::<Type>`
 //! paths used across the crate are unchanged.
 
+#[path = "cli_args_gc.rs"]
+mod gc;
+pub(crate) use gc::{GcCargoArgs, GcListKind, GcSubcommand, GcSweepArgs, GcTargetArgs};
+
 #[derive(clap::Subcommand)]
 pub(crate) enum DaemonSubcommand {
     /// Ask the singleton broker to start this Soldr root's daemon route.
@@ -154,6 +158,31 @@ pub(crate) enum ToolchainSubcommand {
         /// it under the additive `build_tools.cross` key (soldr#3806).
         #[arg(long, value_name = "TARGET")]
         target: Option<String>,
+        /// Ensure this channel instead of the one `rust-toolchain.toml`
+        /// declares, or when there is no manifest (soldr#4845). The rest of
+        /// the run resolves tools from it.
+        #[arg(long, value_name = "CHANNEL")]
+        channel: Option<String>,
+        /// rustup profile for a toolchain install (`minimal`, `default`,
+        /// `complete`); overrides the manifest's.
+        #[arg(long, value_name = "PROFILE")]
+        profile: Option<String>,
+        /// Component to ensure in addition to the manifest's. Repeatable.
+        #[arg(long = "component", value_name = "COMPONENT")]
+        components: Vec<String>,
+        /// Rust target triple whose standard library to ensure, in addition
+        /// to the manifest's. Repeatable. Distinct from `--target`, which
+        /// provisions the native cross toolchain.
+        #[arg(long = "rust-target", value_name = "TRIPLE")]
+        rust_targets: Vec<String>,
+        /// Print the archives rustup would download for this toolchain
+        /// (channel, profile, components, targets) as JSON, computed from
+        /// the channel manifest, and install nothing (soldr#4852).
+        #[arg(long)]
+        explain: bool,
+        /// Output format for `--explain`. Only `json` exists.
+        #[arg(long, value_name = "FORMAT", requires = "explain", value_parser = ["json"])]
+        format: Option<String>,
     },
     /// Write PATH shim files into `--shim-dir` so a child process that
     /// resolves `cargo` / `rustfmt` / `clippy-driver` / `rustc` /
@@ -196,6 +225,16 @@ pub(crate) enum ToolchainSubcommand {
         #[arg(long)]
         json: bool,
     },
+    /// Print the rustup and cargo homes soldr resolves, where each came
+    /// from, which home serves the pinned toolchain, and any problem with
+    /// the configuration (soldr#4844). `--json` emits a stable
+    /// `schema_version: 1` payload. Exits 1 when the configuration has an
+    /// error.
+    Homes {
+        /// Emit the stable machine-facing JSON form (`schema_version: 1`).
+        #[arg(long)]
+        json: bool,
+    },
     /// soldr#988 Phase 2 — print the resolved soldr-toolchain
     /// catalogue origins and a one-line response summary (HTTP
     /// status, content-length, etag, last-modified). Origins come from
@@ -213,349 +252,51 @@ pub(crate) enum ToolchainSubcommand {
         #[arg(long)]
         json: bool,
     },
-}
-
-#[derive(clap::Subcommand)]
-pub(crate) enum GcSubcommand {
-    /// Delete eligible Cargo `target/` directories.
-    Purge {
-        /// Delete every eligible candidate without prompting.
-        #[arg(long)]
-        all: bool,
-        /// Report what would be uninstalled and exit without deleting
-        /// anything. Only supported with `--kind rustup_toolchain`
-        /// (soldr#3507); every other kind rejects it rather than
-        /// silently ignoring it.
-        #[arg(long)]
-        dry_run: bool,
-        /// With `--kind rustup_toolchain`: only toolchains no pin has used
-        /// within this many days are eligible (soldr#4027).
-        #[arg(long, value_name = "DAYS")]
-        unused_days: Option<u64>,
-        /// Minimum age before a `target/` is considered stale
-        /// (e.g. `10d`, `4w`).
-        #[arg(long, default_value = "10d", value_name = "DURATION")]
-        older_than: String,
-        /// Minimum on-disk size before a `target/` is considered for
-        /// reclamation (e.g. `256M`, `1GB`).
-        #[arg(long, default_value = "256M", value_name = "SIZE")]
-        larger_than: String,
-        /// Emit the stable machine-facing JSON form for this command.
+    /// List the catalogued toolchain assets a host fetches, from the
+    /// compiled-in pins: asset, version, target, install path relative to
+    /// the soldr root, completion stamp, and url/sha256 where known. Feeds
+    /// the read-only `SOLDR_TOOLCHAIN_LOWER` image builder
+    /// (forge-ci/gh-runner#972). Offline; apple-sdk and swift are not listed.
+    Assets {
+        /// Emit JSON (`{"schema_version":1,"assets":[...]}`).
         #[arg(long)]
         json: bool,
-        /// Narrow the purge to a single taxonomy kind. Mutually exclusive
-        /// with shorthand flags. The cargo-owned primary kinds
-        /// (`cargo_registry_cache`, `cargo_git_db`,
-        /// `cargo_installed_binaries`) are accepted for parse consistency
-        /// but rejected before deletion; `rustup_toolchain` purges for
-        /// real by delegating to `rustup toolchain uninstall`
-        /// (soldr#3507).
-        #[arg(
-            long,
-            value_enum,
-            conflicts_with_all = [
-                "registry_src",
-                "git_checkouts",
-                "target_incremental",
-                "build_scripts",
-                "doc",
-                "subcommand_caches",
-            ]
-        )]
-        kind: Option<GcListKind>,
-        /// Shorthand for `--kind cargo_registry_src`. Walks
-        /// `$CARGO_HOME/registry/src/<reg>/<crate>-<vers>/` and deletes
-        /// the listed directories (#323 slice 2).
-        #[arg(
-            long,
-            conflicts_with_all = [
-                "kind",
-                "git_checkouts",
-                "target_incremental",
-                "build_scripts",
-                "doc",
-                "subcommand_caches",
-            ]
-        )]
-        registry_src: bool,
-        /// Shorthand for `--kind cargo_git_checkouts`. Walks
-        /// `$CARGO_HOME/git/checkouts/<repo>/<commit>/` and deletes
-        /// the listed directories (#323 slice 3).
-        #[arg(
-            long,
-            conflicts_with_all = [
-                "kind",
-                "registry_src",
-                "target_incremental",
-                "build_scripts",
-                "doc",
-                "subcommand_caches",
-            ]
-        )]
-        git_checkouts: bool,
-        /// Shorthand for `--kind cargo_target_incremental`.
-        #[arg(
-            long,
-            conflicts_with_all = [
-                "kind",
-                "registry_src",
-                "git_checkouts",
-                "build_scripts",
-                "doc",
-                "subcommand_caches",
-            ]
-        )]
-        target_incremental: bool,
-        /// Shorthand for `--kind cargo_target_build_script_binaries`.
-        #[arg(
-            long,
-            conflicts_with_all = [
-                "kind",
-                "registry_src",
-                "git_checkouts",
-                "target_incremental",
-                "doc",
-                "subcommand_caches",
-            ]
-        )]
-        build_scripts: bool,
-        /// Shorthand for `--kind cargo_target_doc`.
-        #[arg(
-            long,
-            conflicts_with_all = [
-                "kind",
-                "registry_src",
-                "git_checkouts",
-                "target_incremental",
-                "build_scripts",
-                "subcommand_caches",
-            ]
-        )]
-        doc: bool,
-        /// Shorthand for `--kind cargo_target_subcommand_caches`.
-        #[arg(
-            long,
-            conflicts_with_all = [
-                "kind",
-                "registry_src",
-                "git_checkouts",
-                "target_incremental",
-                "build_scripts",
-                "doc",
-            ]
-        )]
-        subcommand_caches: bool,
-    },
-    /// List every `target/` directory currently tracked in the soldr
-    /// registry, without applying any age or size thresholds.
-    List {
-        /// Emit the stable machine-facing JSON form for this command.
+        /// Host to list for. Only `linux-x86_64` is supported.
+        #[arg(long, default_value = crate::fetch::toolchain_assets::HOST_LINUX_X86_64)]
+        host: String,
+        /// Target triple for target-shaped assets (repeatable). Defaults to
+        /// the linux-x86_64 host and x86_64-pc-windows-msvc.
+        #[arg(long = "target", value_name = "TRIPLE")]
+        targets: Vec<String>,
+        /// List target-shaped assets for every known target.
         #[arg(long)]
-        json: bool,
-        /// Narrow the listing to a single taxonomy kind.
-        #[arg(long, value_enum)]
-        kind: Option<GcListKind>,
+        all_targets: bool,
     },
-    /// Run cargo's native `clean gc` against `$CARGO_HOME`. Requires
-    /// a nightly toolchain because the command lives behind the
-    /// unstable `-Zgc` flag.
-    Cargo(Box<GcCargoArgs>),
-    /// Read-only enumeration of every cache directory soldr knows
-    /// about. Does not delete anything.
-    Locations {
-        /// Emit the stable machine-facing JSON form for this command.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Orchestrator that runs `gc locations`, then conservative cargo
-    /// `clean gc`, then the soldr target purge — and, with
-    /// `--aggressive`, a second cargo GC pass with tighter ages.
-    Sweep(Box<GcSweepArgs>),
-    /// Walk a configurable root (default `~/dev`, override via `--root`
-    /// or `SOLDR_GC_TARGET_ROOT`) for every workspace with a sibling
-    /// `target/` directory, then either report (default) or purge them
-    /// (issue #574). Designed for cross-repo `target/` reclamation —
-    /// independent of the per-repo `target/` taxonomy walks above.
-    Target(Box<GcTargetArgs>),
-    /// Collapse byte-identical immutable artifacts (`deps/*.rlib|rmeta`,
-    /// build-script `out/` files) across worktree `target/` dirs into one
-    /// content-addressed store under `~/.soldr/target-store`, then report
-    /// per-target shared vs. unique bytes (soldr#4033). With no paths, uses
-    /// every registered or discovered target under the GC allowlist roots.
-    Dedupe {
-        /// `target/` directories to dedupe (default: all known targets).
-        paths: Vec<std::path::PathBuf>,
-        /// Report what would be shared without changing anything.
-        #[arg(long)]
-        dry_run: bool,
-        /// Emit the stable machine-facing JSON form for this command.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Run one full maintenance pass against an explicitly supplied orphaned
-    /// soldr root. Refuses live daemons, relative paths, and directory links;
-    /// never discovers sibling product roots.
-    Maintain {
-        #[arg(long, value_name = "ABSOLUTE_PATH")]
+    /// Install the assets of `toolchain assets` into `--root`, through the
+    /// normal installers, in the layout `SOLDR_TOOLCHAIN_LOWER` expects
+    /// (`<root>/bin/...`, `<root>/sdk/...`). Needs network. Refuses to run
+    /// with `SOLDR_TOOLCHAIN_LOWER` set.
+    Materialize {
+        /// Staging directory to install into (created if missing).
+        #[arg(long, value_name = "DIR")]
         root: std::path::PathBuf,
+        /// JSON file (array, or the `assets --json` output) narrowing the
+        /// install to listed assets. It can only select from soldr's list.
+        #[arg(long, value_name = "FILE")]
+        assets: Option<std::path::PathBuf>,
+        /// Emit JSON (`{"schema_version":1,"root":...,"installed":[...]}`).
         #[arg(long)]
         json: bool,
+        /// Host to install for. Only `linux-x86_64` is supported.
+        #[arg(long, default_value = crate::fetch::toolchain_assets::HOST_LINUX_X86_64)]
+        host: String,
+        /// Target triple for target-shaped assets (repeatable).
+        #[arg(long = "target", value_name = "TRIPLE")]
+        targets: Vec<String>,
+        /// Install target-shaped assets for every known target.
+        #[arg(long)]
+        all_targets: bool,
     },
-    /// Issue #1286 (F5): run the auto-GC sweep synchronously in this
-    /// process. Internal — the cargo front door spawns this detached at
-    /// build end so the sweep survives the wrapper process exiting; the
-    /// spawner owns the throttle, so this verb runs unconditionally.
-    #[command(name = "auto-sweep", hide = true)]
-    AutoSweep,
-    /// Internal PEP517 delegate helper. Holds the root build lease until its
-    /// stdin pipe closes; an abruptly terminated Python parent therefore
-    /// releases the OS lock automatically.
-    #[command(name = "hold-build-lease", hide = true)]
-    HoldBuildLease,
-}
-
-#[derive(clap::Args)]
-pub(crate) struct GcTargetArgs {
-    /// Filesystem root to walk. Defaults to the value of
-    /// `$SOLDR_GC_TARGET_ROOT`, falling back to `~/dev`.
-    #[arg(long, value_name = "PATH")]
-    pub(crate) root: Option<std::path::PathBuf>,
-    /// Maximum walk depth. Default raised from 4 to 8 in #680 — clud's
-    /// `/clud-pr` worktree layout puts targets at
-    /// `~/dev/<repo>/.claude/worktrees/<branch>/target` (depth 6), and
-    /// workspace-member projects routinely sit one or two levels deeper
-    /// than that. `jwalk` scan time is roughly linear in depth, and a
-    /// shallow `~/dev` adds <1s at depth 8.
-    #[arg(long, default_value_t = 8, value_name = "N")]
-    pub(crate) max_depth: usize,
-    /// Report-only (the default).
-    #[arg(long, conflicts_with = "purge")]
-    pub(crate) dry_run: bool,
-    /// Delete every reported `target/` directory after confirming a
-    /// single y/n prompt (skipped when `--yes` is also passed).
-    #[arg(long, conflicts_with = "dry_run")]
-    pub(crate) purge: bool,
-    /// Skip the interactive y/n prompt before purging. Without
-    /// `--purge` this is a no-op.
-    #[arg(long)]
-    pub(crate) yes: bool,
-    /// Emit the stable machine-facing JSON form for this command.
-    #[arg(long)]
-    pub(crate) json: bool,
-}
-
-/// Taxonomy kinds accepted by `gc list --kind` / `gc purge --kind`
-/// (#323 slice 2). Unknown values are rejected at clap-parse time.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub(crate) enum GcListKind {
-    /// Workspace `target/` dirs tracked by the soldr registry.
-    #[value(name = "cargo_target")]
-    CargoTarget,
-    /// `target/<profile>/incremental/` directories under tracked targets.
-    #[value(name = "cargo_target_incremental")]
-    CargoTargetIncremental,
-    /// `target/<profile>/build/*/build-script-build*` binaries.
-    #[value(name = "cargo_target_build_script_binaries")]
-    CargoTargetBuildScriptBinaries,
-    /// `target/doc/` directories under tracked targets.
-    #[value(name = "cargo_target_doc")]
-    CargoTargetDoc,
-    /// Tool-owned cache directories under tracked targets.
-    #[value(name = "cargo_target_subcommand_caches")]
-    CargoTargetSubcommandCaches,
-    /// `$CARGO_HOME/registry/src/<reg>/<crate>-<vers>/` extracted
-    /// crate sources.
-    #[value(name = "cargo_registry_src")]
-    CargoRegistrySrc,
-    /// `$CARGO_HOME/registry/cache/<reg>/*.crate` package archives.
-    #[value(name = "cargo_registry_cache")]
-    CargoRegistryCache,
-    /// `$CARGO_HOME/git/checkouts/<repo>/<commit>/` git-source crate
-    /// checkouts (#323 slice 3).
-    #[value(name = "cargo_git_checkouts")]
-    CargoGitCheckouts,
-    /// `$CARGO_HOME/git/db/<repo>/` primary bare git clones.
-    #[value(name = "cargo_git_db")]
-    CargoGitDb,
-    /// `$CARGO_HOME/bin/<bin>` binaries installed by cargo.
-    #[value(name = "cargo_installed_binaries")]
-    CargoInstalledBinaries,
-    /// `$RUSTUP_HOME/toolchains/<channel>` installed Rust toolchains.
-    #[value(name = "rustup_toolchain")]
-    RustupToolchain,
-}
-
-#[derive(clap::Args)]
-pub(crate) struct GcCargoArgs {
-    /// Report the plan and exit without invoking cargo.
-    #[arg(long)]
-    pub(crate) dry_run: bool,
-    /// Override the nightly toolchain. Defaults to
-    /// `$SOLDR_GC_CARGO_TOOLCHAIN` if set, else `nightly`.
-    #[arg(long, value_name = "TOOLCHAIN")]
-    pub(crate) toolchain: Option<String>,
-    /// Forwarded directly to cargo `--max-src-age`.
-    #[arg(long, value_name = "DURATION")]
-    pub(crate) max_src_age: Option<String>,
-    /// Forwarded directly to cargo `--max-crate-age`.
-    #[arg(long, value_name = "DURATION")]
-    pub(crate) max_crate_age: Option<String>,
-    /// Forwarded directly to cargo `--max-index-age`.
-    #[arg(long, value_name = "DURATION")]
-    pub(crate) max_index_age: Option<String>,
-    /// Forwarded directly to cargo `--max-git-co-age`.
-    #[arg(long, value_name = "DURATION")]
-    pub(crate) max_git_co_age: Option<String>,
-    /// Forwarded directly to cargo `--max-git-db-age`.
-    #[arg(long, value_name = "DURATION")]
-    pub(crate) max_git_db_age: Option<String>,
-    /// Forwarded directly to cargo `--max-download-age`.
-    #[arg(long, value_name = "DURATION")]
-    pub(crate) max_download_age: Option<String>,
-    /// Forwarded directly to cargo `--max-src-size`.
-    #[arg(long, value_name = "SIZE")]
-    pub(crate) max_src_size: Option<String>,
-    /// Forwarded directly to cargo `--max-crate-size`.
-    #[arg(long, value_name = "SIZE")]
-    pub(crate) max_crate_size: Option<String>,
-    /// Forwarded directly to cargo `--max-git-size`.
-    #[arg(long, value_name = "SIZE")]
-    pub(crate) max_git_size: Option<String>,
-    /// Forwarded directly to cargo `--max-download-size`.
-    #[arg(long, value_name = "SIZE")]
-    pub(crate) max_download_size: Option<String>,
-    /// Emit the stable machine-facing JSON form for this command.
-    #[arg(long)]
-    pub(crate) json: bool,
-}
-
-#[derive(clap::Args)]
-pub(crate) struct GcSweepArgs {
-    /// Delete every eligible target/ candidate without prompting (used
-    /// when the orchestrator runs the soldr target purge stage).
-    #[arg(long)]
-    pub(crate) all: bool,
-    /// Plan and report without deleting anything.
-    #[arg(long)]
-    pub(crate) dry_run: bool,
-    /// Run cargo's `clean gc`. Default is on; pass `--no-cargo-gc` to
-    /// skip cargo entirely. `--cargo-gc` is accepted but is the
-    /// default.
-    #[arg(long, conflicts_with = "no_cargo_gc")]
-    pub(crate) cargo_gc: bool,
-    /// Skip cargo's `clean gc` (e.g. on CI runners with no nightly).
-    #[arg(long, conflicts_with = "cargo_gc")]
-    pub(crate) no_cargo_gc: bool,
-    /// After the standard pipeline, run cargo's `clean gc` again with
-    /// tighter ages
-    /// (`--max-src-age=7days --max-crate-age=14days --max-git-co-age=7days`).
-    /// Floor: each value is clamped to `auto_gc.min_age_secs` before
-    /// being forwarded.
-    #[arg(long)]
-    pub(crate) aggressive: bool,
-    /// Emit the stable machine-facing JSON form for this command.
-    #[arg(long)]
-    pub(crate) json: bool,
 }
 
 #[derive(clap::Subcommand)]
@@ -745,6 +486,161 @@ pub(crate) enum CacheSubcommand {
     },
     /// Native Git-DAG compiler cache snapshot capture, restore, listing, and GC (soldr#4707).
     Snapshot(Box<CacheSnapshotArgs>),
+    /// Attested Merkle-DAG cache block store operations (soldr#5031).
+    Dag(Box<CacheDagArgs>),
+    /// Experimental PAKE-authenticated P2P block transfer prototype (soldr#5032).
+    Peer(Box<CachePeerArgs>),
+    /// Reflink-first block tree materialization with `.fingerprint/` committed last (soldr#5035).
+    Materialize(Box<CacheMaterializeArgs>),
+    /// Bidirectional Cargo state auditor (`--forward` / `--reverse`) (soldr#5035).
+    Audit(Box<CacheAuditArgs>),
+}
+
+/// Arguments for `soldr cache dag` (boxed for the Windows stack-size guard).
+#[derive(Debug, clap::Args)]
+pub(crate) struct CacheDagArgs {
+    /// Override the local DAG store root directory.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) store: Option<std::path::PathBuf>,
+    #[command(subcommand)]
+    pub(crate) command: CacheDagSubcommand,
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub(crate) enum CacheDagSubcommand {
+    /// Seal a payload file into the local content-addressed Merkle-DAG store.
+    Seal {
+        /// Payload file to chunk and seal.
+        #[arg(long, value_name = "FILE")]
+        payload: std::path::PathBuf,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, default_value = "main")]
+        branch: String,
+        #[arg(long)]
+        commit: String,
+        #[arg(long, default_value = "")]
+        tree_id: String,
+        #[arg(long)]
+        compat_key: String,
+        #[arg(long, default_value = "")]
+        toolchain_hash: String,
+        #[arg(long, default_value = "")]
+        target_triple: String,
+        #[arg(long, default_value = "dev")]
+        profile: String,
+        #[arg(long, default_value = "new")]
+        layout: String,
+        #[arg(long, default_value = "")]
+        lockfile_hash: String,
+        #[arg(long = "parent")]
+        parent: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Verify a block's header hash, Merkle root, attestations, and optionally chunks.
+    Verify {
+        block_id: String,
+        #[arg(long)]
+        check_chunks: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect a sealed block's header, chunk manifest, and attestations.
+    Inspect {
+        block_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resolve the closest compatible ancestor block by Git ancestry.
+    Resolve {
+        #[arg(long)]
+        repo: String,
+        #[arg(long)]
+        compat_key: String,
+        #[arg(long)]
+        soft_family_key: Option<String>,
+        #[arg(long = "ancestor")]
+        ancestors: Vec<String>,
+        #[arg(long, default_value = "local_only")]
+        min_trust_tier: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a block and garbage-collect unreferenced chunks.
+    Gc {
+        block_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Arguments for `soldr cache peer` (boxed for the Windows stack-size guard).
+#[derive(Debug, clap::Args)]
+pub(crate) struct CachePeerArgs {
+    /// Override the local DAG store root directory.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) store: Option<std::path::PathBuf>,
+    #[command(subcommand)]
+    pub(crate) command: CachePeerSubcommand,
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub(crate) enum CachePeerSubcommand {
+    /// Serve one sealed block over a PAKE-authenticated direct TCP transit socket.
+    Serve {
+        #[arg(long, default_value = "127.0.0.1:0")]
+        bind: String,
+        #[arg(long)]
+        code: String,
+        #[arg(long)]
+        block_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Receive and verify one block from a peer transit socket.
+    Receive {
+        #[arg(long)]
+        addr: String,
+        #[arg(long)]
+        code: String,
+        #[arg(long)]
+        block_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Arguments for `soldr cache materialize` (boxed for the Windows stack-size guard).
+#[derive(Debug, clap::Args)]
+pub(crate) struct CacheMaterializeArgs {
+    #[arg(long, value_name = "DIR")]
+    pub(crate) src: std::path::PathBuf,
+    #[arg(long, value_name = "DIR")]
+    pub(crate) dst: std::path::PathBuf,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+/// Arguments for `soldr cache audit` (boxed for the Windows stack-size guard).
+#[derive(Debug, clap::Args)]
+pub(crate) struct CacheAuditArgs {
+    #[arg(long, value_name = "DIR")]
+    pub(crate) target: std::path::PathBuf,
+    #[arg(long, value_name = "DIR")]
+    pub(crate) cargo_home: Option<std::path::PathBuf>,
+    #[arg(long, value_name = "DIR")]
+    pub(crate) expected_root: Option<std::path::PathBuf>,
+    #[arg(long)]
+    pub(crate) forward: bool,
+    #[arg(long)]
+    pub(crate) reverse: bool,
+    #[arg(long, value_name = "FILE")]
+    pub(crate) cargo_dirty_json: Option<std::path::PathBuf>,
+    #[arg(long, value_name = "FILE")]
+    pub(crate) soldr_outcomes_json: Option<std::path::PathBuf>,
+    #[arg(long)]
+    pub(crate) json: bool,
 }
 
 /// Arguments for `soldr cache snapshot` (boxed inside `CacheSubcommand` for
@@ -896,6 +792,22 @@ pub(crate) enum LogsSubcommand {
         /// Report what would be removed without deleting anything.
         #[arg(long)]
         dry_run: bool,
+        /// Emit the stable machine-facing JSON form (`schema_version: 1`).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Per-unit build timeline, hit/miss state, queue wait, slowest units,
+    /// and an estimated critical path from a launch's compile journal (soldr#4638).
+    Timings {
+        /// Launch id from `soldr logs list` (defaults to the most recent launch).
+        launch_id: Option<String>,
+        /// Read a specific compile_journal.jsonl file directly (e.g. from CI
+        /// `build-logs-*` artifacts) instead of querying the daemon DB.
+        #[arg(long)]
+        journal: Option<std::path::PathBuf>,
+        /// Number of slowest units to highlight.
+        #[arg(long, default_value_t = 10)]
+        slowest: usize,
         /// Emit the stable machine-facing JSON form (`schema_version: 1`).
         #[arg(long)]
         json: bool,

@@ -70,9 +70,9 @@ def sync_detailed(
     grouped for display, the optional add-ons, the aftercare levels, the store-access methods and the
     minimum price. Requires `billing.view`.
 
-    **Targets (owner ruling 2026-10-25):** any platform we can land a store on is a target — Shopify,
-    BigCommerce and Wix included. `can_host` says whether we can also BUILD the new store on our
-    hosting, which the calculator offers first.
+    **Targets:** any platform we can land a store on is a target — Shopify, BigCommerce and Wix
+    included. `can_host` says whether we can also BUILD the new store on our hosting, which the
+    calculator offers first.
 
     `minimum_price_minor` is in the caller's currency, converted from the cached FX rates by the same
     function the charge captures. Send `X-Zinn-Currency` to choose.
@@ -104,9 +104,9 @@ def sync(
     grouped for display, the optional add-ons, the aftercare levels, the store-access methods and the
     minimum price. Requires `billing.view`.
 
-    **Targets (owner ruling 2026-10-25):** any platform we can land a store on is a target — Shopify,
-    BigCommerce and Wix included. `can_host` says whether we can also BUILD the new store on our
-    hosting, which the calculator offers first.
+    **Targets:** any platform we can land a store on is a target — Shopify, BigCommerce and Wix
+    included. `can_host` says whether we can also BUILD the new store on our hosting, which the
+    calculator offers first.
 
     `minimum_price_minor` is in the caller's currency, converted from the cached FX rates by the same
     function the charge captures. Send `X-Zinn-Currency` to choose.
@@ -134,9 +134,9 @@ async def asyncio_detailed(
     grouped for display, the optional add-ons, the aftercare levels, the store-access methods and the
     minimum price. Requires `billing.view`.
 
-    **Targets (owner ruling 2026-10-25):** any platform we can land a store on is a target — Shopify,
-    BigCommerce and Wix included. `can_host` says whether we can also BUILD the new store on our
-    hosting, which the calculator offers first.
+    **Targets:** any platform we can land a store on is a target — Shopify, BigCommerce and Wix
+    included. `can_host` says whether we can also BUILD the new store on our hosting, which the
+    calculator offers first.
 
     `minimum_price_minor` is in the caller's currency, converted from the cached FX rates by the same
     function the charge captures. Send `X-Zinn-Currency` to choose.
@@ -166,9 +166,9 @@ async def asyncio(
     grouped for display, the optional add-ons, the aftercare levels, the store-access methods and the
     minimum price. Requires `billing.view`.
 
-    **Targets (owner ruling 2026-10-25):** any platform we can land a store on is a target — Shopify,
-    BigCommerce and Wix included. `can_host` says whether we can also BUILD the new store on our
-    hosting, which the calculator offers first.
+    **Targets:** any platform we can land a store on is a target — Shopify, BigCommerce and Wix
+    included. `can_host` says whether we can also BUILD the new store on our hosting, which the
+    calculator offers first.
 
     `minimum_price_minor` is in the caller's currency, converted from the cached FX rates by the same
     function the charge captures. Send `X-Zinn-Currency` to choose.

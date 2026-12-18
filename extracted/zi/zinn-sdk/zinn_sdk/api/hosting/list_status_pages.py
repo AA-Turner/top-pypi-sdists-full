@@ -72,7 +72,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | StatusPageList]:
-    """The organisation's public status pages (Zinn® SEO zs-608).
+    """The organisation's public status pages (Zinn® SEO).
 
      Each page's settings — title, logo, favicon, colours, theme, timezone, language, which monitors show
     — its fallback address (`https://status.zinndigital.com/s/<slug>`) and its own address with the
@@ -105,7 +105,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | StatusPageList | None:
-    """The organisation's public status pages (Zinn® SEO zs-608).
+    """The organisation's public status pages (Zinn® SEO).
 
      Each page's settings — title, logo, favicon, colours, theme, timezone, language, which monitors show
     — its fallback address (`https://status.zinndigital.com/s/<slug>`) and its own address with the
@@ -133,7 +133,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | StatusPageList]:
-    """The organisation's public status pages (Zinn® SEO zs-608).
+    """The organisation's public status pages (Zinn® SEO).
 
      Each page's settings — title, logo, favicon, colours, theme, timezone, language, which monitors show
     — its fallback address (`https://status.zinndigital.com/s/<slug>`) and its own address with the
@@ -164,7 +164,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | StatusPageList | None:
-    """The organisation's public status pages (Zinn® SEO zs-608).
+    """The organisation's public status pages (Zinn® SEO).
 
      Each page's settings — title, logo, favicon, colours, theme, timezone, language, which monitors show
     — its fallback address (`https://status.zinndigital.com/s/<slug>`) and its own address with the

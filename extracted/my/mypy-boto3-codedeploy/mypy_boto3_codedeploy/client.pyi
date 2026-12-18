@@ -714,7 +714,8 @@ class CodeDeployClient(BaseClient):
         self, **kwargs: Unpack[StopDeploymentInputTypeDef]
     ) -> StopDeploymentOutputTypeDef:
         """
-        Attempts to stop an ongoing deployment.
+        Attempts to stop an ongoing deployment, or a deployment that is waiting to
+        start.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/codedeploy/client/stop_deployment.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_codedeploy/client/#stop_deployment)

@@ -17,7 +17,7 @@ T = TypeVar("T", bound="UpdateAdsGeoHoldoutSettingsResponse200")
 class UpdateAdsGeoHoldoutSettingsResponse200:
     """
     Attributes:
-        data (AdsGeoHoldoutSettings): The customer's geo hold-out thresholds (za-202); Recommended where never set.
+        data (AdsGeoHoldoutSettings): The customer's geo hold-out thresholds; Recommended where never set.
     """
 
     data: AdsGeoHoldoutSettings

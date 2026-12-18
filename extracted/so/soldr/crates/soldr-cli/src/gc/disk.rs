@@ -99,7 +99,7 @@ pub(crate) enum DiskCheckOutcome {
 /// `SOLDR_TEST_DISK_FREE_BYTES` so unit tests can drive every code
 /// path without touching the real filesystem.
 pub(crate) fn free_bytes_for(path: &Path) -> io::Result<u64> {
-    if let Some(raw) = std::env::var_os(TEST_DISK_FREE_BYTES_ENV_VAR) {
+    if let Some(raw) = crate::core::EnvKey::SoldrTestDiskFreeBytes.get_os() {
         let raw = raw.to_string_lossy();
         let steps: Vec<&str> = raw.split(',').map(str::trim).collect();
         let index = TEST_DISK_PROBE_INDEX.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -140,9 +140,10 @@ pub(crate) fn check_disk_or_warn_or_block(workdir: &Path) -> DiskCheckOutcome {
     if !auto_prune_enabled() {
         return DiskCheckOutcome::Disabled;
     }
-    let warn_gib = env_u64(WARN_FREE_GB_ENV_VAR).unwrap_or(DEFAULT_WARN_FREE_GB);
-    let block_gib =
-        env_u64(BLOCK_FREE_GB_ENV_VAR).unwrap_or_else(|| default_block_free_gb(on_ci()));
+    let warn_gib =
+        env_u64(crate::core::EnvKey::SoldrTargetWarnFreeGb).unwrap_or(DEFAULT_WARN_FREE_GB);
+    let block_gib = env_u64(crate::core::EnvKey::SoldrTargetBlockFreeGb)
+        .unwrap_or_else(|| default_block_free_gb(on_ci()));
 
     // Why: if the user inverts thresholds, prefer "block wins" so the
     // safety net is conservative rather than silently broken.
@@ -178,7 +179,7 @@ fn classify_outcome(free_bytes: u64, warn_gib: u64, block_gib: u64) -> DiskCheck
 }
 
 fn auto_prune_enabled() -> bool {
-    match std::env::var_os(AUTO_PRUNE_ENABLED_ENV_VAR) {
+    match crate::core::EnvKey::SoldrTargetAutoPruneEnabled.get_os() {
         None => true,
         Some(value) => {
             let s = value.to_string_lossy();
@@ -192,8 +193,8 @@ fn auto_prune_enabled() -> bool {
     }
 }
 
-fn env_u64(name: &str) -> Option<u64> {
-    let raw = std::env::var(name).ok()?;
+fn env_u64(name: crate::core::EnvKey) -> Option<u64> {
+    let raw = name.var().ok()?;
     raw.trim().parse::<u64>().ok()
 }
 
@@ -241,7 +242,7 @@ pub(crate) fn render_block_message(free_bytes: u64, threshold_gib: u64) -> Strin
 pub(crate) const TEST_RECLAIM_BYTES_ENV_VAR: &str = "SOLDR_TEST_RECLAIM_BYTES";
 
 fn reclaim_bytes(volume_path: &Path) -> u64 {
-    if let Some(raw) = std::env::var_os(TEST_RECLAIM_BYTES_ENV_VAR) {
+    if let Some(raw) = crate::core::EnvKey::SoldrTestReclaimBytes.get_os() {
         return raw.to_string_lossy().trim().parse::<u64>().unwrap_or(0);
     }
     crate::gc::auto::reclaim_target_dirs_for_block(volume_path)
@@ -362,34 +363,7 @@ mod tests {
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    struct EnvVarGuard {
-        key: &'static str,
-        previous: Option<std::ffi::OsString>,
-    }
-
-    impl EnvVarGuard {
-        fn set(key: &'static str, value: &str) -> Self {
-            let previous = std::env::var_os(key);
-            std::env::set_var(key, value);
-            Self { key, previous }
-        }
-
-        fn remove(key: &'static str) -> Self {
-            let previous = std::env::var_os(key);
-            std::env::remove_var(key);
-            Self { key, previous }
-        }
-    }
-
-    impl Drop for EnvVarGuard {
-        fn drop(&mut self) {
-            if let Some(value) = &self.previous {
-                std::env::set_var(self.key, value);
-            } else {
-                std::env::remove_var(self.key);
-            }
-        }
-    }
+    type EnvVarGuard = soldr_core::test_util::ScopedEnv;
 
     #[test]
     fn threshold_classifier_returns_ok_above_warn() {
@@ -450,8 +424,8 @@ mod tests {
         let _lock = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _disabled = EnvVarGuard::set(AUTO_PRUNE_ENABLED_ENV_VAR, "0");
-        let _free = EnvVarGuard::set(TEST_DISK_FREE_BYTES_ENV_VAR, "0");
+        let _disabled = EnvVarGuard::set(crate::core::EnvKey::SoldrTargetAutoPruneEnabled, "0");
+        let _free = EnvVarGuard::set(crate::core::EnvKey::SoldrTestDiskFreeBytes, "0");
         let outcome = check_disk_or_warn_or_block(std::path::Path::new("."));
         assert!(matches!(outcome, DiskCheckOutcome::Disabled));
     }
@@ -461,12 +435,12 @@ mod tests {
         let _lock = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _enabled = EnvVarGuard::remove(AUTO_PRUNE_ENABLED_ENV_VAR);
-        let _warn = EnvVarGuard::set(WARN_FREE_GB_ENV_VAR, "20");
-        let _block = EnvVarGuard::set(BLOCK_FREE_GB_ENV_VAR, "5");
+        let _enabled = EnvVarGuard::remove(crate::core::EnvKey::SoldrTargetAutoPruneEnabled);
+        let _warn = EnvVarGuard::set(crate::core::EnvKey::SoldrTargetWarnFreeGb, "20");
+        let _block = EnvVarGuard::set(crate::core::EnvKey::SoldrTargetBlockFreeGb, "5");
         let _free = EnvVarGuard::set(
-            TEST_DISK_FREE_BYTES_ENV_VAR,
-            &(15u64 * BYTES_PER_GIB).to_string(),
+            crate::core::EnvKey::SoldrTestDiskFreeBytes,
+            (15u64 * BYTES_PER_GIB).to_string(),
         );
         let outcome = check_disk_or_warn_or_block(std::path::Path::new("."));
         match outcome {
@@ -480,12 +454,12 @@ mod tests {
         let _lock = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _enabled = EnvVarGuard::remove(AUTO_PRUNE_ENABLED_ENV_VAR);
-        let _warn = EnvVarGuard::set(WARN_FREE_GB_ENV_VAR, "20");
-        let _block = EnvVarGuard::set(BLOCK_FREE_GB_ENV_VAR, "10");
+        let _enabled = EnvVarGuard::remove(crate::core::EnvKey::SoldrTargetAutoPruneEnabled);
+        let _warn = EnvVarGuard::set(crate::core::EnvKey::SoldrTargetWarnFreeGb, "20");
+        let _block = EnvVarGuard::set(crate::core::EnvKey::SoldrTargetBlockFreeGb, "10");
         let _free = EnvVarGuard::set(
-            TEST_DISK_FREE_BYTES_ENV_VAR,
-            &(3u64 * BYTES_PER_GIB).to_string(),
+            crate::core::EnvKey::SoldrTestDiskFreeBytes,
+            (3u64 * BYTES_PER_GIB).to_string(),
         );
         let outcome = check_disk_or_warn_or_block(std::path::Path::new("."));
         match outcome {
@@ -499,8 +473,8 @@ mod tests {
         let _lock = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _enabled = EnvVarGuard::remove(AUTO_PRUNE_ENABLED_ENV_VAR);
-        let _free = EnvVarGuard::set(TEST_DISK_FREE_BYTES_ENV_VAR, "error");
+        let _enabled = EnvVarGuard::remove(crate::core::EnvKey::SoldrTargetAutoPruneEnabled);
+        let _free = EnvVarGuard::set(crate::core::EnvKey::SoldrTestDiskFreeBytes, "error");
         let outcome = check_disk_or_warn_or_block(std::path::Path::new("."));
         assert!(matches!(outcome, DiskCheckOutcome::Disabled));
     }
@@ -510,14 +484,14 @@ mod tests {
         let _lock = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _enabled = EnvVarGuard::remove(AUTO_PRUNE_ENABLED_ENV_VAR);
+        let _enabled = EnvVarGuard::remove(crate::core::EnvKey::SoldrTargetAutoPruneEnabled);
         // warn=5, block=10 (inverted) — should collapse to a single
         // block-only check at 10 GiB.
-        let _warn = EnvVarGuard::set(WARN_FREE_GB_ENV_VAR, "5");
-        let _block = EnvVarGuard::set(BLOCK_FREE_GB_ENV_VAR, "10");
+        let _warn = EnvVarGuard::set(crate::core::EnvKey::SoldrTargetWarnFreeGb, "5");
+        let _block = EnvVarGuard::set(crate::core::EnvKey::SoldrTargetBlockFreeGb, "10");
         let _free = EnvVarGuard::set(
-            TEST_DISK_FREE_BYTES_ENV_VAR,
-            &(7u64 * BYTES_PER_GIB).to_string(),
+            crate::core::EnvKey::SoldrTestDiskFreeBytes,
+            (7u64 * BYTES_PER_GIB).to_string(),
         );
         let outcome = check_disk_or_warn_or_block(std::path::Path::new("."));
         assert!(matches!(outcome, DiskCheckOutcome::Block { .. }));
@@ -573,10 +547,13 @@ mod tests {
     /// as its re-probe and then silently asserts the wrong thing.
     fn block_then_reclaim(free_sequence: &str, reclaimed: u64) -> Option<String> {
         reset_test_disk_probe_cursor();
-        let _free = EnvVarGuard::set(TEST_DISK_FREE_BYTES_ENV_VAR, free_sequence);
-        let _reclaimed = EnvVarGuard::set(TEST_RECLAIM_BYTES_ENV_VAR, &reclaimed.to_string());
-        let _block = EnvVarGuard::set(BLOCK_FREE_GB_ENV_VAR, "5");
-        let _enabled = EnvVarGuard::remove(AUTO_PRUNE_ENABLED_ENV_VAR);
+        let _free = EnvVarGuard::set(crate::core::EnvKey::SoldrTestDiskFreeBytes, free_sequence);
+        let _reclaimed = EnvVarGuard::set(
+            crate::core::EnvKey::SoldrTestReclaimBytes,
+            reclaimed.to_string(),
+        );
+        let _block = EnvVarGuard::set(crate::core::EnvKey::SoldrTargetBlockFreeGb, "5");
+        let _enabled = EnvVarGuard::remove(crate::core::EnvKey::SoldrTargetAutoPruneEnabled);
         let path = std::path::Path::new(".");
         match check_disk_or_warn_or_block(path) {
             DiskCheckOutcome::Block {
@@ -644,8 +621,8 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reset_test_disk_probe_cursor();
         let _free = EnvVarGuard::set(
-            TEST_DISK_FREE_BYTES_ENV_VAR,
-            &(7 * BYTES_PER_GIB).to_string(),
+            crate::core::EnvKey::SoldrTestDiskFreeBytes,
+            (7 * BYTES_PER_GIB).to_string(),
         );
         let path = std::path::Path::new(".");
         for _ in 0..4 {
@@ -691,12 +668,12 @@ mod tests {
         let _lock = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _guard = EnvVarGuard::set("CI", "1");
+        let _guard = EnvVarGuard::set(crate::core::EnvKey::Ci, "1");
         assert!(on_ci(), "CI=1 must read as CI");
 
         // Falsy spellings still mean "not CI", as everywhere else in soldr.
         for falsy in ["0", "false", "no", "off"] {
-            let _falsy = EnvVarGuard::set("CI", falsy);
+            let _falsy = EnvVarGuard::set(crate::core::EnvKey::Ci, falsy);
             assert!(!on_ci(), "CI={falsy} must not read as CI");
         }
     }

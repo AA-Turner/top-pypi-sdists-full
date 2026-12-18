@@ -25,13 +25,13 @@ class EmailMarketingColdOverview:
         open_ (bool): Whether Cold Outreach may be used by the organisation.
         cap_ceiling (int): The highest daily cap a mailbox may be set to.
         mailboxes (int): How many mailboxes the organisation has connected.
-        leads (int): How many leads the organisation holds (the KPI header and set-up checklist, P5-023).
+        leads (int): How many leads the organisation holds (the KPI header and set-up checklist).
         oauth_modes (list[EmailMarketingColdOverviewOauthModesItem] | Unset): The sign-in modes offered now ("Sign in
             with Google / Microsoft"): switched on and with the provider's app in place. Empty means connect with an app
             password only.
-        trial (EmailMarketingColdOverviewTrialType0 | None | Unset): The running free 7-day Cold Outreach trial
-            (P7-271), or null when the organisation has none (a cold plan always wins over a trial). Past a limit the action
-            is refused with `refusal.campaigns.coldTrialLimit`; nothing is deleted when the trial ends.
+        trial (EmailMarketingColdOverviewTrialType0 | None | Unset): The running free 7-day Cold Outreach trial, or null
+            when the organisation has none (a cold plan always wins over a trial). Past a limit the action is refused with
+            `refusal.campaigns.coldTrialLimit`; nothing is deleted when the trial ends.
     """
 
     attestation: str

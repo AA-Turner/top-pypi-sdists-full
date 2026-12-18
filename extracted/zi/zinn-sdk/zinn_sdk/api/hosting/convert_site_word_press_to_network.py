@@ -99,10 +99,10 @@ def sync_detailed(
 ) -> Response[ConvertSiteWordPressToNetworkResponse201 | Error]:
     """Turn a single-site WordPress install into a multisite network.
 
-     Runs `wp core multisite-convert` on the site (ANS-060). The network uses SUBDIRECTORIES (sub-sites
-    at `/<slug>/`); any sub-site can then be given its own domain with `mapSiteWordPressNetworkSite`.
-    The existing site becomes sub-site 1 with its content, users and settings kept. The network's
-    rewrite rules are written by a site converge queued straight after. `422` when the site already is a
+     Runs `wp core multisite-convert` on the site. The network uses SUBDIRECTORIES (sub-sites at
+    `/<slug>/`); any sub-site can then be given its own domain with `mapSiteWordPressNetworkSite`. The
+    existing site becomes sub-site 1 with its content, users and settings kept. The network's rewrite
+    rules are written by a site converge queued straight after. `422` when the site already is a
     network.
 
     Args:
@@ -138,10 +138,10 @@ def sync(
 ) -> ConvertSiteWordPressToNetworkResponse201 | Error | None:
     """Turn a single-site WordPress install into a multisite network.
 
-     Runs `wp core multisite-convert` on the site (ANS-060). The network uses SUBDIRECTORIES (sub-sites
-    at `/<slug>/`); any sub-site can then be given its own domain with `mapSiteWordPressNetworkSite`.
-    The existing site becomes sub-site 1 with its content, users and settings kept. The network's
-    rewrite rules are written by a site converge queued straight after. `422` when the site already is a
+     Runs `wp core multisite-convert` on the site. The network uses SUBDIRECTORIES (sub-sites at
+    `/<slug>/`); any sub-site can then be given its own domain with `mapSiteWordPressNetworkSite`. The
+    existing site becomes sub-site 1 with its content, users and settings kept. The network's rewrite
+    rules are written by a site converge queued straight after. `422` when the site already is a
     network.
 
     Args:
@@ -172,10 +172,10 @@ async def asyncio_detailed(
 ) -> Response[ConvertSiteWordPressToNetworkResponse201 | Error]:
     """Turn a single-site WordPress install into a multisite network.
 
-     Runs `wp core multisite-convert` on the site (ANS-060). The network uses SUBDIRECTORIES (sub-sites
-    at `/<slug>/`); any sub-site can then be given its own domain with `mapSiteWordPressNetworkSite`.
-    The existing site becomes sub-site 1 with its content, users and settings kept. The network's
-    rewrite rules are written by a site converge queued straight after. `422` when the site already is a
+     Runs `wp core multisite-convert` on the site. The network uses SUBDIRECTORIES (sub-sites at
+    `/<slug>/`); any sub-site can then be given its own domain with `mapSiteWordPressNetworkSite`. The
+    existing site becomes sub-site 1 with its content, users and settings kept. The network's rewrite
+    rules are written by a site converge queued straight after. `422` when the site already is a
     network.
 
     Args:
@@ -209,10 +209,10 @@ async def asyncio(
 ) -> ConvertSiteWordPressToNetworkResponse201 | Error | None:
     """Turn a single-site WordPress install into a multisite network.
 
-     Runs `wp core multisite-convert` on the site (ANS-060). The network uses SUBDIRECTORIES (sub-sites
-    at `/<slug>/`); any sub-site can then be given its own domain with `mapSiteWordPressNetworkSite`.
-    The existing site becomes sub-site 1 with its content, users and settings kept. The network's
-    rewrite rules are written by a site converge queued straight after. `422` when the site already is a
+     Runs `wp core multisite-convert` on the site. The network uses SUBDIRECTORIES (sub-sites at
+    `/<slug>/`); any sub-site can then be given its own domain with `mapSiteWordPressNetworkSite`. The
+    existing site becomes sub-site 1 with its content, users and settings kept. The network's rewrite
+    rules are written by a site converge queued straight after. `422` when the site already is a
     network.
 
     Args:

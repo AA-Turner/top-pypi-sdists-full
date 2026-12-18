@@ -17,8 +17,8 @@ T = TypeVar("T", bound="AiCredentialCreate")
 class AiCredentialCreate:
     """
     Attributes:
-        provider (AiProviderCode): An LLM vendor a customer may bring their own key for. `xai` was added by W24-G on the
-            owner's 2026-08-20 instruction naming Grok alongside Claude and ChatGPT.
+        provider (AiProviderCode): An LLM vendor a customer may bring their own key for. `xai` was added by W24-G on our
+            decision naming Grok alongside Claude and ChatGPT.
         api_key (str): The key itself. Written straight to Vault and never returned.
         label (str | Unset):
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

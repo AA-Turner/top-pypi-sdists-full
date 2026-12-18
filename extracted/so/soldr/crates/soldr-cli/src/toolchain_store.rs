@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::core::SoldrPaths;
 
 pub(crate) use soldr_cache::toolchain_store::{
-    gc_unreferenced_objects, last_used, link_fresh, link_rustup_home, link_toolchain_dir, note_use,
-    record_use, store_root, unused_for, LinkStats,
+    gc_unreferenced_objects, home_used_within, last_used, link_fresh, link_rustup_home,
+    link_toolchain_dir, note_use, record_home_use, record_use, store_root, unused_for, LinkStats,
 };
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -108,13 +108,15 @@ pub(crate) fn run_toolchain_dedupe(
     } else {
         for entry in &report.homes {
             eprintln!(
-                "soldr toolchain dedupe: {}: {} files, {} deduplicated ({}), {} new objects, {} skipped",
+                "soldr toolchain dedupe: {}: {} files, {} deduplicated ({}), {} new objects, {} skipped, {} toolchains busy, {} rustup records made private",
                 entry.rustup_home.display(),
                 entry.stats.files,
                 entry.stats.deduplicated_files,
                 crate::cache_lib::target_registry::human_size(entry.stats.deduplicated_bytes),
                 entry.stats.new_objects,
-                entry.stats.skipped_files
+                entry.stats.skipped_files,
+                entry.stats.busy_toolchains,
+                entry.stats.detached_records
             );
         }
         eprintln!(

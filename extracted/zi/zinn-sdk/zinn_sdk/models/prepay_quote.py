@@ -26,18 +26,17 @@ class PrepayQuote:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             periods (int):
             interval (PrepayQuoteInterval):
-            unit_amount_minor (int): The captured per-period price in minor units (§2.8) — never re-derived from the
-                catalogue.
+            unit_amount_minor (int): The captured per-period price in minor units — never re-derived from the catalogue.
             total_amount_minor (int): Net of tax; tax is added on the order.
             currency (str):
             current_period_end (datetime.datetime):
             extends_to (datetime.datetime):
             max_periods (int): The most periods one payment may buy.
-            debt_amount_minor (int | Unset): a recorded debt — service already provided, brought back by staff while still
+            debt_amount_minor (int | Unset): A recorded debt — service already provided, brought back by staff while still
                 owed — that this order pays FIRST, net minor units. Included in `total_amount_minor`. 0 when none.
-            leaves_paypal (bool | Unset): P1-085: the subscription is billed by a PayPal agreement. Paying this prepayment
-                cancels that agreement at PayPal first (never two charge clocks), then adds the time; afterwards the plan renews
-                by invoice and can be switched back to PayPal on Billing.
+            leaves_paypal (bool | Unset): The subscription is billed by a PayPal agreement. Paying this prepayment cancels
+                that agreement at PayPal first (never two charge clocks), then adds the time; afterwards the plan renews by
+                invoice and can be switched back to PayPal on Billing.
     """
 
     subscription_id: UUID

@@ -103,10 +103,9 @@ def sync_detailed(
     (`product_line`, `org`) **or** the operation changes what a live site runs (`site_delete`,
     `plugin_remove`, `plugin_deactivate`, `plugin_activate`, `plugin_update`, `core_update`,
     `blueprint_apply`, `stack_apply`, `wp_auto_updates`, `featured_image_backfill`, `force_https`,
-    `canonical_www`, ...) at any size. `previewBulkJob` returns the exact phrase in
+    `canonical_www`,...) at any size. `previewBulkJob` returns the exact phrase in
     `confirmation_phrase`. It names the act and the number of sites the job will act on (`DELETE 2
-    SITES`, `UPDATE WORDPRESS ON 14 SITES`); the old constant `APPLY TO ALL MATCHING SITES` is refused
-    (P3-148).
+    SITES`, `UPDATE WORDPRESS ON 14 SITES`); the old constant `APPLY TO ALL MATCHING SITES` is refused.
 
     ⛔ All the selected sites must belong to **one** organization. A mixed selection is a `422` naming
     the problem rather than a job whose owner is a guess.
@@ -117,10 +116,10 @@ def sync_detailed(
     resolves to no WordPress site at all is a `422` with `refusal.bulk.selectionNoWordPress`. A wider
     selector mixing both is accepted and only its WordPress sites are enrolled.
 
-    ⭐ Blast-radius controls (P3-150). **No double submit:** a repeat with the same `Idempotency-Key`
-    replays the first answer (the same job, `202`) and a concurrent duplicate is a `409` while the first
-    is in flight; the dashboard sends one key per confirmed submit. **One change at a time per site:** a
-    site another job or a single-site action is changing at that moment is left alone and reported as
+    ⭐ Blast-radius controls. **No double submit:** a repeat with the same `Idempotency-Key` replays the
+    first answer (the same job, `202`) and a concurrent duplicate is a `409` while the first is in
+    flight; the dashboard sends one key per confirmed submit. **One change at a time per site:** a site
+    another job or a single-site action is changing at that moment is left alone and reported as
     `skipped` / `site_busy` (retryable: "Try again" runs it); the single-site actions answer `409`
     `refusal.site.busyAnotherChange` the same way. **Per-org concurrency:** at most two of an
     organization's jobs run at once; a further job is accepted and waits (`waiting_for_slot: true`),
@@ -175,10 +174,9 @@ def sync(
     (`product_line`, `org`) **or** the operation changes what a live site runs (`site_delete`,
     `plugin_remove`, `plugin_deactivate`, `plugin_activate`, `plugin_update`, `core_update`,
     `blueprint_apply`, `stack_apply`, `wp_auto_updates`, `featured_image_backfill`, `force_https`,
-    `canonical_www`, ...) at any size. `previewBulkJob` returns the exact phrase in
+    `canonical_www`,...) at any size. `previewBulkJob` returns the exact phrase in
     `confirmation_phrase`. It names the act and the number of sites the job will act on (`DELETE 2
-    SITES`, `UPDATE WORDPRESS ON 14 SITES`); the old constant `APPLY TO ALL MATCHING SITES` is refused
-    (P3-148).
+    SITES`, `UPDATE WORDPRESS ON 14 SITES`); the old constant `APPLY TO ALL MATCHING SITES` is refused.
 
     ⛔ All the selected sites must belong to **one** organization. A mixed selection is a `422` naming
     the problem rather than a job whose owner is a guess.
@@ -189,10 +187,10 @@ def sync(
     resolves to no WordPress site at all is a `422` with `refusal.bulk.selectionNoWordPress`. A wider
     selector mixing both is accepted and only its WordPress sites are enrolled.
 
-    ⭐ Blast-radius controls (P3-150). **No double submit:** a repeat with the same `Idempotency-Key`
-    replays the first answer (the same job, `202`) and a concurrent duplicate is a `409` while the first
-    is in flight; the dashboard sends one key per confirmed submit. **One change at a time per site:** a
-    site another job or a single-site action is changing at that moment is left alone and reported as
+    ⭐ Blast-radius controls. **No double submit:** a repeat with the same `Idempotency-Key` replays the
+    first answer (the same job, `202`) and a concurrent duplicate is a `409` while the first is in
+    flight; the dashboard sends one key per confirmed submit. **One change at a time per site:** a site
+    another job or a single-site action is changing at that moment is left alone and reported as
     `skipped` / `site_busy` (retryable: "Try again" runs it); the single-site actions answer `409`
     `refusal.site.busyAnotherChange` the same way. **Per-org concurrency:** at most two of an
     organization's jobs run at once; a further job is accepted and waits (`waiting_for_slot: true`),
@@ -242,10 +240,9 @@ async def asyncio_detailed(
     (`product_line`, `org`) **or** the operation changes what a live site runs (`site_delete`,
     `plugin_remove`, `plugin_deactivate`, `plugin_activate`, `plugin_update`, `core_update`,
     `blueprint_apply`, `stack_apply`, `wp_auto_updates`, `featured_image_backfill`, `force_https`,
-    `canonical_www`, ...) at any size. `previewBulkJob` returns the exact phrase in
+    `canonical_www`,...) at any size. `previewBulkJob` returns the exact phrase in
     `confirmation_phrase`. It names the act and the number of sites the job will act on (`DELETE 2
-    SITES`, `UPDATE WORDPRESS ON 14 SITES`); the old constant `APPLY TO ALL MATCHING SITES` is refused
-    (P3-148).
+    SITES`, `UPDATE WORDPRESS ON 14 SITES`); the old constant `APPLY TO ALL MATCHING SITES` is refused.
 
     ⛔ All the selected sites must belong to **one** organization. A mixed selection is a `422` naming
     the problem rather than a job whose owner is a guess.
@@ -256,10 +253,10 @@ async def asyncio_detailed(
     resolves to no WordPress site at all is a `422` with `refusal.bulk.selectionNoWordPress`. A wider
     selector mixing both is accepted and only its WordPress sites are enrolled.
 
-    ⭐ Blast-radius controls (P3-150). **No double submit:** a repeat with the same `Idempotency-Key`
-    replays the first answer (the same job, `202`) and a concurrent duplicate is a `409` while the first
-    is in flight; the dashboard sends one key per confirmed submit. **One change at a time per site:** a
-    site another job or a single-site action is changing at that moment is left alone and reported as
+    ⭐ Blast-radius controls. **No double submit:** a repeat with the same `Idempotency-Key` replays the
+    first answer (the same job, `202`) and a concurrent duplicate is a `409` while the first is in
+    flight; the dashboard sends one key per confirmed submit. **One change at a time per site:** a site
+    another job or a single-site action is changing at that moment is left alone and reported as
     `skipped` / `site_busy` (retryable: "Try again" runs it); the single-site actions answer `409`
     `refusal.site.busyAnotherChange` the same way. **Per-org concurrency:** at most two of an
     organization's jobs run at once; a further job is accepted and waits (`waiting_for_slot: true`),
@@ -312,10 +309,9 @@ async def asyncio(
     (`product_line`, `org`) **or** the operation changes what a live site runs (`site_delete`,
     `plugin_remove`, `plugin_deactivate`, `plugin_activate`, `plugin_update`, `core_update`,
     `blueprint_apply`, `stack_apply`, `wp_auto_updates`, `featured_image_backfill`, `force_https`,
-    `canonical_www`, ...) at any size. `previewBulkJob` returns the exact phrase in
+    `canonical_www`,...) at any size. `previewBulkJob` returns the exact phrase in
     `confirmation_phrase`. It names the act and the number of sites the job will act on (`DELETE 2
-    SITES`, `UPDATE WORDPRESS ON 14 SITES`); the old constant `APPLY TO ALL MATCHING SITES` is refused
-    (P3-148).
+    SITES`, `UPDATE WORDPRESS ON 14 SITES`); the old constant `APPLY TO ALL MATCHING SITES` is refused.
 
     ⛔ All the selected sites must belong to **one** organization. A mixed selection is a `422` naming
     the problem rather than a job whose owner is a guess.
@@ -326,10 +322,10 @@ async def asyncio(
     resolves to no WordPress site at all is a `422` with `refusal.bulk.selectionNoWordPress`. A wider
     selector mixing both is accepted and only its WordPress sites are enrolled.
 
-    ⭐ Blast-radius controls (P3-150). **No double submit:** a repeat with the same `Idempotency-Key`
-    replays the first answer (the same job, `202`) and a concurrent duplicate is a `409` while the first
-    is in flight; the dashboard sends one key per confirmed submit. **One change at a time per site:** a
-    site another job or a single-site action is changing at that moment is left alone and reported as
+    ⭐ Blast-radius controls. **No double submit:** a repeat with the same `Idempotency-Key` replays the
+    first answer (the same job, `202`) and a concurrent duplicate is a `409` while the first is in
+    flight; the dashboard sends one key per confirmed submit. **One change at a time per site:** a site
+    another job or a single-site action is changing at that moment is left alone and reported as
     `skipped` / `site_busy` (retryable: "Try again" runs it); the single-site actions answer `409`
     `refusal.site.busyAnotherChange` the same way. **Per-org concurrency:** at most two of an
     organization's jobs run at once; a further job is accepted and waits (`waiting_for_slot: true`),

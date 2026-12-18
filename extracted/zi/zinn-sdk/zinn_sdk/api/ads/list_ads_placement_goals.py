@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsPlacementGoalsResponse200]:
-    """Every top-of-page goal, measured, diagnosed and priced (za-187).
+    """Every top-of-page goal, measured, diagnosed and priced.
 
      Gated on `ads.view`. One row per campaign with a top-of-page goal — its main keywords, the target
     share of the top (`top`) or absolute top (`absolute_top`) of the page, the max CPC and daily budget
@@ -115,7 +115,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsPlacementGoalsResponse200 | None:
-    """Every top-of-page goal, measured, diagnosed and priced (za-187).
+    """Every top-of-page goal, measured, diagnosed and priced.
 
      Gated on `ads.view`. One row per campaign with a top-of-page goal — its main keywords, the target
     share of the top (`top`) or absolute top (`absolute_top`) of the page, the max CPC and daily budget
@@ -149,7 +149,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsPlacementGoalsResponse200]:
-    """Every top-of-page goal, measured, diagnosed and priced (za-187).
+    """Every top-of-page goal, measured, diagnosed and priced.
 
      Gated on `ads.view`. One row per campaign with a top-of-page goal — its main keywords, the target
     share of the top (`top`) or absolute top (`absolute_top`) of the page, the max CPC and daily budget
@@ -186,7 +186,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsPlacementGoalsResponse200 | None:
-    """Every top-of-page goal, measured, diagnosed and priced (za-187).
+    """Every top-of-page goal, measured, diagnosed and priced.
 
      Gated on `ads.view`. One row per campaign with a top-of-page goal — its main keywords, the target
     share of the top (`top`) or absolute top (`absolute_top`) of the page, the max CPC and daily budget

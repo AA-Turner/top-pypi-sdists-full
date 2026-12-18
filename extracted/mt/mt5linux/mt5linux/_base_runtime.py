@@ -225,7 +225,8 @@ class Runtime(ABC):
         if not self.is_docker:
             return
 
-        published_port = self._get_published_port(name, 5901)
+        # Get the published WebSocket port (container 6080), not VNC port (5901)
+        published_port = self._get_published_port(name, 6080)
         if published_port is not None:
             self._vnc_port = published_port
         if self._vnc_port is None:
@@ -381,7 +382,6 @@ class Runtime(ABC):
             env_vars.append(f"MT5_SERVER={mt5_server}")
         if vnc_password:
             env_vars.append(f"UI_PASSWORD={vnc_password}")
-        env_vars.append(f"NOVNC_PORT={novnc_port}")
 
         ports = {
             f"{novnc_port}:8080": None,

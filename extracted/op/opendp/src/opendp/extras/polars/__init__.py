@@ -16,10 +16,7 @@ The members of this module will then be accessible at ``dp.polars``.
 
 from __future__ import annotations
 
-import os
-
 from dataclasses import asdict, dataclass, field, replace
-from deprecated import deprecated
 from typing import cast, Any, Literal, Mapping, Optional, Sequence, Union, TYPE_CHECKING
 from warnings import warn
 
@@ -38,7 +35,6 @@ from opendp.extras.mbi import ContingencyTable, make_contingency_table, AIM, Alg
 from opendp.measurements import make_private_lazyframe
 from opendp.mod import (
     binary_search,
-    binary_search_chain,
     ChangeOneIdDistance,
     Domain,
     FrameDistance,
@@ -57,19 +53,15 @@ if TYPE_CHECKING:  # pragma: no cover
 _KEY_SIZE_THRESHOLD_MB = 2**10
 
 
-def _get_opendp_polars_lib_path():
-    return os.environ.get("OPENDP_POLARS_LIB_PATH", lib_path)
-
-
 def _resolve_signed(signed: bool | None) -> bool:
     if signed is None:
         warn(
-            "The default value is currently signed=False, and counts are clamped at zero, "
-            "consistent with past releases, but the default will be changing to signed=True. ",
+            "The default value is now signed=True, and counts may be negative. "
+            "In future releases this warning will be dropped.",
             FutureWarning,
             stacklevel=3,
         )
-        return False
+        return True
     if not isinstance(signed, bool):
         raise TypeError("signed must be a bool or None")
     return signed
@@ -98,7 +90,7 @@ class DPExpr(object):
     See the full example there for more information.
 
     In addition to the DP-specific methods here, many Polars ``Expr`` methods are also supported,
-    and are documented in the :ref:`API User Guide <expression-index>`.
+    and are documented in the :ref:`User Guide <expression-index>`.
 
     This class is typically not used directly by users:
     Instead its methods are registered under the ``dp`` namespace of Polars expressions.
@@ -110,6 +102,23 @@ class DPExpr(object):
 
     def __init__(self, expr):
         self.expr = expr
+
+    def permute(self):
+        """Return a uniformly random permutation of this expression's rows.
+
+        Randomness is cryptographically secure.
+        This operation materializes its input and an O(n) index buffer.
+        """
+        from polars.plugins import register_plugin_function  # type: ignore[import-not-found]
+
+        return register_plugin_function(
+            plugin_path=lib_path.resolve(),
+            use_abs_path=True,
+            function_name="permute_plugin",
+            args=(self.expr,),
+            is_elementwise=False,
+            changes_length=False,
+        )
 
     def noise(
         self,
@@ -148,37 +157,11 @@ class DPExpr(object):
         from polars.plugins import register_plugin_function  # type: ignore[import-not-found]
 
         return register_plugin_function(
-            plugin_path=_get_opendp_polars_lib_path(),
+            plugin_path=lib_path,
             function_name="noise",
             args=(self.expr, scale),
             is_elementwise=True,
         )
-
-    @deprecated(
-        version="0.14.1",
-        reason="Use .noise instead. This will now apply gaussian noise if your privacy definition is zCDP.",
-    )
-    def laplace(self, scale: float | None = None):
-        """Add Laplace noise to the expression.
-
-        If scale is None it is filled by ``global_scale`` in :py:func:`~opendp.measurements.make_private_lazyframe`.
-
-        :param scale: Noise scale parameter for the Laplace distribution. ``scale == standard_deviation / sqrt(2)``
-        """
-        return self.noise(scale=scale)
-
-    @deprecated(
-        version="0.14.1",
-        reason="Use .noise instead. This will now apply laplace noise if your privacy definition is pure-DP.",
-    )
-    def gaussian(self, scale: float | None = None):
-        """Add Gaussian noise to the expression.
-
-        If scale is None it is filled by ``global_scale`` in :py:func:`~opendp.measurements.make_private_lazyframe`.
-
-        :param scale: Noise scale parameter for the Gaussian distribution. ``scale == standard_deviation``
-        """
-        return self.noise(scale=scale)
 
     def len(self, scale: float | None = None, signed: bool | None = None):
         """Compute a differentially private estimate of the number of elements in `self`, including null values.
@@ -226,7 +209,7 @@ class DPExpr(object):
 
         signed = _resolve_signed(signed)
         return register_plugin_function(
-            plugin_path=_get_opendp_polars_lib_path(),
+            plugin_path=lib_path,
             function_name="dp_len",
             args=(self.expr, scale, signed),
             returns_scalar=True,
@@ -276,7 +259,7 @@ class DPExpr(object):
         from polars.plugins import register_plugin_function  # type: ignore[import-not-found]
 
         return register_plugin_function(
-            plugin_path=_get_opendp_polars_lib_path(),
+            plugin_path=lib_path,
             function_name="dp_count",
             args=(self.expr, scale, _resolve_signed(signed)),
             returns_scalar=True,
@@ -330,7 +313,7 @@ class DPExpr(object):
         from polars.plugins import register_plugin_function  # type: ignore[import-not-found]
 
         return register_plugin_function(
-            plugin_path=_get_opendp_polars_lib_path(),
+            plugin_path=lib_path,
             function_name="dp_null_count",
             args=(self.expr, scale, _resolve_signed(signed)),
             returns_scalar=True,
@@ -380,7 +363,7 @@ class DPExpr(object):
         from polars.plugins import register_plugin_function  # type: ignore[import-not-found]
 
         return register_plugin_function(
-            plugin_path=_get_opendp_polars_lib_path(),
+            plugin_path=lib_path,
             function_name="dp_n_unique",
             args=(self.expr, scale, _resolve_signed(signed)),
             returns_scalar=True,
@@ -427,7 +410,7 @@ class DPExpr(object):
         from polars import lit  # type: ignore[import-not-found]
 
         return register_plugin_function(
-            plugin_path=_get_opendp_polars_lib_path(),
+            plugin_path=lib_path,
             function_name="dp_sum",
             args=(self.expr, lit(bounds[0]), lit(bounds[1]), scale),
             returns_scalar=True,
@@ -481,7 +464,7 @@ class DPExpr(object):
             )
 
         return register_plugin_function(
-            plugin_path=_get_opendp_polars_lib_path(),
+            plugin_path=lib_path,
             function_name="dp_mean",
             args=(self.expr, lit(bounds[0]), lit(bounds[1]), scale),
             returns_scalar=True,
@@ -528,7 +511,7 @@ class DPExpr(object):
         from polars import lit, Series  # type: ignore[import-not-found]
 
         return register_plugin_function(
-            plugin_path=_get_opendp_polars_lib_path(),
+            plugin_path=lib_path,
             function_name="dp_quantile",
             args=(self.expr, lit(alpha), lit(Series(candidates)), scale),
             returns_scalar=True,
@@ -573,7 +556,7 @@ class DPExpr(object):
         from polars import lit, Series  # type: ignore[import-not-found]
 
         return register_plugin_function(
-            plugin_path=_get_opendp_polars_lib_path(),
+            plugin_path=lib_path,
             function_name="dp_median",
             args=(self.expr, lit(Series(candidates)), scale),
             returns_scalar=True,
@@ -626,7 +609,7 @@ def dp_len(scale: float | None = None, signed: bool | None = None):
     from polars.plugins import register_plugin_function  # type: ignore[import-not-found]
 
     return register_plugin_function(
-        plugin_path=_get_opendp_polars_lib_path(),
+        plugin_path=lib_path,
         function_name="dp_frame_len",
         args=(scale, _resolve_signed(signed)),
         returns_scalar=True,
@@ -645,11 +628,25 @@ class OnceFrame(object):
     def __init__(self, queryable):
         self.queryable = queryable
 
+    def _take_lazy(self):
+        """Internal: extract the plan and exhaust this OnceFrame.
+
+        Does not require "honest-but-curious", but callers must follow the
+        privacy requirements documented in :meth:`lazy`.
+        """
+        from opendp._data import _onceframe_take_lazy
+
+        return _onceframe_take_lazy(self.queryable)
+
     def collect(self):
         """Collects a DataFrame from a OnceFrame, exhausting the OnceFrame."""
-        from opendp._data import onceframe_collect
+        from opendp._data import _shuffle_dataframe
 
-        return onceframe_collect(self.queryable)
+        return _shuffle_dataframe(
+            self._take_lazy().collect(
+                optimizations=pl.QueryOptFlags(comm_subexpr_elim=False)
+            )
+        )
 
     def lazy(self):
         """Extracts a ``LazyFrame`` from a ``OnceFrame``,
@@ -662,6 +659,8 @@ class OnceFrame(object):
 
         1. The LazyFrame (compute plan) is only ever executed once.
         2. The analyst does not observe ordering of rows in the output.
+        3. Polars common-subexpression elimination is disabled during collection,
+           for example with ``pl.QueryOptFlags(comm_subexpr_elim=False)``.
 
         To ensure that row ordering is not observed:
 
@@ -734,25 +733,17 @@ _LAZY_EXECUTION_METHODS = {
 
 @dataclass
 class SortBy:
-    """Configuration for ``keep`` in :py:meth:`LazyFrameQuery.truncate_per_group`.
+    """Priority ordering for :py:meth:`LazyFrameQuery.truncate_per_group`.
 
-    Follows the arguments in Polars' ``sort_by`` method.
+    Rows are sorted by these keys using Polars' native struct ranking,
+    with cryptographically random tie-breaking.
     """
 
     by: Any
     """Column(s) to sort by. Accepts expression input. Strings are parsed as column names."""
 
-    descending: bool | Sequence[bool] = False
-    """Sort in descending order. When sorting by multiple columns, can be specified per column by passing a sequence of booleans."""
-
-    nulls_last: bool | Sequence[bool] = False
-    """Place null values last; can specify a single boolean applying to all columns or a sequence of booleans for per-column control."""
-
-    multithreaded: bool = True
-    """Sort using multiple threads."""
-
-    maintain_order: bool = False
-    """Whether the order should be maintained if elements are equal."""
+    descending: bool = False
+    """Sort all keys in descending order when True."""
 
 
 class LazyFrameQuery:
@@ -791,7 +782,54 @@ class LazyFrameQuery:
         self._query = query
         # do not initialize super() because inheritance is only used to mimic the API surface
 
+    def deserialize(
+        self,
+        serialized_plan: bytes,
+        trusted: bool = False,
+    ) -> LazyFrameQuery:
+        """Deserialize a binary Polars plan into this query.
+
+        Discards the current query plan, and returns a new query without modifying this one.
+
+        When ``trusted=False``, OpenDP does the following before Polars loads the plan:
+
+        * rejects Python callbacks, pickled plugin arguments, and unrecognized FFI plugins
+        * rebinds supported DP plugins to the locally loaded OpenDP library
+        * rejects I/O operations, including data-source scans and output sinks
+
+        DP plugins are also rebound when ``trusted=True``.
+
+        :param serialized_plan: The bytes returned by ``query.serialize()``
+        :param trusted: Set to True only for trusted plans.
+        """
+        import io
+        from pathlib import Path
+
+        if not isinstance(serialized_plan, (bytes, bytearray, memoryview)):
+            raise TypeError("serialized_plan must be binary Polars plan bytes")
+
+        # Snapshot mutable inputs so the loader observes the validated bytes.
+        serialized_plan = bytes(serialized_plan)
+        from opendp._data import sanitize_polars_plan
+
+        trusted_lib = str(Path(lib_path).resolve(strict=True))
+        serialized_plan = sanitize_polars_plan(serialized_plan, trusted_lib, trusted)
+
+        plan = import_optional_dependency("polars").LazyFrame.deserialize(
+            io.BytesIO(serialized_plan)
+        )
+        return LazyFrameQuery(plan, object.__getattribute__(self, "_query"))
+
     def __getattribute__(self, name):
+        # The Polars classmethod is unsafe for untrusted input. Always use our
+        # preflight-aware instance method, not the forwarded Polars method.
+        if name == "deserialize":
+            return object.__getattribute__(self, name)
+        if name == "__setstate__":
+            raise AttributeError(
+                "Use LazyFrameQuery.deserialize() to load a Polars plan"
+            )
+
         # Re-route all possible attribute access to self.polars_plan.
         # __getattribute__ is necessary because __getattr__ cannot intercept calls to inherited methods
 
@@ -886,7 +924,9 @@ class LazyFrameQuery:
         """
         Start a group-by operation.
 
-        OpenDP currently requires that grouping keys be simple column expressions.
+        OpenDP requires grouping keys to be stable row-by-row expressions.
+        Bounds and margins are matched against the stabilized grouping expressions.
+        Floating-point keys must be cast to a non-floating-point type.
         """
         ...
 
@@ -971,14 +1011,16 @@ class LazyFrameQuery:
         self,
         k: int,
         by: list[Any] | None = None,
-        keep: Literal["sample", "first", "last"] | SortBy = "sample",
+        keep: Literal["sample"] | SortBy = "sample",
     ) -> LazyFrameQuery:
         """
         Limit the number of contributed rows per group.
 
         :param k: the number of rows to keep for each identifier and group
         :param by: optional, additional columns to group by
-        :param keep: which rows to keep for each identifier in each group
+        :param keep: ``"sample"`` selects rows uniformly at random.
+            ``SortBy(...)`` selects rows by priority, breaking ties uniformly
+            at random.
         """
         input_metric = self._query._chain[1]
 
@@ -992,20 +1034,34 @@ class LazyFrameQuery:
         if not isinstance(input_metric, (SymmetricIdDistance, ChangeOneIdDistance)):
             raise ValueError("truncation is only valid when identifier is defined")
 
+        indices = pl.int_range(pl.len())
         if keep == "sample":
-            indexes = pl.int_range(pl.len()).shuffle()
-        elif keep == "first":
-            indexes = pl.int_range(pl.len())
-        elif keep == "last":
-            indexes = pl.int_range(pl.len()).reverse()
+            ranks = indices.dp.permute()
+            predicate = ranks.over(input_metric.identifier, *by or []) < k
         elif isinstance(keep, SortBy):
-            indexes = pl.int_range(pl.len()).sort_by(**asdict(keep))
+            keys = [keep.by] if isinstance(keep.by, (str, pl.Expr)) else list(keep.by)
+            if not isinstance(keep.descending, bool):
+                raise ValueError(
+                    "Mixed descending directions are no longer directly supported, "
+                    "but can be re-added if needed."
+                )
+            # Struct ranking uses Polars' native null ordering. The trusted
+            # permutation breaks ties uniformly.
+            fields = [
+                (pl.col(key) if isinstance(key, str) else key).alias(
+                    f"__opendp_sort_{i}"
+                )
+                for i, key in enumerate(keys)
+            ]
+            ranks = pl.struct(
+                *fields,
+                indices.dp.permute().alias("__opendp_tie"),
+            ).rank("ordinal", descending=keep.descending)
+            predicate = ranks.over(input_metric.identifier, *by or []) <= k
         else:
-            raise ValueError(
-                "keep must be 'sample', 'first', 'last' or SortBy"
-            )  # pragma: no cover
+            raise ValueError("keep must be 'sample' or SortBy(...)")
 
-        return self.filter(indexes.over(input_metric.identifier, *by or []) < k)
+        return self.filter(predicate)
 
     def truncate_num_groups(
         self,
@@ -1018,7 +1074,7 @@ class LazyFrameQuery:
 
         :param k: the number of groups to keep for each identifier
         :param by: when grouped by these grouping columns
-        :param keep: which groups to keep for each identifier
+        :param keep: how to order group keys. "sample" uses a deterministic hash priority
         """
         input_metric = self._query._chain[1]
 
@@ -1034,7 +1090,10 @@ class LazyFrameQuery:
 
         struct = pl.struct(*by)
         if keep == "sample":
-            ranks = pl.struct(struct.hash(), struct).rank("dense")
+            ranks = pl.struct(
+                struct.hash().alias("__opendp_hash"),
+                struct.alias("__opendp_key"),
+            ).rank("dense")
         elif keep == "first":
             ranks = struct.rank("dense", descending=False)
         elif keep == "last":
@@ -1044,7 +1103,7 @@ class LazyFrameQuery:
                 "keep must be 'sample', 'first' or 'last'"
             )  # pragma: no cover
 
-        return self.filter(ranks.over(input_metric.identifier) < k)
+        return self.filter(ranks.over(input_metric.identifier) <= k)
 
     def resolve(self) -> Measurement:
         """Resolve the query into a measurement."""
@@ -1079,7 +1138,10 @@ class LazyFrameQuery:
             # search for a scale parameter. Solve for epsilon first,
             # setting threshold to u32::MAX so as not to interfere with the search for a suitable scale parameter
             scale = binary_search(
-                lambda s: _make(s, threshold=2**32 - 1).map(d_in)[0] < d_out[0],  # type: ignore[index]
+                lambda s: (
+                    s > 0 and _make(s, threshold=2**32 - 1).map(d_in)[0] < d_out[0]
+                ),  # type: ignore[index]
+                bounds=(0.0, None),
                 T=float,
             )
 
@@ -1100,7 +1162,13 @@ class LazyFrameQuery:
 
         # when no delta parameter is involved,
         # finding a suitable measurement just comes down to finding scale
-        return binary_search_chain(_make, d_in, d_out, T=float)
+        # A zero scale can make the privacy map fail instead of returning infinity.
+        scale = binary_search(
+            lambda s: s > 0 and _make(s).check(d_in, d_out),
+            bounds=(0.0, None),
+            T=float,
+        )
+        return _make(scale)
 
     def release(self) -> OnceFrame:
         """Release the query. The query must be part of a context."""
@@ -1182,6 +1250,11 @@ class LazyFrameQuery:
         :param cuts: dictionary of column names and bin edges for numerical columns
         :param table: ContingencyTable from prior release
         :param algorithm: configuration for internal estimation algorithm
+
+        # Why honest-but-curious?
+        Custom algorithms must return valid Measurements.
+        Reused tables must derive only from DP releases and public information.
+        Custom callbacks must not access external private data or have observable side effects.
         """
         from .contingency_table import ContingencyTableQuery
 
@@ -1264,7 +1337,7 @@ class Margin:
     Some operations (for instance, for float sums) will error if `max_length` is not provided.
     This is used to resolve issues raised in the paper
     `Widespread Underestimation of Sensitivity in Differentially Private Libraries and How to Fix It <https://arxiv.org/pdf/2207.10635.pdf>`_.
-    
+
     If you don't know how many records are in the data, you can specify a very loose upper bound,
     for example, the size of the total population you are sampling from.
     """
@@ -1274,7 +1347,7 @@ class Margin:
 
     invariant: Literal["keys"] | Literal["lengths"] | None = None
     """Identifies properties of grouped data that are considered invariant.
-    
+
     * ``"keys"`` designates that keys are not protected
     * ``"lengths"`` designates that both keys and group lengths are not protected
 
@@ -1282,72 +1355,6 @@ class Margin:
     `Formal Privacy Guarantees with Invariant Statistics <https://arxiv.org/abs/2410.17468>`_,
     when invariants are set, the effective privacy guarantees of the library are weaker than advertised.
     """
-
-    @property
-    @deprecated(version="0.13.0", reason="Use max_length instead.")
-    def max_partition_length(self):
-        return self.max_length  # pragma: no cover
-
-    @max_partition_length.setter
-    @deprecated(reason="Use max_length instead.")
-    def max_partition_length(self, value):
-        self.max_length = value  # pragma: no cover
-
-    @property
-    @deprecated(
-        version="0.13.0",
-        reason="Use max_groups instead. This was renamed to be consistent with Polars terminology.",
-    )
-    def max_num_partitions(self):
-        return self.max_groups  # pragma: no cover
-
-    @max_num_partitions.setter
-    @deprecated(
-        version="0.13.0",
-        reason="Use max_groups instead. This was renamed to be consistent with Polars terminology.",
-    )
-    def max_num_partitions(self, value):
-        self.max_groups = value  # pragma: no cover
-
-    @property
-    @deprecated(
-        version="0.13.0",
-        reason='Use invariant instead. This was renamed because invariants are not "public information". Invariants are "unprotected information".',
-    )
-    def public_info(self):
-        return self.invariant  # pragma: no cover
-
-    @public_info.setter
-    @deprecated(
-        version="0.13.0",
-        reason='Use invariant instead. This was renamed because invariants are not "public information". Invariants are "unprotected information".',
-    )
-    def public_info(self, value):
-        self.invariant = value  # pragma: no cover
-
-    @property
-    def max_partition_contributions(self):
-        raise NotImplementedError(
-            "max_partition_contributions has been moved. Use `dp.unit_of(contributions=[dp.polars.Bound(per_group=...)])` instead."
-        )  # pragma: no cover
-
-    @max_partition_contributions.setter
-    def max_partition_contributions(self, value):
-        raise NotImplementedError(
-            "max_partition_contributions has been moved. Use `dp.unit_of(contributions=[dp.polars.Bound(per_group=...)])` instead."
-        )  # pragma: no cover
-
-    @property
-    def max_influenced_partitions(self):
-        raise NotImplementedError(
-            "max_influenced_partitions has been moved. Use `dp.unit_of(contributions=[dp.polars.Bound(num_groups=...)])` instead."
-        )  # pragma: no cover
-
-    @max_influenced_partitions.setter
-    def max_influenced_partitions(self, value):
-        raise NotImplementedError(
-            "max_influenced_partitions has been moved. Use `dp.unit_of(contributions=[dp.polars.Bound(num_groups=...)])` instead."
-        )  # pragma: no cover
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, Margin):
@@ -1380,7 +1387,7 @@ class Bound(object):
 
     per_group: int | None = None
     """The greatest number of records an individual may contribute to any one group.
-    
+
     This can significantly reduce the sensitivity of grouped queries under zero-Concentrated DP.
     """
 

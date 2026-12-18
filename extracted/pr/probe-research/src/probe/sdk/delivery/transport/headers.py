@@ -11,11 +11,12 @@ import os
 from typing import Any
 
 from probe.foundation.compat.compat import StrEnum
+from probe.foundation.safe_warn import safe_warn
 from probe.sdk import errors, routes, session_marker
 from probe.sdk.settings import workspace_limit as _workspace_limit
 from probe.sdk.settings.settings import DAEMON_SHELL_CONFIG
 
-from ....foundation.request_identity.request_identity import device_headers
+from ....foundation.request_identity.request_identity import device_headers  # noqa: F401 -- the front door re-exports it
 from ....foundation.request_identity.surface import Surface
 from ...agent_session import (
     AGENT_HEADER,
@@ -141,12 +142,13 @@ def _device_headers_for(surface: str) -> dict[str, str]:
     identity (supported), not an error worth failing a research write."""
     if surface not in _DEVICE_REPORTING_SURFACES:
         return {}
-    try:
-        from ...settings.device_identity import device_instance_id
+    from ...settings.device_identity import get_device_headers
 
-        return device_headers(device_instance_id())
-    except Exception:  # noqa: BLE001 - identity is telemetry, never a hard failure
-        return {}
+    return get_device_headers()
+
+
+#: Fingerprints of other computers' keys this process already named (the SDK's once-per-process D24 line).
+_told_other_machine: set[str] = set()
 
 
 class RequestHeadersMixin:
@@ -183,6 +185,7 @@ class RequestHeadersMixin:
                         "purpose. Run the probe command as a command of its own (`probe ...`, or chained: "
                         "`cd x && probe ...`): the daemon writes to Probe only that way, with its checks."
                     )
+                self._refuse_other_machine_key()
                 raise errors.AuthError(
                     "no API token configured: no Probe login here and no PROBE_TOKEN or PROBE_SERVICE_TOKEN "
                     f"in the environment. On your machine, {session_marker.SIGN_IN_HINT}. A job on another "
@@ -194,6 +197,27 @@ class RequestHeadersMixin:
                 )
             headers["Authorization"] = f"Bearer {bearer}"
         return headers
+
+    def _refuse_other_machine_key(self) -> None:
+        """The saved key is another computer's and this one has none (F1 D22, D24): an AuthError saying so. The CLI
+        prints the sign-in line once per (key, computer) (`reads.report_error`); the SDK once per key per process."""
+        from ...settings.sign_in_here import load_other_machine_key
+
+        try:
+            other = load_other_machine_key()
+        except Exception:  # noqa: BLE001 -- an unreadable config: the plain "no token" refusal
+            return
+        if other is None:
+            return
+        if self.surface != Surface.CLI.value and other.key_fingerprint not in _told_other_machine:
+            _told_other_machine.add(other.key_fingerprint)
+            safe_warn.warn(other.describe_sign_in_here())
+        error = errors.AuthError(
+            "this computer is not signed in: the Probe key saved here belongs to another computer. Sign in on this "
+            "computer: run `probe login` (on a computer with no browser it prints a link to open anywhere)."
+        )
+        error.other_machine_key = other
+        raise error
 
     # -- workspace limit -------------------------------------------------------
     def _workspace_limit_headers(self) -> dict[str, str]:

@@ -96,16 +96,6 @@ def _extrinsic_measure_descriptor(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_measure), ExtrinsicObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_extrinsic_measure_descriptor',
-            '__module__': 'measures',
-            '__kwargs__': {
-                'measure': measure
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -136,16 +126,6 @@ def _measure_equal(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_left, c_right), BoolPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_measure_equal',
-            '__module__': 'measures',
-            '__kwargs__': {
-                'left': left, 'right': right
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -172,16 +152,6 @@ def _measure_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_measure_free',
-            '__module__': 'measures',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -199,7 +169,7 @@ def approximate(
     The measurement's input metric defines the notion of adjacency,
     and the measurement's input domain defines the set of possible datasets.
 
-    [approximate in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/measures/struct.Approximate.html)
+    [approximate in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/measures/struct.Approximate.html)
 
     **Proof Definition:**
 
@@ -368,16 +338,6 @@ def measure_debug(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'measure_debug',
-            '__module__': 'measures',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -404,16 +364,6 @@ def measure_distance_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'measure_distance_type',
-            '__module__': 'measures',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -440,16 +390,6 @@ def measure_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'measure_type',
-            '__module__': 'measures',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -505,16 +445,6 @@ def new_privacy_profile(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_curve), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'new_privacy_profile',
-            '__module__': 'measures',
-            '__kwargs__': {
-                'curve': curve
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 

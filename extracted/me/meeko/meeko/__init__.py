@@ -4,14 +4,7 @@
 # Meeko
 #
 
-__version__ = "0.8.0"
-
-try:
-    import prody
-except ImportError:
-    _has_prody = False
-else:
-    _has_prody = True
+__version__ = "0.9.0"
 
 from .preparation import MoleculePreparation
 from .molsetup import RDKitMoleculeSetup
@@ -25,7 +18,6 @@ from .utils import utils
 from .atomtyper import AtomTyper
 from .atomtyper import add_crippen_to_molsetup
 from .atomtyper import set_ad4sol_par_including_q
-from .receptor_pdbqt import PDBQTReceptor
 from .polymer import Polymer
 from .polymer import Monomer
 from .polymer import ResiduePadder
@@ -57,7 +49,7 @@ rdBase.LogToPythonLogger()
 
 __all__ = ['MoleculePreparation', 'RDKitMoleculeSetup', 
            'pdbutils', 'geomutils', 'rdkitutils', 'utils',
-           'AtomTyper', 'PDBQTMolecule', 'PDBQTReceptor', 'analysis',
+           'AtomTyper', 'PDBQTMolecule', 'analysis',
            'Polymer', 'Monomer', 'ResiduePadder', 'ResidueTemplate', 'ResidueChemTemplates',
            'add_rotamers_to_polymer_molsetups',
            'RDKitMolCreate',
@@ -69,8 +61,7 @@ __all__ = ['MoleculePreparation', 'RDKitMoleculeSetup',
            'parse_offxml',
            'Hydrate',
            'Restraint',
+           'CovalentBuilder',
            ]
 
-if _has_prody:
-    from .covalentbuilder import CovalentBuilder
-    __all__.append("CovalentBuilder")
+from .covalentbuilder import CovalentBuilder

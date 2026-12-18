@@ -29,8 +29,8 @@ class EntitlementUsage:
             than change tier.
         plan_name (None | str): The newest live plan's name. When `plan_count` is above 1 the allowances are the SUM of
             every live plan (ADR 0036), so name the count, not only this plan. Example: Reseller Launch.
-        plan_count (int): How many live plans pool into these allowances (P2-114). 0 for a staff grant, a Boards-only
-            grant or no plan; 1 for a single plan.
+        plan_count (int): How many live plans pool into these allowances. 0 for a staff grant, a Boards-only grant or no
+            plan; 1 for a single plan.
         has_plan (bool):
         allowances (list[EntitlementAllowance]):
         features (list[EntitlementFeature]):

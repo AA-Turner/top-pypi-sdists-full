@@ -1,5 +1,6 @@
 import inspect
-from types import NoneType, UnionType
+from dataclasses import dataclass
+from types import FunctionType, NoneType, UnionType
 from typing import Any, Callable, Dict, Tuple, Type, TypeVar, Union, get_args, get_origin
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -35,12 +36,51 @@ def check_is_valid_type(type_to_check: Type, expected_type: Type, allow_optional
     )
 
 
+@dataclass
+class _SignatureInfo:
+    user_params: Dict[str, Type]
+    return_type: Type
+    has_kwargs: bool
+    # Parameters a caller passes: not **kwargs, not injected dependencies.
+    explicit_params: Tuple[str, ...]
+    required_params: Tuple[str, ...]
+    return_adapter: TypeAdapter[Any] | None = None
+
+
+_SIGNATURE_INFO_ATTR = "__wf_signature_info__"
+
+
+def _signature_info(func: Callable, is_method: bool) -> _SignatureInfo:
+    """``func``'s signature analysis, kept on the function: activities and handlers check it on every call.
+
+    On the function rather than in a module-level cache, since the analysis references the function's types, and
+    so its module: the sandbox re-imports workflow modules for every run, and each run's must be freed with it.
+    The entry names its function because ``functools.wraps`` copies it onto wrappers, whose signature can differ.
+    """
+    if not isinstance(func, FunctionType):
+        return _analyze_signature(func, is_method)
+    entry: tuple[Callable, Dict[bool, _SignatureInfo]] | None = func.__dict__.get(_SIGNATURE_INFO_ATTR)
+    if entry is None or entry[0] is not func:
+        entry = (func, {})
+        func.__dict__[_SIGNATURE_INFO_ATTR] = entry
+    infos = entry[1]
+    info = infos.get(is_method)
+    if info is None:
+        info = infos[is_method] = _analyze_signature(func, is_method)
+    return info
+
+
 def get_function_signature_type_hints(func: Callable, is_method: bool) -> Tuple[Dict[str, Type], Type, bool]:
     """Extract type hints and parameter info from a function signature.
 
     Returns:
         Tuple of (user_params_dict, return_type, has_kwargs)
     """
+    info = _signature_info(func, is_method)
+    return info.user_params, info.return_type, info.has_kwargs
+
+
+def _analyze_signature(func: Callable, is_method: bool) -> _SignatureInfo:
     type_hints = get_type_hints(func)
     if "return" not in type_hints:
         raise WorkflowsException(
@@ -82,8 +122,23 @@ def get_function_signature_type_hints(func: Callable, is_method: bool) -> Tuple[
                 message=f"Parameter '{param_name}' in '{func.__name__}' must have a type annotation.",
             )
 
-    return_type = type_hints["return"]
-    return user_params_dict, return_type, has_kwargs
+    explicit_params: list[str] = []
+    required_params: list[str] = []
+    for param_name in param_names:
+        param = sig.parameters[param_name]
+        if param.kind == inspect.Parameter.VAR_KEYWORD or isinstance(param.default, DependsCls):
+            continue
+        explicit_params.append(param_name)
+        if param.default is inspect.Parameter.empty:
+            required_params.append(param_name)
+
+    return _SignatureInfo(
+        user_params=user_params_dict,
+        return_type=type_hints["return"],
+        has_kwargs=has_kwargs,
+        explicit_params=tuple(explicit_params),
+        required_params=tuple(required_params),
+    )
 
 
 def raise_if_function_has_invalid_signature(
@@ -124,28 +179,12 @@ def raise_if_function_has_invalid_signature(
 def raise_if_function_has_invalid_usage(
     func: Callable, args: Tuple[Any, ...], kwargs: Dict[str, Any], is_method: bool = False
 ) -> None:
-    user_params_dict, _, has_kwargs = get_function_signature_type_hints(func, is_method=is_method)
+    info = _signature_info(func, is_method)
+    user_params_dict, has_kwargs = info.user_params, info.has_kwargs
+    explicit_params, required_params = info.explicit_params, info.required_params
 
     if is_method:
         args = args[1:]
-
-    sig = inspect.signature(func)
-    param_names = list(sig.parameters.keys())
-    if is_method:
-        param_names = param_names[1:]
-
-    # Build list of required param names (in order) and total param count
-    required_params: list[str] = []
-    explicit_params: list[str] = []  # Non-VAR_KEYWORD, non-Depends params
-    for param_name in param_names:
-        param = sig.parameters[param_name]
-        if param.kind == inspect.Parameter.VAR_KEYWORD:
-            continue
-        if isinstance(param.default, DependsCls):
-            continue
-        explicit_params.append(param_name)
-        if param.default is inspect.Parameter.empty:
-            required_params.append(param_name)
 
     total_param_count = len(explicit_params)
     provided_positional = len(args)
@@ -211,11 +250,12 @@ def raise_if_function_has_invalid_usage(
 
 
 def raise_if_function_has_invalid_return_type(func: Callable, return_value: Any, is_method: bool = False) -> None:
-    _, return_type, _ = get_function_signature_type_hints(func, is_method=is_method)
+    info = _signature_info(func, is_method)
+    if info.return_adapter is None:
+        info.return_adapter = TypeAdapter(info.return_type)
 
     try:
-        adapter = TypeAdapter(return_type)
-        adapter.validate_python(return_value, strict=True)
+        info.return_adapter.validate_python(return_value, strict=True)
     except ValidationError as e:
         raise WorkflowsException(
             code=ErrorCode.ACTIVITY_DEFINITION_ERROR,

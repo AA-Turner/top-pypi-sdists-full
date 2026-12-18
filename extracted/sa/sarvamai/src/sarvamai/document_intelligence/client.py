@@ -5,6 +5,7 @@ import time
 import typing
 import httpx
 
+from .._presigned_http import async_storage_client, storage_client
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
 from ..requests.doc_digitization_job_parameters import (
@@ -109,15 +110,16 @@ class DocumentIntelligenceJob:
         with open(file_path, "rb") as f:
             file_data = f.read()
 
-        response = httpx.put(
-            upload_url,
-            content=file_data,
-            headers={
-                "Content-Type": content_type,
-                "x-ms-blob-type": "BlockBlob",  # Required for Azure Blob Storage
-            },
-            timeout=300.0,
-        )
+        with storage_client(self._client) as http_client:
+            response = http_client.put(
+                upload_url,
+                content=file_data,
+                headers={
+                    "Content-Type": content_type,
+                    "x-ms-blob-type": "BlockBlob",  # Required for Azure Blob Storage
+                },
+                timeout=300.0,
+            )
         response.raise_for_status()
 
     def start(self) -> DocDigitizationJobStatusResponse:
@@ -236,7 +238,8 @@ class DocumentIntelligenceJob:
         download_url = file_details.file_url
 
         # Download file
-        response = httpx.get(download_url, timeout=300.0)
+        with storage_client(self._client) as http_client:
+            response = http_client.get(download_url, timeout=300.0)
         response.raise_for_status()
 
         # Ensure output directory exists
@@ -673,7 +676,7 @@ class AsyncDocumentIntelligenceJob:
         with open(file_path, "rb") as f:
             file_data = f.read()
 
-        async with httpx.AsyncClient() as http_client:
+        async with async_storage_client(self._client) as http_client:
             response = await http_client.put(
                 upload_url,
                 content=file_data,
@@ -800,7 +803,7 @@ class AsyncDocumentIntelligenceJob:
         download_url = file_details.file_url
 
         # Download file
-        async with httpx.AsyncClient() as http_client:
+        async with async_storage_client(self._client) as http_client:
             response = await http_client.get(download_url, timeout=300.0)
             response.raise_for_status()
 

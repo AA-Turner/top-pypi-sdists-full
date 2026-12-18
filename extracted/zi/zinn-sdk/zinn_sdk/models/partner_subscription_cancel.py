@@ -18,8 +18,8 @@ class PartnerSubscriptionCancel:
     Attributes:
         refund (bool | Unset): Must be `false` or absent. `true` is refused with `refund_not_offered` and nothing is
             changed — this route never moves money. Default: False.
-        reasons (list[CancellationReason] | Unset): Optional exit survey (DAY-0928): why the customer cancels. Recorded
-            when given; omitting it changes nothing (existing WHMCS/HostBill modules send none).
+        reasons (list[CancellationReason] | Unset): Optional exit survey: why the customer cancels. Recorded when given;
+            omitting it changes nothing (existing WHMCS/HostBill modules send none).
         disliked (str | Unset):
         could_have_done (str | Unset):
     """

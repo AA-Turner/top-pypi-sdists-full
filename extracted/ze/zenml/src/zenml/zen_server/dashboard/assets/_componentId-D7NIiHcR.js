@@ -1,0 +1,1 @@
+import{K as e,ir as t,r as n}from"./index-B83b_YZi.js";var r=t();function i(){let{componentId:t}=n.useParams();return(0,r.jsx)(e,{componentId:t})}export{i as component};

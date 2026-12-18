@@ -25,7 +25,7 @@ class SiteParkedDomain:
             on its preview address behind our CDN and the domain's DNS is not with us, so instead of a refusal the domain
             was ACCEPTED as the site's own address: the site's domain change started (keeping the preview address), waiting
             for `dns` to be set. Its progress is on the domain-change card (`getSiteRenameStatus`).
-        detail (str): Why it failed
+        detail (str): Why it failed, when it did.
         dns (SiteParkedDomainDns): `status` is `written` (we wrote it), `exists` (a record was already there) or
             `customer` (set `type` `name` -> `value` yourself); `proxied` is true when the record goes through our CDN.
             `held` is `cdn` when our CDN was switched on and the domain's DNS is not with us: the name was taken off the

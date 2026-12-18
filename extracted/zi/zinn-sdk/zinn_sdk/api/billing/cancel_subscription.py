@@ -98,22 +98,21 @@ def sync_detailed(
 ) -> Response[Error | SubscriptionCancelled]:
     """Cancel a plan; it ends when the period already paid for ends.
 
-     **Cancel plan** (owner answer A022, ANS-022). Every day already paid for is kept; at
-    `current_period_end` the plan is `expired` and nothing is charged. No refund. Any PayPal agreement
-    and NOWPayments plan is cancelled at the provider FIRST; a refused PayPal cancel refuses the request
-    with the plan untouched (`422`, or `503` to retry). Undo before the period ends with `POST
-    /v1/subscriptions/{subscriptionId}/auto-renew` and `true`. Requires `billing.payment.manage`;
-    another tenant's plan is `404`; an ended plan is `422` (`SUBSCRIPTION_ENDED`). Audited as
-    `billing.subscription.cancel`. **The exit survey is required** (DAY-0928): at least one `reasons`
-    code, refused (`422`) before any payment provider is touched. `accept_free_month: true` takes the
-    stay offer instead: nothing is cancelled, the plan's next period is free (`retained: true`, audited
-    as `billing.subscription.free_month`); refused with `FREE_MONTH_NOT_AVAILABLE` when the preview says
-    it does not apply.
+     **Cancel plan**. Every day already paid for is kept; at `current_period_end` the plan is `expired`
+    and nothing is charged. No refund. Any PayPal agreement and NOWPayments plan is cancelled at the
+    provider FIRST; a refused PayPal cancel refuses the request with the plan untouched (`422`, or `503`
+    to retry). Undo before the period ends with `POST /v1/subscriptions/{subscriptionId}/auto-renew` and
+    `true`. Requires `billing.payment.manage`; another tenant's plan is `404`; an ended plan is `422`
+    (`SUBSCRIPTION_ENDED`). Audited as `billing.subscription.cancel`. **The exit survey is required**:
+    at least one `reasons` code, refused (`422`) before any payment provider is touched.
+    `accept_free_month: true` takes the stay offer instead: nothing is cancelled, the plan's next period
+    is free (`retained: true`, audited as `billing.subscription.free_month`); refused with
+    `FREE_MONTH_NOT_AVAILABLE` when the preview says it does not apply.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (CancellationSurveyAnswers): The exit survey sent with a cancel (DAY-0928).
+        body (CancellationSurveyAnswers): The exit survey sent with a cancel.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -143,22 +142,21 @@ def sync(
 ) -> Error | SubscriptionCancelled | None:
     """Cancel a plan; it ends when the period already paid for ends.
 
-     **Cancel plan** (owner answer A022, ANS-022). Every day already paid for is kept; at
-    `current_period_end` the plan is `expired` and nothing is charged. No refund. Any PayPal agreement
-    and NOWPayments plan is cancelled at the provider FIRST; a refused PayPal cancel refuses the request
-    with the plan untouched (`422`, or `503` to retry). Undo before the period ends with `POST
-    /v1/subscriptions/{subscriptionId}/auto-renew` and `true`. Requires `billing.payment.manage`;
-    another tenant's plan is `404`; an ended plan is `422` (`SUBSCRIPTION_ENDED`). Audited as
-    `billing.subscription.cancel`. **The exit survey is required** (DAY-0928): at least one `reasons`
-    code, refused (`422`) before any payment provider is touched. `accept_free_month: true` takes the
-    stay offer instead: nothing is cancelled, the plan's next period is free (`retained: true`, audited
-    as `billing.subscription.free_month`); refused with `FREE_MONTH_NOT_AVAILABLE` when the preview says
-    it does not apply.
+     **Cancel plan**. Every day already paid for is kept; at `current_period_end` the plan is `expired`
+    and nothing is charged. No refund. Any PayPal agreement and NOWPayments plan is cancelled at the
+    provider FIRST; a refused PayPal cancel refuses the request with the plan untouched (`422`, or `503`
+    to retry). Undo before the period ends with `POST /v1/subscriptions/{subscriptionId}/auto-renew` and
+    `true`. Requires `billing.payment.manage`; another tenant's plan is `404`; an ended plan is `422`
+    (`SUBSCRIPTION_ENDED`). Audited as `billing.subscription.cancel`. **The exit survey is required**:
+    at least one `reasons` code, refused (`422`) before any payment provider is touched.
+    `accept_free_month: true` takes the stay offer instead: nothing is cancelled, the plan's next period
+    is free (`retained: true`, audited as `billing.subscription.free_month`); refused with
+    `FREE_MONTH_NOT_AVAILABLE` when the preview says it does not apply.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (CancellationSurveyAnswers): The exit survey sent with a cancel (DAY-0928).
+        body (CancellationSurveyAnswers): The exit survey sent with a cancel.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -183,22 +181,21 @@ async def asyncio_detailed(
 ) -> Response[Error | SubscriptionCancelled]:
     """Cancel a plan; it ends when the period already paid for ends.
 
-     **Cancel plan** (owner answer A022, ANS-022). Every day already paid for is kept; at
-    `current_period_end` the plan is `expired` and nothing is charged. No refund. Any PayPal agreement
-    and NOWPayments plan is cancelled at the provider FIRST; a refused PayPal cancel refuses the request
-    with the plan untouched (`422`, or `503` to retry). Undo before the period ends with `POST
-    /v1/subscriptions/{subscriptionId}/auto-renew` and `true`. Requires `billing.payment.manage`;
-    another tenant's plan is `404`; an ended plan is `422` (`SUBSCRIPTION_ENDED`). Audited as
-    `billing.subscription.cancel`. **The exit survey is required** (DAY-0928): at least one `reasons`
-    code, refused (`422`) before any payment provider is touched. `accept_free_month: true` takes the
-    stay offer instead: nothing is cancelled, the plan's next period is free (`retained: true`, audited
-    as `billing.subscription.free_month`); refused with `FREE_MONTH_NOT_AVAILABLE` when the preview says
-    it does not apply.
+     **Cancel plan**. Every day already paid for is kept; at `current_period_end` the plan is `expired`
+    and nothing is charged. No refund. Any PayPal agreement and NOWPayments plan is cancelled at the
+    provider FIRST; a refused PayPal cancel refuses the request with the plan untouched (`422`, or `503`
+    to retry). Undo before the period ends with `POST /v1/subscriptions/{subscriptionId}/auto-renew` and
+    `true`. Requires `billing.payment.manage`; another tenant's plan is `404`; an ended plan is `422`
+    (`SUBSCRIPTION_ENDED`). Audited as `billing.subscription.cancel`. **The exit survey is required**:
+    at least one `reasons` code, refused (`422`) before any payment provider is touched.
+    `accept_free_month: true` takes the stay offer instead: nothing is cancelled, the plan's next period
+    is free (`retained: true`, audited as `billing.subscription.free_month`); refused with
+    `FREE_MONTH_NOT_AVAILABLE` when the preview says it does not apply.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (CancellationSurveyAnswers): The exit survey sent with a cancel (DAY-0928).
+        body (CancellationSurveyAnswers): The exit survey sent with a cancel.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -226,22 +223,21 @@ async def asyncio(
 ) -> Error | SubscriptionCancelled | None:
     """Cancel a plan; it ends when the period already paid for ends.
 
-     **Cancel plan** (owner answer A022, ANS-022). Every day already paid for is kept; at
-    `current_period_end` the plan is `expired` and nothing is charged. No refund. Any PayPal agreement
-    and NOWPayments plan is cancelled at the provider FIRST; a refused PayPal cancel refuses the request
-    with the plan untouched (`422`, or `503` to retry). Undo before the period ends with `POST
-    /v1/subscriptions/{subscriptionId}/auto-renew` and `true`. Requires `billing.payment.manage`;
-    another tenant's plan is `404`; an ended plan is `422` (`SUBSCRIPTION_ENDED`). Audited as
-    `billing.subscription.cancel`. **The exit survey is required** (DAY-0928): at least one `reasons`
-    code, refused (`422`) before any payment provider is touched. `accept_free_month: true` takes the
-    stay offer instead: nothing is cancelled, the plan's next period is free (`retained: true`, audited
-    as `billing.subscription.free_month`); refused with `FREE_MONTH_NOT_AVAILABLE` when the preview says
-    it does not apply.
+     **Cancel plan**. Every day already paid for is kept; at `current_period_end` the plan is `expired`
+    and nothing is charged. No refund. Any PayPal agreement and NOWPayments plan is cancelled at the
+    provider FIRST; a refused PayPal cancel refuses the request with the plan untouched (`422`, or `503`
+    to retry). Undo before the period ends with `POST /v1/subscriptions/{subscriptionId}/auto-renew` and
+    `true`. Requires `billing.payment.manage`; another tenant's plan is `404`; an ended plan is `422`
+    (`SUBSCRIPTION_ENDED`). Audited as `billing.subscription.cancel`. **The exit survey is required**:
+    at least one `reasons` code, refused (`422`) before any payment provider is touched.
+    `accept_free_month: true` takes the stay offer instead: nothing is cancelled, the plan's next period
+    is free (`retained: true`, audited as `billing.subscription.free_month`); refused with
+    `FREE_MONTH_NOT_AVAILABLE` when the preview says it does not apply.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (CancellationSurveyAnswers): The exit survey sent with a cancel (DAY-0928).
+        body (CancellationSurveyAnswers): The exit survey sent with a cancel.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

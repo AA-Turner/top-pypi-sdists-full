@@ -83,7 +83,7 @@ def sync_detailed(
 ) -> Response[Error | InstallAdsWordPressZarazResponse200]:
     """One-click install of the tracking hub into the site's zone, from wp-admin.
 
-     za-312. Site token only; audit action `ads.zaraz_install`. The dashboard's `installAdsZaraz` on the
+     Site token only; audit action `ads.zaraz_install`. The dashboard's `installAdsZaraz` on the
     connection for this site's zone: only the `zinn_*` tools, triggers and our two consent purposes are
     written, Zaraz is switched on (`autoInjectScript`) and everything else of the customer's is kept;
     the zone is versioned first so the dashboard's 30-day undo reaches it. 404
@@ -119,7 +119,7 @@ def sync(
 ) -> Error | InstallAdsWordPressZarazResponse200 | None:
     """One-click install of the tracking hub into the site's zone, from wp-admin.
 
-     za-312. Site token only; audit action `ads.zaraz_install`. The dashboard's `installAdsZaraz` on the
+     Site token only; audit action `ads.zaraz_install`. The dashboard's `installAdsZaraz` on the
     connection for this site's zone: only the `zinn_*` tools, triggers and our two consent purposes are
     written, Zaraz is switched on (`autoInjectScript`) and everything else of the customer's is kept;
     the zone is versioned first so the dashboard's 30-day undo reaches it. 404
@@ -150,7 +150,7 @@ async def asyncio_detailed(
 ) -> Response[Error | InstallAdsWordPressZarazResponse200]:
     """One-click install of the tracking hub into the site's zone, from wp-admin.
 
-     za-312. Site token only; audit action `ads.zaraz_install`. The dashboard's `installAdsZaraz` on the
+     Site token only; audit action `ads.zaraz_install`. The dashboard's `installAdsZaraz` on the
     connection for this site's zone: only the `zinn_*` tools, triggers and our two consent purposes are
     written, Zaraz is switched on (`autoInjectScript`) and everything else of the customer's is kept;
     the zone is versioned first so the dashboard's 30-day undo reaches it. 404
@@ -184,7 +184,7 @@ async def asyncio(
 ) -> Error | InstallAdsWordPressZarazResponse200 | None:
     """One-click install of the tracking hub into the site's zone, from wp-admin.
 
-     za-312. Site token only; audit action `ads.zaraz_install`. The dashboard's `installAdsZaraz` on the
+     Site token only; audit action `ads.zaraz_install`. The dashboard's `installAdsZaraz` on the
     connection for this site's zone: only the `zinn_*` tools, triggers and our two consent purposes are
     written, Zaraz is switched on (`autoInjectScript`) and everything else of the customer's is kept;
     the zone is versioned first so the dashboard's 30-day undo reaches it. 404

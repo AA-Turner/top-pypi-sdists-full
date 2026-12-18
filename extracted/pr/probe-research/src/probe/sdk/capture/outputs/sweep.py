@@ -107,6 +107,7 @@ def _walk(
     # The SDK's own folders below the root, wherever they are (`owndirs`):
     # `excluded` names this run's queue and state, not a $TMPDIR fallback's.
     own = _owndirs.current().within(os.path.realpath(root))
+    queues = _owndirs.OutboxQueues(root)  # another run's outbox, by its layout (D6)
     found: dict[str, tuple[int, int]] = {}
     cut = len(root.rstrip(os.sep)) + 1
     stack = [root]
@@ -121,7 +122,8 @@ def _walk(
                 if skip_hidden_top and directory == root and entry.name.startswith("."):
                     continue
                 try:
-                    if own is not None and own.top(entry.path[cut:].replace(os.sep, "/")) is not None:
+                    rel = entry.path[cut:].replace(os.sep, "/")
+                    if (own is not None and own.top(rel) is not None) or queues.find_top(rel) is not None:
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         if (

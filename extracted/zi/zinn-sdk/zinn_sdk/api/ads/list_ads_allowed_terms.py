@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsAllowedTermList | Error]:
-    """Competitor names allowed in one ad group each (za-237).
+    """Competitor names allowed in one ad group each.
 
      Gated on `ads.view`. On the caller's own connection. Every ad-copy gate refuses another company's
     name in ad text (`competitorInText`) unless the ad group carries an allowance for that name; each
@@ -110,7 +110,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsAllowedTermList | Error | None:
-    """Competitor names allowed in one ad group each (za-237).
+    """Competitor names allowed in one ad group each.
 
      Gated on `ads.view`. On the caller's own connection. Every ad-copy gate refuses another company's
     name in ad text (`competitorInText`) unless the ad group carries an allowance for that name; each
@@ -139,7 +139,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsAllowedTermList | Error]:
-    """Competitor names allowed in one ad group each (za-237).
+    """Competitor names allowed in one ad group each.
 
      Gated on `ads.view`. On the caller's own connection. Every ad-copy gate refuses another company's
     name in ad text (`competitorInText`) unless the ad group carries an allowance for that name; each
@@ -171,7 +171,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsAllowedTermList | Error | None:
-    """Competitor names allowed in one ad group each (za-237).
+    """Competitor names allowed in one ad group each.
 
      Gated on `ads.view`. On the caller's own connection. Every ad-copy gate refuses another company's
     name in ad text (`competitorInText`) unless the ad group carries an allowance for that name; each

@@ -133,8 +133,12 @@ def start_generation(name: str, model: Optional[str], messages: Any, model_param
         return None
 
 
-def end_generation(generation, response: Any = None, error: Optional[str] = None) -> None:
-    """Close a generation with the model that answered, its output and token usage (OpenAI response shape)."""
+def end_generation(generation, response: Any = None, error: Optional[str] = None,
+                   cost: Optional[float] = None) -> None:
+    """Close a generation with the model that answered, its output, token usage (OpenAI response shape) and cost.
+
+    cost is LiteLLM's (USD), sent only when above 0: LiteLLM reports 0 for a model it has no price for, and an
+    ingested cost overrides the one Langfuse would compute from its own model prices (Settings > Models)."""
     if generation is None:
         return
     try:
@@ -148,6 +152,9 @@ def end_generation(generation, response: Any = None, error: Optional[str] = None
                              if isinstance(usage.get(src), (int, float))}
             if usage_details:
                 kwargs["usage_details"] = usage_details
+        if isinstance(cost, (int, float)) and cost > 0:
+            kwargs["cost_details"] = {"total": float(cost)}
+        if isinstance(response, dict):
             choices = response.get("choices") or []
             message = (choices[0].get("message") or {}) if choices and isinstance(choices[0], dict) else {}
             kwargs["output"] = preview(message.get("content") if message.get("content") is not None else

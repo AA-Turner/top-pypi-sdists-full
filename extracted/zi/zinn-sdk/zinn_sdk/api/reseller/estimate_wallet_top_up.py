@@ -101,10 +101,10 @@ def sync_detailed(
      The **pre-purchase disclosure**. Returns what we expect to put in your balance for a given amount
     and rail, and whether that figure can still move.
 
-    ⚖️ Zinn® **absorbs the top-up fee** on every rail (owner ruling 2026-11-21, "top up 50, get 50";
-    supersedes the 2026-08-22 "credit what settles, net of fees"). A top-up paid in full credits exactly
-    the amount you asked for, by card, PayPal or crypto, so `is_estimate` is `false` on every rail
-    today. A crypto invoice paid only in part credits the part that was sent.
+    ⚖️ Zinn® **absorbs the top-up fee** on every rail ("top up 50, get 50"; supersedes the 2026-08-22
+    "credit what settles, net of fees"). A top-up paid in full credits exactly the amount you asked for,
+    by card, PayPal or crypto, so `is_estimate` is `false` on every rail today. A crypto invoice paid
+    only in part credits the part that was sent.
 
     ⛔ A screen that renders `expected_credit_minor` without also reading `is_estimate` turns a
     disclosure into a promise. `refundable` and `expires` are both always `false` and are returned here,
@@ -153,10 +153,10 @@ def sync(
      The **pre-purchase disclosure**. Returns what we expect to put in your balance for a given amount
     and rail, and whether that figure can still move.
 
-    ⚖️ Zinn® **absorbs the top-up fee** on every rail (owner ruling 2026-11-21, "top up 50, get 50";
-    supersedes the 2026-08-22 "credit what settles, net of fees"). A top-up paid in full credits exactly
-    the amount you asked for, by card, PayPal or crypto, so `is_estimate` is `false` on every rail
-    today. A crypto invoice paid only in part credits the part that was sent.
+    ⚖️ Zinn® **absorbs the top-up fee** on every rail ("top up 50, get 50"; supersedes the 2026-08-22
+    "credit what settles, net of fees"). A top-up paid in full credits exactly the amount you asked for,
+    by card, PayPal or crypto, so `is_estimate` is `false` on every rail today. A crypto invoice paid
+    only in part credits the part that was sent.
 
     ⛔ A screen that renders `expected_credit_minor` without also reading `is_estimate` turns a
     disclosure into a promise. `refundable` and `expires` are both always `false` and are returned here,
@@ -200,10 +200,10 @@ async def asyncio_detailed(
      The **pre-purchase disclosure**. Returns what we expect to put in your balance for a given amount
     and rail, and whether that figure can still move.
 
-    ⚖️ Zinn® **absorbs the top-up fee** on every rail (owner ruling 2026-11-21, "top up 50, get 50";
-    supersedes the 2026-08-22 "credit what settles, net of fees"). A top-up paid in full credits exactly
-    the amount you asked for, by card, PayPal or crypto, so `is_estimate` is `false` on every rail
-    today. A crypto invoice paid only in part credits the part that was sent.
+    ⚖️ Zinn® **absorbs the top-up fee** on every rail ("top up 50, get 50"; supersedes the 2026-08-22
+    "credit what settles, net of fees"). A top-up paid in full credits exactly the amount you asked for,
+    by card, PayPal or crypto, so `is_estimate` is `false` on every rail today. A crypto invoice paid
+    only in part credits the part that was sent.
 
     ⛔ A screen that renders `expected_credit_minor` without also reading `is_estimate` turns a
     disclosure into a promise. `refundable` and `expires` are both always `false` and are returned here,
@@ -250,10 +250,10 @@ async def asyncio(
      The **pre-purchase disclosure**. Returns what we expect to put in your balance for a given amount
     and rail, and whether that figure can still move.
 
-    ⚖️ Zinn® **absorbs the top-up fee** on every rail (owner ruling 2026-11-21, "top up 50, get 50";
-    supersedes the 2026-08-22 "credit what settles, net of fees"). A top-up paid in full credits exactly
-    the amount you asked for, by card, PayPal or crypto, so `is_estimate` is `false` on every rail
-    today. A crypto invoice paid only in part credits the part that was sent.
+    ⚖️ Zinn® **absorbs the top-up fee** on every rail ("top up 50, get 50"; supersedes the 2026-08-22
+    "credit what settles, net of fees"). A top-up paid in full credits exactly the amount you asked for,
+    by card, PayPal or crypto, so `is_estimate` is `false` on every rail today. A crypto invoice paid
+    only in part credits the part that was sent.
 
     ⛔ A screen that renders `expected_credit_minor` without also reading `is_estimate` turns a
     disclosure into a promise. `refundable` and `expires` are both always `false` and are returned here,

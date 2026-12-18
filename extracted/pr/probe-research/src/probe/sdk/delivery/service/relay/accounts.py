@@ -150,13 +150,14 @@ def fetch_team_of_key(base_url: str, key: str) -> tuple[str | None, int | None]:
     status None when nothing answered."""
     import httpx
 
+    from ....settings.machine_key import LimitedKey
     from ..methods import get_network_env
     from .upstream import make_client
 
     try:
         # The relay's own proxies and CAs (H-2): the check reaches the API as the call it vouches for would.
         with make_client(get_network_env(), limits=httpx.Limits(max_connections=1)) as client:
-            response = client.get(f"{base_url.rstrip('/')}/v1/me", headers={"Authorization": f"Bearer {key}"},
+            response = client.get(f"{base_url.rstrip('/')}/v1/me", headers=LimitedKey(key, None).get_auth_headers(),
                                   timeout=ME_TIMEOUT_S)
     except httpx.HTTPError:
         return None, None

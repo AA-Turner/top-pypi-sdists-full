@@ -87,9 +87,9 @@ def sync_detailed(
     until a check says `ok` again. `latest.diagnoses` are the fix assistant's findings as codes +
     figures (the dashboard words them). `latest.recovered` / `credited_after` are the before/after of
     the missed- conversion recovery. `fix_offer` is the paid "Fix it for me" add-on priced from the
-    catalogue, or null when it is not offered. A ChatGPT Ads account (za-320) is checked too: its
-    credits are read through OpenAI's `POST /conversions/insights` (goal conversions by conversion date;
-    a too-big answer is split by date range, never capped), and as it takes no upload from us its
+    catalogue, or null when it is not offered. A ChatGPT Ads account is checked too: its credits are
+    read through OpenAI's `POST /conversions/insights` (goal conversions by conversion date; a too-big
+    answer is split by date range, never capped), and as it takes no upload from us its
     `latest.recovery.refused` is `uploadNotSupported`. Every other network is a `422`
     `refusal.adsconnect.platformNotSupported` (FIX-189); ChatGPT Ads also gets that `422` from the
     upload-side routes (profit values, conversion setup, CRM, product and checkout sources). Its
@@ -134,9 +134,9 @@ def sync(
     until a check says `ok` again. `latest.diagnoses` are the fix assistant's findings as codes +
     figures (the dashboard words them). `latest.recovered` / `credited_after` are the before/after of
     the missed- conversion recovery. `fix_offer` is the paid "Fix it for me" add-on priced from the
-    catalogue, or null when it is not offered. A ChatGPT Ads account (za-320) is checked too: its
-    credits are read through OpenAI's `POST /conversions/insights` (goal conversions by conversion date;
-    a too-big answer is split by date range, never capped), and as it takes no upload from us its
+    catalogue, or null when it is not offered. A ChatGPT Ads account is checked too: its credits are
+    read through OpenAI's `POST /conversions/insights` (goal conversions by conversion date; a too-big
+    answer is split by date range, never capped), and as it takes no upload from us its
     `latest.recovery.refused` is `uploadNotSupported`. Every other network is a `422`
     `refusal.adsconnect.platformNotSupported` (FIX-189); ChatGPT Ads also gets that `422` from the
     upload-side routes (profit values, conversion setup, CRM, product and checkout sources). Its
@@ -176,9 +176,9 @@ async def asyncio_detailed(
     until a check says `ok` again. `latest.diagnoses` are the fix assistant's findings as codes +
     figures (the dashboard words them). `latest.recovered` / `credited_after` are the before/after of
     the missed- conversion recovery. `fix_offer` is the paid "Fix it for me" add-on priced from the
-    catalogue, or null when it is not offered. A ChatGPT Ads account (za-320) is checked too: its
-    credits are read through OpenAI's `POST /conversions/insights` (goal conversions by conversion date;
-    a too-big answer is split by date range, never capped), and as it takes no upload from us its
+    catalogue, or null when it is not offered. A ChatGPT Ads account is checked too: its credits are
+    read through OpenAI's `POST /conversions/insights` (goal conversions by conversion date; a too-big
+    answer is split by date range, never capped), and as it takes no upload from us its
     `latest.recovery.refused` is `uploadNotSupported`. Every other network is a `422`
     `refusal.adsconnect.platformNotSupported` (FIX-189); ChatGPT Ads also gets that `422` from the
     upload-side routes (profit values, conversion setup, CRM, product and checkout sources). Its
@@ -221,9 +221,9 @@ async def asyncio(
     until a check says `ok` again. `latest.diagnoses` are the fix assistant's findings as codes +
     figures (the dashboard words them). `latest.recovered` / `credited_after` are the before/after of
     the missed- conversion recovery. `fix_offer` is the paid "Fix it for me" add-on priced from the
-    catalogue, or null when it is not offered. A ChatGPT Ads account (za-320) is checked too: its
-    credits are read through OpenAI's `POST /conversions/insights` (goal conversions by conversion date;
-    a too-big answer is split by date range, never capped), and as it takes no upload from us its
+    catalogue, or null when it is not offered. A ChatGPT Ads account is checked too: its credits are
+    read through OpenAI's `POST /conversions/insights` (goal conversions by conversion date; a too-big
+    answer is split by date range, never capped), and as it takes no upload from us its
     `latest.recovery.refused` is `uploadNotSupported`. Every other network is a `422`
     `refusal.adsconnect.platformNotSupported` (FIX-189); ChatGPT Ads also gets that `422` from the
     upload-side routes (profit values, conversion setup, CRM, product and checkout sources). Its

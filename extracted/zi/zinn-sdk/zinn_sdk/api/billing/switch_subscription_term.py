@@ -93,13 +93,18 @@ def sync_detailed(
 ) -> Response[Error | SubscriptionPlanChangeResult]:
     """Switch a live monthly subscription to annual billing now.
 
-     Moves the subscription onto the SAME plan billed annually, starting now and running a year (P1-086).
-    The charge is the annual price less the unused part of the current paid window, plus tax, taken
-    exactly as a plan change takes it: account credit first, then a stored method. With nothing stored
-    that can pay, the answer is `422` `PAYMENT_METHOD_REQUIRED` carrying the payment step for the order;
-    pay that order (`POST /v1/orders/{orderId}/pay`) and repeat this request, which replays the same
-    order and takes nothing further. Renewal settings (automatic or invoice me, the stored method) are
-    kept.
+     Moves the subscription onto the SAME plan billed annually, starting now and running a year. The
+    charge is the annual price less the unused part of the current paid window, plus tax, taken exactly
+    as a plan change takes it: account credit first, then a stored method. With nothing stored that can
+    pay, the answer is `422` `PAYMENT_METHOD_REQUIRED` carrying the payment step for the order; pay that
+    order (`POST /v1/orders/{orderId}/pay`) and repeat this request, which replays the same order and
+    takes nothing further. Renewal settings (automatic or invoice me, the stored method) are kept.
+
+    A PayPal-billed subscription (`paypal_rejoin` on the `GET`) switches too: after the charge its
+    PayPal agreement is cancelled, the plan moves to yearly, and a new yearly agreement is opened from
+    the new period end. The result's `paypal_approval_url` is where the customer approves it (the
+    dashboard sends them there in the same tab); abandoned, the yearly plan renews by invoice, never
+    billed twice. PayPal refusing the cancel applies nothing (`refusal.planChange.paypalNotStopped`).
 
     Send `expected_total_minor` (the figure the customer was shown): a quote that moved since is refused
     with nothing charged. Requires `billing.payment.manage`. `422` with nothing charged for every
@@ -138,13 +143,18 @@ def sync(
 ) -> Error | SubscriptionPlanChangeResult | None:
     """Switch a live monthly subscription to annual billing now.
 
-     Moves the subscription onto the SAME plan billed annually, starting now and running a year (P1-086).
-    The charge is the annual price less the unused part of the current paid window, plus tax, taken
-    exactly as a plan change takes it: account credit first, then a stored method. With nothing stored
-    that can pay, the answer is `422` `PAYMENT_METHOD_REQUIRED` carrying the payment step for the order;
-    pay that order (`POST /v1/orders/{orderId}/pay`) and repeat this request, which replays the same
-    order and takes nothing further. Renewal settings (automatic or invoice me, the stored method) are
-    kept.
+     Moves the subscription onto the SAME plan billed annually, starting now and running a year. The
+    charge is the annual price less the unused part of the current paid window, plus tax, taken exactly
+    as a plan change takes it: account credit first, then a stored method. With nothing stored that can
+    pay, the answer is `422` `PAYMENT_METHOD_REQUIRED` carrying the payment step for the order; pay that
+    order (`POST /v1/orders/{orderId}/pay`) and repeat this request, which replays the same order and
+    takes nothing further. Renewal settings (automatic or invoice me, the stored method) are kept.
+
+    A PayPal-billed subscription (`paypal_rejoin` on the `GET`) switches too: after the charge its
+    PayPal agreement is cancelled, the plan moves to yearly, and a new yearly agreement is opened from
+    the new period end. The result's `paypal_approval_url` is where the customer approves it (the
+    dashboard sends them there in the same tab); abandoned, the yearly plan renews by invoice, never
+    billed twice. PayPal refusing the cancel applies nothing (`refusal.planChange.paypalNotStopped`).
 
     Send `expected_total_minor` (the figure the customer was shown): a quote that moved since is refused
     with nothing charged. Requires `billing.payment.manage`. `422` with nothing charged for every
@@ -178,13 +188,18 @@ async def asyncio_detailed(
 ) -> Response[Error | SubscriptionPlanChangeResult]:
     """Switch a live monthly subscription to annual billing now.
 
-     Moves the subscription onto the SAME plan billed annually, starting now and running a year (P1-086).
-    The charge is the annual price less the unused part of the current paid window, plus tax, taken
-    exactly as a plan change takes it: account credit first, then a stored method. With nothing stored
-    that can pay, the answer is `422` `PAYMENT_METHOD_REQUIRED` carrying the payment step for the order;
-    pay that order (`POST /v1/orders/{orderId}/pay`) and repeat this request, which replays the same
-    order and takes nothing further. Renewal settings (automatic or invoice me, the stored method) are
-    kept.
+     Moves the subscription onto the SAME plan billed annually, starting now and running a year. The
+    charge is the annual price less the unused part of the current paid window, plus tax, taken exactly
+    as a plan change takes it: account credit first, then a stored method. With nothing stored that can
+    pay, the answer is `422` `PAYMENT_METHOD_REQUIRED` carrying the payment step for the order; pay that
+    order (`POST /v1/orders/{orderId}/pay`) and repeat this request, which replays the same order and
+    takes nothing further. Renewal settings (automatic or invoice me, the stored method) are kept.
+
+    A PayPal-billed subscription (`paypal_rejoin` on the `GET`) switches too: after the charge its
+    PayPal agreement is cancelled, the plan moves to yearly, and a new yearly agreement is opened from
+    the new period end. The result's `paypal_approval_url` is where the customer approves it (the
+    dashboard sends them there in the same tab); abandoned, the yearly plan renews by invoice, never
+    billed twice. PayPal refusing the cancel applies nothing (`refusal.planChange.paypalNotStopped`).
 
     Send `expected_total_minor` (the figure the customer was shown): a quote that moved since is refused
     with nothing charged. Requires `billing.payment.manage`. `422` with nothing charged for every
@@ -221,13 +236,18 @@ async def asyncio(
 ) -> Error | SubscriptionPlanChangeResult | None:
     """Switch a live monthly subscription to annual billing now.
 
-     Moves the subscription onto the SAME plan billed annually, starting now and running a year (P1-086).
-    The charge is the annual price less the unused part of the current paid window, plus tax, taken
-    exactly as a plan change takes it: account credit first, then a stored method. With nothing stored
-    that can pay, the answer is `422` `PAYMENT_METHOD_REQUIRED` carrying the payment step for the order;
-    pay that order (`POST /v1/orders/{orderId}/pay`) and repeat this request, which replays the same
-    order and takes nothing further. Renewal settings (automatic or invoice me, the stored method) are
-    kept.
+     Moves the subscription onto the SAME plan billed annually, starting now and running a year. The
+    charge is the annual price less the unused part of the current paid window, plus tax, taken exactly
+    as a plan change takes it: account credit first, then a stored method. With nothing stored that can
+    pay, the answer is `422` `PAYMENT_METHOD_REQUIRED` carrying the payment step for the order; pay that
+    order (`POST /v1/orders/{orderId}/pay`) and repeat this request, which replays the same order and
+    takes nothing further. Renewal settings (automatic or invoice me, the stored method) are kept.
+
+    A PayPal-billed subscription (`paypal_rejoin` on the `GET`) switches too: after the charge its
+    PayPal agreement is cancelled, the plan moves to yearly, and a new yearly agreement is opened from
+    the new period end. The result's `paypal_approval_url` is where the customer approves it (the
+    dashboard sends them there in the same tab); abandoned, the yearly plan renews by invoice, never
+    billed twice. PayPal refusing the cancel applies nothing (`refusal.planChange.paypalNotStopped`).
 
     Send `expected_total_minor` (the figure the customer was shown): a quote that moved since is refused
     with nothing charged. Requires `billing.payment.manage`. `422` with nothing charged for every

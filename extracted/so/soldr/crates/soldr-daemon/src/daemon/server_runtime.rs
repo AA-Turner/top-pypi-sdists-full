@@ -16,7 +16,7 @@ pub const TOKIO_CONSOLE_PUBLISH_INTERVAL_MS_ENV_VAR: &str =
     "SOLDR_DAEMON_TOKIO_CONSOLE_PUBLISH_INTERVAL_MS";
 
 fn tokio_console_requested() -> bool {
-    std::env::var(TOKIO_CONSOLE_ENV_VAR)
+    soldr_core::core::EnvKey::SoldrDaemonTokioConsole.var()
         .map(|v| crate::core::flag_value(&v))
         .unwrap_or(false)
 }
@@ -29,7 +29,7 @@ fn parse_tokio_console_publish_interval(raw: Option<&str>) -> Option<Duration> {
 
 fn tokio_console_publish_interval() -> Option<Duration> {
     parse_tokio_console_publish_interval(
-        std::env::var(TOKIO_CONSOLE_PUBLISH_INTERVAL_MS_ENV_VAR)
+        soldr_core::core::EnvKey::SoldrDaemonTokioConsolePublishIntervalMs.var()
             .ok()
             .as_deref(),
     )
@@ -56,7 +56,7 @@ fn maybe_init_tokio_console() {
         use kernal_api::log::console_subscriber;
 
         let mut builder = console_subscriber::Builder::default().with_default_env();
-        if let Some(path) = std::env::var_os(TOKIO_CONSOLE_RECORD_PATH_ENV_VAR) {
+        if let Some(path) = soldr_core::core::EnvKey::SoldrDaemonTokioConsoleRecordPath.get_os() {
             builder = builder.recording_path(path);
         }
         if let Some(interval) = tokio_console_publish_interval() {
@@ -105,6 +105,15 @@ pub fn run(opts: ServerOptions) -> Result<(), ServerError> {
     // Opt-in async-runtime instrumentation. Must run before the runtime
     // is built so console-subscriber's aggregator is in place.
     maybe_init_tokio_console();
+    // soldr#4000: widen any inherited pinned CPU affinity BEFORE forking the
+    // spawn helper or sizing the Tokio runtime so neither child compilers nor
+    // daemon workers stay trapped on a single core from a pinned broker scope.
+    if let Some(reset) = crate::platform::process::affinity::widen_cpu_affinity() {
+        eprintln!(
+            "soldr-daemon: widened inherited CPU affinity from {} to {} online CPUs (soldr#4000)",
+            reset.before, reset.after
+        );
+    }
     // soldr#4309: start the small spawn helper while this process is still
     // small, so bounded child runs never fork the whole daemon.
     if let Err(error) = crate::platform::process::spawn_helper::enable_current_exe() {
@@ -134,16 +143,39 @@ pub fn run(opts: ServerOptions) -> Result<(), ServerError> {
         "soldr-daemon Tokio runtime: {workers} workers, {max_blocking} max blocking \
          (host parallelism: {available})"
     );
+    let runtime = build_daemon_runtime(workers, max_blocking)?;
+    bringup.phase(crate::daemon::bringup::phase::TOKIO_RUNTIME);
+    runtime.block_on(run_async_recording(opts, bringup))
+}
+
+/// Stack size reserved for every Tokio worker and blocking-pool thread in the
+/// daemon runtime (soldr#4993).
+///
+/// Tokio defaults to 2 MiB worker stacks, which overflowed under parallel
+/// lint validation on Forge-built releases with `--features tokio-console`.
+/// Applied cross-platform so Linux, macOS, and Windows workers share the same
+/// 8 MiB headroom (OS virtual memory commits stack pages on demand).
+pub(crate) const DAEMON_WORKER_STACK_SIZE_BYTES: usize = 8 * 1024 * 1024;
+
+pub(crate) fn build_daemon_runtime(
+    workers: usize,
+    max_blocking: usize,
+) -> std::io::Result<kernal_api::rt::tokio::runtime::Runtime> {
     let mut builder = kernal_api::rt::tokio::runtime::Builder::new_multi_thread();
+    // #4993: parallel lint builds overflowed a Tokio worker's default
+    // stack in the Forge-built Linux release. The CLI stack does not
+    // cover the daemon's pool. Linux commits these pages as they are used.
+    if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Linux {
+        builder.thread_stack_size(8 * 1024 * 1024);
+    }
     builder
         .worker_threads(workers)
         .max_blocking_threads(max_blocking)
+        .thread_stack_size(DAEMON_WORKER_STACK_SIZE_BYTES)
         .enable_all();
     // soldr#3210: a retiring pool thread SIGTERMs the compilers it spawned.
     crate::daemon::runtime_threads::keep_threads_for_daemon_lifetime(&mut builder);
-    let runtime = builder.build()?;
-    bringup.phase(crate::daemon::bringup::phase::TOKIO_RUNTIME);
-    runtime.block_on(run_async_recording(opts, bringup))
+    builder.build()
 }
 
 /// Async daemon entry point. Use this when calling from inside an
@@ -189,11 +221,26 @@ async fn run_async_recording(
     let control_listener = claim_control_endpoint(&paths)?;
     bringup.phase(crate::daemon::bringup::phase::CONTROL_ENDPOINT);
 
-    let db_path = data_db_path(&paths);
+    // soldr#4208: start the embedded compile service concurrently with
+    // `current_daemon_process` (image hashing) instead of blocking zccache
+    // bringup behind `daemon_identity`.
+    let compile_paths = paths.clone();
+    let early_compile_handle =
+        kernal_api::rt::tokio::spawn(async move { start_compile_service(&compile_paths).await });
+
+    let db_path = builds_db_path(&paths);
+    let events_db = events_db_path(&paths);
+    let targets_db = targets_db_path(&paths);
+    let cook_db = cook_db_path(&paths);
     let start_instant = Instant::now();
     let idle_timeout_secs = u32::try_from(opts.idle_timeout.as_secs()).ok();
-    let daemon_identity = current_daemon_process(&paths, idle_timeout_secs)
-        .map_err(|err| ServerError::Io(std::io::Error::other(err.to_string())))?;
+    let identity_paths = paths.clone();
+    let daemon_identity = kernal_api::rt::tokio::task::spawn_blocking(move || {
+        current_daemon_process(&identity_paths, idle_timeout_secs)
+    })
+    .await
+    .map_err(|err| ServerError::Io(std::io::Error::other(err.to_string())))?
+    .map_err(|err| ServerError::Io(std::io::Error::other(err.to_string())))?;
     bringup.phase(crate::daemon::bringup::phase::DAEMON_IDENTITY);
 
     // soldr#3169: serve the control endpoint from here rather than from the
@@ -247,7 +294,7 @@ async fn run_async_recording(
     let mut session_identity = daemon_identity.clone();
     session_identity.ipc_endpoint.path =
         crate::daemon::session_endpoint::resolved_session_endpoint_path(&paths)?;
-    if let Ok(namespace_id) = std::env::var("RUNNING_PROCESS_BROKER_V1_BACKEND_NAMESPACE") {
+    if let Ok(namespace_id) = soldr_core::core::EnvKey::RunningProcessBrokerV1BackendNamespace.var() {
         if !namespace_id.is_empty() {
             session_identity.ipc_endpoint.namespace_id = namespace_id;
         }
@@ -259,15 +306,41 @@ async fn run_async_recording(
     let session_mux = Arc::new(crate::daemon::session_endpoint::soldr_session_endpoint_mux(
         session_identity,
     ));
+    // Initialize each isolated WAL store (`builds.sqlite3`, `events.sqlite3`,
+    // `cook.sqlite3`) without taking `PRAGMA locking_mode=EXCLUSIVE`, so
+    // `EventBatcher`, `TargetTouchBatcher`, build-session handlers, `logs`,
+    // `gc`, and `cook` all run concurrently via SQLite WAL MVCC with zero
+    // cross-domain or reader-vs-writer starvation. Startup DB init is
+    // non-fatal bookkeeping (soldr#3950): log elapsed wait + busy budget if
+    // contended rather than aborting daemon readiness.
+    let startup_builds_path = db_path.clone();
+    let startup_events_path = events_db.clone();
+    let startup_cook_path = cook_db.clone();
+    let db_result = kernal_api::rt::tokio::task::spawn_blocking(move || {
+        init_startup_db_non_fatal("builds.sqlite3", || {
+            db::ensure_builds_initialized(&startup_builds_path)
+        });
+        init_startup_db_non_fatal("events.sqlite3", || {
+            db::ensure_events_initialized(&startup_events_path)
+        });
+        init_startup_db_non_fatal("cook.sqlite3", || {
+            cook_index::ensure_initialized(&startup_cook_path)
+        });
+        Ok::<_, std::io::Error>(())
+    })
+    .await;
+    if let Err(error) = db_result {
+        return Err(ServerError::Io(std::io::Error::other(error.to_string())));
+    }
+    bringup.phase(crate::daemon::bringup::phase::STATE_STORE);
+
     // L4 (issue soldr#980): start the background event-flusher BEFORE we
     // accept any IPC traffic so the very first compile event lands on
-    // a live channel. The drain task lives in the daemon's tokio runtime
-    // and exits cleanly via `shutdown()` below. soldr#3224: that includes the
-    // SESSION endpoint, which records every compile's lifecycle through it; a
-    // write that races the database initialization below is retained and
-    // retried by the batcher.
-    let event_batcher = EventBatcher::start(db_path.clone());
-    let target_touch_batcher = TargetTouchBatcher::start(db_path.clone());
+    // a live channel. `EventBatcher` holds one persistent WAL writer on
+    // `events.sqlite3`, while `TargetTouchBatcher` holds one persistent WAL
+    // writer on `targets.sqlite3` — zero cross-domain contention.
+    let event_batcher = EventBatcher::start(events_db.clone());
+    let target_touch_batcher = TargetTouchBatcher::start(targets_db.clone());
     let (compile_readiness, compile_publisher) =
         crate::daemon::session_endpoint::CompileServiceReadiness::pending(event_batcher.clone());
     // soldr#3102: the handoff endpoint runs on its own control-plane
@@ -283,13 +356,15 @@ async fn run_async_recording(
         )?;
     bringup.phase(crate::daemon::bringup::phase::ENDPOINT_SERVERS);
 
-    // Embedded zccache initializes asynchronously. The first operation that
-    // actually needs it awaits this task through `CompileServiceReadiness`;
-    // broker probes remain independent and responsive throughout.
-    let compile_paths = paths.clone();
-    let compile_identity = daemon_identity.clone();
+    // Forward the already-running compile service startup task (spawned before
+    // `daemon_identity` in soldr#4208) into `CompileServiceReadiness`.
     let compile_handle = kernal_api::rt::tokio::spawn(async move {
-        let result = start_compile_service(&compile_paths, &compile_identity).await;
+        let result = match early_compile_handle.await {
+            Ok(result) => result,
+            Err(error) => Err(ServerError::Io(std::io::Error::other(format!(
+                "embedded compile service task failed: {error}"
+            )))),
+        };
         match &result {
             Ok(service) => compile_publisher.publish(Ok(Arc::clone(service))),
             Err(error) => compile_publisher.publish(Err(format!(
@@ -300,47 +375,17 @@ async fn run_async_recording(
         result
     });
 
-    // Database initialization runs concurrently on the blocking pool. It is
-    // not a prerequisite for broker readiness or SESSION compile execution.
-    // soldr#4704: acquire `DaemonExclusiveGuard` so `soldr-daemon` is the sole
-    // `locking_mode=EXCLUSIVE; WAL; synchronous=OFF; mmap_size=256MiB` owner
-    // of `state.sqlite3` for the lifetime of this process.
-    let startup_db_path = db_path.clone();
-    let db_result = kernal_api::rt::tokio::task::spawn_blocking(move || {
-        let exclusive =
-            crate::cache_lib::state_store::DaemonExclusiveGuard::acquire(&startup_db_path)?;
-        let _ = db::ensure_initialized(&startup_db_path);
-        let _ = cook_index::ensure_initialized(&startup_db_path);
-        Ok::<_, std::io::Error>(exclusive)
-    })
-    .await;
-    let _exclusive_db = match db_result {
-        Ok(Ok(guard)) => guard,
-        Ok(Err(error)) => {
-            compile_handle.abort();
-            session_handle.abort();
-            handoff_handle.abort();
-            return Err(ServerError::Io(error));
-        }
-        Err(error) => {
-            compile_handle.abort();
-            session_handle.abort();
-            handoff_handle.abort();
-            return Err(ServerError::Io(std::io::Error::other(error.to_string())));
-        }
-    };
-    // soldr#4354: index legacy `daemon_events` rows once, after startup init
-    // owns the schema (racing it on a fresh store returned SQLITE_BUSY), so
-    // per-build reads stop decoding the whole table.
-    let backfill_db_path = db_path.clone();
+    // soldr#4354: index legacy `daemon_events` rows once in `events.sqlite3`
+    // after startup init owns the schema, so per-build reads stop decoding the
+    // whole table.
+    let backfill_events_path = events_db.clone();
     drop(kernal_api::rt::tokio::task::spawn_blocking(
-        move || match db::backfill_event_sessions(&backfill_db_path) {
+        move || match db::backfill_event_sessions(&backfill_events_path) {
             Ok(0) => {}
             Ok(rows) => kernal_api::log::tracing::info!(rows, "indexed legacy daemon_events rows by session"),
             Err(error) => kernal_api::log::tracing::warn!(%error, "daemon_events session backfill failed"),
         },
     ));
-    bringup.phase(crate::daemon::bringup::phase::STATE_STORE);
 
     let compile_service = match compile_handle.await {
         Ok(Ok(service)) => service,
@@ -364,6 +409,9 @@ async fn run_async_recording(
 
     let state = Arc::new(State {
         db_path,
+        events_db_path: events_db,
+        targets_db_path: targets_db,
+        cook_db_path: cook_db,
         paths: paths.clone(),
         daemon_identity,
         start_instant,
@@ -709,7 +757,7 @@ pub const SHUTDOWN_WATCHDOG_ENV_VAR: &str = "SOLDR_SHUTDOWN_WATCHDOG_SECS";
 pub const SHUTDOWN_WATCHDOG_GRACE: Duration = Duration::from_secs(240);
 
 pub(crate) fn shutdown_watchdog_grace() -> Option<Duration> {
-    parse_watchdog_grace(std::env::var(SHUTDOWN_WATCHDOG_ENV_VAR).ok().as_deref())
+    parse_watchdog_grace(soldr_core::core::EnvKey::SoldrShutdownWatchdogSecs.var().ok().as_deref())
 }
 
 /// Always returns `Some`. Zero, empty, or malformed overrides fall back to the
@@ -903,40 +951,34 @@ where
     drain_then_close(stream).await;
 }
 
-/// Half-close, then discard whatever the peer already queued, before dropping
-/// the connection (#1853).
-///
-/// On an AF_UNIX SOCK_STREAM socket, closing while bytes remain in our receive
-/// queue makes the kernel raise `ECONNRESET` on the peer (Linux
-/// `unix_release_sock`), which a client cannot distinguish from a daemon
-/// crash — so it retries for its entire budget and then hard-fails with no
-/// fallback. Draining first turns that into a clean EOF, which every existing
-/// client already classifies as "daemon unavailable" and degrades on. That is
-/// what makes this fix reach clients that were shipped long before it.
-/// Unix only, deliberately. `ECONNRESET`-on-unread-data is an AF_UNIX /
-/// SOCK_STREAM behavior; Windows named pipes have no RST concept, so there is
-/// nothing to prevent there — and paying a shutdown/drain round trip on every
-/// rejected connection measurably slows the Windows hot path.
+fn init_startup_db_non_fatal<E: std::fmt::Display>(
+    label: &str,
+    init: impl FnOnce() -> Result<(), E>,
+) {
+    let started = std::time::Instant::now();
+    if let Err(error) = init() {
+        kernal_api::log::tracing::warn!(
+            db = label,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            busy_budget_ms =
+                crate::cache_lib::state_store::REQUIRED_BUSY_TIMEOUT.as_millis() as u64,
+            error = %error,
+            "non-fatal daemon startup state DB initialization deferred (soldr#3950)"
+        );
+    }
+}
+
+/// Half-close and drain queued bytes on Unix sockets before dropping so peers
+/// observe clean EOF rather than `ECONNRESET` (#1853). No-op on Windows.
 async fn drain_then_close<S>(stream: &mut S)
 where
     S: kernal_api::rt::tokio::io::AsyncRead + kernal_api::rt::tokio::io::AsyncWrite + Unpin,
 {
     if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows {
-        // No-op on Windows: named pipes cannot raise `ECONNRESET`, so
-        // dropping the handle already yields the clean end-of-stream the
-        // Unix path has to work for.
         return;
     }
     use kernal_api::rt::tokio::io::{AsyncReadExt, AsyncWriteExt};
     use kernal_api::rt::tokio::time::timeout;
-    // Half-close first so a peer still streaming a large body sees EOF and
-    // stops writing, instead of us draining against a live producer.
-    //
-    // Every step here is bounded by DRAIN_READ_TIMEOUT, not the handshake
-    // budget: this is a courtesy on a connection we have already decided to
-    // drop, so it must never become a latency source. An earlier revision
-    // used the 5s handshake timeout here and pushed
-    // `dependency_failure_cancels_sibling_lint_children` past its 5s budget.
     let _ = timeout(DRAIN_READ_TIMEOUT, stream.shutdown()).await;
     let cap =
         u64::from(crate::daemon::protocol::MAX_BODY_BYTES) + CONTROL_FRAME_HEADER_BYTES as u64;

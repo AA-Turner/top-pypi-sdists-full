@@ -62,7 +62,7 @@ def sync_detailed(
     """This site's library plan, quota and usage.
 
      What the plugin shows as the quota meter. `can_save` is false when the licence has lapsed (reads
-    keep working; saving resumes automatically after renewal, §2.46).
+    keep working, saving resumes automatically after renewal).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -88,7 +88,7 @@ def sync(
     """This site's library plan, quota and usage.
 
      What the plugin shows as the quota meter. `can_save` is false when the licence has lapsed (reads
-    keep working; saving resumes automatically after renewal, §2.46).
+    keep working, saving resumes automatically after renewal).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -110,7 +110,7 @@ async def asyncio_detailed(
     """This site's library plan, quota and usage.
 
      What the plugin shows as the quota meter. `can_save` is false when the licence has lapsed (reads
-    keep working; saving resumes automatically after renewal, §2.46).
+    keep working, saving resumes automatically after renewal).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,7 +134,7 @@ async def asyncio(
     """This site's library plan, quota and usage.
 
      What the plugin shows as the quota meter. `can_save` is false when the licence has lapsed (reads
-    keep working; saving resumes automatically after renewal, §2.46).
+    keep working, saving resumes automatically after renewal).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -70,6 +70,15 @@ class TestAgentCreationSource(unittest.TestCase):
                         ''
                         ], 
                     classification = '', ),
+                trace_source = arthur_client.api_bindings.models.agent_trace_source.AgentTraceSource(
+                    connector_type = '', 
+                    locator = '', 
+                    connector_fields = {
+                        'key' : ''
+                        }, 
+                    secret_fields = {
+                        'key' : ''
+                        }, ),
                 identity_basis = 'registered_agent',
                 destinations = [
                     arthur_client.api_bindings.models.network_destination.NetworkDestination(

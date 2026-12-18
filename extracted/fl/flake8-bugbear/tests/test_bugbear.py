@@ -21,7 +21,9 @@ from flake8.exceptions import PluginExecutionFailed
 from bugbear import (
     BugBearChecker,
     BugBearVisitor,
+    _body_shadow_state,
     _implicit_string_concatenations,
+    _module_import_names,
     error,
     error_codes,
 )
@@ -111,6 +113,35 @@ def test_b915_selection(tmp_path, selection, expected_count):
     )
     assert result.returncode == bool(expected_count), result.stderr
     assert result.stdout.count("B915") == expected_count
+
+
+@pytest.mark.parametrize("code", ["B014", "B047"])
+@pytest.mark.parametrize(
+    "parameters, binding, expected",
+    [
+        ("", "from mylib import TimeoutError", 0),
+        ("", "class TimeoutError(Exception):\n    pass", 0),
+        ("", "TimeoutError = custom_error", 0),
+        ("TimeoutError", "", 0),
+        ("", "def other(TimeoutError):\n    pass", 1),
+        ("", "TimeoutError = custom_error\nfrom builtins import TimeoutError", 1),
+        ("", "class Other:\n    def TimeoutError(self):\n        pass", 1),
+    ],
+)
+def test_exception_checks_respect_local_bindings(code, parameters, binding, expected):
+    handler = (
+        "except (OSError, TimeoutError):\n    pass"
+        if code == "B014"
+        else "except OSError:\n    pass\nexcept TimeoutError:\n    pass"
+    )
+    body = f"{binding}\ntry:\n    pass\n{handler}"
+    source = f"def f({parameters}):\n" + "\n".join(
+        f"    {line}" for line in body.splitlines()
+    )
+    checker = BugBearChecker(tree=ast.parse(source), lines=source.splitlines(True))
+    assert (
+        len([error for error in checker.run() if error[2].startswith(code)]) == expected
+    )
 
 
 def _parse_eval_file(test: str, content: str) -> tuple[list[error], Namespace | None]:
@@ -205,6 +236,43 @@ def test_nested_loop_bindings(source, expected):
     visitor.visit(ast.parse(source))
     errors = [error for error in visitor.errors if error.message.startswith("B045")]
     assert [error.vars[0] for error in errors] == expected
+
+
+def test_b018_reuses_body_scan_per_scope() -> None:
+    from unittest.mock import patch
+
+    source = (
+        "def first():\n"
+        "    len([])\n"
+        "    len([])\n"
+        "def second(len):\n"
+        "    len([])\n"
+        "    len([])\n"
+    )
+    visitor = BugBearVisitor(filename="example.py", lines=source.splitlines())
+    with patch("bugbear._body_shadow_state", wraps=_body_shadow_state) as scan:
+        visitor.visit(ast.parse(source))
+    assert [e.lineno for e in visitor.errors if e.message.startswith("B018")] == [2, 3]
+    assert sum(call.args[2] == "len" for call in scan.call_args_list) == 2
+
+
+def test_b018_reuses_module_import_scan() -> None:
+    from unittest.mock import patch
+
+    scan_counts = []
+    for call_count in (1, 3):
+        source = "def example():\n" + "    len([])\n" * call_count
+        visitor = BugBearVisitor(filename="example.py", lines=source.splitlines())
+        with patch("bugbear._module_import_names", wraps=_module_import_names) as scan:
+            visitor.visit(ast.parse(source))
+        assert sum(error.message.startswith("B018") for error in visitor.errors) == (
+            call_count
+        )
+        scan_counts.append(
+            sum(call.args[1] == "builtins" for call in scan.call_args_list)
+        )
+
+    assert 0 < scan_counts[0] == scan_counts[1]
 
 
 @pytest.mark.parametrize("star", ["", "*"])
@@ -322,6 +390,19 @@ class BugbearTestCase(unittest.TestCase):
                 B950(37, 140, vars=(140, 79)),
             ),
         )
+
+    def test_b950_last_line_without_newline(self):
+        # the last line is measured the same whether or not it ends with a newline
+        long_line = "x = " + "1" * 83  # 87 characters, just over the 86.9 limit
+        mock_options = Namespace(select=["B950"])
+        B950 = error_codes["B950"]
+        for ending in ("\n", ""):
+            with tempfile.TemporaryDirectory() as dirname:
+                path = Path(dirname) / "t.py"
+                path.write_text("y = 1\n" + long_line + ending)
+                bbc = BugBearChecker(filename=str(path), options=mock_options)
+                errors = list(bbc.run())
+            self.assertEqual(errors, self.errors(B950(2, 87, vars=(87, 79))))
 
     def test_b914_select(self):
         filename = EVAL_FILES_DIR / "b914.py"

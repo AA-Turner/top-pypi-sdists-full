@@ -12,8 +12,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from ... import __version__
-from ...foundation.request_identity.request_identity import client_version_headers
+from ...foundation.request_identity.request_identity import client_version_headers, get_forwarded_device
 from ...sdk.client.client import Client
+from ...sdk.settings.device_identity import get_device_headers
+from ...sdk.settings.machine_key import MCP_TOKEN_ENV, get_mcp_key
 from ...sdk.settings.settings import Settings, load_context, resolve
 from ...foundation.request_identity.surface import Surface
 from ...sdk.delivery.transport.transport import Transport
@@ -31,7 +33,8 @@ _client_headers_var: contextvars.ContextVar[dict[str, str] | None] = contextvars
     default=None,
 )
 
-# Reuse a client AND a source per distinct token: the client so we do not open
+# Reuse a client AND a source per distinct token (a stdio key always carries `read`, so the token alone
+# keys the maps): the client so we do not open
 # an httpx client per call, the source because it carries the /v1/search
 # capability-probe cache — a fresh source per call would re-probe (a full
 # search fan-out) on every tool call, including unrelated reads. Both maps are
@@ -74,6 +77,18 @@ def _env(name: str, default: str | None = None) -> str | None:
     return default
 
 
+def _get_token_and_limit() -> tuple[str | None, str | None]:
+    """The key this call reads with and its `X-Probe-Key-Limit`. Hosted: the caller's own token, no limit
+    of ours (their own is forwarded, `foundation/key_limit`). Stdio: `PROBE_MCP_TOKEN`, else the machine
+    key, else the legacy `mcp_token`, always with `read`, so the machine key never goes out bare."""
+    caller = _token_var.get()
+    if caller:
+        return caller, None
+    env_token = _env("MCP_TOKEN")
+    key = get_mcp_key(load_context(), {MCP_TOKEN_ENV: env_token} if env_token else {})
+    return (key.token, key.limit.value) if key is not None else (None, None)
+
+
 def _acquire_service(
     *, lease: bool
 ) -> tuple[ResearchReadService, ResearchOSSource, list[ResearchOSSource]]:
@@ -82,7 +97,7 @@ def _acquire_service(
     acquisition, so a source can never be evicted between resolution and its
     lease. Returns the sources to close; the CALLER closes them outside the
     lock (close() does network-adjacent teardown and must not hold it)."""
-    token = _token_var.get() or _env("MCP_TOKEN") or load_context().get("mcp_token")
+    token, limit = _get_token_and_limit()
     to_close: list[ResearchOSSource] = []
     with _factory_lock:
         source = _sources.get(token)
@@ -117,9 +132,16 @@ def _acquire_service(
                 # one (`workspace_limit.forwarded_scope`, `{}` when they sent
                 # none), which the transport reads first, so a pod's own never
                 # reaches anyone's request.
+                #
+                # The machine id: under stdio, this computer's own (a machine key is
+                # taken only from its own computer, F1 D21), read and never minted, as
+                # the MCP surface never mints one. Hosted (a caller's token,
+                # or a forward bound), none of ours: the caller's is forwarded.
+                is_stdio = _token_var.get() is None and get_forwarded_device() is None
                 ambient = resolve()
                 mcp_settings = Settings(
-                    base_url=ambient.base_url, token=token, workspace_limit=ambient.workspace_limit
+                    base_url=ambient.base_url, token=token, workspace_limit=ambient.workspace_limit,
+                    key_limit=limit,
                 )
                 client = Client(
                     settings=mcp_settings,
@@ -128,6 +150,7 @@ def _acquire_service(
                         max_retries=_MCP_MAX_RETRIES,
                         surface=Surface.MCP.value,
                         client_headers=client_version_headers("cli", __version__),
+                        device_headers=get_device_headers(should_mint=False) if is_stdio else None,
                     ),
                     fail_open=False,
                     surface=Surface.MCP.value,

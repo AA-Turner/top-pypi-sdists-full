@@ -94,20 +94,27 @@ def sync_detailed(
     called.
 
     The model is the **cheapest priced one the catalogue has verified** for the funding provider unless
-    `model` names another (§2.45); the choice is recorded on the row.
+    `model` names another; the choice is recorded on the row.
 
     When the organization's own key for the provider is broken, the build is paused before anything
     runs: `422` with code `AI_KEY_BROKEN`, a `credential_problem` `failure`, and (when we can run it on
     our key) a priced `credits_offer` (the cheapest verified priced model, else our priced default for
-    that provider). Resend with `use_credits: true` to run that one build on Zinn® credits (P4-090).
+    that provider). Resend with `use_credits: true` to run that one build on Zinn® credits.
 
-    **The first build on an organization posts its one-time free allowance before the spend is
-    authorised**, so a brand-new customer's first build succeeds rather than being refused and then
-    handed credit they cannot retroactively use. The grant is made one-time by a database constraint,
-    not by application code.
+    **A build posts no free allowance.** The one-time USD 2 welcome credit is added to the Zinn® credit
+    wallet when the organization takes its first paid plan, never at signup or on a first build; an
+    organization with no paid plan builds on its own provider key or on credit it bought. The grant is
+    made one-time by a database constraint, not by application code.
 
     Billed on **actual** token usage against the ordinary AI credit balance, or against the customer's
     own provider key when they have one — the same one meter every other AI surface uses.
+
+    **The brief is classified first, with no model call.** A brief that asks for a WordPress plugin or
+    theme, a change to an existing site's code, or a full app is answered at once with a `422` whose
+    refusal key is `refusal.ai.briefIsPluginOrTheme`, `refusal.ai.briefIsCustomCode` or
+    `refusal.ai.briefIsApp` (code `brief_is_<kind>`): it says the builder makes websites and offers the
+    web editor's Zinn® assistant and Code Care. No draft is created and nothing is charged. A website
+    brief (including a site FOR a plugin or an app) builds as before.
 
     Refuses rather than truncating: a site that overran the size cap, that named an unusable file path,
     or that came back without a home page is reported as a `422` with a reason, because a half-written
@@ -152,20 +159,27 @@ def sync(
     called.
 
     The model is the **cheapest priced one the catalogue has verified** for the funding provider unless
-    `model` names another (§2.45); the choice is recorded on the row.
+    `model` names another; the choice is recorded on the row.
 
     When the organization's own key for the provider is broken, the build is paused before anything
     runs: `422` with code `AI_KEY_BROKEN`, a `credential_problem` `failure`, and (when we can run it on
     our key) a priced `credits_offer` (the cheapest verified priced model, else our priced default for
-    that provider). Resend with `use_credits: true` to run that one build on Zinn® credits (P4-090).
+    that provider). Resend with `use_credits: true` to run that one build on Zinn® credits.
 
-    **The first build on an organization posts its one-time free allowance before the spend is
-    authorised**, so a brand-new customer's first build succeeds rather than being refused and then
-    handed credit they cannot retroactively use. The grant is made one-time by a database constraint,
-    not by application code.
+    **A build posts no free allowance.** The one-time USD 2 welcome credit is added to the Zinn® credit
+    wallet when the organization takes its first paid plan, never at signup or on a first build; an
+    organization with no paid plan builds on its own provider key or on credit it bought. The grant is
+    made one-time by a database constraint, not by application code.
 
     Billed on **actual** token usage against the ordinary AI credit balance, or against the customer's
     own provider key when they have one — the same one meter every other AI surface uses.
+
+    **The brief is classified first, with no model call.** A brief that asks for a WordPress plugin or
+    theme, a change to an existing site's code, or a full app is answered at once with a `422` whose
+    refusal key is `refusal.ai.briefIsPluginOrTheme`, `refusal.ai.briefIsCustomCode` or
+    `refusal.ai.briefIsApp` (code `brief_is_<kind>`): it says the builder makes websites and offers the
+    web editor's Zinn® assistant and Code Care. No draft is created and nothing is charged. A website
+    brief (including a site FOR a plugin or an app) builds as before.
 
     Refuses rather than truncating: a site that overran the size cap, that named an unusable file path,
     or that came back without a home page is reported as a `422` with a reason, because a half-written
@@ -205,20 +219,27 @@ async def asyncio_detailed(
     called.
 
     The model is the **cheapest priced one the catalogue has verified** for the funding provider unless
-    `model` names another (§2.45); the choice is recorded on the row.
+    `model` names another; the choice is recorded on the row.
 
     When the organization's own key for the provider is broken, the build is paused before anything
     runs: `422` with code `AI_KEY_BROKEN`, a `credential_problem` `failure`, and (when we can run it on
     our key) a priced `credits_offer` (the cheapest verified priced model, else our priced default for
-    that provider). Resend with `use_credits: true` to run that one build on Zinn® credits (P4-090).
+    that provider). Resend with `use_credits: true` to run that one build on Zinn® credits.
 
-    **The first build on an organization posts its one-time free allowance before the spend is
-    authorised**, so a brand-new customer's first build succeeds rather than being refused and then
-    handed credit they cannot retroactively use. The grant is made one-time by a database constraint,
-    not by application code.
+    **A build posts no free allowance.** The one-time USD 2 welcome credit is added to the Zinn® credit
+    wallet when the organization takes its first paid plan, never at signup or on a first build; an
+    organization with no paid plan builds on its own provider key or on credit it bought. The grant is
+    made one-time by a database constraint, not by application code.
 
     Billed on **actual** token usage against the ordinary AI credit balance, or against the customer's
     own provider key when they have one — the same one meter every other AI surface uses.
+
+    **The brief is classified first, with no model call.** A brief that asks for a WordPress plugin or
+    theme, a change to an existing site's code, or a full app is answered at once with a `422` whose
+    refusal key is `refusal.ai.briefIsPluginOrTheme`, `refusal.ai.briefIsCustomCode` or
+    `refusal.ai.briefIsApp` (code `brief_is_<kind>`): it says the builder makes websites and offers the
+    web editor's Zinn® assistant and Code Care. No draft is created and nothing is charged. A website
+    brief (including a site FOR a plugin or an app) builds as before.
 
     Refuses rather than truncating: a site that overran the size cap, that named an unusable file path,
     or that came back without a home page is reported as a `422` with a reason, because a half-written
@@ -261,20 +282,27 @@ async def asyncio(
     called.
 
     The model is the **cheapest priced one the catalogue has verified** for the funding provider unless
-    `model` names another (§2.45); the choice is recorded on the row.
+    `model` names another; the choice is recorded on the row.
 
     When the organization's own key for the provider is broken, the build is paused before anything
     runs: `422` with code `AI_KEY_BROKEN`, a `credential_problem` `failure`, and (when we can run it on
     our key) a priced `credits_offer` (the cheapest verified priced model, else our priced default for
-    that provider). Resend with `use_credits: true` to run that one build on Zinn® credits (P4-090).
+    that provider). Resend with `use_credits: true` to run that one build on Zinn® credits.
 
-    **The first build on an organization posts its one-time free allowance before the spend is
-    authorised**, so a brand-new customer's first build succeeds rather than being refused and then
-    handed credit they cannot retroactively use. The grant is made one-time by a database constraint,
-    not by application code.
+    **A build posts no free allowance.** The one-time USD 2 welcome credit is added to the Zinn® credit
+    wallet when the organization takes its first paid plan, never at signup or on a first build; an
+    organization with no paid plan builds on its own provider key or on credit it bought. The grant is
+    made one-time by a database constraint, not by application code.
 
     Billed on **actual** token usage against the ordinary AI credit balance, or against the customer's
     own provider key when they have one — the same one meter every other AI surface uses.
+
+    **The brief is classified first, with no model call.** A brief that asks for a WordPress plugin or
+    theme, a change to an existing site's code, or a full app is answered at once with a `422` whose
+    refusal key is `refusal.ai.briefIsPluginOrTheme`, `refusal.ai.briefIsCustomCode` or
+    `refusal.ai.briefIsApp` (code `brief_is_<kind>`): it says the builder makes websites and offers the
+    web editor's Zinn® assistant and Code Care. No draft is created and nothing is charged. A website
+    brief (including a site FOR a plugin or an app) builds as before.
 
     Refuses rather than truncating: a site that overran the size cap, that named an unusable file path,
     or that came back without a home page is reported as a `422` with a reason, because a half-written

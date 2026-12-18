@@ -93,8 +93,8 @@ def sync_detailed(
 ) -> Response[Error | SiteModeDefault]:
     """Set (or clear, with an empty key) the organisation's default design.
 
-     P3-133. Only pages set afterwards use it; a site's own choice always wins. `422` for an unknown
-    design. Requires `sites.view` and `sites.panel_access`.
+     Only pages set afterwards use it; a site's own choice always wins. `422` for an unknown design.
+    Requires `sites.view` and `sites.panel_access`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -129,8 +129,8 @@ def sync(
 ) -> Error | SiteModeDefault | None:
     """Set (or clear, with an empty key) the organisation's default design.
 
-     P3-133. Only pages set afterwards use it; a site's own choice always wins. `422` for an unknown
-    design. Requires `sites.view` and `sites.panel_access`.
+     Only pages set afterwards use it; a site's own choice always wins. `422` for an unknown design.
+    Requires `sites.view` and `sites.panel_access`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -160,8 +160,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteModeDefault]:
     """Set (or clear, with an empty key) the organisation's default design.
 
-     P3-133. Only pages set afterwards use it; a site's own choice always wins. `422` for an unknown
-    design. Requires `sites.view` and `sites.panel_access`.
+     Only pages set afterwards use it; a site's own choice always wins. `422` for an unknown design.
+    Requires `sites.view` and `sites.panel_access`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -194,8 +194,8 @@ async def asyncio(
 ) -> Error | SiteModeDefault | None:
     """Set (or clear, with an empty key) the organisation's default design.
 
-     P3-133. Only pages set afterwards use it; a site's own choice always wins. `422` for an unknown
-    design. Requires `sites.view` and `sites.panel_access`.
+     Only pages set afterwards use it; a site's own choice always wins. `422` for an unknown design.
+    Requires `sites.view` and `sites.panel_access`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

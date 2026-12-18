@@ -95,13 +95,13 @@ def sync_detailed(
 
      Gated on `ads.manage` or `ads.outcomes.write` (KEYSCOPE — exact-org, see `sendAdsOutcomes`); audit
     action `ads.outcomes_retracted`. Up to 500 per request. Each `(kind, external_ref)` is treated
-    exactly like a sale refunded in full (za-122): one not uploaded yet is never uploaded (`withheld`);
-    one already uploaded gets ONE retraction, which the next upload run sends to the network as a
-    conversion adjustment (`retracted`; the run is started now when any was). Idempotent: an outcome
-    withdrawn before, or refunded by its checkout provider, is `already`; an id this connection never
-    received is `not_found`. The adjustment's progress shows on `listAdsTrackingEvents`. Nothing is
-    charged. Open to a ChatGPT Ads account too (za-320, the outcomes its truth check compares): it takes
-    no upload from us, so they are `withheld` and nothing is sent.
+    exactly like a sale refunded in full: one not uploaded yet is never uploaded (`withheld`); one
+    already uploaded gets ONE retraction, which the next upload run sends to the network as a conversion
+    adjustment (`retracted`; the run is started now when any was). Idempotent: an outcome withdrawn
+    before, or refunded by its checkout provider, is `already`; an id this connection never received is
+    `not_found`. The adjustment's progress shows on `listAdsTrackingEvents`. Nothing is charged. Open to
+    a ChatGPT Ads account too (the outcomes its truth check compares): it takes no upload from us, so
+    they are `withheld` and nothing is sent.
 
     Args:
         connection_id (UUID):
@@ -137,13 +137,13 @@ def sync(
 
      Gated on `ads.manage` or `ads.outcomes.write` (KEYSCOPE — exact-org, see `sendAdsOutcomes`); audit
     action `ads.outcomes_retracted`. Up to 500 per request. Each `(kind, external_ref)` is treated
-    exactly like a sale refunded in full (za-122): one not uploaded yet is never uploaded (`withheld`);
-    one already uploaded gets ONE retraction, which the next upload run sends to the network as a
-    conversion adjustment (`retracted`; the run is started now when any was). Idempotent: an outcome
-    withdrawn before, or refunded by its checkout provider, is `already`; an id this connection never
-    received is `not_found`. The adjustment's progress shows on `listAdsTrackingEvents`. Nothing is
-    charged. Open to a ChatGPT Ads account too (za-320, the outcomes its truth check compares): it takes
-    no upload from us, so they are `withheld` and nothing is sent.
+    exactly like a sale refunded in full: one not uploaded yet is never uploaded (`withheld`); one
+    already uploaded gets ONE retraction, which the next upload run sends to the network as a conversion
+    adjustment (`retracted`; the run is started now when any was). Idempotent: an outcome withdrawn
+    before, or refunded by its checkout provider, is `already`; an id this connection never received is
+    `not_found`. The adjustment's progress shows on `listAdsTrackingEvents`. Nothing is charged. Open to
+    a ChatGPT Ads account too (the outcomes its truth check compares): it takes no upload from us, so
+    they are `withheld` and nothing is sent.
 
     Args:
         connection_id (UUID):
@@ -174,13 +174,13 @@ async def asyncio_detailed(
 
      Gated on `ads.manage` or `ads.outcomes.write` (KEYSCOPE — exact-org, see `sendAdsOutcomes`); audit
     action `ads.outcomes_retracted`. Up to 500 per request. Each `(kind, external_ref)` is treated
-    exactly like a sale refunded in full (za-122): one not uploaded yet is never uploaded (`withheld`);
-    one already uploaded gets ONE retraction, which the next upload run sends to the network as a
-    conversion adjustment (`retracted`; the run is started now when any was). Idempotent: an outcome
-    withdrawn before, or refunded by its checkout provider, is `already`; an id this connection never
-    received is `not_found`. The adjustment's progress shows on `listAdsTrackingEvents`. Nothing is
-    charged. Open to a ChatGPT Ads account too (za-320, the outcomes its truth check compares): it takes
-    no upload from us, so they are `withheld` and nothing is sent.
+    exactly like a sale refunded in full: one not uploaded yet is never uploaded (`withheld`); one
+    already uploaded gets ONE retraction, which the next upload run sends to the network as a conversion
+    adjustment (`retracted`; the run is started now when any was). Idempotent: an outcome withdrawn
+    before, or refunded by its checkout provider, is `already`; an id this connection never received is
+    `not_found`. The adjustment's progress shows on `listAdsTrackingEvents`. Nothing is charged. Open to
+    a ChatGPT Ads account too (the outcomes its truth check compares): it takes no upload from us, so
+    they are `withheld` and nothing is sent.
 
     Args:
         connection_id (UUID):
@@ -214,13 +214,13 @@ async def asyncio(
 
      Gated on `ads.manage` or `ads.outcomes.write` (KEYSCOPE — exact-org, see `sendAdsOutcomes`); audit
     action `ads.outcomes_retracted`. Up to 500 per request. Each `(kind, external_ref)` is treated
-    exactly like a sale refunded in full (za-122): one not uploaded yet is never uploaded (`withheld`);
-    one already uploaded gets ONE retraction, which the next upload run sends to the network as a
-    conversion adjustment (`retracted`; the run is started now when any was). Idempotent: an outcome
-    withdrawn before, or refunded by its checkout provider, is `already`; an id this connection never
-    received is `not_found`. The adjustment's progress shows on `listAdsTrackingEvents`. Nothing is
-    charged. Open to a ChatGPT Ads account too (za-320, the outcomes its truth check compares): it takes
-    no upload from us, so they are `withheld` and nothing is sent.
+    exactly like a sale refunded in full: one not uploaded yet is never uploaded (`withheld`); one
+    already uploaded gets ONE retraction, which the next upload run sends to the network as a conversion
+    adjustment (`retracted`; the run is started now when any was). Idempotent: an outcome withdrawn
+    before, or refunded by its checkout provider, is `already`; an id this connection never received is
+    `not_found`. The adjustment's progress shows on `listAdsTrackingEvents`. Nothing is charged. Open to
+    a ChatGPT Ads account too (the outcomes its truth check compares): it takes no upload from us, so
+    they are `withheld` and nothing is sent.
 
     Args:
         connection_id (UUID):

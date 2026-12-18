@@ -3,6 +3,7 @@
 //! indexes and per-route stats, against loopback fake upstreams.
 
 use kernal_api::rt::tokio;
+use soldr_core::core::CommandEnvExt as _;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -483,7 +484,7 @@ fn pypi_cache_write_failure_preserves_verification_and_serves_good_wheel() {
 
 #[test]
 fn go_client_verifies_zip_and_falls_back_after_proxy_error() {
-    let Some(go) = std::env::var_os("SOLDR_TEST_GO") else {
+    let Some(go) = soldr_core::core::EnvKey::SoldrTestGo.get_os() else {
         return;
     };
     use std::{process::Command, time::Duration};
@@ -549,15 +550,18 @@ fn go_client_verifies_zip_and_falls_back_after_proxy_error() {
                 command
                     .current_dir(dir.path())
                     .args(["mod", "download", "-json", "example.com/m"])
-                    .env("GOENV", "off")
-                    .env("GOFLAGS", "")
-                    .env("GOTOOLCHAIN", "local")
-                    .env("GOWORK", "off")
-                    .env("GOPRIVATE", "")
-                    .env("GONOPROXY", "none")
-                    .env("GONOSUMDB", "example.com")
-                    .env("GOPROXY", mirror)
-                    .env("GOMODCACHE", dir.path().join("modcache"));
+                    .env_key(soldr_core::core::EnvKey::Goenv, "off")
+                    .env_key(soldr_core::core::EnvKey::Goflags, "")
+                    .env_key(soldr_core::core::EnvKey::Gotoolchain, "local")
+                    .env_key(soldr_core::core::EnvKey::Gowork, "off")
+                    .env_key(soldr_core::core::EnvKey::Goprivate, "")
+                    .env_key(soldr_core::core::EnvKey::Gonoproxy, "none")
+                    .env_key(soldr_core::core::EnvKey::Gonosumdb, "example.com")
+                    .env_key(soldr_core::core::EnvKey::Goproxy, mirror)
+                    .env_key(
+                        soldr_core::core::EnvKey::Gomodcache,
+                        dir.path().join("modcache"),
+                    );
                 crate::platform::wait::output_for(&mut command, Duration::from_secs(30)).unwrap()
             })
             .await
@@ -580,18 +584,16 @@ fn go_client_verifies_zip_and_falls_back_after_proxy_error() {
 }
 
 fn go_fixture_zip() -> Vec<u8> {
-    use base64::Engine as _;
     // A two-file example.com/m@v1.0.0 module ZIP and its trusted go.sum pins.
-    base64::engine::general_purpose::STANDARD
-        .decode(concat!(
-            "UEsDBBQAAAAIAAAAIQDTII8yIAAAAB4AAAAbAAAAZXhhbXBsZS5jb20vbUB2MS4wLjAvZ28ubW9k",
-            "y81PKc1JVUitSMwtyEnVS87P1c/l4krPVzDUMzLgAgBQSwMEFAAAAAgAAAAhAMkNh2UMAAAACgAA",
-            "ABkAAABleGFtcGxlLmNvbS9tQHYxLjAuMC9tLmdvK0hMzk5MT1XI5QIAUEsBAhQDFAAAAAgAAAAh",
-            "ANMgjzIgAAAAHgAAABsAAAAAAAAAAAAAAIABAAAAAGV4YW1wbGUuY29tL21AdjEuMC4wL2dvLm1v",
-            "ZFBLAQIUAxQAAAAIAAAAIQDJDYdlDAAAAAoAAAAZAAAAAAAAAAAAAACAAVkAAABleGFtcGxlLmNv",
-            "bS9tQHYxLjAuMC9tLmdvUEsFBgAAAAACAAIAkAAAAJwAAAAAAA==",
-        ))
-        .unwrap()
+    kernal_api::encoding::base64_decode(concat!(
+        "UEsDBBQAAAAIAAAAIQDTII8yIAAAAB4AAAAbAAAAZXhhbXBsZS5jb20vbUB2MS4wLjAvZ28ubW9k",
+        "y81PKc1JVUitSMwtyEnVS87P1c/l4krPVzDUMzLgAgBQSwMEFAAAAAgAAAAhAMkNh2UMAAAACgAA",
+        "ABkAAABleGFtcGxlLmNvbS9tQHYxLjAuMC9tLmdvK0hMzk5MT1XI5QIAUEsBAhQDFAAAAAgAAAAh",
+        "ANMgjzIgAAAAHgAAABsAAAAAAAAAAAAAAIABAAAAAGV4YW1wbGUuY29tL21AdjEuMC4wL2dvLm1v",
+        "ZFBLAQIUAxQAAAAIAAAAIQDJDYdlDAAAAAoAAAAZAAAAAAAAAAAAAACAAVkAAABleGFtcGxlLmNv",
+        "bS9tQHYxLjAuMC9tLmdvUEsFBgAAAAACAAIAkAAAAJwAAAAAAA==",
+    ))
+    .unwrap()
 }
 
 #[test]

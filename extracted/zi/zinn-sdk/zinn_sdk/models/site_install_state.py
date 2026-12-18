@@ -18,10 +18,10 @@ T = TypeVar("T", bound="SiteInstallState")
 
 @_attrs_define
 class SiteInstallState:
-    """Row 45 (s1014): the installing screen's honest state. `stalled` means past the measured p90 for this application
-    (never under 5 minutes) with no end; Retry then restarts it. Retry is HIDDEN while running normally and after
-    success; SHOWN but disabled (`enabled: false` with a `reason`) during the 3-minute cool-down after a failure and
-    when the account is not in good standing.
+    """Row 45: the installing screen's honest state. `stalled` means past the measured p90 for this application (never
+    under 5 minutes) with no end; Retry then restarts it. Retry is HIDDEN while running normally and after success;
+    SHOWN but disabled (`enabled: false` with a `reason`) during the 3-minute cool-down after a failure and when the
+    account is not in good standing.
 
         Attributes:
             application (SiteInstallStateApplication): PROVFIX r2. `required: true` on a failed (or stalled) PHP application

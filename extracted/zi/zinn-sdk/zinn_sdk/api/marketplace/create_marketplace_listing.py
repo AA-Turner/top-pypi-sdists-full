@@ -81,8 +81,9 @@ def sync_detailed(
     moved — tightening the type's schema later must not retroactively invalidate what was authored under
     the old one (trap 2).
 
-    ⛔ The Zinner® must be `approved`. makes `under_review` the anti-fraud gate rather than a formality,
-    and an account that can author listings while under review has walked straight through it.
+    ⛔ The Zinner® must be `approved`. our policy makes `under_review` the anti-fraud gate rather than a
+    formality, and an account that can author listings while under review has walked straight through
+    it.
 
     Args:
         body (MarketplaceListingCreate):
@@ -117,8 +118,9 @@ def sync(
     moved — tightening the type's schema later must not retroactively invalidate what was authored under
     the old one (trap 2).
 
-    ⛔ The Zinner® must be `approved`. makes `under_review` the anti-fraud gate rather than a formality,
-    and an account that can author listings while under review has walked straight through it.
+    ⛔ The Zinner® must be `approved`. our policy makes `under_review` the anti-fraud gate rather than a
+    formality, and an account that can author listings while under review has walked straight through
+    it.
 
     Args:
         body (MarketplaceListingCreate):
@@ -148,8 +150,9 @@ async def asyncio_detailed(
     moved — tightening the type's schema later must not retroactively invalidate what was authored under
     the old one (trap 2).
 
-    ⛔ The Zinner® must be `approved`. makes `under_review` the anti-fraud gate rather than a formality,
-    and an account that can author listings while under review has walked straight through it.
+    ⛔ The Zinner® must be `approved`. our policy makes `under_review` the anti-fraud gate rather than a
+    formality, and an account that can author listings while under review has walked straight through
+    it.
 
     Args:
         body (MarketplaceListingCreate):
@@ -182,8 +185,9 @@ async def asyncio(
     moved — tightening the type's schema later must not retroactively invalidate what was authored under
     the old one (trap 2).
 
-    ⛔ The Zinner® must be `approved`. makes `under_review` the anti-fraud gate rather than a formality,
-    and an account that can author listings while under review has walked straight through it.
+    ⛔ The Zinner® must be `approved`. our policy makes `under_review` the anti-fraud gate rather than a
+    formality, and an account that can author listings while under review has walked straight through
+    it.
 
     Args:
         body (MarketplaceListingCreate):

@@ -19,6 +19,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
+from arthur_client.api_bindings.models.trace_source import TraceSource
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -30,7 +31,8 @@ class CreateModelLinkTaskJobSpec(BaseModel):
     task_id: StrictStr = Field(description="The id of the Shield task to link when creating the new model.")
     connector_id: StrictStr = Field(description="The id of the engine internal connector to use to link the task.")
     onboarding_identifier: Optional[StrictStr] = None
-    __properties: ClassVar[List[str]] = ["job_type", "task_id", "connector_id", "onboarding_identifier"]
+    trace_source: Optional[TraceSource] = None
+    __properties: ClassVar[List[str]] = ["job_type", "task_id", "connector_id", "onboarding_identifier", "trace_source"]
 
     @field_validator('job_type')
     def job_type_validate_enum(cls, value):
@@ -81,10 +83,18 @@ class CreateModelLinkTaskJobSpec(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # override the default output from pydantic by calling `to_dict()` of trace_source
+        if self.trace_source:
+            _dict['trace_source'] = self.trace_source.to_dict()
         # set to None if onboarding_identifier (nullable) is None
         # and model_fields_set contains the field
         if self.onboarding_identifier is None and "onboarding_identifier" in self.model_fields_set:
             _dict['onboarding_identifier'] = None
+
+        # set to None if trace_source (nullable) is None
+        # and model_fields_set contains the field
+        if self.trace_source is None and "trace_source" in self.model_fields_set:
+            _dict['trace_source'] = None
 
         return _dict
 
@@ -101,7 +111,8 @@ class CreateModelLinkTaskJobSpec(BaseModel):
             "job_type": obj.get("job_type") if obj.get("job_type") is not None else 'link_model_task',
             "task_id": obj.get("task_id"),
             "connector_id": obj.get("connector_id"),
-            "onboarding_identifier": obj.get("onboarding_identifier")
+            "onboarding_identifier": obj.get("onboarding_identifier"),
+            "trace_source": TraceSource.from_dict(obj["trace_source"]) if obj.get("trace_source") is not None else None
         })
         return _obj
 

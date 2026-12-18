@@ -16,10 +16,10 @@
 //!   JSON line is printed on stdout. Output of steps that passed is folded
 //!   into the log.
 
+use crate::core::CommandEnvExt as _;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Instant;
 
 use super::porcelain::{self, PorcelainReport, PorcelainStep};
@@ -37,7 +37,7 @@ pub(crate) fn requested() -> bool {
 /// Remove the porcelain switch from a child's environment so the child
 /// `soldr cargo` runs the plain front door: the lint report is the only line.
 pub(crate) fn scrub_child_env(command: &mut std::process::Command) {
-    command.env_remove(porcelain::PORCELAIN_ENV_VAR);
+    command.env_remove_key(crate::core::EnvKey::SoldrPorcelain);
 }
 
 /// One finished step, as the runner reports it.
@@ -54,8 +54,8 @@ pub(crate) struct StepMark(u64);
 
 /// stdout/stderr handles for one step, both appending to the run log.
 pub(crate) struct StepSink {
-    pub(crate) stdout: Stdio,
-    pub(crate) stderr: Stdio,
+    pub(crate) stdout: File,
+    pub(crate) stderr: File,
     pub(crate) mark: StepMark,
 }
 
@@ -105,8 +105,8 @@ impl LintLog {
         self.file.flush()?;
         let offset = self.file.metadata()?.len();
         Ok(StepSink {
-            stdout: Stdio::from(self.file.try_clone()?),
-            stderr: Stdio::from(self.file.try_clone()?),
+            stdout: self.file.try_clone()?,
+            stderr: self.file.try_clone()?,
             mark: StepMark(offset),
         })
     }

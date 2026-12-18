@@ -117,13 +117,13 @@ class VoiceCloningClient:
             - `wav`: Uncompressed. Best quality for downstream processing.
             - `mp3`: Smaller file size; suitable for web playback.
             - `flac`: Lossless compression.
-            - `opus`: Low-bitrate codec ideal for streaming. When `speech_sample_rate` is explicitly set with `opus`, it must be one of 8000, 16000, 24000 or 48000 Hz; when omitted, opus output is returned at the native 24000 Hz.
+            - `opus`: Low-bitrate codec ideal for streaming. When `speech_sample_rate` is explicitly set with `opus`, it must be one of 8000, 16000, 24000 or 48000 Hz; when omitted, opus output is returned at 24000 Hz.
             - `aac`: Common in mobile and broadcast.
             - `linear16`: Raw 16-bit PCM.
             - `mulaw` / `alaw`: 8-bit telephony codecs for IVR pipelines.
 
         speech_sample_rate : typing.Optional[SpeechSampleRate]
-            Output sample rate in Hz. Supported values are 8000, 16000, 22050, 24000, 32000, 44100, 48000. If omitted, the API returns 24000 Hz. This is a service-side default: the output is resampled to it, so it does not change with the generating model. Set it to match your downstream pipeline: 8000 for telephony/IVR, 16000 for voice agents, 24000 for web playback, 44100/48000 for broadcast.
+            Output sample rate in Hz. Supported values are 8000, 16000, 22050, 24000, 32000, 44100, 48000. When omitted, the API returns **22050 Hz** (24000 Hz when `output_audio_codec` is `opus`). An explicit value is resampled to that rate. Set it to match your downstream pipeline: 8000 for telephony/IVR, 16000 for voice agents, 22050 for the native default, 44100/48000 for broadcast. For headerless codecs (`linear16`, `mulaw`, `alaw`), clients must decode at this rate (or set `speech_sample_rate` explicitly).
 
         enable_qc : typing.Optional[bool]
             Run the quality-control pipeline. Off by default. When enabled, the generated audio is transcribed and verified before the response is returned, which adds latency -- roughly half a second for single-script text, and several seconds for code-mixed text.
@@ -220,7 +220,7 @@ class VoiceCloningClient:
         **Base URL:** `https://api.sarvam.ai`.
         **Auth:** send your key in the `api-subscription-key` header (recommended); `Authorization: Bearer <key>` is also accepted.
 
-        **Streaming codecs:** `mp3` (default), `wav`, `linear16`, `mulaw`, `alaw`. `flac`, `aac`, and `opus` are not supported on this endpoint because each sentence would be a complete container that cannot be concatenated.
+        **Streaming codecs:** `wav` (default), `mp3`, `linear16`, `mulaw`, `alaw`. `flac`, `aac`, and `opus` are not supported on this endpoint because each sentence would be a complete container that cannot be concatenated.
 
         Quality checks (QC/VAD) and duration bounds (`min_audio_duration` / `max_audio_duration`) are not accepted — the stream path optimizes for time-to-first-byte.
 
@@ -261,18 +261,18 @@ class VoiceCloningClient:
             Speech speed multiplier. `1.0` is natural speed; `0.5` to `2.0` is accepted. Speed is adjusted without changing pitch.
 
         output_audio_codec : typing.Optional[VoiceCloningStreamCodec]
-            Audio codec for the streamed output. Default is `mp3`.
+            Audio codec for the streamed output. Default is `wav`.
 
-            - `mp3`: Self-framing; clients can decode and play as chunks arrive. Recommended.
-            - `wav`: One RIFF header (unknown length), then raw PCM chunks.
-            - `linear16`: Raw 16-bit PCM (no header).
+            - `wav`: One RIFF header (unknown length), then raw PCM chunks. Default. Matches the REST clone default.
+            - `mp3`: Self-framing; clients can decode and play as chunks arrive.
+            - `linear16`: Raw 16-bit PCM (no header). Prefer for backend-to-backend latency; decode at 22050 Hz when rate is omitted.
             - `mulaw` / `alaw`: 8-bit telephony codecs for IVR pipelines.
 
         output_audio_bitrate : typing.Optional[SpeechStreamBitrate]
             Bitrate for lossy codecs (`mp3`). Default is `128k`. Options: `32k`, `64k`, `96k`, `128k`, `192k`.
 
         speech_sample_rate : typing.Optional[SpeechSampleRate]
-            Output sample rate in Hz. Supported values are 8000, 16000, 22050, 24000, 32000, 44100, 48000. If omitted, the API returns 24000 Hz.
+            Output sample rate in Hz. Supported values are 8000, 16000, 22050, 24000, 32000, 44100, 48000. When omitted, the API returns **22050 Hz**. An explicit value is resampled to that rate. For headerless codecs (`linear16`, `mulaw`, `alaw`), clients must decode at this rate (or set `speech_sample_rate` explicitly).
 
         enable_text_normalization : typing.Optional[bool]
             Enable pre-TTS text normalization: numbers, currencies and dates are converted to their spoken form before synthesis (e.g. `9840950950` becomes the spoken digit sequence). Defaults to the server-side setting.
@@ -298,7 +298,6 @@ class VoiceCloningClient:
         client.voice_cloning.convert_stream(
             voice_id="svc-123e4567-e89b-12d3-a456-426614174000",
             text="नमस्ते। यह एक स्ट्रीमिंग टेस्ट है।",
-            output_audio_codec="mp3",
         )
         """
         with self._raw_client.convert_stream(
@@ -333,12 +332,14 @@ class VoiceCloningClient:
 
         `remove_background_noise` defaults to `true`: background noise is removed from the reference audio using ML vocal extraction before the voice is saved. Pass `false` to keep the original clip. The response includes `background_noise_removed` to indicate whether denoise was actually applied.
 
+        Usable clips outside the recommended recording level (about −23 to −18 dBFS RMS, peaks at or below −3 dBFS) are raised or lowered automatically before quality checks. Effectively silent clips fail with `422` `VALIDATION_FAILED` and `failed_checks` including `volume`.
+
         Accepts `multipart/form-data` - send the audio as the `file` upload and everything else as form fields.
 
         **Base URL:** `https://api.sarvam.ai`.
         **Auth:** send your key in the `api-subscription-key` header.
 
-        **Limits:** max file size 50 MB. Voice count is capped by your subscription tier (e.g. 50 voices on the starter tier, counted across your organization) - the API returns 403 `TIER_LIMIT_REACHED` when the cap is hit.
+        **Limits:** max file size 50 MB. The clip must be at least 5 seconds long (prefer 10–15). Longer uploads are accepted, but silence at the start is trimmed and only the first 60 seconds are used. Quality failures return `422` `VALIDATION_FAILED` with `failure_reasons` and `failed_checks`. Missing or malformed form fields return `422` `INVALID_REQUEST` without those fields. Voice count is capped by your subscription tier (e.g. 50 voices on the starter tier, counted across your organization) - the API returns 403 `TIER_LIMIT_REACHED` when the cap is hit.
 
         **Billing:** charged against the voice cloning API. See the [pricing page](https://docs.sarvam.ai/api/getting-started/pricing).
 
@@ -660,13 +661,13 @@ class AsyncVoiceCloningClient:
             - `wav`: Uncompressed. Best quality for downstream processing.
             - `mp3`: Smaller file size; suitable for web playback.
             - `flac`: Lossless compression.
-            - `opus`: Low-bitrate codec ideal for streaming. When `speech_sample_rate` is explicitly set with `opus`, it must be one of 8000, 16000, 24000 or 48000 Hz; when omitted, opus output is returned at the native 24000 Hz.
+            - `opus`: Low-bitrate codec ideal for streaming. When `speech_sample_rate` is explicitly set with `opus`, it must be one of 8000, 16000, 24000 or 48000 Hz; when omitted, opus output is returned at 24000 Hz.
             - `aac`: Common in mobile and broadcast.
             - `linear16`: Raw 16-bit PCM.
             - `mulaw` / `alaw`: 8-bit telephony codecs for IVR pipelines.
 
         speech_sample_rate : typing.Optional[SpeechSampleRate]
-            Output sample rate in Hz. Supported values are 8000, 16000, 22050, 24000, 32000, 44100, 48000. If omitted, the API returns 24000 Hz. This is a service-side default: the output is resampled to it, so it does not change with the generating model. Set it to match your downstream pipeline: 8000 for telephony/IVR, 16000 for voice agents, 24000 for web playback, 44100/48000 for broadcast.
+            Output sample rate in Hz. Supported values are 8000, 16000, 22050, 24000, 32000, 44100, 48000. When omitted, the API returns **22050 Hz** (24000 Hz when `output_audio_codec` is `opus`). An explicit value is resampled to that rate. Set it to match your downstream pipeline: 8000 for telephony/IVR, 16000 for voice agents, 22050 for the native default, 44100/48000 for broadcast. For headerless codecs (`linear16`, `mulaw`, `alaw`), clients must decode at this rate (or set `speech_sample_rate` explicitly).
 
         enable_qc : typing.Optional[bool]
             Run the quality-control pipeline. Off by default. When enabled, the generated audio is transcribed and verified before the response is returned, which adds latency -- roughly half a second for single-script text, and several seconds for code-mixed text.
@@ -771,7 +772,7 @@ class AsyncVoiceCloningClient:
         **Base URL:** `https://api.sarvam.ai`.
         **Auth:** send your key in the `api-subscription-key` header (recommended); `Authorization: Bearer <key>` is also accepted.
 
-        **Streaming codecs:** `mp3` (default), `wav`, `linear16`, `mulaw`, `alaw`. `flac`, `aac`, and `opus` are not supported on this endpoint because each sentence would be a complete container that cannot be concatenated.
+        **Streaming codecs:** `wav` (default), `mp3`, `linear16`, `mulaw`, `alaw`. `flac`, `aac`, and `opus` are not supported on this endpoint because each sentence would be a complete container that cannot be concatenated.
 
         Quality checks (QC/VAD) and duration bounds (`min_audio_duration` / `max_audio_duration`) are not accepted — the stream path optimizes for time-to-first-byte.
 
@@ -812,18 +813,18 @@ class AsyncVoiceCloningClient:
             Speech speed multiplier. `1.0` is natural speed; `0.5` to `2.0` is accepted. Speed is adjusted without changing pitch.
 
         output_audio_codec : typing.Optional[VoiceCloningStreamCodec]
-            Audio codec for the streamed output. Default is `mp3`.
+            Audio codec for the streamed output. Default is `wav`.
 
-            - `mp3`: Self-framing; clients can decode and play as chunks arrive. Recommended.
-            - `wav`: One RIFF header (unknown length), then raw PCM chunks.
-            - `linear16`: Raw 16-bit PCM (no header).
+            - `wav`: One RIFF header (unknown length), then raw PCM chunks. Default. Matches the REST clone default.
+            - `mp3`: Self-framing; clients can decode and play as chunks arrive.
+            - `linear16`: Raw 16-bit PCM (no header). Prefer for backend-to-backend latency; decode at 22050 Hz when rate is omitted.
             - `mulaw` / `alaw`: 8-bit telephony codecs for IVR pipelines.
 
         output_audio_bitrate : typing.Optional[SpeechStreamBitrate]
             Bitrate for lossy codecs (`mp3`). Default is `128k`. Options: `32k`, `64k`, `96k`, `128k`, `192k`.
 
         speech_sample_rate : typing.Optional[SpeechSampleRate]
-            Output sample rate in Hz. Supported values are 8000, 16000, 22050, 24000, 32000, 44100, 48000. If omitted, the API returns 24000 Hz.
+            Output sample rate in Hz. Supported values are 8000, 16000, 22050, 24000, 32000, 44100, 48000. When omitted, the API returns **22050 Hz**. An explicit value is resampled to that rate. For headerless codecs (`linear16`, `mulaw`, `alaw`), clients must decode at this rate (or set `speech_sample_rate` explicitly).
 
         enable_text_normalization : typing.Optional[bool]
             Enable pre-TTS text normalization: numbers, currencies and dates are converted to their spoken form before synthesis (e.g. `9840950950` becomes the spoken digit sequence). Defaults to the server-side setting.
@@ -854,7 +855,6 @@ class AsyncVoiceCloningClient:
             await client.voice_cloning.convert_stream(
                 voice_id="svc-123e4567-e89b-12d3-a456-426614174000",
                 text="नमस्ते। यह एक स्ट्रीमिंग टेस्ट है।",
-                output_audio_codec="mp3",
             )
 
 
@@ -893,12 +893,14 @@ class AsyncVoiceCloningClient:
 
         `remove_background_noise` defaults to `true`: background noise is removed from the reference audio using ML vocal extraction before the voice is saved. Pass `false` to keep the original clip. The response includes `background_noise_removed` to indicate whether denoise was actually applied.
 
+        Usable clips outside the recommended recording level (about −23 to −18 dBFS RMS, peaks at or below −3 dBFS) are raised or lowered automatically before quality checks. Effectively silent clips fail with `422` `VALIDATION_FAILED` and `failed_checks` including `volume`.
+
         Accepts `multipart/form-data` - send the audio as the `file` upload and everything else as form fields.
 
         **Base URL:** `https://api.sarvam.ai`.
         **Auth:** send your key in the `api-subscription-key` header.
 
-        **Limits:** max file size 50 MB. Voice count is capped by your subscription tier (e.g. 50 voices on the starter tier, counted across your organization) - the API returns 403 `TIER_LIMIT_REACHED` when the cap is hit.
+        **Limits:** max file size 50 MB. The clip must be at least 5 seconds long (prefer 10–15). Longer uploads are accepted, but silence at the start is trimmed and only the first 60 seconds are used. Quality failures return `422` `VALIDATION_FAILED` with `failure_reasons` and `failed_checks`. Missing or malformed form fields return `422` `INVALID_REQUEST` without those fields. Voice count is capped by your subscription tier (e.g. 50 voices on the starter tier, counted across your organization) - the API returns 403 `TIER_LIMIT_REACHED` when the cap is hit.
 
         **Billing:** charged against the voice cloning API. See the [pricing page](https://docs.sarvam.ai/api/getting-started/pricing).
 

@@ -84,7 +84,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsReportSchedulesResponse200]:
-    """The scheduled white-label PDF reports (za-200).
+    """The scheduled white-label PDF reports.
 
      Gated on `ads.view`. Every schedule in the organisations the caller may view; `org_id` narrows to
     that organisation and its clients.
@@ -116,7 +116,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsReportSchedulesResponse200 | None:
-    """The scheduled white-label PDF reports (za-200).
+    """The scheduled white-label PDF reports.
 
      Gated on `ads.view`. Every schedule in the organisations the caller may view; `org_id` narrows to
     that organisation and its clients.
@@ -143,7 +143,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsReportSchedulesResponse200]:
-    """The scheduled white-label PDF reports (za-200).
+    """The scheduled white-label PDF reports.
 
      Gated on `ads.view`. Every schedule in the organisations the caller may view; `org_id` narrows to
     that organisation and its clients.
@@ -173,7 +173,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsReportSchedulesResponse200 | None:
-    """The scheduled white-label PDF reports (za-200).
+    """The scheduled white-label PDF reports.
 
      Gated on `ads.view`. Every schedule in the organisations the caller may view; `org_id` narrows to
     that organisation and its clients.

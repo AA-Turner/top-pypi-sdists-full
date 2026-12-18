@@ -80,7 +80,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InstallShopifyStoreConnectBody,
 ) -> Response[Error | InstallShopifyStoreConnectResponse201]:
-    """Start connecting a Shopify store to Zinn® Campaigns (ANS-117 slice 4).
+    """Start connecting a Shopify store to Zinn® Campaigns.
 
      Needs `email_marketing.manage` in `org_id` (or the only org the member manages). `shop` is the
     store's `*.myshopify.com` host (or the part before it). Keeps a single-use, ten-minute state row
@@ -116,7 +116,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InstallShopifyStoreConnectBody,
 ) -> Error | InstallShopifyStoreConnectResponse201 | None:
-    """Start connecting a Shopify store to Zinn® Campaigns (ANS-117 slice 4).
+    """Start connecting a Shopify store to Zinn® Campaigns.
 
      Needs `email_marketing.manage` in `org_id` (or the only org the member manages). `shop` is the
     store's `*.myshopify.com` host (or the part before it). Keeps a single-use, ten-minute state row
@@ -147,7 +147,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InstallShopifyStoreConnectBody,
 ) -> Response[Error | InstallShopifyStoreConnectResponse201]:
-    """Start connecting a Shopify store to Zinn® Campaigns (ANS-117 slice 4).
+    """Start connecting a Shopify store to Zinn® Campaigns.
 
      Needs `email_marketing.manage` in `org_id` (or the only org the member manages). `shop` is the
     store's `*.myshopify.com` host (or the part before it). Keeps a single-use, ten-minute state row
@@ -181,7 +181,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InstallShopifyStoreConnectBody,
 ) -> Error | InstallShopifyStoreConnectResponse201 | None:
-    """Start connecting a Shopify store to Zinn® Campaigns (ANS-117 slice 4).
+    """Start connecting a Shopify store to Zinn® Campaigns.
 
      Needs `email_marketing.manage` in `org_id` (or the only org the member manages). `shop` is the
     store's `*.myshopify.com` host (or the part before it). Keeps a single-use, ten-minute state row

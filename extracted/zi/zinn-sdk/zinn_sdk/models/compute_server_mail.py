@@ -20,7 +20,7 @@ T = TypeVar("T", bound="ComputeServerMail")
 
 @_attrs_define
 class ComputeServerMail:
-    """The email a managed server carries, one row per site domain on it (DAY-1097).
+    """The email a managed server carries, one row per site domain on it.
 
     Attributes:
         managed (bool): True when the platform runs this server as a site host.

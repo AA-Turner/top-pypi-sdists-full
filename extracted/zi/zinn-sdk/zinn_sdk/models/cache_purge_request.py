@@ -16,9 +16,8 @@ class CachePurgeRequest:
     """
     Attributes:
         urls (list[str] | Unset): Absolute URLs to purge. Omit or empty to purge all cached content.
-        prefix (str | Unset): A path prefix such as `/blog/` (P6e-018): purges only what is cached under it. Not with
-            `urls`. A network that cannot purge by path answers `422` `refusal.edge.prefixPurgeUnsupported` and nothing is
-            purged.
+        prefix (str | Unset): A path prefix such as `/blog/`: purges only what is cached under it. Not with `urls`. A
+            network that cannot purge by path answers `422` `refusal.edge.prefixPurgeUnsupported` and nothing is purged.
     """
 
     urls: list[str] | Unset = UNSET

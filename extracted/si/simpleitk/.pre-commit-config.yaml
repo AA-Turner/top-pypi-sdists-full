@@ -1,0 +1,71 @@
+# .pre-commit-config.yaml
+# for details see https://pre-commit.com
+# for list of available hooks see https://pre-commit.com/hooks.html
+#
+# Preclude commits that do not conform to various criteria.
+#
+# If a pre-commit check must be skipped then use: `SKIP=check_id git commit` Where `check_id` is the id of the check to
+# be skipped such as `black`.
+
+fail_fast: true
+default_stages: [pre-commit]
+repos:
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v6.0.0
+  hooks:
+   - id: detect-private-key
+   - id: forbid-submodules
+   - id: check-case-conflict
+   - id: check-illegal-windows-names
+   - id: check-json
+   - id: check-yaml
+   - id: check-xml
+   - id: check-executables-have-shebangs
+     exclude: '\.bat$'
+- repo: https://github.com/psf/black
+  rev: 26.10.1
+  hooks: # check conformance to black formatting
+   - id: black
+     args: ['--diff', '-v'] # if run without arguments, will fail and will format the files
+- repo: https://github.com/pre-commit/mirrors-clang-format
+  rev: v21.1.2
+  hooks:
+    - id: clang-format
+      args: ['--style=file']
+      files: '\.(c|cc|h|cxx|hxx)$'
+- repo: https://github.com/SimpleITK/CommentSpellCheck.git
+  rev: v0.4.4
+  hooks:
+    - id: comment-spell-check
+      args: ['--miss', '--dict','.github/workflows/additional_dictionary.txt']
+      exclude: Ancillary/
+- repo: local
+  hooks:
+    - id: local-prepare-commit-msg
+      name: 'local prepare-commit-msg'
+      entry: 'Utilities/Hooks/prepare-commit-msg'
+      language: system
+      stages: [prepare-commit-msg]
+    - id: check-setup-for-development
+      name: 'Check version of SetupForDevelopment'
+      entry: 'Utilities/Hooks/check-setup-for-development'
+      language: system
+      pass_filenames: false
+      stages: [pre-commit]
+    - id: commit-msg
+      name: 'commit-msg'
+      entry: 'Utilities/Hooks/commit-msg.py'
+      language: python
+      stages: [commit-msg]
+    - id: kw-pre-commit
+      name: 'kw-pre-commit'
+      entry: 'Utilities/Hooks/kw-pre-commit'
+      language: system
+      stages: [pre-commit]
+      pass_filenames: false
+    - id: forbid-txx
+      name: 'forbid txx extensions'
+      entry: Files with the .txx extension are deprecated -- please use .hxx instead
+      files: '\.txx$'
+      language: fail
+      stages: [pre-commit]

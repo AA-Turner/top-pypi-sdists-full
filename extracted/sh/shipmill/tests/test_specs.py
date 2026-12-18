@@ -392,7 +392,8 @@ def test_split_groups_criteria_into_a_graph_that_passes_check(tmp_path: Path) ->
     graph = json.loads(out.stdout)
     assert [i["criteria"] for i in graph["issues"]] == [["S-007-1", "S-007-2"], ["S-007-3"], ["S-007-4"]]
     assert [i["depends_on"] for i in graph["issues"]] == [[], ["B1"], ["B1", "B2"]]
-    assert graph["issues"][2]["body"].endswith("\n\nDepends on o/r#{B1}\nDepends on o/r#{B2}\n")
+    # S-160-23: the dependencies are the blocked-by relations the session links, no body's line
+    assert not any("Depends on" in i["body"] for i in graph["issues"])
     # The triage agent files them in order, replacing each key with the number it got
     lines = [i["issues_line"].replace("{" + i["key"] + "}", str(20 + k)) for k, i in enumerate(graph["issues"], 1)]
     assert lines == ["- o/r#21: S-007-1, S-007-2", "- o/r#22: S-007-3", "- o/r#23: S-007-4"]
@@ -421,7 +422,9 @@ def test_s022_11_split_puts_every_build_issue_in_the_milestone_given(tmp_path: P
     assert [i["milestone"] for i in json.loads(out.stdout)["issues"]] == ["1.5.0", "1.5.0"]
     text = specs(root, "split", "--milestone", "1.5.0", *groups, "7")
     assert text.returncode == 0, text.stderr
-    assert "title: Dry run (S-007-1, S-007-2)\nmilestone: 1.5.0\n\nBuilds part" in text.stdout
+    assert (
+        "title: Dry run (S-007-1, S-007-2)\nmilestone: 1.5.0\n\nFiled by shipmill; builds docs/specs/007" in text.stdout
+    )
     assert text.stdout.count("\nmilestone: 1.5.0\n") == 2
     # Without the flag, no build issue has a milestone
     plain = specs(root, "split", "--json", *groups, "7")

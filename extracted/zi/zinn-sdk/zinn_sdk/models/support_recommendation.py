@@ -44,10 +44,10 @@ class SupportRecommendation:
         current_tier (str | Unset):
         advised_tier (str | Unset):
         remedy_key (str | Unset):
-        code_care_kind (SupportRecommendationCodeCareKind | Unset): P1-127. When this finding is a fault in the
-            customer's OWN code (a PHP fatal, a database error the page prints, a plugin faulting, a slow query, a failed
-            deploy), the dev-request kind a Code Care request opens with; empty for every finding support fixes for free (a
-            platform finding is never sold).
+        code_care_kind (SupportRecommendationCodeCareKind | Unset): When this finding is a fault in the customer's OWN
+            code (a PHP fatal, a database error the page prints, a plugin faulting, a slow query, a failed deploy), the dev-
+            request kind a Code Care request opens with; empty for every finding support fixes for free (a platform finding
+            is never sold).
         notified_at (datetime.datetime | None | Unset):
         acted_at (datetime.datetime | None | Unset):
         ignored_at (datetime.datetime | None | Unset):

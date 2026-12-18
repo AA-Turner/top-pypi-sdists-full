@@ -26,7 +26,7 @@ class KbArticle:
         category (str): The category slug, or empty when the article is uncategorised.
         title (str):
         summary (str): The meta description, the search snippet and the sentence an AI answer engine is most likely to
-            quote (§2.18).
+            quote.
         body (str): Markdown.
         locale (str): ⛔ The locale the reader is **actually** getting, decided by whether the copy differs from the
             English rather than by what was asked for. A payload claiming `es` while carrying English is what makes a

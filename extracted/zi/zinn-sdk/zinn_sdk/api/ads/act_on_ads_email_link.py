@@ -103,11 +103,11 @@ def sync_detailed(
 
      Gated on `ads.manage` in the change's organisation. The token is signed and expires (Approve and
     Apply 7 days, Undo 30). `?preview=1` only describes the action. A change's link (`approve` / `undo`)
-    answers with `change`; a waste suggestion's one-click Apply from the daily e-mail (za-224: a step's
+    answers with `change`; a waste suggestion's one-click Apply from the daily e-mail (: a step's
     suggestion or the off-intent rule's approval, never a budget move) answers with `finding` and runs
     the same path as `actOnAdsFinding`'s `apply`. One click-shield exclusion's Undo from the daily
-    e-mail (za-59) answers with `exclusion` and runs the same path as `undoAdsShieldExclusion`. The link
-    never signs anyone in.
+    e-mail answers with `exclusion` and runs the same path as `undoAdsShieldExclusion`. The link never
+    signs anyone in.
 
     Args:
         preview (ActOnAdsEmailLinkPreview | Unset):
@@ -143,11 +143,11 @@ def sync(
 
      Gated on `ads.manage` in the change's organisation. The token is signed and expires (Approve and
     Apply 7 days, Undo 30). `?preview=1` only describes the action. A change's link (`approve` / `undo`)
-    answers with `change`; a waste suggestion's one-click Apply from the daily e-mail (za-224: a step's
+    answers with `change`; a waste suggestion's one-click Apply from the daily e-mail (: a step's
     suggestion or the off-intent rule's approval, never a budget move) answers with `finding` and runs
     the same path as `actOnAdsFinding`'s `apply`. One click-shield exclusion's Undo from the daily
-    e-mail (za-59) answers with `exclusion` and runs the same path as `undoAdsShieldExclusion`. The link
-    never signs anyone in.
+    e-mail answers with `exclusion` and runs the same path as `undoAdsShieldExclusion`. The link never
+    signs anyone in.
 
     Args:
         preview (ActOnAdsEmailLinkPreview | Unset):
@@ -178,11 +178,11 @@ async def asyncio_detailed(
 
      Gated on `ads.manage` in the change's organisation. The token is signed and expires (Approve and
     Apply 7 days, Undo 30). `?preview=1` only describes the action. A change's link (`approve` / `undo`)
-    answers with `change`; a waste suggestion's one-click Apply from the daily e-mail (za-224: a step's
+    answers with `change`; a waste suggestion's one-click Apply from the daily e-mail (: a step's
     suggestion or the off-intent rule's approval, never a budget move) answers with `finding` and runs
     the same path as `actOnAdsFinding`'s `apply`. One click-shield exclusion's Undo from the daily
-    e-mail (za-59) answers with `exclusion` and runs the same path as `undoAdsShieldExclusion`. The link
-    never signs anyone in.
+    e-mail answers with `exclusion` and runs the same path as `undoAdsShieldExclusion`. The link never
+    signs anyone in.
 
     Args:
         preview (ActOnAdsEmailLinkPreview | Unset):
@@ -216,11 +216,11 @@ async def asyncio(
 
      Gated on `ads.manage` in the change's organisation. The token is signed and expires (Approve and
     Apply 7 days, Undo 30). `?preview=1` only describes the action. A change's link (`approve` / `undo`)
-    answers with `change`; a waste suggestion's one-click Apply from the daily e-mail (za-224: a step's
+    answers with `change`; a waste suggestion's one-click Apply from the daily e-mail (: a step's
     suggestion or the off-intent rule's approval, never a budget move) answers with `finding` and runs
     the same path as `actOnAdsFinding`'s `apply`. One click-shield exclusion's Undo from the daily
-    e-mail (za-59) answers with `exclusion` and runs the same path as `undoAdsShieldExclusion`. The link
-    never signs anyone in.
+    e-mail answers with `exclusion` and runs the same path as `undoAdsShieldExclusion`. The link never
+    signs anyone in.
 
     Args:
         preview (ActOnAdsEmailLinkPreview | Unset):

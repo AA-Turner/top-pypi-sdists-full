@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: qpsolvers
-Version: 4.13.0
+Version: 4.14.0
 Summary: Quadratic programming solvers in Python with a unified API.
 Keywords: quadratic programming,solver,numerical optimization
 Author-email: Stéphane Caron <stephane.caron@normalesup.org>
@@ -18,6 +18,7 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Topic :: Scientific/Engineering :: Mathematics
 License-File: LICENSE
+License-File: NOTICE
 Requires-Dist: numpy >=1.15.4
 Requires-Dist: scipy >=1.2.0
 Requires-Dist: clarabel >=0.4.1 ; extra == "clarabel"
@@ -33,6 +34,7 @@ Requires-Dist: cvxopt >=1.2.6 ; extra == "mosek"
 Requires-Dist: mosek >=10.0.40 ; extra == "mosek"
 Requires-Dist: qpsolvers[clarabel, cvxopt, daqp, ecos, highs, jaxopt, osqp, piqp, proxqp, pyqpmad, qpalm, qtqp, quadprog, scs, sip, qpax] ; extra == "open-source-solvers"
 Requires-Dist: osqp >=0.6.2 ; extra == "osqp"
+Requires-Dist: pdhcg >=0.4.0 ; extra == "pdhcg"
 Requires-Dist: piqp >=0.2.2 ; extra == "piqp"
 Requires-Dist: proxsuite >=0.2.9 ; extra == "proxqp"
 Requires-Dist: pyqpmad >=1.4.0.post3 ; extra == "pyqpmad"
@@ -60,6 +62,7 @@ Provides-Extra: kvxopt
 Provides-Extra: mosek
 Provides-Extra: open-source-solvers
 Provides-Extra: osqp
+Provides-Extra: pdhcg
 Provides-Extra: piqp
 Provides-Extra: proxqp
 Provides-Extra: pyqpmad
@@ -95,9 +98,9 @@ $$
 \end{split}
 $$
 
-Vector inequalities apply coordinate by coordinate. The function returns the primal solution $x^\*$ found by the backend QP solver, or ``None`` in case of failure/unfeasible problem. All solvers require the problem to be convex, meaning the matrix $P$ should be [positive semi-definite](https://en.wikipedia.org/wiki/Definite_symmetric_matrix). Some solvers further require the problem to be strictly convex, meaning $P$ should be positive definite.
+Vector inequalities apply coordinate by coordinate. The function returns the primal solution $x^\*$ found by the backend QP solver, or ``None`` in case of failure/unfeasible problem. All solvers require the problem to be convex, meaning the matrix $P$ should be positive semi-definite. Some solvers further require the problem to be strictly convex with $P$ positive definite.
 
-**Dual multipliers:** there is also a [`solve_problem`](https://qpsolvers.github.io/qpsolvers/quadratic-programming.html#qpsolvers.solve_problem) function that returns not only the primal solution, but also its dual multipliers and all other relevant quantities computed by the backend solver.
+The library also provides a ``solve_ls`` function to solve (possibly constrained) least-squares problems, and a ``solve_problem`` function that returns not only the primal solution, but also its dual multipliers and all other relevant quantities computed by the backend solver. Check out the [documentation](https://qpsolvers.github.io/qpsolvers/) for details.
 
 ## Example
 
@@ -162,7 +165,7 @@ When imported, qpsolvers loads all the solvers it can find and lists them in ``q
 | [MOSEK](https://mosek.com/)                                                  | ``mosek``       | Interior point | Sparse | Commercial |
 | NPPro                                                                        | ``nppro``       | Active set | Dense | Commercial |
 | [OSQP](https://osqp.org/)                                                    | ``osqp``        | Augmented Lagrangian | Sparse | Apache-2.0 |
-| [PDHCG](https://github.com/Lhongpei/PDHCG-II)                                | ``pdhcg``       | Primal-dual hybrid gradient | Dense & Sparse | Apache-2.0 |
+| [PDHCG](https://github.com/pdhcg/PDHCG)                                | ``pdhcg``       | Primal-dual hybrid gradient | Dense & Sparse | Apache-2.0 |
 | [PIQP](https://github.com/PREDICT-EPFL/piqp)                                 | ``piqp``        | Proximal interior point | Dense & Sparse | BSD-2-Clause |
 | [ProxQP](https://github.com/Simple-Robotics/proxsuite)                       | ``proxqp``      | Augmented Lagrangian | Dense & Sparse | BSD-2-Clause |
 | [QPALM](https://github.com/kul-optec/QPALM)                                  | ``qpalm``       | Augmented Lagrangian | Sparse | LGPL-3.0 |
@@ -189,11 +192,11 @@ Matrix arguments are NumPy arrays for dense solvers and SciPy Compressed Sparse 
 
 ## Benchmark
 
-QP solvers come with their strengths and weaknesses depending on the algorithmic choices they make. To help you find the ones most suited to your problems, you can check out the results from [`qpbenchmark`](https://github.com/qpsolvers/qpbenchmark), a benchmark for QP solvers in Python. The benchmark is divided into test sets, each test set representing a different distribution of quadratic programs with specific dimensions and structure (large sparse problems, optimal control problems, ...):
+QP solvers come with their strengths and weaknesses depending on the algorithmic choices they make. To help you find the ones most suited to your problems, you can check out the results from [qpbenchmark](https://github.com/qpsolvers/qpbenchmark), a benchmark for QP solvers in Python. The benchmark is divided into test sets, each test set representing a different distribution of quadratic programs with specific dimensions and structure (large sparse problems, optimal control problems, ...):
 
-- 📈 [Free-for-all test set](https://github.com/qpsolvers/free_for_all_qpbenchmark): open to all problems submitted by the community.
-- 📈 [Maros-Meszaros test set](https://github.com/qpsolvers/maros_meszaros_qpbenchmark): hard problems curated by the numerical optimization community.
-- 📈 [MPC test set](https://github.com/qpsolvers/mpc_qpbenchmark): convex model predictive control problems arising in robotics.
+- 📈 [Free-for-all test set](https://qpsolvers.github.io/qpbenchmark/free_for_all_qpbenchmark/): open to all problems submitted by the community.
+- 📈 [Maros-Meszaros test set](https://qpsolvers.github.io/qpbenchmark/maros_meszaros_qpbenchmark/): hard problems curated by the numerical optimization community.
+- 📈 [Model predictive control test set](https://qpsolvers.github.io/qpbenchmark/mpc_qpbenchmark/): convex model predictive control problems arising in robotics.
 
 ## Citing qpsolvers
 
@@ -202,10 +205,10 @@ If you find this project useful, please consider giving it a :star: or citing it
 ```bibtex
 @software{qpsolvers,
   title = {{qpsolvers: Quadratic Programming Solvers in Python}},
-  author = {Caron, Stéphane and Arnström, Daniel and Bonagiri, Suraj and Dechaume, Antoine and Flowers, Nikolai and Heins, Adam and Ishikawa, Takuma and Kenefake, Dustin and Mazzamuto, Giacomo and Meoli, Donato and O'Donoghue, Brendan and Oppenheimer, Adam A. and Otta, Pavel and Pandala, Abhishek and Quiroz Omaña, Juan José and Rontsis, Nikitas and Shah, Paarth and St-Jean, Samuel and Vitucci, Nicola and Wolfers, Soeren and Yang, Fengyu and Delhaisse, Brian and MeindertHH and rimaddo and urob and shaoanlu and Sandoval, Uriel and Khalil, Ahmed and Kozlov, Lev and Groudiev, Antoine and Sousa Pinto, João and Schwan, Roland and Budhiraja, Rohan and Keustermans, Johannes and Wu, Yubin and Li, Hongpei and Hoarau, Antoine},
+  author = {Caron, Stéphane and Arnström, Daniel and Bonagiri, Suraj and Dechaume, Antoine and Flowers, Nikolai and Heins, Adam and Ishikawa, Takuma and Kenefake, Dustin and Mazzamuto, Giacomo and Meoli, Donato and O'Donoghue, Brendan and Oppenheimer, Adam A. and Otta, Pavel and Pandala, Abhishek and Quiroz Omaña, Juan José and Rontsis, Nikitas and Shah, Paarth and St-Jean, Samuel and Vitucci, Nicola and Wolfers, Soeren and Yang, Fengyu and Delhaisse, Brian and MeindertHH and rimaddo and urob and shaoanlu and Sandoval, Uriel and Khalil, Ahmed and Kozlov, Lev and Groudiev, Antoine and Sousa Pinto, João and Schwan, Roland and Budhiraja, Rohan and Keustermans, Johannes and Wu, Yubin and Li, Hongpei and Hoarau, Antoine and Soloviev, Anton},
   license = {LGPL-3.0},
   url = {https://github.com/qpsolvers/qpsolvers},
-  version = {4.13.0},
+  version = {4.14.0},
   year = {2026}
 }
 ```
@@ -218,6 +221,7 @@ We welcome contributions! The first step is to install the library and use it. R
 
 ## See also
 
+- [CVXPY](https://github.com/cvxpy/cvxpy): A Python-embedded modeling language for convex optimization problems.
 - [qpbenchmark](https://github.com/qpsolvers/qpbenchmark/): Benchmark for quadratic programming solvers available in Python.
 - [qpsolvers-eigen](https://github.com/ami-iit/qpsolvers-eigen): C++ abstraction layer for quadratic programming solvers using Eigen.
 

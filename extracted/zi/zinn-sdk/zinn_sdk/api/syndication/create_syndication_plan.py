@@ -92,7 +92,7 @@ def sync_detailed(
 
      A plan for one article (`post`), for a recipe (`recipe`) or for everything (`org_default`); the most
     specific one wins and a disabled plan stops the search rather than falling through. `approval_mode`
-    defaults to `hold` — owner ruling, 2026-08-20. Gated on `syndication.manage`.
+    defaults to `hold` — Gated on `syndication.manage`.
 
     Args:
         org_id (UUID | Unset):
@@ -128,7 +128,7 @@ def sync(
 
      A plan for one article (`post`), for a recipe (`recipe`) or for everything (`org_default`); the most
     specific one wins and a disabled plan stops the search rather than falling through. `approval_mode`
-    defaults to `hold` — owner ruling, 2026-08-20. Gated on `syndication.manage`.
+    defaults to `hold` — Gated on `syndication.manage`.
 
     Args:
         org_id (UUID | Unset):
@@ -159,7 +159,7 @@ async def asyncio_detailed(
 
      A plan for one article (`post`), for a recipe (`recipe`) or for everything (`org_default`); the most
     specific one wins and a disabled plan stops the search rather than falling through. `approval_mode`
-    defaults to `hold` — owner ruling, 2026-08-20. Gated on `syndication.manage`.
+    defaults to `hold` — Gated on `syndication.manage`.
 
     Args:
         org_id (UUID | Unset):
@@ -193,7 +193,7 @@ async def asyncio(
 
      A plan for one article (`post`), for a recipe (`recipe`) or for everything (`org_default`); the most
     specific one wins and a disabled plan stops the search rather than falling through. `approval_mode`
-    defaults to `hold` — owner ruling, 2026-08-20. Gated on `syndication.manage`.
+    defaults to `hold` — Gated on `syndication.manage`.
 
     Args:
         org_id (UUID | Unset):

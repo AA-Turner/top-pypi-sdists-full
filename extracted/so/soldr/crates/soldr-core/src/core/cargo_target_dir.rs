@@ -54,7 +54,7 @@ pub fn target_dir_holds_test_binary(dir: &Path, binary: Option<&OsStr>) -> bool 
 
 /// Refuse a build whose target directory holds the running test suite.
 pub fn forbid_test_suite_target_tripwire(dir: &Path) -> Result<(), super::SoldrError> {
-    let binary = std::env::var_os(FORBID_TARGET_CONTAINING_ENV_VAR);
+    let binary = crate::core::EnvKey::SoldrTestForbidTargetContaining.get_os();
     if target_dir_holds_test_binary(dir, binary.as_deref()) {
         return Err(super::SoldrError::Other(format!(
             "test tripwire: this build resolved Cargo target directory {}, which holds \
@@ -90,8 +90,8 @@ impl CargoTargetDirInputs {
         Self {
             cwd: cwd.to_path_buf(),
             args: args.to_vec(),
-            cargo_target_dir: std::env::var_os("CARGO_TARGET_DIR"),
-            cargo_build_target_dir: std::env::var_os("CARGO_BUILD_TARGET_DIR"),
+            cargo_target_dir: crate::core::EnvKey::CargoTargetDir.get_os(),
+            cargo_build_target_dir: crate::core::EnvKey::CargoBuildTargetDir.get_os(),
             cargo_home: super::resolve_cargo_home(),
         }
     }

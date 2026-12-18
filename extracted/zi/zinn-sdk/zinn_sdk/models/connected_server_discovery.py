@@ -16,8 +16,8 @@ T = TypeVar("T", bound="ConnectedServerDiscovery")
 
 @_attrs_define
 class ConnectedServerDiscovery:
-    """ANS-049 used-server pre-flight: what was found on the machine, which sites are already in the dashboard, and what an
-    import changes (only a dashboard row) and keeps (the web server config, files, DNS and any other panel).
+    """used-server pre-flight: what was found on the machine, which sites are already in the dashboard, and what an import
+    changes (only a dashboard row) and keeps (the web server config, files, DNS and any other panel).
 
         Attributes:
             server_id (UUID):

@@ -28,15 +28,13 @@ class MarketplaceHubVertical:
             redirects here.
         name (str): Translated into the requested locale.
         storefront_layout (MarketplaceStorefrontLayout): How a vertical's results are laid out on the public storefront.
-            Owner instruction 2026-08-08: *"layouts suited to what is sold — a guest post is a list/table, not a product
-            card."* A column on the vertical rather than a constant in the frontend, so adding a vertical stays admin data
-            entry.
+            A column on the vertical rather than a constant in the frontend, so adding a vertical stays admin data entry.
         listing_count (int): Live listings. ⛔ Deliberately NOT accompanied by a "from $X": listings in one vertical are
             priced in whatever currency their Zinner® chose, so a minimum across them compares 900 JPY with 900 GBP and
             prints the smaller number.
         tagline (str | Unset):
-        images (list[MarketplaceImage] | Unset): The storefront card's picture (s1014 J39): the cover of this vertical's
-            newest listing that has one, or `[]` for an empty vertical. A real listing picture, never stock art.
+        images (list[MarketplaceImage] | Unset): The storefront card's picture: the cover of this vertical's newest
+            listing that has one, or `[]` for an empty vertical. A real listing picture, never stock art.
     """
 
     key: str

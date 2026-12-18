@@ -21,8 +21,7 @@ class SeoDeskPrice:
             report_rank_checks_micros (int | None):
             units (int):
             included_with_plan (bool): True only for a family account, whose desk checks are never metered. The desk is free
-                for every account; every other account pays each rank check from Zinn® credit, with or without a hosting plan
-                (owner 2026-12-12).
+                for every account; every other account pays each rank check from Zinn® credit, with or without a hosting plan.
     """
 
     rank_check_micros: int | None

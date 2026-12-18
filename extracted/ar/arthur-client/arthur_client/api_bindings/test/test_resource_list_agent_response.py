@@ -77,7 +77,16 @@ class TestResourceListAgentResponse(unittest.TestCase):
                                         classification = '', ), 
                                     last_seen = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                                     external_id = '', 
-                                    last_scanned = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), )
+                                    last_scanned = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
+                                    trace_source = arthur_client.api_bindings.models.agent_trace_source.AgentTraceSource(
+                                        connector_type = '', 
+                                        locator = '', 
+                                        connector_fields = {
+                                            'key' : ''
+                                            }, 
+                                        secret_fields = {
+                                            'key' : ''
+                                            }, ), )
                                 ], 
                             runs_on = 'aws', 
                             platform = 'darwin', ), 
@@ -212,7 +221,16 @@ class TestResourceListAgentResponse(unittest.TestCase):
                                         classification = '', ), 
                                     last_seen = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                                     external_id = '', 
-                                    last_scanned = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), )
+                                    last_scanned = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
+                                    trace_source = arthur_client.api_bindings.models.agent_trace_source.AgentTraceSource(
+                                        connector_type = '', 
+                                        locator = '', 
+                                        connector_fields = {
+                                            'key' : ''
+                                            }, 
+                                        secret_fields = {
+                                            'key' : ''
+                                            }, ), )
                                 ], 
                             runs_on = 'aws', 
                             platform = 'darwin', ), 

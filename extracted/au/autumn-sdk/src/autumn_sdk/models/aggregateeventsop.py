@@ -25,7 +25,7 @@ class AggregateEventsGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.7.0"
+    ] = "2.8.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -92,7 +92,7 @@ class AggregateEventsCustomRange(BaseModel):
     end: float
 
 
-Measure = Literal[
+AggregateEventsMeasure = Literal[
     "sum",
     "count",
 ]
@@ -126,7 +126,7 @@ class EventsAggregateParamsTypedDict(TypedDict):
     r"""Filter events by property values, e.g. {\"model\": \"gpt-4\", \"region\": \"us\"}. Maximum 5 filters."""
     max_groups: NotRequired[int]
     r"""Maximum number of distinct group values to return per time bin when using group_by. Remaining values are bundled into an 'Other' bucket. Defaults to 9"""
-    measure: NotRequired[Measure]
+    measure: NotRequired[AggregateEventsMeasure]
     r"""What `list` reports per bin: \"sum\" (default) adds up event values; \"count\" counts events, i.e. how many track requests came in regardless of value. `total` is unchanged."""
     aggregate_on: NotRequired[AggregateOn]
     r"""Set to \"deducted\" to additionally return a per-balance breakdown of what each event consumed, under `deductions`. Purely additive: `list` and `total` are unchanged. Requires customer_id."""
@@ -166,7 +166,7 @@ class EventsAggregateParams(BaseModel):
     max_groups: Optional[int] = None
     r"""Maximum number of distinct group values to return per time bin when using group_by. Remaining values are bundled into an 'Other' bucket. Defaults to 9"""
 
-    measure: Optional[Measure] = None
+    measure: Optional[AggregateEventsMeasure] = None
     r"""What `list` reports per bin: \"sum\" (default) adds up event values; \"count\" counts events, i.e. how many track requests came in regardless of value. `total` is unchanged."""
 
     aggregate_on: Optional[AggregateOn] = None

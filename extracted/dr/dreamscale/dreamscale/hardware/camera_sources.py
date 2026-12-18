@@ -57,6 +57,9 @@ class FrameTimeout(CameraError):
 # keeps going. Only a frame older than this means the camera has stopped, which ends the task.
 CAMERA_STOP_AGE_S = 5.0
 
+# Encoded live (Lane 1) frames waiting for the parent: camera_tap.LIVE_QUEUE_FRAMES per camera.
+LIVE_OUTPUT_FRAMES = 4
+
 # Consecutive timed-out native reads (1 s each for RealSense) that capture
 # rides out before failing: a brief USB stall should not end the capture.
 # Consumers still reject any frame older than their freshness limit meanwhile.
@@ -428,6 +431,15 @@ def as_zed_eye(spec: CameraSpec) -> CameraSpec:
     return spec
 
 
+def _saved_as(saved: CameraSpec, connected: CameraSpec) -> bool:
+    """Whether a saved camera is this connected one. A saved RealSense is its SDK serial
+    (its USB identity moves with the port), so a missing one that last had this port never
+    stands in for the camera on it now; any other saved camera is its USB identity."""
+    if saved.backend == "realsense":
+        return connected.backend == "realsense" and saved.device == connected.device
+    return saved.physical_id == connected.physical_id
+
+
 def one_per_camera(saved: list[CameraSpec], found: list[CameraSpec], *,
                    link_speed=None) -> list[CameraSpec]:
     """One choice per physical camera, in discovery order, for every robot's setup.
@@ -447,11 +459,18 @@ def one_per_camera(saved: list[CameraSpec], found: list[CameraSpec], *,
     for spec in found:
         order.setdefault(spec.physical_id, len(order))
     result = sorted(chosen.values(), key=lambda s: order[s.physical_id])
-    saved_by_physical = {s.physical_id: s for s in saved}
-    result = [saved_by_physical.pop(s.physical_id, s) for s in result]
+    missing, merged = list(saved), []
+    for spec in result:
+        hit = next((s for s in missing if _saved_as(s, spec)), None)
+        if hit is None:
+            merged.append(spec)
+            continue
+        missing.remove(hit)
+        # A saved RealSense takes the USB identity it has now.
+        merged.append(replace(hit, physical_id=spec.physical_id))
     if link_speed is not None:
-        result = [fit_to_link(spec, link_speed(spec)) for spec in result]
-    return result + list(saved_by_physical.values())
+        merged = [fit_to_link(spec, link_speed(spec)) for spec in merged]
+    return merged + missing
 
 
 # RSUSB builds of librealsense name a camera's port <bus>-<port path>-<device address>
@@ -728,7 +747,8 @@ def _native_reader(spec: CameraSpec):
     return _RealSenseReader(spec) if spec.backend == "realsense" else _OpenCVReader(spec)
 
 
-def _capture_worker(spec, output, stop, factory, buffer, metadata, parent_pid):
+def _capture_worker(spec, output, stop, factory, buffer, metadata, parent_pid, tap_control,
+                    tap_output):
     import fcntl
     import hashlib
     import signal
@@ -749,6 +769,7 @@ def _capture_worker(spec, output, stop, factory, buffer, metadata, parent_pid):
     reader = None
     lock = None
     starting = None
+    tap = None
     try:
         lock = (_lock_dir() / hashlib.sha256(spec.physical_id.encode()).hexdigest()).open("a")
         try:
@@ -785,6 +806,14 @@ def _capture_worker(spec, output, stop, factory, buffer, metadata, parent_pid):
             rgb = transform_rgb(frame.rgb, spec)
             if rgb.size > len(buffer):
                 raise CameraError("Camera returned more pixels than its configured dimensions.")
+            # Every frame at native size and rate, before any inference resize: the parent
+            # starts a recording or live video here only when its session asked for one.
+            if tap is None and tap_control is not None and not tap_control.empty():
+                from .camera_tap import CaptureTap
+
+                tap = CaptureTap(tap_control, tap_output, fps=spec.fps)
+            if tap is not None:
+                tap.offer(rgb, frame.timestamp_ns, frame.monotonic_ns, frame.sequence)
             # Only copying a complete frame holds this lock; native reads never
             # do. Consumers use a nonblocking acquire, including after crashes.
             if metadata.get_lock().acquire(timeout=0.1):
@@ -808,6 +837,8 @@ def _capture_worker(spec, output, stop, factory, buffer, metadata, parent_pid):
             pass
     finally:
         try:
+            if tap is not None:
+                tap.close()
             if reader is not None:
                 reader.close()
         finally:
@@ -839,16 +870,21 @@ class ProcessCameraSource:
         self._ready_deadline = self._close_deadline = None
         self._frame = None
         self._error = None
+        self._tap_control = self._tap_output = None
+        # A recording tapped on this camera finishes its last window as capture closes.
+        self._record_close_s = 0.0
 
-    def open(self):
-        self.start()
+    def open(self, *, tap: bool = False):
+        self.start(tap=tap)
         while not self.poll_ready(self.open_timeout_s):
             pass
 
-    def start(self, *, inventory: Callable | None = None):
+    def start(self, *, inventory: Callable | None = None, tap: bool = False):
         """Check identity and spawn capture without waiting for the device.
 
-        inventory optionally shares one RealSense enumeration across cameras.
+        inventory optionally shares one RealSense enumeration across cameras. ``tap``: the
+        session records or streams this camera (camera_tap); only then does capture get the
+        tap's queues.
         """
         if self._process is not None:
             raise CameraError("Camera already open.")
@@ -880,14 +916,18 @@ class ProcessCameraSource:
                             if text
                         )
                     )
-                if matches[0].physical_id != self.spec.physical_id:
-                    raise CameraError("RealSense identity changed. Confirm it in setup.")
+                # The SDK serial names the camera. Its USB identity follows the link it's on:
+                # a port path when the link reports no USB serial, so a replug can move it.
+                self.spec = replace(self.spec, physical_id=matches[0].physical_id)
         self._frame, self._error = None, None
         context = mp.get_context("spawn")
         self._output = context.Queue(maxsize=2)
         self._stop = context.Event()
         self._buffer = context.RawArray("B", self.spec.width * self.spec.height * 3)
         self._metadata = context.Array("q", [0] * 6)
+        # Only a camera opened for a session that records or streams it gets the tap's IPC.
+        self._tap_control = context.Queue() if tap else None
+        self._tap_output = context.Queue(maxsize=LIVE_OUTPUT_FRAMES) if tap else None
         self._process = context.Process(
             target=_capture_worker,
             args=(
@@ -898,6 +938,8 @@ class ProcessCameraSource:
                 self._buffer,
                 self._metadata,
                 os.getpid(),
+                self._tap_control,
+                self._tap_output,
             ),
             daemon=True,
         )
@@ -969,11 +1011,36 @@ class ProcessCameraSource:
             raise FrameUnavailable("Waiting for the first camera frame.")
         return self._frame.validate(max_age_s)
 
+    def tap(self, kind: str, value=None) -> None:
+        """Send the capture process a camera_tap message (recording or live video)."""
+        if self._process is None:
+            raise CameraError("Camera is closed. Start cameras first.")
+        if self._tap_control is None:
+            raise CameraError("Camera was opened without capture; reconnect the robot to record "
+                              "or stream it.")
+        if kind == "record":
+            self._record_close_s = max(self._record_close_s,
+                                       float(value.get("close_timeout_s", 0.0)))
+        self._tap_control.put((kind, value))
+
+    def live_frames(self, limit: int = LIVE_OUTPUT_FRAMES) -> list[tuple[int, bytes, bool, int]]:
+        """Encoded live frames the capture process has ready, oldest first, without waiting:
+        (camera id, H.264 data, keyframe, the generation of the Lane 1 start that coded it)."""
+        frames = []
+        while self._process is not None and self._tap_output is not None and len(frames) < limit:
+            try:
+                frames.append(self._tap_output.get_nowait())
+            except queue.Empty:
+                break
+        return frames
+
     def begin_close(self):
-        """Ask capture to stop now; close() then shares this graceful deadline."""
+        """Ask capture to stop now; close() then shares this graceful deadline, extended by a
+        tapped recording's encoder close timeout so its last window is published."""
         if self._process is not None and self._close_deadline is None:
             self._stop.set()
-            self._close_deadline = time.monotonic() + self.close_timeout_s
+            self._close_deadline = (time.monotonic() + self.close_timeout_s
+                                    + self._record_close_s)
 
     def close(self):
         if self._process is not None:
@@ -987,8 +1054,15 @@ class ProcessCameraSource:
                     self._process.kill()
                     self._process.join()
             self._output.close()
+            self._output.cancel_join_thread()
+            for tap_queue in (self._tap_control, self._tap_output):
+                if tap_queue is not None:
+                    tap_queue.close()
+                    tap_queue.cancel_join_thread()
+            self._tap_control = self._tap_output = None
             self._process = None
         self._ready_deadline = self._close_deadline = None
+        self._record_close_s = 0.0
         self._frame = None
 
 
@@ -1017,7 +1091,8 @@ class CameraReaders:
         self.source_factory = source_factory or ProcessCameraSource
         self.realsense = realsense
 
-    def open(self):
+    def open(self, *, capture: bool = False):
+        """``capture``: the session records or streams these cameras (camera_tap)."""
         if self.sources:
             raise CameraError("Cameras already open.")
         inventory = self.realsense
@@ -1031,7 +1106,7 @@ class CameraReaders:
 
         try:
             starting = []
-            for spec in self.specs.values():
+            for spec in list(self.specs.values()):
                 source = (
                     self.custom_sources[spec.device]
                     if spec.backend == "custom"
@@ -1039,7 +1114,9 @@ class CameraReaders:
                 )
                 self.sources[spec.id] = source
                 if isinstance(source, ProcessCameraSource):
-                    source.start(inventory=shared_inventory)
+                    source.start(inventory=shared_inventory,
+                                 **({"tap": True} if capture else {}))
+                    self.specs[spec.id] = source.spec  # a RealSense's current USB identity
                     starting.append(source)
                 else:
                     source.open()

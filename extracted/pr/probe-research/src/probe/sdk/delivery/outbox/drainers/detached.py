@@ -98,9 +98,17 @@ def _adopted_credential_queues(journal) -> list:
     from ..drain.adoption import _adoptions_path
     from ..drain.accounts import _read_records
 
+    from probe.foundation.durable.home_look import HomeNotAnswering, use_bounded_home_reads
+
     if journal.receipt_enabled or journal.dir.parent.name == CREDENTIAL_NAMESPACE:
         return []
-    adopted = _read_records(_adoptions_path())
+    try:
+        # The record is in the home: one that stopped answering never holds the ask (the service never heard of the
+        # writes, and a job's close waited on the asker, cluster smoke S6). Unread: no adopted queue kicked now.
+        with use_bounded_home_reads():
+            adopted = _read_records(_adoptions_path())
+    except HomeNotAnswering:
+        return []
     if not adopted:
         return []
     try:
@@ -128,12 +136,20 @@ def _held_is_fresh(status: dict) -> bool:
     return (datetime.now(timezone.utc) - at).total_seconds() < _HELD_RESPAWN_SECONDS
 
 
+#: At most this many other queues' drains one kick asks for: each ask can wait on the service
+#: (`DRAIN_ASK_S`), which caps its drains, and the caller's own was asked first (T9b review).
+_SIDE_ASKS_PER_KICK = 2
+#: Other queue -> when a kick last asked for its drain: the least lately asked go first.
+_SIDE_ASKED_AT: dict[str, float] = {}
+
+
 def kick_side_queues(journal) -> bool:
     """`maybe_spawn` for the queues beside a root that its own worker may not deliver: the
-    receipt namespace, this process's env credential's queue and the adopted ones. True when a
-    worker was spawned for one."""
+    receipt namespace, this process's env credential's queue, and, every 30 s, the adopted ones
+    and those that keep a key this process does not hold. True when a worker was spawned for one."""
     from ...ops.ops import CREDENTIAL_NAMESPACE
     from ...journal.journal import Journal
+    from ..kept_key import list_unheld_kept_key_queues
 
     child_spawned = False
     if journal.receipt_enabled:
@@ -143,25 +159,47 @@ def kick_side_queues(journal) -> bool:
         # An older root worker may hold its own lease; it cannot enumerate this namespace
         # and its lease must not suppress the capable worker.
         child_spawned = maybe_spawn(str(child.dir))
-    # Of the credential queues (#2035): THIS process's own (a worker spawned here carries
-    # this environment, which holds that credential and no other) and the adopted ones
-    # (stored login, any worker can build). The rest are kicked by their own writers.
+    # This process's own credential queue (#2035): a worker spawned here carries this
+    # environment, which holds that credential and no other.
     own = _own_credential_queue(journal)
     if own is not None:
         child_spawned = maybe_spawn(str(own)) or child_spawned
     global _ADOPTED_KICKED_AT
-    if (
-        journal.dir.parent.name != CREDENTIAL_NAMESPACE
-        and time.monotonic() - _ADOPTED_KICKED_AT >= _ADOPTED_KICK_SECONDS
-    ):
-        # At most every 30 s per process, counted on the ROOT's kicks only (a credential
-        # queue's kick has no adopted queues and must not spend the interval): while a
-        # worker lives the caller's own throttle never arms, and this ran on every write.
+    if time.monotonic() - _ADOPTED_KICKED_AT >= _ADOPTED_KICK_SECONDS:
+        # At most every 30 s per process: while a worker lives the caller's own throttle never
+        # arms, and this ran on every write.
         _ADOPTED_KICKED_AT = time.monotonic()
-        for adopted in _adopted_credential_queues(journal):
-            if adopted != own:
-                child_spawned = maybe_spawn(str(adopted)) or child_spawned
+        # The other credential queues nobody else kicks: the adopted ones (stored login, any
+        # worker can build) and a dead job's that keeps its key (T9b). Looked for from the root,
+        # also when this kick began in a credential queue, where a job with its own key writes.
+        is_credential_queue = journal.dir.parent.name == CREDENTIAL_NAMESPACE
+        root = Journal(journal.dir.parent.parent) if is_credential_queue else journal
+        others = dict.fromkeys(
+            [*_adopted_credential_queues(root), *list_unheld_kept_key_queues(root.dir)])
+        child_spawned = _request_other_drains(
+            [folder for folder in others if folder not in (journal.dir, own)]) or child_spawned
     return child_spawned
+
+
+def _request_other_drains(folders: list) -> bool:
+    """Ask for the drains of other queues and their receipt namespaces, least lately asked first, until
+    `_SIDE_ASKS_PER_KICK` asks reached the service: one budget for both kinds of ask. True when a drain started."""
+    from ...journal.journal import Journal
+
+    global _SIDE_ASKED_AT
+    _SIDE_ASKED_AT = {str(folder): _SIDE_ASKED_AT[str(folder)] for folder in folders if str(folder) in _SIDE_ASKED_AT}
+    is_started, asks = False, 0
+    for folder in sorted(folders, key=lambda f: _SIDE_ASKED_AT.get(str(f), float("-inf"))):
+        receipts = Journal.for_receipts(folder).dir
+        for namespace in (folder, *((receipts,) if receipts.exists() else ())):
+            if asks >= _SIDE_ASKS_PER_KICK:
+                return is_started
+            answer = _request_own_drain(Journal(str(namespace)), str(namespace), None)
+            if answer is not None:
+                asks += 1
+                _SIDE_ASKED_AT[str(folder)] = time.monotonic()
+                is_started = answer or is_started
+    return is_started
 
 
 #: While a worker holds the root's lease, how often a write still starts the side queues'
@@ -173,11 +211,13 @@ SIDE_SPAWN_GRACE_SECONDS = 5.0
 
 
 def maybe_spawn(directory: str | None = None, *, credential_env: dict | None = None) -> bool:
-    """Ask the service to drain the queue when there is work and nobody owns its lease.
+    """Ask the service to drain the queue when there is work and nobody owns its lease, then the
+    queues beside it (`kick_side_queues`).
 
-    Cheap checks first: status.json plus one lock probe, never the op files, plus for adopted
-    credential queues one stat and (with adoptions) one listing (`_adopted_credential_queues`).
-    When status.json reads zero it also lists ``ops/`` to the first op (`_has_queued_op`).
+    Cheap checks first: status.json plus one lock probe, never the op files. Every 30 s per
+    process the side kick also lists the credential queues and reads each kept key and the
+    adoptions record (`kick_side_queues`). When status.json reads zero it also lists ``ops/``
+    to the first op (`_has_queued_op`).
     ``credential_env``: a token the caller holds only in code, sent with the request into that
     drain's environment alone (plan D11; R5, #2041). Blocks while the service starts (at most
     `handoff.START_WAIT_S`): a training loop asks from `ServiceDrainer`'s thread, never its own.
@@ -186,7 +226,16 @@ def maybe_spawn(directory: str | None = None, *, credential_env: dict | None = N
     from ...journal.journal import Journal
 
     journal = Journal(directory)
-    child_spawned = kick_side_queues(journal)
+    # The caller's own drain first: the side asks may wait on a service whose drains are capped.
+    is_started = bool(_request_own_drain(journal, directory, credential_env))
+    return kick_side_queues(journal) or is_started
+
+
+def _request_own_drain(journal, directory: str | None, credential_env: dict | None) -> bool | None:
+    """`maybe_spawn` for ``journal``'s own queue alone: None when it asked nothing, else whether
+    the service started a drain."""
+    from ...journal.journal import Journal
+
     status = Journal.read_status(directory, include_receipts=False) or {}
     # `waiting` comes from LISTING the waiting room, not status.json: an older worker rewrites
     # status.json from `ops/` alone and would read zero.
@@ -210,10 +259,10 @@ def maybe_spawn(directory: str | None = None, *, credential_env: dict | None = N
         # Writes a busy lock spilled, given up by a close (T20): only a drain lands them.
         and not count_orphans(journal.dir)
     ) or status.get(StatusField.PAUSED):
-        return child_spawned
+        return None
     if _auth_block_is_fresh(status.get(StatusField.AUTH_BLOCKED_SINCE)) and not waiting:
         # Suppressed, but not forever -- see _AUTH_RETRY_COOLDOWN_SECONDS.
-        return child_spawned
+        return None
     held = int(status.get(StatusField.HELD) or 0)
     if (
         held
@@ -226,18 +275,18 @@ def maybe_spawn(directory: str | None = None, *, credential_env: dict | None = N
         # Everything queued is what the last pass had to leave held (another credential's
         # writes, a refused one's): nothing new to deliver, so no worker. A fork per kick cost
         # ~0.9 CPU-s each (#2041 round 3). A new op raises `pending` past `held`: spawns.
-        return child_spawned
+        return None
     if journal.paused:
-        return child_spawned
+        return None
     if not _lease_is_free(journal):
         # A drain owns delivery, maybe an OLDER release's that never looks in the waiting room.
         # Waiting uploads still need a promoter: the service's drain finds the drain lock taken
         # and only promotes (see `run`).
         if not (waiting and _lease_is_free(journal, str(journal.promote_lease))):
-            return child_spawned
+            return None
     from probe.foundation.service_api.vocabularies import BackgroundState
 
-    return request_drain(journal, credential_env) == BackgroundState.STARTED or child_spawned
+    return request_drain(journal, credential_env) == BackgroundState.STARTED
 
 
 def start_drain_now(directory: str, *, credential_env: dict | None = None) -> bool:
@@ -264,7 +313,7 @@ def request_drain(journal, credential_env: dict | None = None) -> str | None:
     from probe.foundation.service_api import handoff
     from probe.foundation.service_api.wire import Method
 
-    from probe.foundation.service_api.vocabularies import BackgroundRefusal
+    from probe.foundation.service_api.vocabularies import STUCK_FIELD, BackgroundRefusal
 
     folder = os.path.abspath(str(journal.dir))
     parameters = {"dir": folder, "env": {**_drain_env(), **(credential_env or {})}}
@@ -276,6 +325,11 @@ def request_drain(journal, credential_env: dict | None = None) -> str | None:
         return None
     is_accepted = isinstance(answer, dict) and answer.get("accepted") is True
     reason = answer.get("reason") if isinstance(answer, dict) else None
+    stuck = answer.get(STUCK_FIELD) if isinstance(answer, dict) else None
+    if isinstance(stuck, dict):
+        _STUCK[folder] = (stuck, time.monotonic())
+    else:
+        _STUCK.pop(folder, None)
     if is_accepted or reason == BackgroundRefusal.BUSY:
         _PROMISED_AT[folder] = time.monotonic()
         _NOT_TAKEN_WHY.pop(folder, None)
@@ -289,6 +343,19 @@ def request_drain(journal, credential_env: dict | None = None) -> str | None:
 
 #: Folder -> why its last drain ask found no taker, for "no sender" (T2b); cleared by a taker.
 _NOT_TAKEN_WHY: dict[str, str] = {}
+#: Folder -> the service's word that its drain there has not begun sending (`stuck`: cause, since), and when, G1b.
+_STUCK: dict[str, tuple[dict, float]] = {}
+#: A word older than this is not used: a later `finish()` in this process never reads an old freeze as its own.
+STUCK_FRESH_S = 30.0
+
+
+def get_stuck(directory) -> dict | None:
+    """The service's last word (within STUCK_FRESH_S) that its drain of ``directory`` started but has not begun
+    sending, or None."""
+    said = _STUCK.get(os.path.abspath(str(directory)))
+    if said is None or time.monotonic() - said[1] > STUCK_FRESH_S:
+        return None
+    return said[0]
 
 def _get_refusal_why(reason: object) -> str:
     """A drain ask's refusal (`BackgroundRefusal`), as a person reads it."""
@@ -451,6 +518,32 @@ def _worker_env() -> dict:
     ):
         if fingerprint and fingerprint in _COPIED_LOGINS:
             del env[var]
+    # Bounded (G1b): this runs on a job's hand-off, and an unbounded config read on a frozen home held the job's
+    # `finish()` for the whole freeze, before the service heard of it. A home that does not answer: inherit, as before.
+    from probe.foundation.durable.home_look import use_bounded_home_reads
+
+    with use_bounded_home_reads():
+        stored_env = _read_stored_login(env)
+    if stored_env is None:
+        return env
+    stored, stored_base, base = stored_env
+    from ....settings.hosted import is_same_service
+
+    if not is_same_service(base, stored_base):
+        return env
+    for var, field in (("PROBE_TOKEN", "token"), ("PROBE_INGEST_TOKEN", "ingest_token")):
+        if env.get(var) and env[var] == stored.get(field):
+            del env[var]
+    return env
+
+
+def _read_stored_login(env: dict) -> tuple[dict, str, str] | None:
+    """`_worker_env`'s reads of the stored login: drops from ``env`` a token copied from it; (stored context, its base,
+    the base the worker uses), else None for a config it could not read."""
+    from probe.foundation.durable.home_look import HomeNotAnswering
+
+    from ..drain.credentials import credential_fingerprint
+
     token = env.get("PROBE_TOKEN")
     if token:
         from ..drain.accounts import was_login
@@ -469,11 +562,12 @@ def _worker_env() -> dict:
             account = (identity.get("customer_id"), identity.get("user_id"))
         except Exception:  # noqa: BLE001
             base, account = None, (None, None)
-        if (
-            base
-            and all(account)
-            and was_login(credential_fingerprint(token, None), base.rstrip("/"), account=account)
-        ):
+        try:
+            is_copied = bool(base and all(account)
+                             and was_login(credential_fingerprint(token, None), base.rstrip("/"), account=account))
+        except HomeNotAnswering:  # keep it, as for an unreadable config
+            is_copied = False
+        if is_copied:
             del env["PROBE_TOKEN"]  # an earlier login of this account's, copied
     try:
         from ....settings import settings as config_module
@@ -482,16 +576,9 @@ def _worker_env() -> dict:
         stored = config_module.load_context(name)
         stored_base = stored.get("base_url") or config_module.DEFAULT_BASE_URL
         base = env.get("PROBE_BASE_URL") or stored_base
-    except Exception:  # noqa: BLE001 -- an unreadable config: inherit, as before
-        return env
-    from ....settings.hosted import is_same_service
-
-    if not is_same_service(base, stored_base):
-        return env
-    for var, field in (("PROBE_TOKEN", "token"), ("PROBE_INGEST_TOKEN", "ingest_token")):
-        if env.get(var) and env[var] == stored.get(field):
-            del env[var]
-    return env
+    except Exception:  # noqa: BLE001 -- an unreadable config (or a home not answering): inherit, as before
+        return None
+    return stored, stored_base, base
 
 
 def spawn_past_a_kill(directory: str, *, wait: float) -> bool:

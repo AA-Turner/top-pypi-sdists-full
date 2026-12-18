@@ -7,6 +7,7 @@
 //! have bought nothing but a second copy to keep in sync.
 
 use super::*;
+use crate::core::{CommandEnvExt as _, EnvKey};
 
 use crate::dylint_driver::{
     driver_source_build_warning, dylint_driver_version, unavailable_driver_error,
@@ -122,42 +123,7 @@ use std::sync::Mutex;
 /// the pattern in `toolchain.rs`'s test module.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-struct EnvVarGuard {
-    key: &'static str,
-    previous: Option<OsString>,
-}
-
-impl EnvVarGuard {
-    fn set(key: &'static str, value: impl AsRef<OsStr>) -> Self {
-        let previous = std::env::var_os(key);
-        unsafe {
-            std::env::set_var(key, value);
-        }
-        Self { key, previous }
-    }
-
-    /// The precedence tests need a *known-absent* variable, not merely an
-    /// unset-by-default one: a developer with `RUSTUP_TOOLCHAIN` exported
-    /// would otherwise silently exercise a different tier.
-    fn unset(key: &'static str) -> Self {
-        let previous = std::env::var_os(key);
-        unsafe {
-            std::env::remove_var(key);
-        }
-        Self { key, previous }
-    }
-}
-
-impl Drop for EnvVarGuard {
-    fn drop(&mut self) {
-        unsafe {
-            match &self.previous {
-                Some(value) => std::env::set_var(self.key, value),
-                None => std::env::remove_var(self.key),
-            }
-        }
-    }
-}
+type EnvVarGuard = soldr_core::test_util::ScopedEnv;
 
 fn sample_plan() -> DylintToolchainPlan {
     DylintToolchainPlan::identity(
@@ -487,15 +453,15 @@ fn sanitize_marker_key_strips_path_hostile_characters() {
 fn truthy_env_bypasses_marker_lookup() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     {
-        let _env = EnvVarGuard::set(REVERIFY_ENV_VAR, "1");
+        let _env = EnvVarGuard::set(crate::core::EnvKey::SoldrDylintReverify, "1");
         assert!(crate::core::flag(REVERIFY_ENV_VAR));
     }
     {
-        let _env = EnvVarGuard::set(REVERIFY_ENV_VAR, "true");
+        let _env = EnvVarGuard::set(crate::core::EnvKey::SoldrDylintReverify, "true");
         assert!(crate::core::flag(REVERIFY_ENV_VAR));
     }
     {
-        let _env = EnvVarGuard::set(REVERIFY_ENV_VAR, "0");
+        let _env = EnvVarGuard::set(crate::core::EnvKey::SoldrDylintReverify, "0");
         assert!(!crate::core::flag(REVERIFY_ENV_VAR));
     }
     assert!(!crate::core::flag(REVERIFY_ENV_VAR));
@@ -505,15 +471,18 @@ fn truthy_env_bypasses_marker_lookup() {
 fn prepare_ttl_parses_env_override_and_falls_back_to_default() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     {
-        let _env = EnvVarGuard::set(PREPARE_TTL_ENV_VAR, "60");
+        let _env = EnvVarGuard::set(crate::core::EnvKey::SoldrDylintPrepareTtlSecs, "60");
         assert_eq!(prepare_ttl(), Duration::from_secs(60));
     }
     {
-        let _env = EnvVarGuard::set(PREPARE_TTL_ENV_VAR, "0");
+        let _env = EnvVarGuard::set(crate::core::EnvKey::SoldrDylintPrepareTtlSecs, "0");
         assert_eq!(prepare_ttl(), Duration::ZERO);
     }
     {
-        let _env = EnvVarGuard::set(PREPARE_TTL_ENV_VAR, "not-a-number");
+        let _env = EnvVarGuard::set(
+            crate::core::EnvKey::SoldrDylintPrepareTtlSecs,
+            "not-a-number",
+        );
         assert_eq!(prepare_ttl(), DEFAULT_PREPARE_TTL);
     }
     assert_eq!(prepare_ttl(), DEFAULT_PREPARE_TTL);
@@ -553,7 +522,8 @@ fn apply_to_command_never_touches_build_profile_or_injects_args() {
     for key in envs.keys() {
         let key_str = key.to_string_lossy();
         assert!(
-            !key_str.starts_with("CARGO_PROFILE_RELEASE_")
+            (!key_str.starts_with("CARGO_PROFILE_RELEASE_")
+                || key_str == EnvKey::CargoProfileReleaseRustflags.name())
                 && !key_str.starts_with("CARGO_BUILD_")
                 && key_str != "PROFILE",
             "dylint scope stamping must never switch the analyzed workspace's \
@@ -568,6 +538,18 @@ fn apply_to_command_never_touches_build_profile_or_injects_args() {
             expected_keys.contains(&key_str.as_ref())
                 || key_str == "DYLINT_DRIVER_PATH"
                 || key_str == "RUSTUP_HOME"
+                || [
+                    EnvKey::CargoEncodedRustflags,
+                    EnvKey::Rustflags,
+                    EnvKey::CargoUnstableProfileRustflags,
+                    EnvKey::CargoProfileDevRustflags,
+                    EnvKey::CargoProfileReleaseRustflags,
+                    EnvKey::ZccacheFrontendJobs,
+                    EnvKey::SoldrRealCargo,
+                    EnvKey::SoldrRealRustc,
+                ]
+                .iter()
+                .any(|key| key_str == key.name())
                 || key_str == DYLINT_LINK_COPY_LIBRARY_ENV_VAR,
             "unexpected env var set by DylintToolchainPlan::apply_to_command: {key_str}"
         );
@@ -580,6 +562,83 @@ fn apply_to_command_never_touches_build_profile_or_injects_args() {
         command.get_args().count(),
         0,
         "apply_to_command must not inject any CLI args (e.g. --release/--profile)"
+    );
+}
+
+#[test]
+fn dylint_build_env_appends_serial_frontend_and_keeps_library_flags_additive() {
+    let plan = sample_plan();
+    let mut command = std::process::Command::new("unused");
+    command
+        .env_remove_key(EnvKey::CargoEncodedRustflags)
+        .env_key(EnvKey::Rustflags, "-D warnings -Zthreads=8")
+        .env_key(EnvKey::CargoProfileReleaseRustflags, "--cfg library_flag")
+        .env_key(EnvKey::ZccacheFrontendJobs, "8");
+
+    plan.apply_to_command(&mut command);
+    plan.apply_to_command(&mut command);
+
+    assert_eq!(
+        crate::toolchain_dir_name::effective_command_env(&command, EnvKey::Rustflags),
+        Some("-D warnings -Zthreads=8 -Zthreads=1".into()),
+    );
+    assert_eq!(
+        crate::toolchain_dir_name::effective_command_env(
+            &command,
+            EnvKey::CargoProfileReleaseRustflags,
+        ),
+        Some("--cfg library_flag -Zthreads=1".into()),
+    );
+    assert_eq!(
+        crate::toolchain_dir_name::effective_command_env(&command, EnvKey::ZccacheFrontendJobs),
+        Some("1".into()),
+    );
+}
+
+#[test]
+fn dylint_build_env_clears_host_real_cargo_and_rustc_overrides() {
+    let mut command = std::process::Command::new("unused");
+    command
+        .env_key(EnvKey::SoldrRealCargo, "/stable/1.100.1/bin/cargo")
+        .env_key(EnvKey::SoldrRealRustc, "/stable/1.100.1/bin/rustc");
+    sample_plan().apply_to_command(&mut command);
+
+    for key in [EnvKey::SoldrRealCargo, EnvKey::SoldrRealRustc] {
+        let removed = command
+            .get_envs()
+            .any(|(name, value)| name == key.name() && value.is_none());
+        assert!(
+            removed,
+            "apply_to_command must remove {} so child soldr cargo uses nightly",
+            key.name()
+        );
+    }
+}
+
+#[test]
+fn dylint_build_env_appends_to_encoded_flags_when_present() {
+    let mut command = std::process::Command::new("unused");
+    command.env_key(
+        EnvKey::CargoEncodedRustflags,
+        "-D\x1fwarnings\x1f-Zthreads=8",
+    );
+    sample_plan().apply_to_command(&mut command);
+    assert_eq!(
+        crate::toolchain_dir_name::effective_command_env(&command, EnvKey::CargoEncodedRustflags,),
+        Some("-D\x1fwarnings\x1f-Zthreads=8\x1f-Zthreads=1".into()),
+    );
+}
+
+#[test]
+fn source_driver_build_env_preserves_caller_flags_and_adds_serial_frontend() {
+    let mut command = std::process::Command::new("unused");
+    command
+        .env_remove_key(EnvKey::CargoEncodedRustflags)
+        .env_key(EnvKey::Rustflags, "-C debuginfo=1 -Zthreads=8");
+    apply_driver_build_rustflags(&mut command, Some(Path::new("nightly/lib")));
+    assert_eq!(
+        crate::toolchain_dir_name::effective_command_env(&command, EnvKey::Rustflags),
+        Some("-C debuginfo=1 -Zthreads=8 -C link-args=-Wl,-rpath,nightly/lib -Zthreads=1".into()),
     );
 }
 
@@ -636,9 +695,9 @@ fn inherited_library_workspace(root_channel: Option<&str>) -> kernal_api::fs::Te
 #[test]
 fn channel_precedence_is_explicit_then_environment_then_libraries_then_root() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    let _retained = EnvVarGuard::unset(TOOLCHAIN_ENV_VAR);
-    let _configured = EnvVarGuard::unset(CONFIGURED_TOOLCHAIN_ENV_VAR);
-    let _rustup = EnvVarGuard::unset("RUSTUP_TOOLCHAIN");
+    let _retained = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintToolchain);
+    let _configured = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintConfiguredToolchain);
+    let _rustup = EnvVarGuard::remove(crate::core::EnvKey::RustupToolchain);
     let workspace = library_workspace("nightly-2026-05-28");
 
     let requested =
@@ -646,7 +705,10 @@ fn channel_precedence_is_explicit_then_environment_then_libraries_then_root() {
     assert_eq!(requested.channel.as_deref(), Some("nightly-2026-05-28"));
     assert_eq!(requested.provenance, ChannelProvenance::LintLibraries);
 
-    let _env = EnvVarGuard::set(TOOLCHAIN_ENV_VAR, "nightly-2026-01-18");
+    let _env = EnvVarGuard::set(
+        crate::core::EnvKey::SoldrDylintToolchain,
+        "nightly-2026-01-18",
+    );
     let requested =
         requested_toolchain_channel(None, workspace.path()).expect("resolve from environment");
     assert_eq!(requested.channel.as_deref(), Some("nightly-2026-01-18"));
@@ -661,9 +723,9 @@ fn channel_precedence_is_explicit_then_environment_then_libraries_then_root() {
 #[test]
 fn all_inherit_accepts_a_dated_nightly_root_with_root_provenance() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    let _retained = EnvVarGuard::unset(TOOLCHAIN_ENV_VAR);
-    let _configured = EnvVarGuard::unset(CONFIGURED_TOOLCHAIN_ENV_VAR);
-    let _rustup = EnvVarGuard::unset("RUSTUP_TOOLCHAIN");
+    let _retained = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintToolchain);
+    let _configured = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintConfiguredToolchain);
+    let _rustup = EnvVarGuard::remove(crate::core::EnvKey::RustupToolchain);
     let workspace = inherited_library_workspace(Some("nightly-2026-05-28"));
 
     let requested = requested_toolchain_channel(None, workspace.path())
@@ -675,9 +737,9 @@ fn all_inherit_accepts_a_dated_nightly_root_with_root_provenance() {
 #[test]
 fn all_inherit_rejects_root_channels_without_a_publishable_driver() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    let _retained = EnvVarGuard::unset(TOOLCHAIN_ENV_VAR);
-    let _configured = EnvVarGuard::unset(CONFIGURED_TOOLCHAIN_ENV_VAR);
-    let _rustup = EnvVarGuard::unset("RUSTUP_TOOLCHAIN");
+    let _retained = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintToolchain);
+    let _configured = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintConfiguredToolchain);
+    let _rustup = EnvVarGuard::remove(crate::core::EnvKey::RustupToolchain);
 
     for channel in ["1.95.0", "nightly"] {
         let workspace = inherited_library_workspace(Some(channel));
@@ -698,9 +760,9 @@ fn all_inherit_rejects_root_channels_without_a_publishable_driver() {
 #[test]
 fn all_inherit_rejects_a_missing_root_channel_before_resolution() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    let _retained = EnvVarGuard::unset(TOOLCHAIN_ENV_VAR);
-    let _configured = EnvVarGuard::unset(CONFIGURED_TOOLCHAIN_ENV_VAR);
-    let _rustup = EnvVarGuard::unset("RUSTUP_TOOLCHAIN");
+    let _retained = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintToolchain);
+    let _configured = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintConfiguredToolchain);
+    let _rustup = EnvVarGuard::remove(crate::core::EnvKey::RustupToolchain);
     let workspace = inherited_library_workspace(None);
 
     let error = match requested_toolchain_channel(None, workspace.path()) {
@@ -718,12 +780,15 @@ fn all_inherit_rejects_a_missing_root_channel_before_resolution() {
 #[test]
 fn explicit_and_environment_channels_precede_invalid_inherited_roots() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    let _retained = EnvVarGuard::unset(TOOLCHAIN_ENV_VAR);
-    let _configured = EnvVarGuard::unset(CONFIGURED_TOOLCHAIN_ENV_VAR);
-    let _rustup = EnvVarGuard::unset("RUSTUP_TOOLCHAIN");
+    let _retained = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintToolchain);
+    let _configured = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintConfiguredToolchain);
+    let _rustup = EnvVarGuard::remove(crate::core::EnvKey::RustupToolchain);
     let workspace = inherited_library_workspace(Some("1.95.0"));
 
-    let _env = EnvVarGuard::set(TOOLCHAIN_ENV_VAR, "nightly-2026-01-18");
+    let _env = EnvVarGuard::set(
+        crate::core::EnvKey::SoldrDylintToolchain,
+        "nightly-2026-01-18",
+    );
     let requested = requested_toolchain_channel(None, workspace.path())
         .expect("environment must precede library inheritance validation");
     assert_eq!(requested.channel.as_deref(), Some("nightly-2026-01-18"));
@@ -740,9 +805,9 @@ fn explicit_and_environment_channels_precede_invalid_inherited_roots() {
 #[test]
 fn a_workspace_without_lint_libraries_still_falls_back_to_root_then_map() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    let _retained = EnvVarGuard::unset(TOOLCHAIN_ENV_VAR);
-    let _configured = EnvVarGuard::unset(CONFIGURED_TOOLCHAIN_ENV_VAR);
-    let _rustup = EnvVarGuard::unset("RUSTUP_TOOLCHAIN");
+    let _retained = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintToolchain);
+    let _configured = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintConfiguredToolchain);
+    let _rustup = EnvVarGuard::remove(crate::core::EnvKey::RustupToolchain);
 
     let temp = kernal_api::fs::TemporaryDirectory::new().expect("workspace tempdir");
     std::fs::write(temp.path().join("Cargo.toml"), "[workspace]\nmembers=[]\n")
@@ -790,7 +855,7 @@ fn driver_diagnostic_names_the_provenance_and_the_missing_asset() {
         "the diagnostic must name the tier that chose the channel: {message}"
     );
     assert!(
-        message.contains("dylint-driver 6.2.0-nightly-2026-01-18"),
+        message.contains("dylint-driver 6.6.0-nightly-2026-01-18"),
         "{message}"
     );
     assert!(message.contains("/soldr/dylint/drivers/"), "{message}");
@@ -811,26 +876,26 @@ fn driver_diagnostic_names_the_provenance_and_the_missing_asset() {
 fn the_driver_build_opt_in_is_off_by_default_and_warns_when_set() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     {
-        let _env = EnvVarGuard::unset(crate::wrapper::ALLOW_DYLINT_DRIVER_BUILD_ENV_VAR);
+        let _env = EnvVarGuard::remove(crate::core::EnvKey::SoldrAllowDylintDriverBuild);
         assert!(!crate::wrapper::allow_dylint_driver_build());
     }
     {
-        let _env = EnvVarGuard::set(crate::wrapper::ALLOW_DYLINT_DRIVER_BUILD_ENV_VAR, "0");
+        let _env = EnvVarGuard::set(crate::core::EnvKey::SoldrAllowDylintDriverBuild, "0");
         assert!(!crate::wrapper::allow_dylint_driver_build());
     }
-    let _env = EnvVarGuard::set(crate::wrapper::ALLOW_DYLINT_DRIVER_BUILD_ENV_VAR, "1");
+    let _env = EnvVarGuard::set(crate::core::EnvKey::SoldrAllowDylintDriverBuild, "1");
     assert!(crate::wrapper::allow_dylint_driver_build());
 
     let plan = sample_plan().with_provenance(ChannelProvenance::LintLibraries);
     let warning = driver_source_build_warning(
         &plan,
-        "6.2.0",
+        "6.6.0",
         &SoldrError::Other("catalogue has no asset row".into()),
     );
     assert!(warning.contains("WARNING"), "{warning}");
     assert!(warning.contains("nightly-2026-01-18"), "{warning}");
     assert!(
-        warning.contains("dylint-driver 6.2.0-nightly-2026-01-18"),
+        warning.contains("dylint-driver 6.6.0-nightly-2026-01-18"),
         "{warning}"
     );
     assert!(
@@ -861,8 +926,11 @@ fn dylint_readiness_reads_the_home_the_install_writes_to() {
     let _cwd = crate::CwdGuard::enter(root.path());
     let managed = root.path().join("rustup");
     std::fs::create_dir_all(&managed).expect("managed rustup home");
-    let _root = EnvVarGuard::set(crate::core::SOLDR_CACHE_DIR_ENV_VAR, root.path());
-    let _home = EnvVarGuard::unset(crate::core::RUSTUP_HOME_ENV_VAR);
+    let _root = EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, root.path());
+    // soldr#4850: the managed home is host-anchored, not `<root>/rustup`;
+    // name it explicitly rather than depend on the caller's real home.
+    let _managed = EnvVarGuard::set(crate::core::EnvKey::SoldrRustupHome, &managed);
+    let _home = EnvVarGuard::remove(crate::core::EnvKey::RustupHome);
 
     let mut install = std::process::Command::new("rustup");
     crate::apply_implicit_toolchain_homes(&mut install);
@@ -900,9 +968,9 @@ fn stamped_nightly_is_visible_to_readiness_in_an_explicit_rustup_home() {
         b"complete",
     )
     .expect("lower completion stamp");
-    let _lower = EnvVarGuard::set(crate::core::scope::SOLDR_TOOLCHAIN_LOWER_ENV_VAR, &lower);
-    let _home = EnvVarGuard::set(crate::core::RUSTUP_HOME_ENV_VAR, &home);
-    let _cache = EnvVarGuard::set(crate::core::SOLDR_CACHE_DIR_ENV_VAR, root.path());
+    let _lower = EnvVarGuard::set(crate::core::EnvKey::SoldrToolchainLower, &lower);
+    let _home = EnvVarGuard::set(crate::core::EnvKey::RustupHome, &home);
+    let _cache = EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, root.path());
 
     assert_eq!(
         dylint_toolchain_readiness_at(&home, channel),
@@ -931,7 +999,7 @@ fn stamped_nightly_is_visible_to_readiness_in_an_explicit_rustup_home() {
 fn apply_to_command_strips_dylint_link_copy_library_env() {
     let plan = sample_plan();
     let mut command = std::process::Command::new("does-not-matter");
-    command.env(DYLINT_LINK_COPY_LIBRARY_ENV_VAR, "1");
+    command.env_key(crate::core::EnvKey::DylintLinkEnableCopyLibrary, "1");
     plan.apply_to_command(&mut command);
 
     let value = command
@@ -950,10 +1018,13 @@ fn apply_to_command_strips_dylint_link_copy_library_env() {
 fn prepared_library_child_leaves_parent_marker_untouched() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
-    let _root = EnvVarGuard::set(crate::core::SOLDR_CACHE_DIR_ENV_VAR, root.path());
+    let _root = EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, root.path());
     let mut plan = sample_plan();
     plan.channel.push_str("-x86_64-unknown-linux-gnu");
-    let _prepared = EnvVarGuard::set(PREPARED_IDENTITY_ENV_VAR, plan.cache_identity());
+    let _prepared = EnvVarGuard::set(
+        crate::core::EnvKey::SoldrDylintPreparedIdentity,
+        plan.cache_identity(),
+    );
     let marker = prepared_marker_path(root.path(), "1.94");
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
     std::fs::write(&marker, "parent marker\n").unwrap();
@@ -970,9 +1041,9 @@ fn prepared_library_child_leaves_parent_marker_untouched() {
 #[test]
 fn stable_or_undated_rustup_toolchain_never_overrides_library_nightly_pin() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    let _retained = EnvVarGuard::unset(TOOLCHAIN_ENV_VAR);
-    let _configured = EnvVarGuard::unset(CONFIGURED_TOOLCHAIN_ENV_VAR);
-    let workspace = library_workspace("nightly-2026-08-15");
+    let _retained = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintToolchain);
+    let _configured = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintConfiguredToolchain);
+    let workspace = library_workspace("nightly-2026-11-13");
 
     for ambient in [
         "1.98.1",
@@ -982,12 +1053,12 @@ fn stable_or_undated_rustup_toolchain_never_overrides_library_nightly_pin() {
         "beta",
         "nightly",
     ] {
-        let _rustup = EnvVarGuard::set("RUSTUP_TOOLCHAIN", ambient);
+        let _rustup = EnvVarGuard::set(crate::core::EnvKey::RustupToolchain, ambient);
         let requested = requested_toolchain_channel(None, workspace.path())
             .expect("library nightly pin must win over non-dated RUSTUP_TOOLCHAIN");
         assert_eq!(
             requested.channel.as_deref(),
-            Some("nightly-2026-08-15"),
+            Some("nightly-2026-11-13"),
             "ambient RUSTUP_TOOLCHAIN={ambient} must not displace library pin"
         );
         assert_eq!(requested.provenance, ChannelProvenance::LintLibraries);
@@ -995,7 +1066,7 @@ fn stable_or_undated_rustup_toolchain_never_overrides_library_nightly_pin() {
 
     // An explicit dated-nightly RUSTUP_TOOLCHAIN still overrides libraries.
     {
-        let _rustup = EnvVarGuard::set("RUSTUP_TOOLCHAIN", "nightly-2026-09-01");
+        let _rustup = EnvVarGuard::set(crate::core::EnvKey::RustupToolchain, "nightly-2026-09-01");
         let requested = requested_toolchain_channel(None, workspace.path())
             .expect("dated nightly RUSTUP_TOOLCHAIN must resolve");
         assert_eq!(requested.channel.as_deref(), Some("nightly-2026-09-01"));
@@ -1004,8 +1075,11 @@ fn stable_or_undated_rustup_toolchain_never_overrides_library_nightly_pin() {
 
     // Explicit SOLDR_DYLINT_TOOLCHAIN outranks both RUSTUP_TOOLCHAIN and libraries.
     {
-        let _rustup = EnvVarGuard::set("RUSTUP_TOOLCHAIN", "1.98.1");
-        let _dylint = EnvVarGuard::set(TOOLCHAIN_ENV_VAR, "nightly-2026-01-18");
+        let _rustup = EnvVarGuard::set(crate::core::EnvKey::RustupToolchain, "1.98.1");
+        let _dylint = EnvVarGuard::set(
+            crate::core::EnvKey::SoldrDylintToolchain,
+            "nightly-2026-01-18",
+        );
         let requested = requested_toolchain_channel(None, workspace.path())
             .expect("SOLDR_DYLINT_TOOLCHAIN must win");
         assert_eq!(requested.channel.as_deref(), Some("nightly-2026-01-18"));
@@ -1016,9 +1090,9 @@ fn stable_or_undated_rustup_toolchain_never_overrides_library_nightly_pin() {
 #[test]
 fn non_dated_rustup_toolchain_still_applies_when_workspace_has_no_lint_libraries() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    let _retained = EnvVarGuard::unset(TOOLCHAIN_ENV_VAR);
-    let _configured = EnvVarGuard::unset(CONFIGURED_TOOLCHAIN_ENV_VAR);
-    let _rustup = EnvVarGuard::set("RUSTUP_TOOLCHAIN", "1.98.1");
+    let _retained = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintToolchain);
+    let _configured = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintConfiguredToolchain);
+    let _rustup = EnvVarGuard::set(crate::core::EnvKey::RustupToolchain, "1.98.1");
 
     let temp = kernal_api::fs::TemporaryDirectory::new().expect("workspace tempdir");
     std::fs::write(temp.path().join("Cargo.toml"), "[workspace]\nmembers=[]\n")
@@ -1038,8 +1112,11 @@ fn non_dated_rustup_toolchain_still_applies_when_workspace_has_no_lint_libraries
 #[test]
 fn caller_dylint_toolchain_alone_does_not_activate_nested_dylint_scope() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    let _toolchain = EnvVarGuard::set(TOOLCHAIN_ENV_VAR, "nightly-2026-08-15");
-    let _prepared = EnvVarGuard::unset(PREPARED_IDENTITY_ENV_VAR);
+    let _toolchain = EnvVarGuard::set(
+        crate::core::EnvKey::SoldrDylintToolchain,
+        "nightly-2026-11-13",
+    );
+    let _prepared = EnvVarGuard::remove(crate::core::EnvKey::SoldrDylintPreparedIdentity);
 
     // Caller setting SOLDR_DYLINT_TOOLCHAIN alone configures Dylint without
     // hijacking non-Dylint cargo commands (e.g. `cargo clippy`) onto nightly.
@@ -1048,12 +1125,12 @@ fn caller_dylint_toolchain_alone_does_not_activate_nested_dylint_scope() {
     // Only once a parent `soldr cargo dylint` stamps the prepared identity is
     // the nested scope active.
     let _prepared = EnvVarGuard::set(
-        PREPARED_IDENTITY_ENV_VAR,
-        format!("nightly-2026-08-15|1.94.0-nightly|{COMMIT}"),
+        crate::core::EnvKey::SoldrDylintPreparedIdentity,
+        format!("nightly-2026-11-13|1.94.0-nightly|{COMMIT}"),
     );
     assert_eq!(
         active_scope_channel().as_deref(),
-        Some("nightly-2026-08-15")
+        Some("nightly-2026-11-13")
     );
 }
 
@@ -1163,7 +1240,7 @@ fn required_components_ready_and_prepared_marker_reject_poisoned_rustc_dev_manif
 #[test]
 fn ensure_dylint_components_repairs_poisoned_manifest_and_fails_fast_on_readonly_lower() {
     let rustup_home = kernal_api::fs::TemporaryDirectory::new().expect("rustup home tempdir");
-    let channel = "nightly-2026-08-15";
+    let channel = "nightly-2026-11-13";
     let host = "x86_64-unknown-linux-gnu";
     let toolchain_dir = rustup_home
         .path()
@@ -1260,4 +1337,76 @@ fn ensure_dylint_components_repairs_poisoned_manifest_and_fails_fast_on_readonly
         err.to_string().contains("on-disk payload is still missing"),
         "{err}"
     );
+}
+
+type InstallFn = fn(&str) -> Result<DylintToolchainPlan, SoldrError>;
+
+fn missing_map() -> Result<Vec<u8>, SoldrError> {
+    Err(SoldrError::Other(
+        "catalogue has no asset row for zackees/soldr-toolchain assets/rust-nightly-versions.v1.json"
+            .into(),
+    ))
+}
+
+#[test]
+fn declared_nightly_tolerates_missing_version_map_when_installed() {
+    let plan = plan_for_declared_nightly(
+        "nightly-2026-11-13",
+        missing_map(),
+        |channel| {
+            Ok(Some(DylintToolchainPlan::identity(
+                channel.into(),
+                "1.99.0-nightly".into(),
+                "abc".into(),
+            )))
+        },
+        None::<InstallFn>,
+    )
+    .expect("an installed declared nightly must not need the version map");
+    assert_eq!(plan.channel, "nightly-2026-11-13");
+}
+
+#[test]
+fn declared_nightly_installs_when_map_missing_and_not_installed() {
+    let plan = plan_for_declared_nightly(
+        "nightly-2026-11-13",
+        missing_map(),
+        |_| Ok(None),
+        Some(|channel: &str| {
+            Ok(DylintToolchainPlan::identity(
+                channel.into(),
+                "1.99.0-nightly".into(),
+                "def".into(),
+            ))
+        }),
+    )
+    .expect("install fallback");
+    assert_eq!(plan.channel, "nightly-2026-11-13");
+}
+
+#[test]
+fn declared_nightly_reports_map_error_when_no_fallback_applies() {
+    let error = plan_for_declared_nightly(
+        "nightly-2026-11-13",
+        missing_map(),
+        |_| Ok(None),
+        None::<InstallFn>,
+    )
+    .expect_err("no map, not installed, install disallowed");
+    assert!(
+        error.to_string().contains("rust-nightly-versions"),
+        "{error}"
+    );
+}
+
+#[test]
+fn declared_nightly_prefers_map_identity() {
+    let plan = plan_for_declared_nightly(
+        "nightly-2026-01-18",
+        Ok(sample_map("nightly-2026-01-18")),
+        |_| panic!("map hit must not probe the installed toolchain"),
+        None::<InstallFn>,
+    )
+    .expect("map hit");
+    assert_eq!(plan.channel, "nightly-2026-01-18");
 }

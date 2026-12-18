@@ -35,14 +35,13 @@ class Principal:
             describes. Example: {'impersonation': True}.
         memberships (list[Membership]): The user's org memberships and roles.
         account_restrictions (list[PrincipalAccountRestrictionsItem] | Unset): The organisations this person reaches
-            that are in **bad standing** and are therefore locked to billing (W43-107, owner ruling 2026-09-15). While an
-            org is listed here every non-billing endpoint answers `403` with code `ACCOUNT_RESTRICTED` for it — tools,
-            backup downloads, site moves, exports and the API/CLI alike — and only billing, subscriptions and the org's own
-            record stay open. Empty for an account in good standing. Re-read on every request, so paying what is owed lifts
-            it at once.
-        email_warning (EmailWarning | None | Unset): MAILQUOTA (owner ruling 2026-11-11): this person's own address is a
-            real mailbox whose inbox was FULL when they signed up, so our e-mails may bounce; the dashboard shows a banner
-            asking them to clear it. `null` when there is nothing to say, and once the day-long check expires.
+            that are in **bad standing** and are therefore locked to billing. While an org is listed here every non-billing
+            endpoint answers `403` with code `ACCOUNT_RESTRICTED` for it — tools, backup downloads, site moves, exports and
+            the API/CLI alike — and only billing, subscriptions and the org's own record stay open. Empty for an account in
+            good standing. Re-read on every request, so paying what is owed lifts it at once.
+        email_warning (EmailWarning | None | Unset): This person's own address is a real mailbox whose inbox was FULL
+            when they signed up, so our e-mails may bounce; the dashboard shows a banner asking them to clear it. `null`
+            when there is nothing to say, and once the day-long check expires.
         email_bounce (EmailBounce | None | Unset): EMAILBOUNCE (owner plan 2026-12-15): our mail to this person's own
             address hard-bounced, so the dashboard shows a bar asking them to update it (the change sends its code to the
             NEW address only). `null` when the address is not flagged; the flag clears when they change it or a later re-

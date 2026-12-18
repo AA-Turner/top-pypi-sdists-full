@@ -22,7 +22,7 @@ class AdsProfitSettings:
     """
     Attributes:
         value_basis (AdsProfitSettingsValueBasis | Unset):
-        default_cost_bp (int | Unset): Cost of a product with no cost row
+        default_cost_bp (int | Unset): Cost of a product with no cost row, in basis points of its price.
         products (list[AdsProductCost] | Unset):
         sources (list[AdsProfitSourceFee] | Unset):
     """

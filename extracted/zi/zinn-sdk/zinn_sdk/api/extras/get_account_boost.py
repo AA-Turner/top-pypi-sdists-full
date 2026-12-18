@@ -88,8 +88,8 @@ def sync_detailed(
     headless CMS, and every site on app, LMS, AI and developer hosting) — derived from measured box
     economics, with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
     `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are not
-    counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
-    without a buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
+    counted. `on_sale` is false until the prices are approved; the card then shows the figures without a
+    buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -127,8 +127,8 @@ def sync(
     headless CMS, and every site on app, LMS, AI and developer hosting) — derived from measured box
     economics, with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
     `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are not
-    counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
-    without a buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
+    counted. `on_sale` is false until the prices are approved; the card then shows the figures without a
+    buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -161,8 +161,8 @@ async def asyncio_detailed(
     headless CMS, and every site on app, LMS, AI and developer hosting) — derived from measured box
     economics, with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
     `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are not
-    counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
-    without a buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
+    counted. `on_sale` is false until the prices are approved; the card then shows the figures without a
+    buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -198,8 +198,8 @@ async def asyncio(
     headless CMS, and every site on app, LMS, AI and developer hosting) — derived from measured box
     economics, with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
     `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are not
-    counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
-    without a buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
+    counted. `on_sale` is false until the prices are approved; the card then shows the figures without a
+    buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset):

@@ -76,14 +76,14 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsCampaignObjectivesResponse200]:
-    """Every campaign's objective, the proposal waiting and the judgement against it (za-184).
+    """Every campaign's objective, the proposal waiting and the judgement against it.
 
      Gated on `ads.view`. One row per campaign the daily audit has read — never a network call in the
     request. `objective` is the one in force (`null`: none — the campaign is judged and bid exactly as
     before objectives existed); `pending` a proposal that changes nothing until a person approves it;
     `judgement` the latest daily verdict against the objective (`on_target` / `off_target` / `no_data`)
-    with its figures in words; `ladder` the bid-strategy ladder's verdict, which the objective steers
-    (§39). Campaigns with an objective or a proposal first; at most 500.
+    with its figures in words; `ladder` the bid-strategy ladder's verdict, which the objective steers.
+    Campaigns with an objective or a proposal first; at most 500.
 
     Args:
         connection_id (UUID):
@@ -112,14 +112,14 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsCampaignObjectivesResponse200 | None:
-    """Every campaign's objective, the proposal waiting and the judgement against it (za-184).
+    """Every campaign's objective, the proposal waiting and the judgement against it.
 
      Gated on `ads.view`. One row per campaign the daily audit has read — never a network call in the
     request. `objective` is the one in force (`null`: none — the campaign is judged and bid exactly as
     before objectives existed); `pending` a proposal that changes nothing until a person approves it;
     `judgement` the latest daily verdict against the objective (`on_target` / `off_target` / `no_data`)
-    with its figures in words; `ladder` the bid-strategy ladder's verdict, which the objective steers
-    (§39). Campaigns with an objective or a proposal first; at most 500.
+    with its figures in words; `ladder` the bid-strategy ladder's verdict, which the objective steers.
+    Campaigns with an objective or a proposal first; at most 500.
 
     Args:
         connection_id (UUID):
@@ -143,14 +143,14 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsCampaignObjectivesResponse200]:
-    """Every campaign's objective, the proposal waiting and the judgement against it (za-184).
+    """Every campaign's objective, the proposal waiting and the judgement against it.
 
      Gated on `ads.view`. One row per campaign the daily audit has read — never a network call in the
     request. `objective` is the one in force (`null`: none — the campaign is judged and bid exactly as
     before objectives existed); `pending` a proposal that changes nothing until a person approves it;
     `judgement` the latest daily verdict against the objective (`on_target` / `off_target` / `no_data`)
-    with its figures in words; `ladder` the bid-strategy ladder's verdict, which the objective steers
-    (§39). Campaigns with an objective or a proposal first; at most 500.
+    with its figures in words; `ladder` the bid-strategy ladder's verdict, which the objective steers.
+    Campaigns with an objective or a proposal first; at most 500.
 
     Args:
         connection_id (UUID):
@@ -177,14 +177,14 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsCampaignObjectivesResponse200 | None:
-    """Every campaign's objective, the proposal waiting and the judgement against it (za-184).
+    """Every campaign's objective, the proposal waiting and the judgement against it.
 
      Gated on `ads.view`. One row per campaign the daily audit has read — never a network call in the
     request. `objective` is the one in force (`null`: none — the campaign is judged and bid exactly as
     before objectives existed); `pending` a proposal that changes nothing until a person approves it;
     `judgement` the latest daily verdict against the objective (`on_target` / `off_target` / `no_data`)
-    with its figures in words; `ladder` the bid-strategy ladder's verdict, which the objective steers
-    (§39). Campaigns with an objective or a proposal first; at most 500.
+    with its figures in words; `ladder` the bid-strategy ladder's verdict, which the objective steers.
+    Campaigns with an objective or a proposal first; at most 500.
 
     Args:
         connection_id (UUID):

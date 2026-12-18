@@ -1,1 +1,0 @@
-import{r as e}from"./splatFileLoader-DNbImUHt.js";export{e as gaussianSplattingVertexShader};

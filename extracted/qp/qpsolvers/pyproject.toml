@@ -1,10 +1,11 @@
 [build-system]
-requires = ["flit_core >=2,<4"]
+requires = ["flit_core >=3.11,<4"]
 build-backend = "flit_core.buildapi"
 
 [project]
 name = "qpsolvers"
 readme = "README.md"
+license-files = ["LICENSE", "NOTICE"]
 authors = [
     {name = "Stéphane Caron", email = "stephane.caron@normalesup.org"},
 ]
@@ -43,6 +44,7 @@ highs = ["highspy >=1.1.2.dev3,<1.14.0"]
 jaxopt = ["jaxopt >=0.8.3"]
 mosek = ["cvxopt >=1.2.6", "mosek >=10.0.40"]
 osqp = ["osqp >=0.6.2"]
+pdhcg = ["pdhcg >=0.4.0"]
 piqp = ["piqp >=0.2.2"]
 proxqp = ["proxsuite >=0.2.9"]
 qpalm = ["qpalm >=1.2.1"]

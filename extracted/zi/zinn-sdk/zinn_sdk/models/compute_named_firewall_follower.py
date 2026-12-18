@@ -19,7 +19,7 @@ class ComputeNamedFirewallFollower:
             following this firewall and keeps the rules it has. `null` while it follows. Attaching again re-follows.
         applied_at (datetime.datetime | None): When the firewall's current rules were last written to this machine;
             `null` while a write is pending or after one failed.
-        last_error (str): Why the last write failed
+        last_error (str): Why the last write failed, or `""`.
     """
 
     server_id: str

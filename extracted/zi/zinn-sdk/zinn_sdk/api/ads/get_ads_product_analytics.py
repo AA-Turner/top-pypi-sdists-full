@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsProductAnalytics | Error]:
-    """The customer's product analytics source and the lead quality it measures (za-190).
+    """The customer's product analytics source and the lead quality it measures.
 
      Gated on `ads.view`. The connected product analytics project (PostHog, `us` or `eu` cloud) whose
     events tell the ads truth which clicks became sign-ups, activations, day-7 and day-30 retained
@@ -111,7 +111,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsProductAnalytics | Error | None:
-    """The customer's product analytics source and the lead quality it measures (za-190).
+    """The customer's product analytics source and the lead quality it measures.
 
      Gated on `ads.view`. The connected product analytics project (PostHog, `us` or `eu` cloud) whose
     events tell the ads truth which clicks became sign-ups, activations, day-7 and day-30 retained
@@ -141,7 +141,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsProductAnalytics | Error]:
-    """The customer's product analytics source and the lead quality it measures (za-190).
+    """The customer's product analytics source and the lead quality it measures.
 
      Gated on `ads.view`. The connected product analytics project (PostHog, `us` or `eu` cloud) whose
     events tell the ads truth which clicks became sign-ups, activations, day-7 and day-30 retained
@@ -174,7 +174,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsProductAnalytics | Error | None:
-    """The customer's product analytics source and the lead quality it measures (za-190).
+    """The customer's product analytics source and the lead quality it measures.
 
      Gated on `ads.view`. The connected product analytics project (PostHog, `us` or `eu` cloud) whose
     events tell the ads truth which clicks became sign-ups, activations, day-7 and day-30 retained

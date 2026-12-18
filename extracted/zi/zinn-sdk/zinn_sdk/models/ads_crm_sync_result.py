@@ -24,7 +24,7 @@ class AdsCrmSyncResult:
         more (bool):
         failure (str):
         skipped (str):
-        list_changes (int | Unset): za-95: people who joined or left a CRM-fed Customer Match list (CSV uploads).
+        list_changes (int | Unset): People who joined or left a CRM-fed Customer Match list (CSV uploads).
     """
 
     read: int

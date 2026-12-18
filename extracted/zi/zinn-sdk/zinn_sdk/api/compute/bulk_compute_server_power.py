@@ -82,14 +82,14 @@ def sync_detailed(
 ) -> Response[ComputeBulkPowerResult | Error]:
     """Start, stop or reboot many servers at once.
 
-     P3-162. Answers at once which of the chosen servers were accepted and which were refused, each
-    refusal with the same sentence the single power button gives (not active, suspended, on hold for
-    billing, stopped by the traffic cap). A server that is not the caller's, or does not exist, is
-    refused `not_found` and named, never dropped. The accepted servers are powered in the background,
-    one task each; the server list shows each one's transitional state (`starting`, `stopping`,
-    `rebooting`) as its request reaches the provider. At most 1000 servers per request (a selection, not
-    a cap on the work: a bigger fleet is sent in more requests). Requires `sites.view` **and**
-    `sites.restart`, like the single route.
+     Answers at once which of the chosen servers were accepted and which were refused, each refusal with
+    the same sentence the single power button gives (not active, suspended, on hold for billing, stopped
+    by the traffic cap). A server that is not the caller's, or does not exist, is refused `not_found`
+    and named, never dropped. The accepted servers are powered in the background, one task each; the
+    server list shows each one's transitional state (`starting`, `stopping`, `rebooting`) as its request
+    reaches the provider. At most 1000 servers per request (a selection, not a cap on the work: a bigger
+    fleet is sent in more requests). Requires `sites.view` **and** `sites.restart`, like the single
+    route.
 
     Args:
         body (ComputeBulkPowerRequest):
@@ -120,14 +120,14 @@ def sync(
 ) -> ComputeBulkPowerResult | Error | None:
     """Start, stop or reboot many servers at once.
 
-     P3-162. Answers at once which of the chosen servers were accepted and which were refused, each
-    refusal with the same sentence the single power button gives (not active, suspended, on hold for
-    billing, stopped by the traffic cap). A server that is not the caller's, or does not exist, is
-    refused `not_found` and named, never dropped. The accepted servers are powered in the background,
-    one task each; the server list shows each one's transitional state (`starting`, `stopping`,
-    `rebooting`) as its request reaches the provider. At most 1000 servers per request (a selection, not
-    a cap on the work: a bigger fleet is sent in more requests). Requires `sites.view` **and**
-    `sites.restart`, like the single route.
+     Answers at once which of the chosen servers were accepted and which were refused, each refusal with
+    the same sentence the single power button gives (not active, suspended, on hold for billing, stopped
+    by the traffic cap). A server that is not the caller's, or does not exist, is refused `not_found`
+    and named, never dropped. The accepted servers are powered in the background, one task each; the
+    server list shows each one's transitional state (`starting`, `stopping`, `rebooting`) as its request
+    reaches the provider. At most 1000 servers per request (a selection, not a cap on the work: a bigger
+    fleet is sent in more requests). Requires `sites.view` **and** `sites.restart`, like the single
+    route.
 
     Args:
         body (ComputeBulkPowerRequest):
@@ -153,14 +153,14 @@ async def asyncio_detailed(
 ) -> Response[ComputeBulkPowerResult | Error]:
     """Start, stop or reboot many servers at once.
 
-     P3-162. Answers at once which of the chosen servers were accepted and which were refused, each
-    refusal with the same sentence the single power button gives (not active, suspended, on hold for
-    billing, stopped by the traffic cap). A server that is not the caller's, or does not exist, is
-    refused `not_found` and named, never dropped. The accepted servers are powered in the background,
-    one task each; the server list shows each one's transitional state (`starting`, `stopping`,
-    `rebooting`) as its request reaches the provider. At most 1000 servers per request (a selection, not
-    a cap on the work: a bigger fleet is sent in more requests). Requires `sites.view` **and**
-    `sites.restart`, like the single route.
+     Answers at once which of the chosen servers were accepted and which were refused, each refusal with
+    the same sentence the single power button gives (not active, suspended, on hold for billing, stopped
+    by the traffic cap). A server that is not the caller's, or does not exist, is refused `not_found`
+    and named, never dropped. The accepted servers are powered in the background, one task each; the
+    server list shows each one's transitional state (`starting`, `stopping`, `rebooting`) as its request
+    reaches the provider. At most 1000 servers per request (a selection, not a cap on the work: a bigger
+    fleet is sent in more requests). Requires `sites.view` **and** `sites.restart`, like the single
+    route.
 
     Args:
         body (ComputeBulkPowerRequest):
@@ -189,14 +189,14 @@ async def asyncio(
 ) -> ComputeBulkPowerResult | Error | None:
     """Start, stop or reboot many servers at once.
 
-     P3-162. Answers at once which of the chosen servers were accepted and which were refused, each
-    refusal with the same sentence the single power button gives (not active, suspended, on hold for
-    billing, stopped by the traffic cap). A server that is not the caller's, or does not exist, is
-    refused `not_found` and named, never dropped. The accepted servers are powered in the background,
-    one task each; the server list shows each one's transitional state (`starting`, `stopping`,
-    `rebooting`) as its request reaches the provider. At most 1000 servers per request (a selection, not
-    a cap on the work: a bigger fleet is sent in more requests). Requires `sites.view` **and**
-    `sites.restart`, like the single route.
+     Answers at once which of the chosen servers were accepted and which were refused, each refusal with
+    the same sentence the single power button gives (not active, suspended, on hold for billing, stopped
+    by the traffic cap). A server that is not the caller's, or does not exist, is refused `not_found`
+    and named, never dropped. The accepted servers are powered in the background, one task each; the
+    server list shows each one's transitional state (`starting`, `stopping`, `rebooting`) as its request
+    reaches the provider. At most 1000 servers per request (a selection, not a cap on the work: a bigger
+    fleet is sent in more requests). Requires `sites.view` **and** `sites.restart`, like the single
+    route.
 
     Args:
         body (ComputeBulkPowerRequest):

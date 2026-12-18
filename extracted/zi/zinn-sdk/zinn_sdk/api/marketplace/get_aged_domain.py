@@ -68,14 +68,13 @@ def sync_detailed(
 ) -> Response[AgedDomainDetail | Error]:
     """One aged domain — every figure we hold, its live check, similar domains (signed in).
 
-     s1014 DOMAINS (owner: "Full detail page"). Everything V1's `/domains/domain/<pk>` shows —
-    DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia / Google News, language, categories,
-    description, possible use, history from (`date_added_on`) — plus the last LIVE availability answer
-    (`live`), the price in the visitor's currency as an approximation (`price_local`, plain conversion —
-    the charge is USD), a Wayback Machine link and up to six similar domains on sale (same first
-    category, nearest DR). A sold domain still answers, with `available: false`, so an old link says so
-    and offers others. `enquire_only` is true when the source marks it or its price is above the shop
-    settings' self-serve ceiling.
+     Everything V1's `/domains/domain/<pk>` shows — DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia
+    / Google News, language, categories, description, possible use, history from (`date_added_on`) —
+    plus the last LIVE availability answer (`live`), the price in the visitor's currency as an
+    approximation (`price_local`, plain conversion — the charge is USD), a Wayback Machine link and up
+    to six similar domains on sale (same first category, nearest DR). A sold domain still answers, with
+    `available: false`, so an old link says so and offers others. `enquire_only` is true when the source
+    marks it or its price is above the shop settings' self-serve ceiling.
 
     Args:
         domain_id (UUID):
@@ -106,14 +105,13 @@ def sync(
 ) -> AgedDomainDetail | Error | None:
     """One aged domain — every figure we hold, its live check, similar domains (signed in).
 
-     s1014 DOMAINS (owner: "Full detail page"). Everything V1's `/domains/domain/<pk>` shows —
-    DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia / Google News, language, categories,
-    description, possible use, history from (`date_added_on`) — plus the last LIVE availability answer
-    (`live`), the price in the visitor's currency as an approximation (`price_local`, plain conversion —
-    the charge is USD), a Wayback Machine link and up to six similar domains on sale (same first
-    category, nearest DR). A sold domain still answers, with `available: false`, so an old link says so
-    and offers others. `enquire_only` is true when the source marks it or its price is above the shop
-    settings' self-serve ceiling.
+     Everything V1's `/domains/domain/<pk>` shows — DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia
+    / Google News, language, categories, description, possible use, history from (`date_added_on`) —
+    plus the last LIVE availability answer (`live`), the price in the visitor's currency as an
+    approximation (`price_local`, plain conversion — the charge is USD), a Wayback Machine link and up
+    to six similar domains on sale (same first category, nearest DR). A sold domain still answers, with
+    `available: false`, so an old link says so and offers others. `enquire_only` is true when the source
+    marks it or its price is above the shop settings' self-serve ceiling.
 
     Args:
         domain_id (UUID):
@@ -139,14 +137,13 @@ async def asyncio_detailed(
 ) -> Response[AgedDomainDetail | Error]:
     """One aged domain — every figure we hold, its live check, similar domains (signed in).
 
-     s1014 DOMAINS (owner: "Full detail page"). Everything V1's `/domains/domain/<pk>` shows —
-    DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia / Google News, language, categories,
-    description, possible use, history from (`date_added_on`) — plus the last LIVE availability answer
-    (`live`), the price in the visitor's currency as an approximation (`price_local`, plain conversion —
-    the charge is USD), a Wayback Machine link and up to six similar domains on sale (same first
-    category, nearest DR). A sold domain still answers, with `available: false`, so an old link says so
-    and offers others. `enquire_only` is true when the source marks it or its price is above the shop
-    settings' self-serve ceiling.
+     Everything V1's `/domains/domain/<pk>` shows — DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia
+    / Google News, language, categories, description, possible use, history from (`date_added_on`) —
+    plus the last LIVE availability answer (`live`), the price in the visitor's currency as an
+    approximation (`price_local`, plain conversion — the charge is USD), a Wayback Machine link and up
+    to six similar domains on sale (same first category, nearest DR). A sold domain still answers, with
+    `available: false`, so an old link says so and offers others. `enquire_only` is true when the source
+    marks it or its price is above the shop settings' self-serve ceiling.
 
     Args:
         domain_id (UUID):
@@ -175,14 +172,13 @@ async def asyncio(
 ) -> AgedDomainDetail | Error | None:
     """One aged domain — every figure we hold, its live check, similar domains (signed in).
 
-     s1014 DOMAINS (owner: "Full detail page"). Everything V1's `/domains/domain/<pk>` shows —
-    DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia / Google News, language, categories,
-    description, possible use, history from (`date_added_on`) — plus the last LIVE availability answer
-    (`live`), the price in the visitor's currency as an approximation (`price_local`, plain conversion —
-    the charge is USD), a Wayback Machine link and up to six similar domains on sale (same first
-    category, nearest DR). A sold domain still answers, with `available: false`, so an old link says so
-    and offers others. `enquire_only` is true when the source marks it or its price is above the shop
-    settings' self-serve ceiling.
+     Everything V1's `/domains/domain/<pk>` shows — DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia
+    / Google News, language, categories, description, possible use, history from (`date_added_on`) —
+    plus the last LIVE availability answer (`live`), the price in the visitor's currency as an
+    approximation (`price_local`, plain conversion — the charge is USD), a Wayback Machine link and up
+    to six similar domains on sale (same first category, nearest DR). A sold domain still answers, with
+    `available: false`, so an old link says so and offers others. `enquire_only` is true when the source
+    marks it or its price is above the shop settings' self-serve ceiling.
 
     Args:
         domain_id (UUID):

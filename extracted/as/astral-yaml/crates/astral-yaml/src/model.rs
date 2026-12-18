@@ -1,3 +1,4 @@
+use crate::schema::ScalarType;
 use crate::{Position, SourceMap};
 use std::borrow::Cow;
 
@@ -100,6 +101,15 @@ pub enum ScalarStyle {
     Folded,
 }
 
+/// The kind of a YAML collection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Collection {
+    /// A YAML sequence.
+    Sequence,
+    /// A YAML mapping.
+    Mapping,
+}
+
 /// The presentation style of a collection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CollectionStyle {
@@ -116,6 +126,9 @@ pub struct Scalar<'source> {
     pub value: Cow<'source, str>,
     /// The presentation used to spell the value in the source.
     pub style: ScalarStyle,
+    /// The type resolved by the core schema. Application tags preserve the text
+    /// as a string and remain available on [`Node::tag`].
+    pub resolved_type: ScalarType,
     /// The scalar token, including its delimiters and excluding node properties.
     /// Omitted content has a zero-width span before its trailing separation and comments.
     /// For example, in `key: # comment` the span is immediately after the colon.
@@ -127,6 +140,7 @@ impl Scalar<'_> {
         Self {
             value: Cow::Borrowed(""),
             style: ScalarStyle::Plain,
+            resolved_type: ScalarType::Null,
             span: Span {
                 start: offset,
                 end: offset,
@@ -135,13 +149,37 @@ impl Scalar<'_> {
     }
 }
 
-/// An anchor name or expanded tag, with its source range.
+/// An anchor name and its position in the source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Anchor<'source> {
+    pub(crate) name: &'source str,
+    pub(crate) start: usize,
+}
+
+impl<'source> Anchor<'source> {
+    /// The name following the `&` indicator.
+    #[must_use]
+    pub const fn name(self) -> &'source str {
+        self.name
+    }
+
+    /// The range of the anchor, including the `&` indicator.
+    #[must_use]
+    pub const fn span(self) -> Span {
+        Span {
+            start: self.start,
+            end: self.start.saturating_add(1 + self.name.len()),
+        }
+    }
+}
+
+/// An expanded tag and its source range.
 /// Percent escapes in tag URIs retain their original spelling.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Property<'source> {
-    /// The name after `&`, or the tag after expanding its handle.
+    /// The tag after expanding its handle.
     pub value: Cow<'source, str>,
-    /// The original spelling, including the leading `&` or `!`.
+    /// The original spelling, including the leading `!`.
     pub span: Span,
 }
 
@@ -159,7 +197,7 @@ pub struct Entry {
 /// Node content. Aliases retain identity without expanding their targets.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeKind<'source> {
-    /// A scalar's text and presentation before schema resolution.
+    /// A scalar's text, presentation, and resolved type.
     Scalar(Scalar<'source>),
     /// An ordered collection of nodes.
     Sequence {
@@ -170,7 +208,7 @@ pub enum NodeKind<'source> {
     },
     /// Key-value pairs in source order.
     Mapping {
-        /// Entries as parsed, including repeated keys.
+        /// Entries in source order, with unique keys.
         entries: Vec<Entry>,
         /// The enclosing mapping's presentation.
         style: CollectionStyle,
@@ -184,17 +222,68 @@ pub enum NodeKind<'source> {
     },
 }
 
+impl NodeKind<'_> {
+    pub(crate) fn mapping_entries(&self) -> Option<&[Entry]> {
+        match self {
+            Self::Mapping { entries, .. } => Some(entries),
+            _ => None,
+        }
+    }
+}
+
 /// A syntax node, including any anchor and tag properties.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node<'source> {
     /// The source range covering both the node's properties and its content.
     pub span: Span,
-    /// The anchor introduced on this node, if present.
-    pub anchor: Option<Property<'source>>,
-    /// The explicit tag on this node, if present.
-    pub tag: Option<Property<'source>>,
+    pub(crate) properties: Properties<'source>,
     /// Scalar or collection contents, or a reference to an anchored node.
     pub kind: NodeKind<'source>,
+}
+
+// A lone anchor starts at the beginning of its node. Only tagged nodes
+// need a separate anchor offset, since the tag can come first.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Properties<'source> {
+    Anchor(&'source str),
+    Tag(Option<Box<Tagged<'source>>>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Tagged<'source> {
+    pub(crate) tag: Property<'source>,
+    pub(crate) anchor: Option<Anchor<'source>>,
+}
+
+impl<'source> Node<'source> {
+    /// The anchor introduced on this node, if present.
+    #[must_use]
+    pub fn anchor(&self) -> Option<Anchor<'source>> {
+        match &self.properties {
+            Properties::Anchor(name) => Some(Anchor {
+                name,
+                start: self.span.start,
+            }),
+            Properties::Tag(tag) => tag.as_ref().and_then(|tag| tag.anchor),
+        }
+    }
+
+    /// The explicit tag on this node, if present.
+    #[must_use]
+    pub fn tag(&self) -> Option<&Property<'source>> {
+        match &self.properties {
+            Properties::Tag(Some(tagged)) => Some(&tagged.tag),
+            _ => None,
+        }
+    }
+
+    /// The source ranges of the anchor and tag, in that order, when present.
+    pub fn property_spans(&self) -> impl Iterator<Item = Span> {
+        self.anchor()
+            .map(Anchor::span)
+            .into_iter()
+            .chain(self.tag().map(|tag| tag.span))
+    }
 }
 
 /// A comment's text and source range.

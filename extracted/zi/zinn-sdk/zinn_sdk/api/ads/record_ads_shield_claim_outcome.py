@@ -96,13 +96,13 @@ def sync_detailed(
 ) -> Response[AdsShieldClaim | Error]:
     """Record Google's answer to a sent pack (credit received or none).
 
-     Gated on `ads.manage`; audit action `ads.shield_claim_outcome` (za-22, za-N8). For a pack marked
-    sent, a person records the credit Google gave (integer minor units, §2.8) or that Google gave none:
-    card-paying accounts have no invoices to read, so Google's reply is the only answer. Zinn® never
-    moves money here; this is a record of a credit Google gave the ad account. 409 when the pack is not
-    sent yet, or when its answer was read from the account's invoices (those are never overwritten). A
-    person-recorded answer can be corrected; the write is conditional, so an invoice answer landing
-    while the request runs is a 409, never overwritten.
+     Gated on `ads.manage`; audit action `ads.shield_claim_outcome` (za-N8). For a pack marked sent, a
+    person records the credit Google gave (integer minor units) or that Google gave none: card-paying
+    accounts have no invoices to read, so Google's reply is the only answer. Zinn® never moves money
+    here; this is a record of a credit Google gave the ad account. 409 when the pack is not sent yet, or
+    when its answer was read from the account's invoices (those are never overwritten). A person-
+    recorded answer can be corrected; the write is conditional, so an invoice answer landing while the
+    request runs is a 409, never overwritten.
 
     Args:
         claim_id (UUID):
@@ -136,13 +136,13 @@ def sync(
 ) -> AdsShieldClaim | Error | None:
     """Record Google's answer to a sent pack (credit received or none).
 
-     Gated on `ads.manage`; audit action `ads.shield_claim_outcome` (za-22, za-N8). For a pack marked
-    sent, a person records the credit Google gave (integer minor units, §2.8) or that Google gave none:
-    card-paying accounts have no invoices to read, so Google's reply is the only answer. Zinn® never
-    moves money here; this is a record of a credit Google gave the ad account. 409 when the pack is not
-    sent yet, or when its answer was read from the account's invoices (those are never overwritten). A
-    person-recorded answer can be corrected; the write is conditional, so an invoice answer landing
-    while the request runs is a 409, never overwritten.
+     Gated on `ads.manage`; audit action `ads.shield_claim_outcome` (za-N8). For a pack marked sent, a
+    person records the credit Google gave (integer minor units) or that Google gave none: card-paying
+    accounts have no invoices to read, so Google's reply is the only answer. Zinn® never moves money
+    here; this is a record of a credit Google gave the ad account. 409 when the pack is not sent yet, or
+    when its answer was read from the account's invoices (those are never overwritten). A person-
+    recorded answer can be corrected; the write is conditional, so an invoice answer landing while the
+    request runs is a 409, never overwritten.
 
     Args:
         claim_id (UUID):
@@ -171,13 +171,13 @@ async def asyncio_detailed(
 ) -> Response[AdsShieldClaim | Error]:
     """Record Google's answer to a sent pack (credit received or none).
 
-     Gated on `ads.manage`; audit action `ads.shield_claim_outcome` (za-22, za-N8). For a pack marked
-    sent, a person records the credit Google gave (integer minor units, §2.8) or that Google gave none:
-    card-paying accounts have no invoices to read, so Google's reply is the only answer. Zinn® never
-    moves money here; this is a record of a credit Google gave the ad account. 409 when the pack is not
-    sent yet, or when its answer was read from the account's invoices (those are never overwritten). A
-    person-recorded answer can be corrected; the write is conditional, so an invoice answer landing
-    while the request runs is a 409, never overwritten.
+     Gated on `ads.manage`; audit action `ads.shield_claim_outcome` (za-N8). For a pack marked sent, a
+    person records the credit Google gave (integer minor units) or that Google gave none: card-paying
+    accounts have no invoices to read, so Google's reply is the only answer. Zinn® never moves money
+    here; this is a record of a credit Google gave the ad account. 409 when the pack is not sent yet, or
+    when its answer was read from the account's invoices (those are never overwritten). A person-
+    recorded answer can be corrected; the write is conditional, so an invoice answer landing while the
+    request runs is a 409, never overwritten.
 
     Args:
         claim_id (UUID):
@@ -209,13 +209,13 @@ async def asyncio(
 ) -> AdsShieldClaim | Error | None:
     """Record Google's answer to a sent pack (credit received or none).
 
-     Gated on `ads.manage`; audit action `ads.shield_claim_outcome` (za-22, za-N8). For a pack marked
-    sent, a person records the credit Google gave (integer minor units, §2.8) or that Google gave none:
-    card-paying accounts have no invoices to read, so Google's reply is the only answer. Zinn® never
-    moves money here; this is a record of a credit Google gave the ad account. 409 when the pack is not
-    sent yet, or when its answer was read from the account's invoices (those are never overwritten). A
-    person-recorded answer can be corrected; the write is conditional, so an invoice answer landing
-    while the request runs is a 409, never overwritten.
+     Gated on `ads.manage`; audit action `ads.shield_claim_outcome` (za-N8). For a pack marked sent, a
+    person records the credit Google gave (integer minor units) or that Google gave none: card-paying
+    accounts have no invoices to read, so Google's reply is the only answer. Zinn® never moves money
+    here; this is a record of a credit Google gave the ad account. 409 when the pack is not sent yet, or
+    when its answer was read from the account's invoices (those are never overwritten). A person-
+    recorded answer can be corrected; the write is conditional, so an invoice answer landing while the
+    request runs is a 409, never overwritten.
 
     Args:
         claim_id (UUID):

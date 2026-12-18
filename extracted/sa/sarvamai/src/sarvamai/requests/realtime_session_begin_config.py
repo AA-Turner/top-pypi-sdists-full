@@ -25,3 +25,7 @@ class RealtimeSessionBeginConfigParams(typing_extensions.TypedDict):
     silence_duration_ms: typing_extensions.NotRequired[int]
     min_speech_duration_ms: typing_extensions.NotRequired[int]
     return_timestamps: typing_extensions.NotRequired[bool]
+    timestamp_granularity: typing_extensions.NotRequired[str]
+    """
+    Echoed as `word` when word timestamps are on; absent otherwise.
+    """

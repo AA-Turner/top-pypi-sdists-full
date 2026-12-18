@@ -28,9 +28,9 @@ class SeoAutopilotPlan:
             only as their adult / gambling variant (a standard one is refused at checkout).
         granted_plan (None | SeoAutopilotPlanGrantedPlanType1 | SeoAutopilotPlanGrantedPlanType2Type1 |
             SeoAutopilotPlanGrantedPlanType3Type1):
-        plans (list[SeoAutopilotPlanBinding]): DAY-1118: every SEO Autopilot plan the organisation pays for today,
-            oldest first. The same plan may be bought many times, one per brand; `brand_id` is the brand the purchase pays
-            for, null while the customer still has to pick it.
+        plans (list[SeoAutopilotPlanBinding]): Every SEO Autopilot plan the organisation pays for today, oldest first.
+            The same plan may be bought many times, one per brand; `brand_id` is the brand the purchase pays for, null while
+            the customer still has to pick it.
         subscriptions (list[SeoAutopilotSubscription]):
     """
 

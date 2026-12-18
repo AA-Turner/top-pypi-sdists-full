@@ -84,7 +84,7 @@ ListProcurementPortalPreferencesPaginatorName = Literal["list_procurement_portal
 ListProcurementPortalSuppliersPaginatorName = Literal["list_procurement_portal_suppliers"]
 ListProcurementPortalsPaginatorName = Literal["list_procurement_portals"]
 ProcurementPortalEnvType = Literal["PROD", "TEST"]
-ProcurementPortalNameType = Literal["COUPA", "CUSTOM", "SAP_BUSINESS_NETWORK", "ZIP"]
+ProcurementPortalNameType = Literal["COUPA", "CUSTOM", "JAGGAER", "SAP_BUSINESS_NETWORK", "ZIP"]
 ProcurementPortalPreferenceStatusType = Literal[
     "ACTIVE",
     "PENDING_VERIFICATION",

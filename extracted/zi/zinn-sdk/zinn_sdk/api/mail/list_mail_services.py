@@ -116,10 +116,9 @@ def sync_detailed(
 
      Every domain the organization has email on, cursor-paginated and RLS-scoped. Requires `mail.view`.
 
-    ⚖️ **A `deleted` service is not listed** (W43-99, — owner ruling 2026-09-15: no row that can never
-    be actioned). It has no control left, and the row records no deletion date to window on, so it is
-    left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers for
-    it.
+    ⚖️ **A `deleted` service is not listed**. It has no control left, and the row records no deletion
+    date to window on, so it is left out rather than shown for a period. `GET
+    /v1/mail/services/{mailServiceId}` still answers for it.
 
     Args:
         cursor (str | Unset):
@@ -171,10 +170,9 @@ def sync(
 
      Every domain the organization has email on, cursor-paginated and RLS-scoped. Requires `mail.view`.
 
-    ⚖️ **A `deleted` service is not listed** (W43-99, — owner ruling 2026-09-15: no row that can never
-    be actioned). It has no control left, and the row records no deletion date to window on, so it is
-    left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers for
-    it.
+    ⚖️ **A `deleted` service is not listed**. It has no control left, and the row records no deletion
+    date to window on, so it is left out rather than shown for a period. `GET
+    /v1/mail/services/{mailServiceId}` still answers for it.
 
     Args:
         cursor (str | Unset):
@@ -221,10 +219,9 @@ async def asyncio_detailed(
 
      Every domain the organization has email on, cursor-paginated and RLS-scoped. Requires `mail.view`.
 
-    ⚖️ **A `deleted` service is not listed** (W43-99, — owner ruling 2026-09-15: no row that can never
-    be actioned). It has no control left, and the row records no deletion date to window on, so it is
-    left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers for
-    it.
+    ⚖️ **A `deleted` service is not listed**. It has no control left, and the row records no deletion
+    date to window on, so it is left out rather than shown for a period. `GET
+    /v1/mail/services/{mailServiceId}` still answers for it.
 
     Args:
         cursor (str | Unset):
@@ -274,10 +271,9 @@ async def asyncio(
 
      Every domain the organization has email on, cursor-paginated and RLS-scoped. Requires `mail.view`.
 
-    ⚖️ **A `deleted` service is not listed** (W43-99, — owner ruling 2026-09-15: no row that can never
-    be actioned). It has no control left, and the row records no deletion date to window on, so it is
-    left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers for
-    it.
+    ⚖️ **A `deleted` service is not listed**. It has no control left, and the row records no deletion
+    date to window on, so it is left out rather than shown for a period. `GET
+    /v1/mail/services/{mailServiceId}` still answers for it.
 
     Args:
         cursor (str | Unset):

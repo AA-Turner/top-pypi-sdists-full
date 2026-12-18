@@ -15,9 +15,9 @@ class WordPressCliCommandList:
     Attributes:
         data (list[str]): Permitted read commands (run at once), space-joined, sorted. Example: ['cache flush', 'plugin
             list', 'theme list'].
-        write (list[str]): Commands that change the site, space-joined, sorted (P3-097). They run only with
-            `allow_write: true` on `runSiteWordPressCli`; the console asks the customer to confirm first, and each run is
-            recorded in the activity log as a write. Example: ['option update', 'plugin activate', 'transient delete'].
+        write (list[str]): Commands that change the site, space-joined, sorted. They run only with `allow_write: true`
+            on `runSiteWordPressCli`; the console asks the customer to confirm first, and each run is recorded in the
+            activity log as a write. Example: ['option update', 'plugin activate', 'transient delete'].
     """
 
     data: list[str]

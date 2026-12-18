@@ -72,9 +72,9 @@ def sync_detailed(
 ) -> Response[EmailAiReadinessReportResponse200 | Error]:
     """E-mail the AI agent readiness report to the address typed (free).
 
-     P7-255. Sends the report for `url` to `email` in `locale`. The mail is transactional; the address
-    joins the house lead store (source "agent readiness checker") ONLY when `consent` is true (the
-    unticked marketing box). Three mails per address per day. Anonymous.
+     Sends the report for `url` to `email` in `locale`. The mail is transactional; the address joins the
+    house lead store (source "agent readiness checker") ONLY when `consent` is true (the unticked
+    marketing box). Three mails per address per day. Anonymous.
 
     Args:
         body (EmailAiReadinessReportBody):
@@ -105,9 +105,9 @@ def sync(
 ) -> EmailAiReadinessReportResponse200 | Error | None:
     """E-mail the AI agent readiness report to the address typed (free).
 
-     P7-255. Sends the report for `url` to `email` in `locale`. The mail is transactional; the address
-    joins the house lead store (source "agent readiness checker") ONLY when `consent` is true (the
-    unticked marketing box). Three mails per address per day. Anonymous.
+     Sends the report for `url` to `email` in `locale`. The mail is transactional; the address joins the
+    house lead store (source "agent readiness checker") ONLY when `consent` is true (the unticked
+    marketing box). Three mails per address per day. Anonymous.
 
     Args:
         body (EmailAiReadinessReportBody):
@@ -133,9 +133,9 @@ async def asyncio_detailed(
 ) -> Response[EmailAiReadinessReportResponse200 | Error]:
     """E-mail the AI agent readiness report to the address typed (free).
 
-     P7-255. Sends the report for `url` to `email` in `locale`. The mail is transactional; the address
-    joins the house lead store (source "agent readiness checker") ONLY when `consent` is true (the
-    unticked marketing box). Three mails per address per day. Anonymous.
+     Sends the report for `url` to `email` in `locale`. The mail is transactional; the address joins the
+    house lead store (source "agent readiness checker") ONLY when `consent` is true (the unticked
+    marketing box). Three mails per address per day. Anonymous.
 
     Args:
         body (EmailAiReadinessReportBody):
@@ -164,9 +164,9 @@ async def asyncio(
 ) -> EmailAiReadinessReportResponse200 | Error | None:
     """E-mail the AI agent readiness report to the address typed (free).
 
-     P7-255. Sends the report for `url` to `email` in `locale`. The mail is transactional; the address
-    joins the house lead store (source "agent readiness checker") ONLY when `consent` is true (the
-    unticked marketing box). Three mails per address per day. Anonymous.
+     Sends the report for `url` to `email` in `locale`. The mail is transactional; the address joins the
+    house lead store (source "agent readiness checker") ONLY when `consent` is true (the unticked
+    marketing box). Three mails per address per day. Anonymous.
 
     Args:
         body (EmailAiReadinessReportBody):

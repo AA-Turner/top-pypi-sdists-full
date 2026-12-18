@@ -78,8 +78,8 @@ def sync_detailed(
 ) -> Response[Error | SiteSecurityFixesResponse]:
     """Whether this site receives automatic security fixes, and the last fix started.
 
-     Owner-approved build 2026-11-27. With `enabled: true`, when the daily health check finds a plugin or
-    theme on this site with a published security fix, exactly that fix is installed by a smart update
+     With `enabled: true`, when the daily health check finds a plugin or theme on this site with a
+    published security fix, exactly that fix is installed by a smart update
     (`startSiteWordPressSmartUpdate`'s run: a staging copy first, before/after pictures compared, the
     live site changed only if nothing broke, otherwise `held`). A held or failed fix is not retried for
     7 days. A suspended site still receives its fixes: a security fix is not charged for. `last_fix` is
@@ -115,8 +115,8 @@ def sync(
 ) -> Error | SiteSecurityFixesResponse | None:
     """Whether this site receives automatic security fixes, and the last fix started.
 
-     Owner-approved build 2026-11-27. With `enabled: true`, when the daily health check finds a plugin or
-    theme on this site with a published security fix, exactly that fix is installed by a smart update
+     With `enabled: true`, when the daily health check finds a plugin or theme on this site with a
+    published security fix, exactly that fix is installed by a smart update
     (`startSiteWordPressSmartUpdate`'s run: a staging copy first, before/after pictures compared, the
     live site changed only if nothing broke, otherwise `held`). A held or failed fix is not retried for
     7 days. A suspended site still receives its fixes: a security fix is not charged for. `last_fix` is
@@ -147,8 +147,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteSecurityFixesResponse]:
     """Whether this site receives automatic security fixes, and the last fix started.
 
-     Owner-approved build 2026-11-27. With `enabled: true`, when the daily health check finds a plugin or
-    theme on this site with a published security fix, exactly that fix is installed by a smart update
+     With `enabled: true`, when the daily health check finds a plugin or theme on this site with a
+    published security fix, exactly that fix is installed by a smart update
     (`startSiteWordPressSmartUpdate`'s run: a staging copy first, before/after pictures compared, the
     live site changed only if nothing broke, otherwise `held`). A held or failed fix is not retried for
     7 days. A suspended site still receives its fixes: a security fix is not charged for. `last_fix` is
@@ -182,8 +182,8 @@ async def asyncio(
 ) -> Error | SiteSecurityFixesResponse | None:
     """Whether this site receives automatic security fixes, and the last fix started.
 
-     Owner-approved build 2026-11-27. With `enabled: true`, when the daily health check finds a plugin or
-    theme on this site with a published security fix, exactly that fix is installed by a smart update
+     With `enabled: true`, when the daily health check finds a plugin or theme on this site with a
+    published security fix, exactly that fix is installed by a smart update
     (`startSiteWordPressSmartUpdate`'s run: a staging copy first, before/after pictures compared, the
     live site changed only if nothing broke, otherwise `held`). A held or failed fix is not retried for
     7 days. A suspended site still receives its fixes: a security fix is not charged for. `last_fix` is

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: trame-dataclass
-Version: 2.2.2
+Version: 2.3.0
 Summary: Dataclass for trame UI binding
 Author: Kitware Inc.
 License: Apache Software License
@@ -17,6 +17,7 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.10
 Requires-Dist: loguru
 Requires-Dist: trame-client>=3.10
+Requires-Dist: trame-common>=1.3.2
 Requires-Dist: typing-extensions; python_version == '3.13'
 Provides-Extra: dev
 Requires-Dist: nox; extra == 'dev'
@@ -26,6 +27,9 @@ Requires-Dist: pytest-cov>=3; extra == 'dev'
 Requires-Dist: pytest>=6; extra == 'dev'
 Requires-Dist: ruff; extra == 'dev'
 Requires-Dist: trame; extra == 'dev'
+Requires-Dist: trame-mcp; extra == 'dev'
+Provides-Extra: mcp
+Requires-Dist: trame-mcp>=1; extra == 'mcp'
 Description-Content-Type: text/x-rst
 
 
@@ -57,6 +61,13 @@ Installation
 .. code-block:: console
 
     pip install trame-dataclass
+
+To let agents (MCP) reach your models, install the ``mcp`` extra, which adds
+``trame-mcp``:
+
+.. code-block:: console
+
+    pip install "trame-dataclass[mcp]"
 
 Requires Python 3.10+.
 

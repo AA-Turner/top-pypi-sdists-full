@@ -74,7 +74,7 @@ def sync_detailed(
 
      Every key is optional; an absent key is left as it is. Publishing needs a headline and at least one
     skill. Skills are de-duplicated case-blind (up to 20, 40 characters each). `rate_minor` is integer
-    minor units of `rate_currency` (§2.8), null for "ask for a quote".
+    minor units of `rate_currency`, null for "ask for a quote".
 
     Args:
         body (SaveOwnFreelancerProfileBody):
@@ -107,7 +107,7 @@ def sync(
 
      Every key is optional; an absent key is left as it is. Publishing needs a headline and at least one
     skill. Skills are de-duplicated case-blind (up to 20, 40 characters each). `rate_minor` is integer
-    minor units of `rate_currency` (§2.8), null for "ask for a quote".
+    minor units of `rate_currency`, null for "ask for a quote".
 
     Args:
         body (SaveOwnFreelancerProfileBody):
@@ -135,7 +135,7 @@ async def asyncio_detailed(
 
      Every key is optional; an absent key is left as it is. Publishing needs a headline and at least one
     skill. Skills are de-duplicated case-blind (up to 20, 40 characters each). `rate_minor` is integer
-    minor units of `rate_currency` (§2.8), null for "ask for a quote".
+    minor units of `rate_currency`, null for "ask for a quote".
 
     Args:
         body (SaveOwnFreelancerProfileBody):
@@ -166,7 +166,7 @@ async def asyncio(
 
      Every key is optional; an absent key is left as it is. Publishing needs a headline and at least one
     skill. Skills are de-duplicated case-blind (up to 20, 40 characters each). `rate_minor` is integer
-    minor units of `rate_currency` (§2.8), null for "ask for a quote".
+    minor units of `rate_currency`, null for "ask for a quote".
 
     Args:
         body (SaveOwnFreelancerProfileBody):

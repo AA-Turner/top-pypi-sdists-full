@@ -89,15 +89,15 @@ def sync_detailed(
     range, and which the page must render with the word *from*.
 
     ⛔ **Nothing here is an offer.** An organisation passes a one-off verification before its first
-    machine on this range (owner ruling 2026-08-14), so this read describes a product rather than
-    opening a purchase — unlike `listCatalogCompute`, whose whole purpose is feeding an anonymous
-    basket. A price is not an offer on this range in a second sense too: a city can be out of stock, and
-    buildability is settled live at order time against the provider, never from this list.
+    machine on this range, so this read describes a product rather than opening a purchase — unlike
+    `listCatalogCompute`, whose whole purpose is feeding an anonymous basket. A price is not an offer on
+    this range in a second sense too: a city can be out of stock, and buildability is settled live at
+    order time against the provider, never from this list.
 
     ⛔ `locations` are **our** city slugs (`falkenstein`, `singapore`), never a supplier zone token. The
-    words a visitor reads are a translated catalogue entry per locale (§2.19); a zone whose city we have
-    no public words for is **omitted**, because a vendor inventory key on an indexed page in 58
-    languages is a footprint disclosure nobody asked for.
+    words a visitor reads are a translated catalogue entry per locale; a zone whose city we have no
+    public words for is **omitted**, because a vendor inventory key on an indexed page in 58 languages
+    is a footprint disclosure nobody asked for.
 
     Args:
         include_sold_out (bool | Unset):  Default: False.
@@ -143,15 +143,15 @@ def sync(
     range, and which the page must render with the word *from*.
 
     ⛔ **Nothing here is an offer.** An organisation passes a one-off verification before its first
-    machine on this range (owner ruling 2026-08-14), so this read describes a product rather than
-    opening a purchase — unlike `listCatalogCompute`, whose whole purpose is feeding an anonymous
-    basket. A price is not an offer on this range in a second sense too: a city can be out of stock, and
-    buildability is settled live at order time against the provider, never from this list.
+    machine on this range, so this read describes a product rather than opening a purchase — unlike
+    `listCatalogCompute`, whose whole purpose is feeding an anonymous basket. A price is not an offer on
+    this range in a second sense too: a city can be out of stock, and buildability is settled live at
+    order time against the provider, never from this list.
 
     ⛔ `locations` are **our** city slugs (`falkenstein`, `singapore`), never a supplier zone token. The
-    words a visitor reads are a translated catalogue entry per locale (§2.19); a zone whose city we have
-    no public words for is **omitted**, because a vendor inventory key on an indexed page in 58
-    languages is a footprint disclosure nobody asked for.
+    words a visitor reads are a translated catalogue entry per locale; a zone whose city we have no
+    public words for is **omitted**, because a vendor inventory key on an indexed page in 58 languages
+    is a footprint disclosure nobody asked for.
 
     Args:
         include_sold_out (bool | Unset):  Default: False.
@@ -192,15 +192,15 @@ async def asyncio_detailed(
     range, and which the page must render with the word *from*.
 
     ⛔ **Nothing here is an offer.** An organisation passes a one-off verification before its first
-    machine on this range (owner ruling 2026-08-14), so this read describes a product rather than
-    opening a purchase — unlike `listCatalogCompute`, whose whole purpose is feeding an anonymous
-    basket. A price is not an offer on this range in a second sense too: a city can be out of stock, and
-    buildability is settled live at order time against the provider, never from this list.
+    machine on this range, so this read describes a product rather than opening a purchase — unlike
+    `listCatalogCompute`, whose whole purpose is feeding an anonymous basket. A price is not an offer on
+    this range in a second sense too: a city can be out of stock, and buildability is settled live at
+    order time against the provider, never from this list.
 
     ⛔ `locations` are **our** city slugs (`falkenstein`, `singapore`), never a supplier zone token. The
-    words a visitor reads are a translated catalogue entry per locale (§2.19); a zone whose city we have
-    no public words for is **omitted**, because a vendor inventory key on an indexed page in 58
-    languages is a footprint disclosure nobody asked for.
+    words a visitor reads are a translated catalogue entry per locale; a zone whose city we have no
+    public words for is **omitted**, because a vendor inventory key on an indexed page in 58 languages
+    is a footprint disclosure nobody asked for.
 
     Args:
         include_sold_out (bool | Unset):  Default: False.
@@ -244,15 +244,15 @@ async def asyncio(
     range, and which the page must render with the word *from*.
 
     ⛔ **Nothing here is an offer.** An organisation passes a one-off verification before its first
-    machine on this range (owner ruling 2026-08-14), so this read describes a product rather than
-    opening a purchase — unlike `listCatalogCompute`, whose whole purpose is feeding an anonymous
-    basket. A price is not an offer on this range in a second sense too: a city can be out of stock, and
-    buildability is settled live at order time against the provider, never from this list.
+    machine on this range, so this read describes a product rather than opening a purchase — unlike
+    `listCatalogCompute`, whose whole purpose is feeding an anonymous basket. A price is not an offer on
+    this range in a second sense too: a city can be out of stock, and buildability is settled live at
+    order time against the provider, never from this list.
 
     ⛔ `locations` are **our** city slugs (`falkenstein`, `singapore`), never a supplier zone token. The
-    words a visitor reads are a translated catalogue entry per locale (§2.19); a zone whose city we have
-    no public words for is **omitted**, because a vendor inventory key on an indexed page in 58
-    languages is a footprint disclosure nobody asked for.
+    words a visitor reads are a translated catalogue entry per locale; a zone whose city we have no
+    public words for is **omitted**, because a vendor inventory key on an indexed page in 58 languages
+    is a footprint disclosure nobody asked for.
 
     Args:
         include_sold_out (bool | Unset):  Default: False.

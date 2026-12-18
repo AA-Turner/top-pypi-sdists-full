@@ -16,10 +16,10 @@ class CdnSwitch:
     Attributes:
         to_own (bool): `true` moves the site onto your own connected Cloudflare account; `false` returns it to Zinn®'s
             pool.
-        footprint_acknowledged (bool | Unset): Required to move a **Footprint-Free** site onto your own account (owner
-            ruling G-3): every site on that account can be linked to every other one on it, which is the connection the line
-            exists to prevent. ⭐ Not required to move back — that restores the line's default and warns nobody. ⚖️ Ruling
-            AB-5 requires it for a move to `passthrough` too.
+        footprint_acknowledged (bool | Unset): Required to move a **Footprint-Free** site onto your own account: every
+            site on that account can be linked to every other one on it, which is the connection the line exists to prevent.
+            ⭐ Not required to move back — that restores the line's default and warns nobody. ⚖️ Ruling AB-5 requires it for
+            a move to `passthrough` too.
         passthrough_target (str | Unset): Present ⇒ move this site to **passthrough** (⚖️ ruling AB-5): publish this
             edge hostname as the domain's answer and remove our zone. Absent ⇒ `to_own` decides, exactly as before.
 

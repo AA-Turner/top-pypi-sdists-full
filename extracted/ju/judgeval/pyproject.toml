@@ -1,6 +1,6 @@
 [project]
 name = "judgeval"
-version = "1.19.0"
+version = "1.21.1"
 authors = [
     { name = "Andrew Li", email = "andrew@judgmentlabs.ai" },
     { name = "Alex Shan", email = "alex@judgmentlabs.ai" },
@@ -28,6 +28,9 @@ dependencies = [
     "pathspec>=1.0.4",
     "packaging>=25.0",
     "typing-extensions>=4.5.0",
+    "pyyaml>=6.0",
+    "pydantic>=2.0",
+    "rich>=13.0",
 ]
 
 [project.urls]
@@ -51,6 +54,7 @@ include = [
 
 [project.optional-dependencies]
 s3 = ["boto3>=1.40.11"]
+parquet = ["pyarrow>=14.0.1"]
 monty = ["pydantic-monty==1.6.0"]
 
 

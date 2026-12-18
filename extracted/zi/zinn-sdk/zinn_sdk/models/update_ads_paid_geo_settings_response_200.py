@@ -17,7 +17,7 @@ T = TypeVar("T", bound="UpdateAdsPaidGeoSettingsResponse200")
 class UpdateAdsPaidGeoSettingsResponse200:
     """
     Attributes:
-        data (AdsPaidGeo): paid revenue by country and device.
+        data (AdsPaidGeo): Paid revenue by country and device.
     """
 
     data: AdsPaidGeo

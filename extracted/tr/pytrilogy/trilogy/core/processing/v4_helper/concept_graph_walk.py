@@ -11,19 +11,16 @@ from trilogy.core.enums import (
     FunctionType,
     Purpose,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
-    BuildConcept,
-    BuildConceptArgs,
-    BuildDatasource,
     BuildFilterItem,
     BuildFunction,
-    counted_key,
-    handle_content,
-    rollup_reaggregate,
-    rowset_of,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.rollups import rollup_reaggregate
+from trilogy.core.models.build.rowsets import counted_key, handle_content, rowset_of
 from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
     sourced_function_arguments,
@@ -65,7 +62,7 @@ from .labels import (
     label_scope,
 )
 from .models import ConceptAttrs
-from .network_build import null_sensitive
+from .network_nulls import null_sensitive
 from .projection import (
     concept_satisfiable,
     lineage_existence_only,

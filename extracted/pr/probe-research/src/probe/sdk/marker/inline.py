@@ -277,18 +277,103 @@ def seed_inline(session_id: str, default: "str | None" = None, now: "float | Non
 
 
 def repair_switch(session_id: "str | None") -> bool:
-    """Give a chat's stored switch the source file today's client writes (anthrogen T15): a missing
-    `.state-source` becomes `explicit`, what `state_source` already reads for it. Never an inline marker:
-    only the researcher opens inline (D7b, #2323). True when it wrote; never raises. The CLI and the guard
-    hook run it before they judge a command, so no person runs anything."""
+    """Give a chat's stored switch the files today's client writes, then heal it (`heal_closed_full`): a missing
+    `.state-source` becomes `explicit` (anthrogen T15), what `state_source` already reads for it. True when it
+    wrote; never raises. The CLI, the guard hook and the session-start hook run it before they judge anything,
+    so no person runs anything."""
     try:
-        if not valid_session_id(session_id) or state_source_path(session_id).exists() or (
-                session_state(session_id) is None):
+        if not valid_session_id(session_id) or session_state(session_id) is None:
             return False
-        with _StateLock(session_id):  # a switch forgotten meanwhile is undecided: its next seed claims `default`
-            return session_state(session_id) is not None and _claim_source(session_id, SOURCE_EXPLICIT)
+        is_claimed = False
+        if not state_source_path(session_id).exists():
+            with _StateLock(session_id):  # a switch forgotten meanwhile is undecided: its next seed claims `default`
+                is_claimed = session_state(session_id) is not None and _claim_source(session_id, SOURCE_EXPLICIT)
+        return heal_closed_full(session_id) is not None or is_claimed
     except Exception:  # noqa: BLE001 -- a repair never costs the command or the hook
         return False
+
+
+# ---------------------------------------------------------------------------
+# A CLOSED `full`, HEALED (D15, report 2d636b4c, 2026-12-17)
+# ---------------------------------------------------------------------------
+#
+# A daemon-profile `full` with no open inline stretch is neither the daemon's nor the agent's: an agent-profile
+# `full` (or an older client's) whose chat resumed under the lean plugin (`.profile` marked, `.state` kept), or a
+# `.state` a prune kept without its `.inline`. `probe ask` refused it while the service called it inline. It is
+# healed here, never refused: the researcher's last move decides. Every leave stamps its stretch's end BEFORE it
+# writes `.state`, so only a manual stretch whose closed marker ended AFTER `.state` was written is a last move to
+# reopen; anything else (no stretch, a budget or headless one, a leave, an interrupted entry) was an `on`, which
+# this profile stores as `daemon` (or, while the allowance is spent, as an `on` stores it then). Who set the
+# switch is kept.
+
+
+#: How far a file's mtime may trail the `time.time()` stamped just before it was written (the kernel's coarse clock).
+_MTIME_TICK_S = 0.05
+
+
+def _is_closed_full(session_id: str, state: "str | None") -> bool:
+    return state == STATE_FULL and session_profile(session_id) == RECORDER_DAEMON and not is_inline(session_id, state)
+
+
+def _was_last_move_inline(session_id: str) -> bool:
+    """Did a manual stretch's closed marker end after `.state` was last written, and not in the future?"""
+    marker = inline_marker(session_id)
+    if marker is None or "until" not in marker or "reason" in marker or marker.get("mode", STATE_FULL) != STATE_FULL:
+        return False
+    try:
+        written = state_path(session_id).stat().st_mtime
+    except OSError:
+        return False  # only a legacy `.tracking = on`: an `on`
+    # A tick past `.state`: a file's mtime comes from a coarser clock than the `until` a leave stamped just before.
+    return written + _MTIME_TICK_S < marker["until"] <= time.time() + _SOURCE_SLACK_S
+
+
+def _load_auto_move(session_id: str) -> "str | None":
+    """The target of the agent's auto move this `full` still carries (`load_agent_move` reads none for a closed
+    stretch), or None."""
+    try:
+        stamp = json.loads(get_moved_by_path(session_id).read_text(encoding="utf-8"))
+        moved = state_path(session_id).stat().st_mtime
+    except (OSError, ValueError):
+        return None
+    at = _finite(stamp.get("at")) if isinstance(stamp, dict) else None
+    if at is None or stamp.get("by") != MOVED_BY_AGENT or stamp.get("auto") is not True or moved > at + _SOURCE_SLACK_S:
+        return None
+    target = stamp.get("state")
+    return target if target in (STATE_FULL, MOVED_TO_INLINE) else None  # only a move that left this `full`
+
+
+def heal_closed_full(session_id: str) -> "str | None":
+    """Heal a closed `full` (the block above): the state stored, or None when nothing moved. Never raises."""
+    try:
+        if not valid_session_id(session_id) or not _is_closed_full(session_id, session_state(session_id)):
+            return None
+        with _StateLock(session_id):
+            if not _is_closed_full(session_id, session_state(session_id)):
+                return None
+            auto_move = _load_auto_move(session_id)
+            was_default = state_source(session_id) == SOURCE_DEFAULT
+            if _was_last_move_inline(session_id):
+                healed = STATE_FULL if _enter_inline_locked(session_id, None) else None
+            else:
+                healed = _set_session_state_locked(session_id, STATE_DAEMON, None, explicit=False)
+            if healed is None:
+                return None
+            if was_default:  # after the state, as the seed's source, so the heal reads as no one's move
+                _publish_atomically(state_source_path(session_id), SOURCE_DEFAULT + "\n")
+            if auto_move is not None:  # the agent's auto move stays its own
+                save_agent_move(session_id, MOVED_TO_INLINE if is_inline(session_id) else healed, is_auto=True)
+            return healed
+    except Exception:  # noqa: BLE001 -- a heal never costs the read
+        return None
+
+
+def load_healed_state(session_id: str) -> "str | None":
+    """THE reader of a chat's mode (D15): its stored state once a closed `full` is healed. `probe ask`, the CLI and
+    the guard and session-start hooks (through `repair_switch`) read it; the tap reads the healed file at its
+    next beat, so none refuses what another serves."""
+    heal_closed_full(session_id)
+    return session_state(session_id)
 
 
 def inline_on_budget(session_id: str, expected_state: str, now: "float | None" = None) -> bool:
@@ -453,16 +538,14 @@ def get_daemon_budget_path() -> Path:
 
 def _get_sign_in_key() -> str:
     """Who is signed in, as the record keys it: the current context's name, server and a hash of its daemon
-    credential (`companion_token`, the one a refusal answered; else its token). A new sign-in under the same
+    credential (the machine key or `companion_token`, the one a refusal answered; else its token). A new sign-in under the same
     name, or another team, is another key. Read from the config on every side, never the token itself."""
     import hashlib  # noqa: PLC0415 -- only when a record is written or exists, never on the status line's path
 
     data = _read_config()
     name = str(data.get("current_context") or "default")
-    contexts = data.get("contexts")
-    context = contexts.get(name) if isinstance(contexts, dict) else None
-    context = context if isinstance(context, dict) else {}
-    token = str(context.get("companion_token") or context.get("token") or "")
+    context = get_active_context(data) if isinstance(data.get("contexts"), dict) else {}
+    token = load_daemon_key(context) or str(context.get("token") or "")
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
     return f"{name}|{context.get('base_url') or ''}|{digest}"
 

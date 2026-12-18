@@ -19,7 +19,7 @@ class ClientReportFailure:
     Attributes:
         key (str): A refusal key the screen renders in the reader's language.
         params (ClientReportFailureParams):
-        message (str): The English sentence
+        message (str): The English sentence, for a caller with no catalogue.
     """
 
     key: str

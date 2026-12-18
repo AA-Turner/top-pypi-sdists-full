@@ -135,7 +135,7 @@ pub(crate) struct LibraryMarkerDecision {
 /// run with the skip off still *records* an accurate marker and a later
 /// opt-in run can hit it.
 pub(crate) fn evaluate(inputs: LibraryMarkerInputs) -> Result<LibraryMarkerDecision, SoldrError> {
-    let raw = std::env::var(SKIP_ENV_VAR).ok();
+    let raw = crate::core::EnvKey::SoldrDylintLibrarySkip.var().ok();
     evaluate_with_skip_enabled(inputs, skip_enabled(raw.as_deref()))
 }
 
@@ -242,7 +242,7 @@ fn compute_marker(inputs: &LibraryMarkerInputs) -> Result<DylintLibraryMarker, S
     hash_field(&mut digest, semantic_input_hash(&inputs.root)?.as_bytes());
     hash_field(
         &mut digest,
-        environment_input_hash(std::env::vars())?.as_bytes(),
+        environment_input_hash(crate::core::snapshot_vars())?.as_bytes(),
     );
     hash_field(&mut digest, WRAPPER_IDENTITY.as_bytes());
     let cache_key = digest.finalize().to_hex();

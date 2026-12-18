@@ -38,7 +38,7 @@ class SiteMetrics:
      only while that reading is FRESH; a stale one reports `null`, because this
      envelope carries no per-field measurement time for disk and an old figure would
      present itself as current. The live, authoritative answer — which costs an SSH
-     round trip — is `getSiteQuota`, which is why it is a separate route (§2.16).
+     round trip — is `getSiteQuota`, which is why it is a separate route.
     * `disk_limit_mb` — the ceiling the box actually ENFORCES, from the stored fleet
      snapshot. ⛔ Not the plan allowance: what a customer BOUGHT (`disk_allowance_gb`
      on `getSiteQuota`) and what is enforced are different quantities and they drift,

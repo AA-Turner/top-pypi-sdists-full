@@ -103,13 +103,12 @@ def sync_detailed(
 
      Switch between renewing **automatically** and paying **by hand** (by hand KEEPS the plan: each
     renewal is invoiced ahead with a pay link and no stored card or PayPal agreement is charged; account
-    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.
-
-    P6c-026: `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto`
-    is always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto`
-    gets by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link
-    that opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends
-    the crypto preference.
+    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.:
+    `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto` is
+    always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto` gets
+    by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link that
+    opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends the
+    crypto preference.
 
     ⛔⛔ The old provider is cancelled **first** (a PayPal agreement is cancelled at PayPal before the
     plan is unbound; a crypto auto-renew plan is stopped), the paid-until date is kept and **nothing is
@@ -118,8 +117,8 @@ def sync_detailed(
     current agreement and opens a new one for a different PayPal account in the same call. Changing the
     card itself is the SCA/3-D Secure setup flow on the payment-methods surface.
 
-    A method the account's market row withholds (DAY-0039) is refused `422` BEFORE the old provider is
-    cancelled, so the plan keeps renewing as it did: `PAYPAL_NOT_OFFERED` (refusal
+    A method the account's market row withholds is refused `422` BEFORE the old provider is cancelled,
+    so the plan keeps renewing as it did: `PAYPAL_NOT_OFFERED` (refusal
     `refusal.billing.paypalNotOffered`) or the crypto auto-renew codes. PayPal is then not offered by
     `GET` (`paypal_offered: false`) nor by `renewal-options`.
 
@@ -158,13 +157,12 @@ def sync(
 
      Switch between renewing **automatically** and paying **by hand** (by hand KEEPS the plan: each
     renewal is invoiced ahead with a pay link and no stored card or PayPal agreement is charged; account
-    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.
-
-    P6c-026: `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto`
-    is always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto`
-    gets by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link
-    that opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends
-    the crypto preference.
+    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.:
+    `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto` is
+    always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto` gets
+    by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link that
+    opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends the
+    crypto preference.
 
     ⛔⛔ The old provider is cancelled **first** (a PayPal agreement is cancelled at PayPal before the
     plan is unbound; a crypto auto-renew plan is stopped), the paid-until date is kept and **nothing is
@@ -173,8 +171,8 @@ def sync(
     current agreement and opens a new one for a different PayPal account in the same call. Changing the
     card itself is the SCA/3-D Secure setup flow on the payment-methods surface.
 
-    A method the account's market row withholds (DAY-0039) is refused `422` BEFORE the old provider is
-    cancelled, so the plan keeps renewing as it did: `PAYPAL_NOT_OFFERED` (refusal
+    A method the account's market row withholds is refused `422` BEFORE the old provider is cancelled,
+    so the plan keeps renewing as it did: `PAYPAL_NOT_OFFERED` (refusal
     `refusal.billing.paypalNotOffered`) or the crypto auto-renew codes. PayPal is then not offered by
     `GET` (`paypal_offered: false`) nor by `renewal-options`.
 
@@ -208,13 +206,12 @@ async def asyncio_detailed(
 
      Switch between renewing **automatically** and paying **by hand** (by hand KEEPS the plan: each
     renewal is invoiced ahead with a pay link and no stored card or PayPal agreement is charged; account
-    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.
-
-    P6c-026: `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto`
-    is always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto`
-    gets by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link
-    that opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends
-    the crypto preference.
+    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.:
+    `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto` is
+    always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto` gets
+    by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link that
+    opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends the
+    crypto preference.
 
     ⛔⛔ The old provider is cancelled **first** (a PayPal agreement is cancelled at PayPal before the
     plan is unbound; a crypto auto-renew plan is stopped), the paid-until date is kept and **nothing is
@@ -223,8 +220,8 @@ async def asyncio_detailed(
     current agreement and opens a new one for a different PayPal account in the same call. Changing the
     card itself is the SCA/3-D Secure setup flow on the payment-methods surface.
 
-    A method the account's market row withholds (DAY-0039) is refused `422` BEFORE the old provider is
-    cancelled, so the plan keeps renewing as it did: `PAYPAL_NOT_OFFERED` (refusal
+    A method the account's market row withholds is refused `422` BEFORE the old provider is cancelled,
+    so the plan keeps renewing as it did: `PAYPAL_NOT_OFFERED` (refusal
     `refusal.billing.paypalNotOffered`) or the crypto auto-renew codes. PayPal is then not offered by
     `GET` (`paypal_offered: false`) nor by `renewal-options`.
 
@@ -261,13 +258,12 @@ async def asyncio(
 
      Switch between renewing **automatically** and paying **by hand** (by hand KEEPS the plan: each
     renewal is invoiced ahead with a pay link and no stored card or PayPal agreement is charged; account
-    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.
-
-    P6c-026: `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto`
-    is always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto`
-    gets by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link
-    that opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends
-    the crypto preference.
+    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.:
+    `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto` is
+    always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto` gets
+    by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link that
+    opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends the
+    crypto preference.
 
     ⛔⛔ The old provider is cancelled **first** (a PayPal agreement is cancelled at PayPal before the
     plan is unbound; a crypto auto-renew plan is stopped), the paid-until date is kept and **nothing is
@@ -276,8 +272,8 @@ async def asyncio(
     current agreement and opens a new one for a different PayPal account in the same call. Changing the
     card itself is the SCA/3-D Secure setup flow on the payment-methods surface.
 
-    A method the account's market row withholds (DAY-0039) is refused `422` BEFORE the old provider is
-    cancelled, so the plan keeps renewing as it did: `PAYPAL_NOT_OFFERED` (refusal
+    A method the account's market row withholds is refused `422` BEFORE the old provider is cancelled,
+    so the plan keeps renewing as it did: `PAYPAL_NOT_OFFERED` (refusal
     `refusal.billing.paypalNotOffered`) or the crypto auto-renew codes. PayPal is then not offered by
     `GET` (`paypal_offered: false`) nor by `renewal-options`.
 

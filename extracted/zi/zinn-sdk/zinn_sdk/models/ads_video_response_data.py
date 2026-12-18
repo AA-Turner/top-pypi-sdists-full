@@ -21,7 +21,7 @@ class AdsVideoResponseData:
         connection_id (UUID):
         currency (str):
         youtube_channel_id (None | str): The customer's own YouTube channel saved on the connection.
-        reading (AdsVideoReadingType0 | None): the Video and Demand Gen reading, or null before the first audit.
+        reading (AdsVideoReadingType0 | None): The Video and Demand Gen reading, or null before the first audit.
             `state`: `ok` · `attention` (a placement that spends and never converts, a frequency over 6 a person, mostly
             view-through conversions, more claimed than real sales, or no YouTube channel saved) · `noVideo`. Money is
             integer micros of `figures.currency`.

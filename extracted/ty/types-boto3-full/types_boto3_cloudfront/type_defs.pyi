@@ -68,6 +68,7 @@ from .literals import (
     ServeOnType,
     SslProtocolType,
     SSLSupportMethodType,
+    StatusReasonCodeType,
     TrustStoreStatusType,
     ValidationTokenHostType,
     ViewerMtlsModeType,
@@ -1114,6 +1115,8 @@ class DistributionTenantAssociationFilterTypeDef(TypedDict):
 class DomainResultTypeDef(TypedDict):
     Domain: str
     Status: NotRequired[DomainStatusType]
+    StatusReasonCode: NotRequired[StatusReasonCodeType]
+    StatusReason: NotRequired[str]
     ServeOn: NotRequired[ServeOnType]
 
 class DnsConfigurationTypeDef(TypedDict):

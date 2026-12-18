@@ -11,8 +11,8 @@ T = TypeVar("T", bound="SiteProviderOptionsWordpressInstall")
 
 @_attrs_define
 class SiteProviderOptionsWordpressInstall:
-    """What the create wizard's "Advanced" install options may offer (P3-060), from the same rule `POST /v1/sites`
-    validates `wp_locale` and `wp_version` against.
+    """What the create wizard's "Advanced" install options may offer, from the same rule `POST /v1/sites` validates
+    `wp_locale` and `wp_version` against.
 
         Attributes:
             locales (list[str]): WordPress locales a site may be installed in. Example: ['de_DE', 'en_US', 'fr_FR'].

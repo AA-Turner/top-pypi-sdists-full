@@ -10,7 +10,7 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 import enum
 from typing import Any, NamedTuple, Self, cast
 import warnings
@@ -91,19 +91,27 @@ class Node(_common.Resource):
 
     _query_mapping = resource.QueryParameters(
         'associated',
+        'conductor',
         'conductor_group',
+        'description_contains',
         'driver',
         'fault',
         'include_children',
         'instance_name',
+        'lessee',
+        'owner',
         'parent_node',
+        'project',
         'provision_state',
         'resource_class',
         'shard',
+        'sharded',
         include_sorting_defaults=True,
         fields={'format': 'csv'},
+        chassis_id='chassis_uuid',
         instance_id='instance_uuid',
         is_maintenance='maintenance',
+        is_retired='retired',
     )
 
     # Add health field to node object.
@@ -133,6 +141,9 @@ class Node(_common.Resource):
     deploy_step = resource.Body("deploy_step")
     #: The description of the node. Added in API microversion 1.51.
     description = resource.Body("description")
+    #: Whether the service is prevented from powering off the node. Added in
+    #: API microversion 1.95.
+    disable_power_off = resource.Body("disable_power_off", type=bool)
     #: The name of the driver.
     driver = resource.Body("driver")
     #: All the metadata required by the driver to manage this node. List of
@@ -160,6 +171,10 @@ class Node(_common.Resource):
     #: The name of the instance associated with this node. Added in API
     #: microversion 1.104.
     instance_name = resource.Body("instance_name")
+    #: Timestamp at which the last inspection of the node finished.
+    inspection_finished_at = resource.Body("inspection_finished_at")
+    #: Timestamp at which the last inspection of the node started.
+    inspection_started_at = resource.Body("inspection_started_at")
     #: Override enabling of automated cleaning. Added in API microversion 1.47.
     is_automated_clean_enabled = resource.Body("automated_clean", type=bool)
     #: Whether console access is enabled on this node.
@@ -190,6 +205,10 @@ class Node(_common.Resource):
     #: Human readable identifier for the node. May be undefined. Certain words
     #: are reserved. Added in API microversion 1.5
     name = resource.Body("name")
+    #: Static network configuration for the node, in the format of
+    #: ``network_data.json``, used when building a configuration drive.
+    #: Added in API microversion 1.66.
+    network_data = resource.Body("network_data", type=dict)
     #: The node which serves as the parent_node for this node.
     #: Added in API version 1.83
     parent_node = resource.Body("parent_node")
@@ -208,6 +227,8 @@ class Node(_common.Resource):
     protected_reason = resource.Body("protected_reason")
     #: The current provisioning state of the node.
     provision_state = resource.Body("provision_state")
+    #: Timestamp at which the provision state of the node was last updated.
+    provision_updated_at = resource.Body("provision_updated_at")
     #: The reason why the node is marked for retirement. Added in API
     #: microversion 1.61.
     retired_reason = resource.Body("retired_reason")
@@ -1294,8 +1315,8 @@ class Node(_common.Resource):
         :raises: ValueError if ``target`` is not one of 'uefi or 'bios'.
         """
         session = self._get_session(session)
-        version = utils.pick_microversion(
-            session, _common.CHANGE_BOOT_MODE_VERSION
+        version = utils.select_microversion(
+            session, minimum=_common.CHANGE_BOOT_MODE_VERSION
         )
         request = self._prepare_request(requires_id=True)
         request.url = utils.urljoin(request.url, 'states', 'boot_mode')
@@ -1330,8 +1351,8 @@ class Node(_common.Resource):
         :raises: ValueError if ``target`` is not boolean.
         """
         session = self._get_session(session)
-        version = utils.pick_microversion(
-            session, _common.CHANGE_BOOT_MODE_VERSION
+        version = utils.select_microversion(
+            session, minimum=_common.CHANGE_BOOT_MODE_VERSION
         )
         request = self._prepare_request(requires_id=True)
         request.url = utils.urljoin(request.url, 'states', 'secure_boot')
@@ -1361,7 +1382,7 @@ class Node(_common.Resource):
         :returns: ``None``
         """
         session = self._get_session(session)
-        version = utils.pick_microversion(session, '1.37')
+        version = utils.select_microversion(session, minimum='1.37')
         request = self._prepare_request(requires_id=True)
         request.url = utils.urljoin(request.url, 'traits', trait)
         response = session.put(
@@ -1394,7 +1415,7 @@ class Node(_common.Resource):
             False when the trait does not exist already.
         """
         session = self._get_session(session)
-        version = utils.pick_microversion(session, '1.37')
+        version = utils.select_microversion(session, minimum='1.37')
         request = self._prepare_request(requires_id=True)
         request.url = utils.urljoin(request.url, 'traits', trait)
 
@@ -1434,7 +1455,7 @@ class Node(_common.Resource):
         :returns: ``None``
         """
         session = self._get_session(session)
-        version = utils.pick_microversion(session, '1.37')
+        version = utils.select_microversion(session, minimum='1.37')
         request = self._prepare_request(requires_id=True)
         request.url = utils.urljoin(request.url, 'traits')
 
@@ -1647,6 +1668,103 @@ class Node(_common.Resource):
         exceptions.raise_from_response(response, error_message=msg)
 
         return cast(list[dict[str, object]], response.json())
+
+    def set_target_raid_config(
+        self,
+        session: adapter.Adapter,
+        target_raid_config: Mapping[str, Any],
+    ) -> None:
+        """Set the target RAID configuration of the node.
+
+        The configuration is applied the next time the node goes through
+        cleaning with the ``create_configuration`` RAID clean step.
+
+        :param session: The session to use for making this request.
+        :param target_raid_config: The desired RAID configuration, normally
+            a dict with a ``logical_disks`` list. Pass an empty dict to
+            clear the target RAID configuration.
+        :returns: ``None``
+        :raises: :exc:`~openstack.exceptions.NotSupported` if the server does
+            not support API microversion 1.12.
+        """
+        session = self._get_session(session)
+        version = self._assert_microversion_for(session, _common.RAID_VERSION)
+        request = self._prepare_request(requires_id=True)
+        request.url = utils.urljoin(request.url, 'states', 'raid')
+
+        response = session.put(
+            request.url,
+            json=dict(target_raid_config),
+            headers=request.headers,
+            microversion=version,
+            retriable_status_codes=_common.RETRIABLE_STATUS_CODES,
+        )
+
+        msg = f"Failed to set target RAID configuration for node {self.id}"
+        exceptions.raise_from_response(response, error_message=msg)
+
+    def fetch_states(self, session: adapter.Adapter) -> Self:
+        """Fetch the node's current and target states.
+
+        This is a lighter-weight alternative to fetching the whole node when
+        only its states are needed. Only the state fields are updated on this
+        instance: ``is_console_enabled``, ``last_error``, ``power_state``,
+        ``provision_state``, ``provision_updated_at``, ``target_power_state``
+        and ``target_provision_state``, plus ``raid_config`` and
+        ``target_raid_config`` from API microversion 1.12 and ``boot_mode``
+        and ``is_secure_boot`` from 1.75.
+
+        :param session: The session to use for making this request.
+        :returns: The updated node.
+        """
+        session = self._get_session(session)
+        version = self._get_microversion(session)
+        request = self._prepare_request(requires_id=True)
+        request.url = utils.urljoin(request.url, 'states')
+
+        response = session.get(
+            request.url,
+            headers=request.headers,
+            microversion=version,
+            retriable_status_codes=_common.RETRIABLE_STATUS_CODES,
+        )
+
+        msg = f"Failed to get states for node {self.id}"
+        exceptions.raise_from_response(response, error_message=msg)
+
+        # Unlike _translate_response(), only mark the returned state fields
+        # as clean so that pending changes to other fields are kept.
+        states = self._consume_body_attrs(response.json())
+        self._body.attributes.update(states)
+        self._clean_body(states)
+        return self
+
+    def children(self, session: adapter.Adapter) -> list[str]:
+        """List the IDs of the node's child nodes.
+
+        :param session: The session to use for making this request.
+        :returns: A list of the UUIDs of nodes whose ``parent_node`` is this
+            node.
+        :raises: :exc:`~openstack.exceptions.NotSupported` if the server does
+            not support API microversion 1.83.
+        """
+        session = self._get_session(session)
+        version = self._assert_microversion_for(
+            session, _common.PARENT_CHILD_VERSION
+        )
+        request = self._prepare_request(requires_id=True)
+        request.url = utils.urljoin(request.url, 'children')
+
+        response = session.get(
+            request.url,
+            headers=request.headers,
+            microversion=version,
+            retriable_status_codes=_common.RETRIABLE_STATUS_CODES,
+        )
+
+        msg = f"Failed to list children of node {self.id}"
+        exceptions.raise_from_response(response, error_message=msg)
+        return cast(list[str], response.json()['children'])
 
     def patch(
         self,

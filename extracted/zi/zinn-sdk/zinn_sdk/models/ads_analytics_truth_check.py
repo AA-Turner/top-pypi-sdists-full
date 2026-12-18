@@ -14,7 +14,7 @@ T = TypeVar("T", bound="AdsAnalyticsTruthCheck")
 class AdsAnalyticsTruthCheck:
     """
     Attributes:
-        status (str): The latest daily tracking-truth verdict (za-115).
+        status (str): The latest daily tracking-truth verdict.
         gap_pct (int | None):
         window_start (datetime.date):
         window_end (datetime.date):

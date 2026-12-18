@@ -17,8 +17,7 @@ class ScheduleExtraTierSwitchBody:
     """
     Attributes:
         org_id (UUID | Unset): The organisation, when the caller can act for several.
-        site_id (UUID | Unset): DAY-0816: the site of a site-scoped ladder (Premium CDN), as the `site_id` query
-            parameter.
+        site_id (UUID | Unset): The site of a site-scoped ladder (Premium CDN), as the `site_id` query parameter.
     """
 
     org_id: UUID | Unset = UNSET

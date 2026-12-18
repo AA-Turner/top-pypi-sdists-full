@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exomem
-Version: 0.246.0
+Version: 0.248.0
 Summary: Memory and knowledge for AI assistants, over owned markdown/Obsidian vaults, exposed through MCP, REST, and CLI with multimodal OCR/ASR/CLIP search
 Project-URL: Homepage, https://evermatter.ai
 Project-URL: Documentation, https://github.com/substrate-systems/evermatter/blob/main/QUICKSTART.md
@@ -72,7 +72,7 @@ Provides-Extra: embeddings-onnx
 Requires-Dist: huggingface-hub>=0.24; extra == 'embeddings-onnx'
 Requires-Dist: onnxruntime>=1.20; extra == 'embeddings-onnx'
 Requires-Dist: sqlite-vec>=0.1.6; extra == 'embeddings-onnx'
-Requires-Dist: tokenizers>=0.20; extra == 'embeddings-onnx'
+Requires-Dist: tokenizers<1,>=0.20; extra == 'embeddings-onnx'
 Provides-Extra: frame-codecs
 Requires-Dist: av<19,>=11; extra == 'frame-codecs'
 Requires-Dist: pi-heif==1.4.0; extra == 'frame-codecs'
@@ -379,7 +379,7 @@ same compact operating contract through MCP, including when to search, when to
 save, workflow-skill discovery, upload guidance, and performance profiles. It
 also teaches the authoring loop: search first, draft the typed note, run
 `suggest_links`, write with the right tool, inspect warnings/suggestions, then
-report the path.
+repeat the save's summary, which names the vault.
 
 How eagerly it does that is tunable: four prominence levels (`off` / `light` /
 `balanced` / `maximal`), set with `evermatter prominence <level>` or pasted into a web

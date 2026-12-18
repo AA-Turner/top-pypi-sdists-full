@@ -39,7 +39,9 @@ pub(crate) const CARGO_BUILTIN_VERBS: &[&str] = &[
     // `version` as a collision verb whose meaning is owned by soldr.
     // `soldr cargo build` is the explicit legacy-passthrough escape
     // hatch; `soldr build` is the blessed default.
-    "test",
+    // `test` is intentionally NOT here: soldr#4811 promoted `test` to
+    // `Commands::Test` (with `ci-test` as an alias). `soldr cargo test`
+    // remains the explicit passthrough escape hatch.
     "check",
     "run",
     "bench",
@@ -108,6 +110,7 @@ pub(crate) const SOLDR_BUILTIN_VERBS: &[&str] = &[
     // soldr#3924 — the machine-readable capability document a consumer
     // (clud) negotiates the failure-first contract with.
     "agent",
+    "test",
     "ci-test",
     // soldr#1059 — PATH-prepending escape hatch for cargo extensions.
     "exec",
@@ -126,6 +129,8 @@ pub(crate) const SOLDR_BUILTIN_VERBS: &[&str] = &[
     "cache",
     // soldr#820 phase 1 — `soldr logs` discoverable runtime-log API
     "logs",
+    // soldr#3813 — `soldr dumps` cooperative stall-dump inspection/ack
+    "dumps",
     "version",
     "gc",
     "purge-targets", // alias of `gc`

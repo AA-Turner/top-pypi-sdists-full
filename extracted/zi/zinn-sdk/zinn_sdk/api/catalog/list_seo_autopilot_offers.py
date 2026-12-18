@@ -70,9 +70,9 @@ def sync_detailed(
      The Zinn Hub® contract. Only what a customer can buy right now: the active, public rows of the
     `seo_autopilot` category — the base plans, and the link packages once the measured on-sale gate has
     opened them. A row that is not on sale is absent, never listed with a flag. `name` and `description`
-    are in `locale` where we hold a translation and in English otherwise (§2.19, never blank).
-    `checkout_url` is the Zinn Digital® checkout for the row with `source=zinnhub`; append `&ref=<your
-    order reference>` to attribute the sale. Anonymous, identical for every caller, and cacheable for 10
+    are in `locale` where we hold a translation and in English otherwise (never blank). `checkout_url`
+    is the Zinn Digital® checkout for the row with `source=zinnhub`; append `&ref=<your order
+    reference>` to attribute the sale. Anonymous, identical for every caller, and cacheable for 10
     minutes.
 
     Args:
@@ -107,9 +107,9 @@ def sync(
      The Zinn Hub® contract. Only what a customer can buy right now: the active, public rows of the
     `seo_autopilot` category — the base plans, and the link packages once the measured on-sale gate has
     opened them. A row that is not on sale is absent, never listed with a flag. `name` and `description`
-    are in `locale` where we hold a translation and in English otherwise (§2.19, never blank).
-    `checkout_url` is the Zinn Digital® checkout for the row with `source=zinnhub`; append `&ref=<your
-    order reference>` to attribute the sale. Anonymous, identical for every caller, and cacheable for 10
+    are in `locale` where we hold a translation and in English otherwise (never blank). `checkout_url`
+    is the Zinn Digital® checkout for the row with `source=zinnhub`; append `&ref=<your order
+    reference>` to attribute the sale. Anonymous, identical for every caller, and cacheable for 10
     minutes.
 
     Args:
@@ -139,9 +139,9 @@ async def asyncio_detailed(
      The Zinn Hub® contract. Only what a customer can buy right now: the active, public rows of the
     `seo_autopilot` category — the base plans, and the link packages once the measured on-sale gate has
     opened them. A row that is not on sale is absent, never listed with a flag. `name` and `description`
-    are in `locale` where we hold a translation and in English otherwise (§2.19, never blank).
-    `checkout_url` is the Zinn Digital® checkout for the row with `source=zinnhub`; append `&ref=<your
-    order reference>` to attribute the sale. Anonymous, identical for every caller, and cacheable for 10
+    are in `locale` where we hold a translation and in English otherwise (never blank). `checkout_url`
+    is the Zinn Digital® checkout for the row with `source=zinnhub`; append `&ref=<your order
+    reference>` to attribute the sale. Anonymous, identical for every caller, and cacheable for 10
     minutes.
 
     Args:
@@ -174,9 +174,9 @@ async def asyncio(
      The Zinn Hub® contract. Only what a customer can buy right now: the active, public rows of the
     `seo_autopilot` category — the base plans, and the link packages once the measured on-sale gate has
     opened them. A row that is not on sale is absent, never listed with a flag. `name` and `description`
-    are in `locale` where we hold a translation and in English otherwise (§2.19, never blank).
-    `checkout_url` is the Zinn Digital® checkout for the row with `source=zinnhub`; append `&ref=<your
-    order reference>` to attribute the sale. Anonymous, identical for every caller, and cacheable for 10
+    are in `locale` where we hold a translation and in English otherwise (never blank). `checkout_url`
+    is the Zinn Digital® checkout for the row with `source=zinnhub`; append `&ref=<your order
+    reference>` to attribute the sale. Anonymous, identical for every caller, and cacheable for 10
     minutes.
 
     Args:

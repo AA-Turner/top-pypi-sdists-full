@@ -649,6 +649,23 @@ services:
         services_as_dict = {'foo': {'override': 'replace', 'command': 'echo foo'}}
         assert plan.services == services_as_dict
 
+    def test_unknown_fields_round_trip(self):
+        plan_yaml = """
+services:
+  foo:
+    override: replace
+    command: echo foo
+    foo: wl
+foos:
+  wl:
+    override: replace
+    user: alice
+"""[1:]
+        plan = pebble.Plan(plan_yaml)
+        assert plan.to_dict() == yaml.safe_load(plan_yaml)
+        assert plan == pebble.Plan(plan.to_yaml())
+        assert plan != pebble.Plan('services: {foo: {override: replace, command: echo foo}}')
+
     def test_plan_equality(self):
         plan1 = pebble.Plan("""
 services:
@@ -757,6 +774,16 @@ checks:
         # Reordered sections.
         assert plan4 == plan7
 
+    def test_null_sections(self):
+        plan = pebble.Plan("""
+services:
+checks:
+log-targets:
+""")
+        assert plan.services == {}
+        assert plan.checks == {}
+        assert plan.log_targets == {}
+
 
 class TestLayer:
     def _assert_empty(self, layer: pebble.Layer):
@@ -817,6 +844,92 @@ class TestLayer:
         assert s.log_targets['baz'].labels == {'key': 'value $VAR'}
 
         assert s.to_dict() == d
+
+    def test_null_sections(self):
+        s = pebble.Layer("""
+summary:
+description:
+services:
+checks:
+log-targets:
+""")
+        self._assert_empty(s)
+
+    @pytest.mark.parametrize(
+        'yaml',
+        [
+            pytest.param('services:\n  svc:\n', id='service'),
+            pytest.param('services:\n  svc:\n    environment:\n', id='service-environment'),
+            pytest.param('services:\n  svc:\n    after:\n', id='service-after'),
+            pytest.param('services:\n  svc:\n    on-check-failure:\n', id='service-on-check'),
+            pytest.param('checks:\n  chk:\n    startup:\n', id='check-startup'),
+            pytest.param('checks:\n  chk:\n    level:\n', id='check-level'),
+            pytest.param('log-targets:\n  t:\n    services:\n', id='log-target-services'),
+        ],
+    )
+    def test_null_fields(self, yaml: str):
+        layer = pebble.Layer(yaml)
+        for section in (layer.services, layer.checks, layer.log_targets):
+            for item in section.values():
+                assert item.to_dict() == {}
+        for check in layer.checks.values():
+            assert check.level == pebble.CheckLevel.UNSET
+            assert check.startup == pebble.CheckStartup.UNSET
+
+    def test_nested_null_values(self):
+        # Only top-level nulls are dropped. A null inside a value is kept as
+        # given, so that to_dict returns what the charm passed in.
+        layer = pebble.Layer("""
+services:
+  svc:
+    environment:
+      FOO:
+    on-check-failure:
+      chk:
+checks:
+  chk:
+    http:
+      url:
+      headers:
+        X-Foo:
+  tcp:
+    tcp:
+      port: 8080
+      host:
+  ex:
+    exec:
+      command: echo hi
+      environment:
+        FOO:
+      user-id:
+log-targets:
+  t:
+    labels:
+      k:
+""")
+        svc = layer.services['svc']
+        assert svc.environment == {'FOO': None}
+        assert svc.on_check_failure == {'chk': None}
+        assert layer.checks['chk'].http == {'url': None, 'headers': {'X-Foo': None}}
+        assert layer.checks['tcp'].tcp == {'port': 8080, 'host': None}
+        assert layer.checks['ex'].exec == {
+            'command': 'echo hi',
+            'environment': {'FOO': None},
+            'user-id': None,
+        }
+        assert layer.log_targets['t'].labels == {'k': None}
+
+    def test_nested_null_values_from_dict(self):
+        d: pebble.LayerDict = {
+            'services': {
+                'svc': {
+                    'override': 'replace',
+                    'command': 'echo hi',
+                    'environment': {'PASSWORD': None},  # type: ignore
+                },
+            },
+        }
+        assert pebble.Layer(d).to_dict() == d
 
     def test_yaml(self):
         s = pebble.Layer('')
@@ -925,6 +1038,71 @@ summary: Sum Mary
         assert s == d
 
         assert s != 5
+
+    def test_unknown_fields_round_trip(self):
+        # Fields that we don't model, here made-up ones, are
+        # kept and written back out rather than dropped.
+        layer_yaml = """
+summary: sum
+services:
+  foo:
+    override: replace
+    command: echo foo
+    foo: wl
+checks:
+  chk:
+    override: replace
+    exec:
+      command: echo chk
+    future-check-field: 1
+log-targets:
+  tgt:
+    override: replace
+    type: loki
+    future-target-field: [a, b]
+foos:
+  wl:
+    override: replace
+    user: alice
+"""[1:]
+        layer = pebble.Layer(layer_yaml)
+        assert layer.to_dict() == yaml.safe_load(layer_yaml)
+        assert pebble.Layer(layer.to_yaml()) == layer
+        assert pebble.Layer(layer.to_dict()) == layer
+        assert layer.services['foo'].to_dict()['foo'] == 'wl'  # type: ignore
+
+    def test_unknown_fields_are_copied(self):
+        d = yaml.safe_load("""
+services:
+  foo:
+    override: replace
+    future: {a: 1}
+foos:
+  wl: {user: alice}
+""")
+        layer = pebble.Layer(d)
+        d['services']['foo']['future']['a'] = 2
+        d['foos']['wl']['user'] = 'bob'
+        assert layer.to_dict()['services']['foo']['future'] == {'a': 1}  # type: ignore
+        assert layer.to_dict()['foos'] == {'wl': {'user': 'alice'}}  # type: ignore
+        out = layer.to_dict()
+        out['foos']['wl']['user'] = 'carol'  # type: ignore
+        assert layer.to_dict()['foos'] == {'wl': {'user': 'alice'}}  # type: ignore
+
+    def test_unknown_field_named_like_an_attribute(self):
+        # The unknown fields are kept apart from the attributes, so a future
+        # Pebble field can't clash with one.
+        layer = pebble.Layer("""
+services:
+  foo:
+    override: replace
+    to_dict: x
+    name: y
+""")
+        service = layer.services['foo']
+        assert service.name == 'foo'
+        assert callable(service.to_dict)
+        assert service.to_dict() == {'override': 'replace', 'to_dict': 'x', 'name': 'y'}
 
 
 class TestService:
@@ -1682,6 +1860,27 @@ class TestMultipartParser:
                 assert test.want_bodies == bodies, msg
                 assert test.want_bodies_done == bodies_done, msg
 
+    def test_multipart_parser_large_body_not_buffered(self):
+        marker = b'qwerty'
+        body = bytes(range(256)) * 4096  # 1 MiB
+        data = b'\r\n--qwerty\r\nheader foo\r\n\r\n' + body + b'\r\n--qwerty--\r\n'
+        received = bytearray()
+        dones: list[bool] = []
+
+        def handle_body(data: bytearray, done: bool = False):
+            received.extend(data)
+            dones.append(done)
+
+        parser = pebble._MultipartParser(marker, lambda data: None, handle_body)
+        chunk_size = 4096
+        for i in range(0, len(data), chunk_size):
+            parser.feed(data[i : i + chunk_size])
+            # Body data is handed on as it arrives rather than kept in the parser.
+            assert len(parser._buf) <= chunk_size + parser._max_boundary_length
+
+        assert received == body
+        assert dones[-1]
+
 
 @pytest.fixture
 def time():
@@ -2234,6 +2433,48 @@ services:
             ('POST', '/v1/layers', None, build_expected('c', False)),
             ('POST', '/v1/layers', None, build_expected('d', True)),
         ]
+
+    def test_add_layer_keeps_unknown_fields(self, client: MockClient):
+        client.responses.append({
+            'result': True,
+            'status': 'OK',
+            'status-code': 200,
+            'type': 'sync',
+        })
+        layer = yaml.safe_load("""
+services:
+  foo:
+    override: replace
+    command: echo bar
+    foo: wl
+foos:
+  wl:
+    override: replace
+""")
+        client.add_layer('a', layer)
+        sent = client.requests[0][3]
+        assert sent is not None
+        assert yaml.safe_load(sent['layer']) == layer
+
+    def test_get_plan_keeps_unknown_fields(self, client: MockClient):
+        plan_yaml = """
+services:
+  foo:
+    command: echo bar
+    override: replace
+    foo: wl
+foos:
+  wl:
+    override: replace
+"""[1:]
+        client.responses.append({
+            'result': plan_yaml,
+            'status': 'OK',
+            'status-code': 200,
+            'type': 'sync',
+        })
+        plan = client.get_plan()
+        assert plan.to_dict() == yaml.safe_load(plan_yaml)
 
     def test_add_layer_invalid_type(self, client: MockClient):
         with pytest.raises(TypeError):
@@ -3723,6 +3964,24 @@ class BlockingMockWebsocket(MockWebsocket):
         self._peer.close()
 
 
+class UnreadMockWebsocket(MockWebsocket):
+    """Websocket mock whose send_binary() blocks once nobody reads what's sent."""
+
+    def __init__(self):
+        super().__init__()
+        self.sock, self._peer = socket.socketpair()
+
+    def send_binary(self, b: bytes):
+        assert self.sock is not None
+        self.sock.sendall(b)
+
+    def shutdown(self):
+        super().shutdown()
+        assert self.sock is not None
+        self.sock.close()
+        self._peer.close()
+
+
 class TestExec:
     def add_responses(
         self,
@@ -4657,6 +4916,311 @@ class TestExec:
         assert process._cancel_stdin is None
         assert process._cancel_reader is None
 
+    @pytest.mark.parametrize('encoding', ['utf-8', None])
+    def test_wait_output_writer_raises(
+        self, client: MockClient, monkeypatch: pytest.MonkeyPatch, encoding: str | None
+    ):
+        """An error from the stdout writer is raised by wait(), not lost in the thread.
+
+        The rest of the output must still be read, because Pebble doesn't
+        finish the exec until all of the output has been sent
+        (canonical/operator#3008).
+        """
+        thread_errors: list[threading.ExceptHookArgs] = []
+        monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
+        stdio, stderr, _ = self.add_responses(client, '123', 0)
+        stdio.receives.extend([b'foo', b'bar', '{"command":"end"}'])
+        stderr.receives.append('{"command":"end"}')
+
+        class FullDisk:
+            def write(self, s: str | bytes) -> int:
+                raise OSError(28, 'No space left on device')
+
+        stdout = typing.cast('typing.Any', FullDisk())
+        process = client.exec(['foo'], stdout=stdout, encoding=encoding)
+        with pytest.raises(OSError, match='No space left on device'):
+            process.wait()
+
+        assert stdio.receives == []
+        assert thread_errors == []
+
+    def test_wait_output_stderr_writer_raises(self, client: MockClient):
+        stdio, stderr, _ = self.add_responses(client, '123', 1)
+        stdio.receives.extend([b'out', '{"command":"end"}'])
+        stderr.receives.extend([b'err', b'more', '{"command":"end"}'])
+
+        class Closed(io.StringIO):
+            def write(self, s: str) -> int:
+                raise ValueError('I/O operation on closed file.')
+
+        process = client.exec(['foo'], stderr=Closed())
+        # The writer's error is raised rather than the ExecError for the
+        # non-zero exit code, because it's the caller's output that was lost.
+        with pytest.raises(ValueError, match='closed file'):
+            process.wait_output()
+        assert stderr.receives == []
+
+    def test_wait_output_writer_raises_on_decoder_tail(self, client: MockClient):
+        stdio, stderr, _ = self.add_responses(client, '123', 0)
+        # A truncated multi-byte character: only the final decode produces
+        # output, as a replacement character.
+        stdio.receives.extend([b'\xe2\x82', '{"command":"end"}'])
+        stderr.receives.append('{"command":"end"}')
+
+        class Closed(io.StringIO):
+            def write(self, s: str) -> int:
+                raise ValueError('I/O operation on closed file.')
+
+        process = client.exec(['foo'], stdout=Closed())
+        with pytest.raises(ValueError, match='closed file'):
+            process.wait()
+
+    def test_wait_writer_raises_twice(self, client: MockClient):
+        stdio, stderr, _ = self.add_responses(client, '123', 0)
+        change = build_mock_change_dict('123')
+        assert 'tasks' in change and change['tasks'] is not None
+        change['tasks'][0]['data'] = {'exit-code': 0}
+        client.responses.append({'result': change})
+        stdio.receives.extend([b'foo', '{"command":"end"}'])
+        stderr.receives.append('{"command":"end"}')
+
+        class FullDisk(io.BytesIO):
+            def write(self, b: typing.Any) -> int:
+                raise OSError(28, 'No space left on device')
+
+        process = client.exec(['foo'], stdout=FullDisk(), encoding=None)
+        with pytest.raises(OSError):
+            process.wait()
+        with pytest.raises(OSError):
+            process.wait()
+
+    def test_wait_change_error_wins_over_writer_error(self, client: MockClient):
+        stdio, stderr, _ = self.add_responses(client, '123', 0, change_err='change error!')
+        stdio.receives.extend([b'foo', '{"command":"end"}'])
+        stderr.receives.append('{"command":"end"}')
+
+        class FullDisk(io.BytesIO):
+            def write(self, b: typing.Any) -> int:
+                raise OSError(28, 'No space left on device')
+
+        process = client.exec(['foo'], stdout=FullDisk(), encoding=None)
+        with pytest.raises(pebble.ChangeError) as excinfo:
+            process.wait()
+        assert isinstance(excinfo.value.__cause__, OSError)
+
+    def test_wait_timeout_keeps_writer_error(self, client: MockClient, time: MockTime):
+        stdio, _, _ = self.add_blocking_responses(client, '123')
+        written = threading.Event()
+
+        def timeout_response():
+            assert written.wait(timeout=5)
+            time.sleep(3)  # simulate passing of time due to wait_change call
+            raise pebble.APIError({}, 504, 'Gateway Timeout', 'timed out')
+
+        client.responses.append(timeout_response)
+
+        class FullDisk(io.BytesIO):
+            def write(self, b: typing.Any) -> int:
+                written.set()
+                raise OSError(28, 'No space left on device')
+
+        process = client.exec(['foo'], stdout=FullDisk(), encoding=None, timeout=1)
+        stdio._peer.sendall(b'foo')
+        with pytest.raises(pebble.TimeoutError) as excinfo:
+            process.wait()
+        assert isinstance(excinfo.value.__cause__, OSError)
+
+    def test_wait_stdin_read_blocks(self, client: MockClient, caplog: pytest.LogCaptureFixture):
+        stdio, stderr, _ = self.add_responses(client, '123', 0)
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+        release = threading.Event()
+
+        class Blocked:
+            def read(self, n: int = -1) -> bytes:
+                release.wait()
+                return b''
+
+        process = client.exec(['true'], stdin=typing.cast('typing.Any', Blocked()), encoding=None)
+        thread = process._stdin_thread
+        assert thread is not None
+        joins: list[int] = []
+
+        def join(timeout: float | None = None) -> None:
+            joins.append(stdio.shutdown_calls)
+            threading.Thread.join(thread, timeout=0.01)
+
+        thread.join = join
+        try:
+            with caplog.at_level('WARNING', logger='ops.pebble'):
+                process.wait()
+            assert 'stdin thread did not finish' in caplog.text
+            # One join, after the websocket was closed.
+            assert joins == [1]
+        finally:
+            release.set()
+        threading.Thread.join(thread, timeout=5)
+        assert not thread.is_alive()
+
+    @pytest.mark.parametrize('stdin_kind', ['encode', 'encode_file', 'read', 'read_os', 'select'])
+    @pytest.mark.parametrize('method', ['wait', 'wait_output'])
+    def test_wait_stdin_raises(
+        self,
+        client: MockClient,
+        monkeypatch: pytest.MonkeyPatch,
+        stdin_kind: str,
+        method: str,
+    ):
+        """An error from reading stdin is raised by wait(), and the input is still ended.
+
+        Without the end of the input, a command that reads all of it never
+        finishes (canonical/operator#3062).
+        """
+        thread_errors: list[threading.ExceptHookArgs] = []
+        monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
+        # The exit code of a process killed with SIGKILL.
+        stdio, stderr, control = self.add_responses(client, '123', 137)
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+
+        class ReadRaises(io.BytesIO):
+            def __init__(self, error: Exception):
+                super().__init__()
+                self.error = error
+
+            def read(self, size: int | None = -1) -> bytes:
+                raise self.error
+
+        class ClosedAfterExec(io.BytesIO):
+            # The file has a descriptor when exec() checks for one, and is
+            # closed by the time the stdin thread selects on it.
+            def __init__(self, fd: int):
+                super().__init__()
+                self.fds = [fd]
+
+            def fileno(self) -> int:
+                if self.fds:
+                    return self.fds.pop()
+                raise ValueError('I/O operation on closed file.')
+
+        with tempfile.TemporaryFile('w+', encoding='utf-8') as f:
+            f.write('héllo')
+            f.seek(0)
+            stdin, encoding, expected = {
+                'encode': (io.StringIO('héllo'), 'ascii', UnicodeEncodeError),
+                'encode_file': (f, 'ascii', UnicodeEncodeError),
+                'read': (ReadRaises(ValueError('closed file')), None, ValueError),
+                'read_os': (ReadRaises(OSError(5, 'Input/output error')), None, OSError),
+                'select': (ClosedAfterExec(f.fileno()), None, ValueError),
+            }[stdin_kind]
+            process = client.exec(
+                ['cat'], stdin=typing.cast('typing.Any', stdin), encoding=encoding
+            )
+            with pytest.raises(expected):
+                getattr(process, method)()
+
+        assert control.sends == [('TXT', '{"command": "signal", "signal": {"name": "SIGKILL"}}')]
+        assert stdio.sends[-1] == ('TXT', '{"command":"end"}')
+        assert thread_errors == []
+
+    def test_wait_stdin_error_after_exit(
+        self, client: MockClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        """An error from input that a process which finished by itself never read isn't raised."""
+        thread_errors: list[threading.ExceptHookArgs] = []
+        monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
+        # The process exits normally, so the kill sent after the error came too late.
+        stdio, stderr, control = self.add_responses(client, '123', 0)
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+
+        process = client.exec(['head', '-c', '10'], stdin=io.StringIO('é'), encoding='ascii')
+        process.wait()
+
+        assert control.sends == [('TXT', '{"command": "signal", "signal": {"name": "SIGKILL"}}')]
+        assert stdio.sends[-1] == ('TXT', '{"command":"end"}')
+        assert thread_errors == []
+
+    def test_wait_stdin_error_change_err(self, client: MockClient):
+        self.add_responses(client, '123', -1, change_err='timed out')
+
+        process = client.exec(['cat'], stdin=io.StringIO('é'), encoding='ascii')
+        with pytest.raises(pebble.ChangeError) as excinfo:
+            process.wait()
+        assert isinstance(excinfo.value.__cause__, UnicodeEncodeError)
+
+    def test_wait_stdin_error_ends_input_after_finish(
+        self, client: MockClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        """After a stdin error, the input is only ended once the killed process has finished."""
+        stdio, _, control = self.add_responses(client, '123', 137)
+        events: list[str] = []
+        killed = threading.Event()
+
+        def kill(msg: str):
+            events.append('kill')
+            killed.set()
+
+        def end(msg: str):
+            events.append('end')
+
+        wait_change = client.wait_change
+
+        def record_wait_change(*args: typing.Any, **kwargs: typing.Any) -> pebble.Change:
+            change = wait_change(*args, **kwargs)
+            events.append('finished')
+            return change
+
+        monkeypatch.setattr(pebble, '_END_AFTER_KILL_TIMEOUT', 30)
+        monkeypatch.setattr(control, 'send', kill)
+        monkeypatch.setattr(stdio, 'send', end)
+        monkeypatch.setattr(client, 'wait_change', record_wait_change)
+
+        process = client.exec(['cat'], stdin=io.StringIO('é'), encoding='ascii')
+        assert killed.wait(5)
+        with pytest.raises(UnicodeEncodeError):
+            process.wait()
+        assert events == ['kill', 'finished', 'end']
+
+    @pytest.mark.parametrize('stdin_kind', ['bytes', 'file'])
+    @pytest.mark.parametrize('method', ['wait', 'wait_output'])
+    def test_wait_stdin_not_read(
+        self,
+        client: MockClient,
+        monkeypatch: pytest.MonkeyPatch,
+        stdin_kind: str,
+        method: str,
+    ):
+        """wait() returns if the process exits without reading all of its stdin.
+
+        Pebble stops reading the stdin websocket once the process has exited,
+        so the stdin thread blocks sending once the socket buffers are full
+        (canonical/operator#3006). A file has a fileno, so it also has a
+        cancel pipe, which doesn't help a thread blocked sending.
+        """
+        thread_errors: list[threading.ExceptHookArgs] = []
+        monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
+
+        _, stderr, _ = self.add_responses(client, '123', 2)
+        stdio = UnreadMockWebsocket()
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+        client.websockets['T123', 'stdio'] = stdio
+
+        with tempfile.TemporaryFile() as f:
+            data = b'x' * 10_000_000
+            if stdin_kind == 'file':
+                f.write(data)
+                f.seek(0)
+            stdin = f if stdin_kind == 'file' else data
+            process = client.exec(['tar', 'x'], stdin=stdin, encoding=None)
+            with pytest.raises(pebble.ExecError):
+                getattr(process, method)()
+
+        assert process._stdin_thread is not None
+        assert not process._stdin_thread.is_alive()
+        assert thread_errors == []
+
     def test_io_threads_are_daemon(self, client: MockClient):
         stdio, stderr, _ = self.add_responses(client, '123', 0)
         stdio.receives.append('{"command":"end"}')
@@ -4759,6 +5323,16 @@ class TestExec:
             'utf-8',
         )  # Must return cleanly rather than raise.
 
+    def test_reader_to_websocket_raises_without_errors_list(self):
+        ws = MockWebsocket()
+        reader = io.StringIO('héllo')
+        with pytest.raises(UnicodeEncodeError):
+            pebble._reader_to_websocket(
+                typing.cast('pebble._WebsocketReader', reader),
+                typing.cast('pebble._WebSocket', ws),
+                'ascii',
+            )
+
 
 class TestIdentity:
     def test_local_identity_from_dict(self):
@@ -4830,3 +5404,83 @@ class TestIdentity:
     def test_no_identity(self):
         with pytest.raises(ValueError):
             pebble.Identity(access=pebble.IdentityAccess.ADMIN)
+
+
+@pytest.mark.parametrize(
+    ('cls', 'args', 'fields'),
+    [
+        (pebble.Service, ('svc',), pebble.Service._FIELDS),
+        (pebble.Check, ('chk',), pebble.Check._FIELDS),
+        (pebble.LogTarget, ('tgt',), pebble.LogTarget._FIELDS),
+        (pebble.Layer, (), pebble.Layer._FIELDS),
+    ],
+)
+def test_modelled_fields_match_the_attributes(
+    cls: typing.Any, args: tuple[str, ...], fields: typing.Any
+):
+    # A field that a class models but that is missing from its field set would
+    # be kept as unknown, and to_dict() would write that copy back over any
+    # change made to the attribute.
+    obj: object = cls(*args, {})
+    attributes = {key.replace('_', '-') for key in vars(obj) if not key.startswith('_')}
+    attributes.discard('name')
+    assert attributes == set(fields)
+
+
+@pytest.mark.parametrize(
+    ('cls', 'raw'),
+    [
+        (
+            pebble.Service,
+            {
+                'summary': 's',
+                'description': 'd',
+                'startup': 'enabled',
+                'override': 'replace',
+                'command': 'echo',
+                'after': ['a'],
+                'before': ['b'],
+                'requires': ['r'],
+                'environment': {'K': 'V'},
+                'user': 'u',
+                'user-id': 1,
+                'group': 'g',
+                'group-id': 2,
+                'working-dir': '/w',
+                'on-success': 'restart',
+                'on-failure': 'restart',
+                'on-check-failure': {'chk': 'restart'},
+                'backoff-delay': '1s',
+                'backoff-factor': 2.0,
+                'backoff-limit': '10s',
+                'kill-delay': '5s',
+            },
+        ),
+        (
+            pebble.Check,
+            {
+                'override': 'replace',
+                'level': 'alive',
+                'startup': 'enabled',
+                'period': '10s',
+                'timeout': '3s',
+                'threshold': 3,
+                'exec': {'command': 'true'},
+            },
+        ),
+        (
+            pebble.LogTarget,
+            {
+                'override': 'replace',
+                'type': 'loki',
+                'location': 'https://example.com',
+                'services': ['all'],
+                'labels': {'k': 'v'},
+            },
+        ),
+    ],
+)
+def test_every_modelled_field_round_trips_as_known(cls: typing.Any, raw: dict[str, typing.Any]):
+    obj = cls('x', raw)
+    assert obj._unknown_fields == {}
+    assert obj.to_dict() == raw

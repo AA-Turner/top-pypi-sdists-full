@@ -11,8 +11,8 @@ T = TypeVar("T", bound="AdsTrackingCheckByAction")
 
 @_attrs_define
 class AdsTrackingCheckByAction:
-    """What the network credited per compared action. On ChatGPT Ads (za-320) with no action chosen the one key is
-    `all_goals` (every goal conversion of the account); otherwise the keys are the chosen conversion event setting ids.
+    """What the network credited per compared action. On ChatGPT Ads with no action chosen the one key is `all_goals`
+    (every goal conversion of the account); otherwise the keys are the chosen conversion event setting ids.
 
     """
 

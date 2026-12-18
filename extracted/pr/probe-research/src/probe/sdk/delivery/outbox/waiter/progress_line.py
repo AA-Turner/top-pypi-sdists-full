@@ -49,6 +49,28 @@ class ProgressLine:
         return "; ".join(parts)
 
 
+def render_clock(since) -> str | None:
+    """``since`` (epoch seconds) as local `HH:MM`, or None when it is not a time."""
+    try:
+        return time.strftime("%H:%M", time.localtime(since)) if isinstance(since, (int, float)) else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def render_stuck_line(run_ref: str, stuck: dict) -> str:
+    """The one line a waiting `finish()` prints when the service says the run's drain started but has not begun
+    sending (`outbox.drain`'s `stuck`, G1b): why, since when (local time), and that it goes on by itself."""
+    from probe.foundation.service_api.vocabularies import StallCause
+
+    at = render_clock(stuck.get("since"))
+    if stuck.get("cause") == StallCause.HOME_FROZEN:
+        why = "the home folder Probe runs from has not answered" + (f" since {at}" if at else "")
+    else:
+        why = "Probe's uploader started" + (f" at {at}" if at else "") + " but has not begun sending"
+    return (f"probe: run {run_ref}: its results are waiting to send: {why}; "
+            "Probe sends them by itself once it moves (Ctrl-C to stop waiting: they stay queued)")
+
+
 def _size(n: int) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":

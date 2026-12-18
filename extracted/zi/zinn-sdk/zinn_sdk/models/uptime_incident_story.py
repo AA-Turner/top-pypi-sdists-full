@@ -18,8 +18,8 @@ T = TypeVar("T", bound="UptimeIncidentStory")
 
 @_attrs_define
 class UptimeIncidentStory:
-    """P7-259: the plain account of this outage, built only from recorded facts. Each step is `{code, at, params}`; the
-    client renders the sentence for `code` in the customer's language. No supplier is ever named (vantages are a count).
+    """The plain account of this outage, built only from recorded facts. Each step is `{code, at, params}`; the client
+    renders the sentence for `code` in the customer's language. No supplier is ever named (vantages are a count).
 
         Attributes:
             incident_id (UUID):

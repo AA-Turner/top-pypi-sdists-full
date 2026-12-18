@@ -22,7 +22,7 @@ T = TypeVar("T", bound="BillingProfile")
 @_attrs_define
 class BillingProfile:
     """The organization's one "Bill to" block — what renders on its next invoice. Org-scoped. `vat_status` is read-only
-    (the validate-not-trust flow, §2.3, owns it).
+    (the validate-not-trust flow, owns it).
 
         Attributes:
             org_id (UUID):

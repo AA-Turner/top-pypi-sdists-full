@@ -38,6 +38,11 @@ A revision a check's correction replaced without review (``wrong="correct"``, or
 application's rule) is withheld the same way, with the entry's corrected text in its place
 (:data:`KNOWLEDGE_CORRECTED_INFIX`), while that correction is the current revision.
 
+With ``KnowledgeChecks(ask_wait=...)`` a revision a person is being asked about (an open
+``recheck_cannot_tell`` flag, within its window) is withheld whatever ``unchecked`` says,
+its line (:data:`KNOWLEDGE_REVIEW_PREFIX`) giving the review the model may pass to the wait
+tool (``cayu.knowledge._review_wait``).
+
 A reader can also mark the revisions that say nothing they rest on
 (:data:`KNOWLEDGE_UNRECHECKABLE_NOTE`), off by default: the tools' and recall's
 ``mark_unrecheckable`` option, through :meth:`KnowledgeUseNotes.marking_unrecheckable` or
@@ -56,8 +61,13 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
-from cayu.knowledge._cannot_tell_flags import RECHECK_CANNOT_TELL_REASON
+from cayu.knowledge._cannot_tell_flags import RECHECK_CANNOT_TELL_REASON, reviewable
 from cayu.knowledge._flag_views import PERSON_CONFIRMED_REASON
+from cayu.knowledge._review_wait import (
+    KNOWLEDGE_REVIEW_PREFIX,
+    MAX_KNOWLEDGE_REVIEW_LINE_BYTES,
+    awaiting_review,
+)
 from cayu.knowledge.checks import (
     DEFAULT_KNOWLEDGE_CHECK_FLAG_TITLE,
     MAX_KNOWLEDGE_CHECKS_PER_USE,
@@ -232,6 +242,8 @@ def is_knowledge_check_line(line: object) -> bool:
 
     if line in KNOWLEDGE_CHECK_LINES:
         return True
+    if type(line) is str and line.startswith(KNOWLEDGE_REVIEW_PREFIX):
+        return len(line.encode("utf-8")) <= MAX_KNOWLEDGE_REVIEW_LINE_BYTES
     return (
         type(line) is str
         and line.startswith(KNOWLEDGE_WRONG_PREFIX)
@@ -252,6 +264,9 @@ class KnowledgeUseNotes:
     that are withheld for it, each also in ``withheld``, with what stands in for the text;
     its line takes the place of the withheld one. ``rechecking`` holds the revisions
     shown while a check of them runs on in the background.
+    ``awaiting`` holds the revisions withheld while a person is asked about them, each
+    also in ``withheld``, with the review for the wait tool; its line takes the place of
+    the withheld one.
 
     A revision shows at most one of these marks: withheld, then not checked, then being
     rechecked, then not recheckable. Both of the last two tell the model to rely on it with care; "Not
@@ -272,6 +287,9 @@ class KnowledgeUseNotes:
     wrong: Mapping[KnowledgeRevisionRef, KnowledgeWrongNote] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    awaiting: Mapping[KnowledgeRevisionRef, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
     #: Withheld revisions are shown without their text but also without the line that
     #: says so: the last resort when even that line doesn't fit a budget.
     quiet: bool = False
@@ -290,6 +308,8 @@ class KnowledgeUseNotes:
             return []
         if ref in self.wrong:
             return [self.wrong[ref].line(redact)]
+        if ref in self.awaiting:
+            return [KNOWLEDGE_REVIEW_PREFIX + self.awaiting[ref]]
         if ref in self.withheld:
             return [KNOWLEDGE_WITHHELD_LINE]
         if ref in self.unchecked:
@@ -345,6 +365,9 @@ class KnowledgeUseNotes:
             unrecheckable=self.unrecheckable & shown,
             rechecking=self.rechecking & shown,
             wrong=MappingProxyType({ref: note for ref, note in self.wrong.items() if ref in shown}),
+            awaiting=MappingProxyType(
+                {ref: review for ref, review in self.awaiting.items() if ref in shown}
+            ),
             quiet=self.quiet,
         )
 
@@ -374,7 +397,9 @@ class KnowledgeUseNotes:
         if not self.withheld:
             return NO_KNOWLEDGE_USE_NOTES
         # A correction stays with its withheld revision: it is the knowledge, not a mark.
-        return KnowledgeUseNotes(withheld=self.withheld, wrong=self.wrong, quiet=quiet)
+        return KnowledgeUseNotes(
+            withheld=self.withheld, wrong=self.wrong, awaiting=self.awaiting, quiet=quiet
+        )
 
     @property
     def note(self) -> str | None:
@@ -470,6 +495,12 @@ async def knowledge_use_notes(
     # With checks registered but off at use, no check runs, but what they recorded (a
     # wrong verdict withheld, or replaced by its proposed correction) is still read.
     if binding is None or knowledge is None or not binding.checks.checks or not wanted:
+        asking = None if binding is None or binding.checks.ask_wait is None else binding.notices
+        if asking is not None and wanted:
+            assert binding is not None
+            return await _asked_without_checks(
+                binding, asking, wanted, flags, timeout_seconds, reader_scope, knowledge
+            )
         if flags is None or not wanted:
             return NO_KNOWLEDGE_USE_NOTES
         found = await _open_flags(flags, wanted, timeout_seconds)
@@ -553,7 +584,7 @@ async def knowledge_use_notes(
     unchecked = frozenset(verdicts.unchecked)
     reader = _ReaderScope(reader_scope, knowledge, timeout_seconds)
     wrong = await _wrong_notes(binding, verdicts, knowledge, timeout_seconds, wanted, reader)
-    return KnowledgeUseNotes(
+    notes = KnowledgeUseNotes(
         flags=MappingProxyType(
             await _for_reader(_shown(shown), reader, binding.checks.agent_reasons())
         ),
@@ -563,6 +594,115 @@ async def knowledge_use_notes(
         rechecking=frozenset(verdicts.rechecking) if display == "mark" else frozenset(),
         withheld=(unchecked if display == "withhold" else frozenset()) | frozenset(wrong),
         wrong=MappingProxyType(wrong),
+    )
+    asked = [verdicts.existing or {}, verdicts.asked]
+    return await _awaiting(
+        notes,
+        binding,
+        [*asked, await _asked_since(binding, verdicts, asked, timeout_seconds)],
+        knowledge,
+        timeout_seconds,
+    )
+
+
+async def _asked_since(
+    binding: KnowledgeCheckBinding,
+    verdicts: KnowledgeAtUseVerdicts,
+    asked: Iterable[Mapping[KnowledgeRevisionRef, Iterable[KnowledgeFlag]]],
+    timeout_seconds: float,
+) -> Mapping[KnowledgeRevisionRef, Iterable[KnowledgeFlag]]:
+    """With ``ask_wait``, the flags read again, once the checks are done, on the revisions
+    no check judged in this use and not known to be asked about: another use may have
+    asked since this one read its flags (and held the recheck it would have run here).
+    A revision this use judged is shown on its judgement."""
+
+    if binding.checks.ask_wait is None or binding.notices is None:
+        return {}
+    known = {ref for source in asked for ref, listed in source.items() if _asking(listed)}
+    unsure = [ref for ref in verdicts.unchecked if ref not in known]
+    if not unsure:
+        return {}
+    return await _open_flags(binding.notices, unsure, timeout_seconds) or {}
+
+
+def _asking(flags: Iterable[KnowledgeFlag]) -> bool:
+    return any(f.reason == RECHECK_CANNOT_TELL_REASON and f.status == "open" for f in flags)
+
+
+async def _asked_without_checks(
+    binding: KnowledgeCheckBinding,
+    asking: NoticeStore,
+    wanted: list[KnowledgeRevisionRef],
+    flags: NoticeStore | None,
+    timeout_seconds: float,
+    reader_scope: KnowledgeAccessScope | None,
+    knowledge: object | None,
+) -> KnowledgeUseNotes:
+    """A use that runs no check, with ``ask_wait``: the checks' own store says who is
+    asked, read beside the flags shown (once when they are the same store)."""
+
+    if flags is None or flags is asking:
+        asked = found = await _open_flags(asking, wanted, timeout_seconds)
+    else:
+        asked, found = await asyncio.gather(
+            _open_flags(asking, wanted, timeout_seconds),
+            _open_flags(flags, wanted, timeout_seconds),
+        )
+    if flags is None:
+        notes = NO_KNOWLEDGE_USE_NOTES
+    elif found is None:
+        notes = KnowledgeUseNotes(flags_unavailable=True)
+    else:
+        reader = _ReaderScope(reader_scope, knowledge, timeout_seconds)
+        shown = await _for_reader(_shown(found), reader, binding.checks.agent_reasons())
+        notes = KnowledgeUseNotes(flags=MappingProxyType(shown))
+    return await _awaiting(notes, binding, [asked or {}], knowledge, timeout_seconds)
+
+
+async def _awaiting(
+    notes: KnowledgeUseNotes,
+    binding: KnowledgeCheckBinding,
+    flags: list[Mapping[KnowledgeRevisionRef, Iterable[KnowledgeFlag]]],
+    knowledge: Any,
+    timeout_seconds: float,
+) -> KnowledgeUseNotes:
+    """A flag read before the checks ran may refer to a revision since replaced."""
+    if binding.checks.ask_wait is None:
+        return notes
+    awaiting = awaiting_review(binding.checks, flags)
+    if not awaiting:
+        return notes
+    if knowledge is None:
+        # With checks switched off the caller may supply only the notice store.
+        # Its earlier list may have been settled while we prepared the display.
+        assert binding.notices is not None
+        latest = await _open_flags(binding.notices, list(awaiting), timeout_seconds)
+        if latest is None:
+            return replace(notes, withheld=notes.withheld | frozenset(awaiting))
+        awaiting = awaiting_review(binding.checks, [latest])
+    else:
+        limit = asyncio.Semaphore(binding.checks.max_concurrency)
+
+        async def verify(ref: KnowledgeRevisionRef) -> bool:
+            async with limit:
+                return reviewable(await knowledge.get_entry(ref.entry_id), ref)
+
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                valid = await asyncio.gather(*(verify(ref) for ref in awaiting))
+        except Exception as error:
+            _LOG.warning("Could not verify current knowledge for review: %s", type(error).__name__)
+            return replace(notes, withheld=notes.withheld | frozenset(awaiting))
+        awaiting = {ref: awaiting[ref] for ref, ok in zip(awaiting, valid, strict=True) if ok}
+    if not awaiting:
+        return notes
+    held = frozenset(awaiting)
+    return replace(
+        notes,
+        unchecked=notes.unchecked - held,
+        rechecking=notes.rechecking - held,
+        withheld=notes.withheld | held,
+        awaiting=MappingProxyType(awaiting),
     )
 
 
@@ -803,6 +943,7 @@ __all__ = [
     "KNOWLEDGE_FLAG_NOTE",
     "KNOWLEDGE_RECHECKING_LINE",
     "KNOWLEDGE_RECHECKING_NOTE",
+    "KNOWLEDGE_REVIEW_PREFIX",
     "KNOWLEDGE_UNCHECKED_LINE",
     "KNOWLEDGE_UNCHECKED_NOTE",
     "KNOWLEDGE_UNRECHECKABLE_NOTE",

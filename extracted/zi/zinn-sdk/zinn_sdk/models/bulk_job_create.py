@@ -63,37 +63,37 @@ class BulkJobCreate:
             update-policy service `PUT /v1/sites/{id}/wordpress/update-policy` uses, so the bulk path stores, applies and
             re-reads exactly like one site at a time.
 
-            `hardening_apply` (P3-073) applies the Security card's one-click measures on every selected WordPress site
-            through the same service `POST /v1/sites/{siteId}/wordpress/hardening-batch` uses: it reads each site first,
-            applies only what the site still lacks (optionally narrowed to `params.measures`) and records what each measure
-            overwrote, so `hardening_revert` puts back exactly that and undoes only measures applied from this panel. Both
-            need `sites.panel_access`, run on our own fleet only (`unsupported_platform` elsewhere) and always ask for the
-            typed confirmation. The preview rows carry the score kept from each site's last Security read: `current` `X/Y`
-            and `will_be` `(X+fixable)/Y` (`unknown` when never read), and for revert the count of measures applied from
-            this panel and `0`.
+            `hardening_apply` applies the Security card's one-click measures on every selected WordPress site through the
+            same service `POST /v1/sites/{siteId}/wordpress/hardening-batch` uses: it reads each site first, applies only
+            what the site still lacks (optionally narrowed to `params.measures`) and records what each measure overwrote, so
+            `hardening_revert` puts back exactly that and undoes only measures applied from this panel. Both need
+            `sites.panel_access`, run on our own fleet only (`unsupported_platform` elsewhere) and always ask for the typed
+            confirmation. The preview rows carry the score kept from each site's last Security read: `current` `X/Y` and
+            `will_be` `(X+fixable)/Y` (`unknown` when never read), and for revert the count of measures applied from this
+            panel and `0`.
 
             **Site actions (V1 parity, row 122) work on every product line, not only WordPress.** Each is the per-site
             control the customer already has, run over a selection by this same durable job, and each demands exactly the
             permission(s) its single-site endpoint demands — `country_lock` needs both `hosting.cdn.manage` and
             `sites.panel_access`, as `SiteGeoRestrictionView` does. `site_delete` schedules deletion with the normal grace
             period (cancellable from the deleted-sites list) and always requires the typed confirmation; so do
-            `country_lock` and `malware_clean`. `site_keep` (P3-147) cancels each site's scheduled deletion, exactly as
-            `DELETE /v1/sites/{siteId}/deletion` does (same `sites.delete` key, no typed confirmation): a stopped delete job
-            is undone in one go, and a site with no deletion scheduled is already kept (`not_scheduled`, a final answer that
-            is not retried). `php_version` switches PHP sites to one of the line's allowed versions (`not_php` otherwise; a
+            `country_lock` and `malware_clean`. `site_keep` cancels each site's scheduled deletion, exactly as `DELETE
+            /v1/sites/{siteId}/deletion` does (same `sites.delete` key, no typed confirmation): a stopped delete job is
+            undone in one go, and a site with no deletion scheduled is already kept (`not_scheduled`, a final answer that is
+            not retried). `php_version` switches PHP sites to one of the line's allowed versions (`not_php` otherwise; a
             site whose line does not offer the chosen version is `php_not_offered` at preview and is never enrolled, unless
             it already runs that version); `force_https` and `canonical_www` set the canonical-host plan; `cdn_purge` clears
-            the CDN cache (`no_cdn` when the site has none); `clear_ip_blocks` (P3-149) removes every blocked IP address
-            from each site, needs `sites.restart` and always asks for the typed confirmation; `malware_scan` queues a scan
-            and `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held).
+            the CDN cache (`no_cdn` when the site has none); `clear_ip_blocks` removes every blocked IP address from each
+            site, needs `sites.restart` and always asks for the typed confirmation; `malware_scan` queues a scan and
+            `malware_clean` a clean (`needs_addon` when the cleaner add-on is not held).
 
-            `cdn_move` and `dns_move` (P6e-021) start the same move the site's CDN tab (`POST /v1/sites/{siteId}/cdn/swap`)
-            and DNS tab (`POST /v1/sites/{siteId}/dns/move`) start, through the same guards. `cdn_move` takes
-            `params.to_kind` `platform` (optionally `params.to_vendor`, one pool network) or `own` with
-            `params.to_account_id`, plus `params.footprint_acknowledged`; `passthrough` is not offered in bulk because its
-            target differs per site. `dns_move` takes `params.to_vendor`, a free provider only (a paid provider needs its
-            purchase). An item succeeds when the move has started; a site already there is `already_set`; any refusal of the
-            single-site door is `refused` with its sentence. Example: plugin_install.
+            `cdn_move` and `dns_move` start the same move the site's CDN tab (`POST /v1/sites/{siteId}/cdn/swap`) and DNS
+            tab (`POST /v1/sites/{siteId}/dns/move`) start, through the same guards. `cdn_move` takes `params.to_kind`
+            `platform` (optionally `params.to_vendor`, one pool network) or `own` with `params.to_account_id`, plus
+            `params.footprint_acknowledged`; `passthrough` is not offered in bulk because its target differs per site.
+            `dns_move` takes `params.to_vendor`, a free provider only (a paid provider needs its purchase). An item succeeds
+            when the move has started; a site already there is `already_set`; any refusal of the single-site door is
+            `refused` with its sentence. Example: plugin_install.
         selector (BulkSelector): Which sites a job targets.
 
             ⛔ There is no `all`. A job belongs to exactly one organization and `all` would span every tenant on the
@@ -136,9 +136,9 @@ class BulkJobCreate:
             will act on, so a selection that changed since the preview asks for the new phrase (`422` naming it). Example:
             DELETE 2 SITES.
         note (str | Unset): Free text kept with the job, for whoever reads the report later.
-        run_at (datetime.datetime | Unset): Start later (P3-163). The sites are chosen and planned when the job is
-            accepted (status `pending`); a Celery beat sweep starts it once this time has passed. Between one minute and
-            ninety days from now, otherwise `422`. Omit to start at once.
+        run_at (datetime.datetime | Unset): Start later. The sites are chosen and planned when the job is accepted
+            (status `pending`); a Celery beat sweep starts it once this time has passed. Between one minute and ninety days
+            from now, otherwise `422`. Omit to start at once.
     """
 
     operation: BulkOperation

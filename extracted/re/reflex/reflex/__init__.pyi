@@ -222,6 +222,7 @@ from .style import Style, toggle_color_mode
 from .utils.imports import ImportDict, ImportVar
 from .utils.misc import run_in_thread
 from .utils.serializers import serializer
+from .utils.token_manager import get_token_manager
 from .vars import EMPTY_VAR_INT, EMPTY_VAR_STR, Field, RestProp, Var, field
 
 __all__ = [
@@ -331,6 +332,7 @@ __all__ = [
     "form",
     "fragment",
     "get_state",
+    "get_token_manager",
     "get_upload_dir",
     "get_upload_url",
     "grid",

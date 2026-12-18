@@ -13,6 +13,9 @@ PROGRESS_EVERY_SECONDS = 5.0
 #: With no limit of the caller's (plan D1 = A): the wait stops once the server stored nothing for this long, or
 #: the run could not be read for this long. Apply retries a busy store every 30 s: this is four missed retries.
 STALL_SECONDS = 120.0
+#: The server's refusal kind for a write a newer attempt superseded (`RefusalKind.STALE_WRITER`).
+_STALE_WRITER = "stale_writer"
+
 #: Why the server holds a run's accepted data back (`ingest.waiting_reason`), as the wait line says it. A value
 #: not listed (a newer server's) is shown as is.
 WAITING_REASONS = {
@@ -167,11 +170,14 @@ def _get_ingest(row: Any) -> dict | None:
 
 
 def _is_this_attempt(refusal: Any, write_epoch: int | None) -> bool:
-    """A refusal of this attempt's writes: its epoch, or one the batch did not name."""
+    """A refusal of this attempt's writes: its epoch, or one the batch did not name. A handle with no epoch sends
+    writes no fence refuses, so a stale writer's refusal is another attempt's (the server counts those since N20)."""
     if not isinstance(refusal, dict):
         return False
     epoch = refusal.get("write_epoch")
-    return write_epoch is None or epoch is None or epoch == write_epoch
+    if write_epoch is None:
+        return refusal.get("kind") != _STALE_WRITER
+    return epoch is None or epoch == write_epoch
 
 
 def describe_storing(ingest: dict, now: datetime | None = None) -> str:

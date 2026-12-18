@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+from typing import Any
+from urllib.parse import urlsplit
+
+from bitfab.browserbase_cdp import (
+    BrowserTarget,
+    BrowserTargets,
+    CdpConnection,
+    CdpError,
+    Commands,
+)
+from bitfab.browserbase_recorder import read_page, run_beside_page
+from bitfab.browserbase_web_data import (
+    MAX_LISTED_REQUESTS,
+    RECORDED_TYPES,
+    RecordedResponses,
+    Redact,
+    body_hash,
+    is_web_address,
+    restore_fields_script,
+    same_page,
+    unpack,
+    without_fragment,
+)
+
+LOAD_SECONDS = 20.0
+QUIET_SECONDS = 0.5
+MAX_QUIET_WAIT_SECONDS = 5.0
+_NO_SOCKETS_SCRIPT = """(() => {
+  const refused = (name) => class {
+    constructor() { throw new DOMException(name + " is off in a Bitfab replay", "NetworkError") }
+  }
+  for (const name of ["WebTransport", "RTCPeerConnection", "webkitRTCPeerConnection"]) {
+    if (name in globalThis) globalThis[name] = refused(name)
+  }
+  Object.defineProperty(Navigator.prototype, "onLine", { get: () => true, configurable: true })
+})()"""
+
+
+class ReplayBrowser:
+    def __init__(self, web_data: dict[str, Any], redact: Redact | None = None) -> None:
+        self._redact = redact
+        self._web_data = web_data
+        self._page: dict[str, Any] = web_data.get("page") or {}
+        self._responses = RecordedResponses(web_data.get("responses") or [])
+        self._connection: CdpConnection | None = None
+        self._targets = BrowserTargets(self._commands)
+        self._loaded = asyncio.Event()
+        self._last_request = 0.0
+        self._serves_snapshot = False
+        self.unrecorded: list[dict[str, str]] = []
+        self.unrecorded_count = 0
+        self.started_from = "blank"
+
+    def _commands(self, target: BrowserTarget) -> Commands:
+        commands: Commands = [
+            ("Fetch.enable", {"patterns": [{"urlPattern": "*"}]}),
+            ("Network.enable", {}),
+            ("Network.setBypassServiceWorker", {"bypass": True}),
+            (
+                "Network.emulateNetworkConditions",
+                {
+                    "offline": True,
+                    "latency": 0,
+                    "downloadThroughput": -1,
+                    "uploadThroughput": -1,
+                },
+            ),
+        ]
+        if target.type in ("page", "iframe"):
+            commands += [
+                ("Page.enable", {}),
+                (
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    {"source": _NO_SOCKETS_SCRIPT},
+                ),
+            ]
+        return commands
+
+    async def open(self, url: str) -> None:
+        self._connection = await CdpConnection.open(url, self._on_event)
+        await self._targets.start(self._connection)
+        if not self._targets.pages():
+            await self._connection.send("Target.createTarget", {"url": "about:blank"})
+            await self._targets.prepared()
+        await self._restore_page(self._targets.pages()[0])
+        self._responses.step_running = True
+        self.unrecorded.clear()
+        self.unrecorded_count = 0
+
+    async def close(self) -> None:
+        if self._connection is not None:
+            await self._connection.close()
+
+    async def _restore_page(self, target: BrowserTarget) -> None:
+        starts_from = self._web_data.get("startsFrom")
+        if starts_from == "missing":
+            raise RuntimeError(
+                "This step's page was not recorded (it was too large, or the "
+                "browser closed before Bitfab could read it), so the step cannot "
+                "be replayed."
+            )
+        if starts_from not in ("load", "snapshot"):
+            return
+        if starts_from == "load":
+            await self._go_to(target, self._page["documentUrl"])
+            if await self._on_recorded_page(target) or (
+                await self._fill_in_recorded_fields(target)
+                and await self._on_recorded_page(target)
+            ):
+                self.started_from = "load"
+                return
+            if not self._page.get("html"):
+                raise RuntimeError(
+                    f"The recorded page {self._page['url']} did not load again "
+                    "from its recorded responses, so the step was not run."
+                )
+        self._serves_snapshot = True
+        await self._go_to(target, self._page["url"])
+        self._serves_snapshot = False
+        self.started_from = "snapshot"
+
+    async def _go_to(self, target: BrowserTarget, url: str) -> None:
+        assert self._connection is not None
+        self._loaded.clear()
+        answer = await self._connection.send(
+            "Page.navigate", {"url": url}, target.session, LOAD_SECONDS
+        )
+        if answer.get("errorText"):
+            return
+        try:
+            await asyncio.wait_for(self._loaded.wait(), LOAD_SECONDS)
+        except asyncio.TimeoutError:
+            return
+        await self._quiet()
+        await self._connection.send(
+            "Runtime.evaluate",
+            {
+                "expression": f"scrollTo({int(self._page.get('scrollX') or 0)}, "
+                f"{int(self._page.get('scrollY') or 0)})"
+            },
+            target.session,
+        )
+
+    async def _quiet(self) -> None:
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + MAX_QUIET_WAIT_SECONDS
+        while clock() < deadline and clock() - self._last_request < QUIET_SECONDS:
+            await asyncio.sleep(0.05)
+
+    async def _fill_in_recorded_fields(self, target: BrowserTarget) -> bool:
+        html = self._page.get("html")
+        if self._connection is None or not html:
+            return False
+        await run_beside_page(
+            self._connection,
+            target,
+            restore_fields_script(unpack(html).decode("utf-8")),
+        )
+        await self._quiet()
+        return True
+
+    async def _on_recorded_page(self, target: BrowserTarget) -> bool:
+        assert self._connection is not None
+        html = self._page.get("html")
+        state = await read_page(self._connection, target, with_html=bool(html))
+        if state is None:
+            return False
+        here = urlsplit(self._redacted(state.url))
+        recorded = urlsplit(self._page["url"])
+        if (here.netloc, here.path) != (recorded.netloc, recorded.path):
+            return False
+        return not html or same_page(
+            unpack(html).decode("utf-8"), self._redacted(state.html)
+        )
+
+    def _redacted(self, text: str) -> str:
+        return self._redact(text) if self._redact else text
+
+    def _on_event(
+        self, method: str, params: dict[str, Any], session: str | None
+    ) -> None:
+        if method.startswith("Target."):
+            self._targets.on_event(method, params)
+        elif method == "Page.loadEventFired":
+            self._loaded.set()
+        elif method == "Fetch.requestPaused" and self._connection is not None:
+            self._last_request = asyncio.get_running_loop().time()
+            self._connection.spawn(self._answer(params, session))
+
+    async def _answer(self, params: dict[str, Any], session: str | None) -> None:
+        assert self._connection is not None
+        method, answer = self._answer_for(params)
+        try:
+            await self._connection.send(
+                method, {"requestId": params["requestId"], **answer}, session
+            )
+        except CdpError:
+            if method == "Fetch.fulfillRequest":
+                await self._connection.send(
+                    "Fetch.failRequest",
+                    {"requestId": params["requestId"], "errorReason": "Failed"},
+                    session,
+                )
+
+    def _answer_for(self, params: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        request = params["request"]
+        url, kind = request["url"], params.get("resourceType", "Other")
+        if not is_web_address(url):
+            return "Fetch.continueRequest", {}
+        if (
+            self._serves_snapshot
+            and kind == "Document"
+            and without_fragment(url) == without_fragment(self._page["url"])
+        ):
+            return _fulfilled(
+                200,
+                {
+                    "content-type": "text/html; charset=utf-8",
+                    "content-security-policy": "script-src 'none'",
+                },
+                unpack(self._page["html"]),
+            )
+        if request["method"] == "OPTIONS":
+            return _fulfilled(204, _preflight_headers(request["headers"]), b"")
+        found = self._responses.find(
+            request["method"],
+            self._redacted(url),
+            body_hash(request.get("postData"), self._redact),
+        )
+        if found is not None:
+            return _fulfilled(found["status"], found["headers"], unpack(found["body"]))
+        if kind in RECORDED_TYPES:
+            self.unrecorded_count += 1
+            if len(self.unrecorded) < MAX_LISTED_REQUESTS:
+                self.unrecorded.append(
+                    {"method": request["method"], "url": self._redacted(url)}
+                )
+        return "Fetch.failRequest", {"errorReason": "BlockedByClient"}
+
+
+def _fulfilled(
+    status: int, headers: dict[str, str], body: bytes
+) -> tuple[str, dict[str, Any]]:
+    return "Fetch.fulfillRequest", {
+        "responseCode": status,
+        "responseHeaders": [
+            {"name": name, "value": line}
+            for name, value in headers.items()
+            for line in value.split("\n")
+        ],
+        "body": base64.b64encode(body).decode("ascii"),
+    }
+
+
+def _preflight_headers(request_headers: dict[str, str]) -> dict[str, str]:
+    asked = {name.lower(): value for name, value in request_headers.items()}
+    return {
+        "access-control-allow-origin": asked.get("origin", "*"),
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": asked.get(
+            "access-control-request-method", "GET"
+        ),
+        "access-control-allow-headers": asked.get("access-control-request-headers", ""),
+    }

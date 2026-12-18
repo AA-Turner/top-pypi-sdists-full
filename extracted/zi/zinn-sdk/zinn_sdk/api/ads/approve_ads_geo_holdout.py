@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ApproveAdsGeoHoldoutResponse200 | Error]:
-    """Approve a proposed geo hold-out (za-202).
+    """Approve a proposed geo hold-out.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_approve`. Approves the hold-out change (a
     negative location on the campaign, with its Undo) and starts the test's durable timer in Temporal;
@@ -120,7 +120,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ApproveAdsGeoHoldoutResponse200 | Error | None:
-    """Approve a proposed geo hold-out (za-202).
+    """Approve a proposed geo hold-out.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_approve`. Approves the hold-out change (a
     negative location on the campaign, with its Undo) and starts the test's durable timer in Temporal;
@@ -151,7 +151,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ApproveAdsGeoHoldoutResponse200 | Error]:
-    """Approve a proposed geo hold-out (za-202).
+    """Approve a proposed geo hold-out.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_approve`. Approves the hold-out change (a
     negative location on the campaign, with its Undo) and starts the test's durable timer in Temporal;
@@ -185,7 +185,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ApproveAdsGeoHoldoutResponse200 | Error | None:
-    """Approve a proposed geo hold-out (za-202).
+    """Approve a proposed geo hold-out.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_approve`. Approves the hold-out change (a
     negative location on the campaign, with its Undo) and starts the test's durable timer in Temporal;

@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "apify_client"
-version = "3.6.0"
+version = "3.6.1"
 description = "Apify API client for Python"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -74,7 +74,7 @@ dev = [
     "ruff~=0.17.0",
     "setuptools",
     "types-colorama<0.5.0",
-    "ty~=0.0.0",
+    "ty<2.0.0",
     "werkzeug<4.0.0",
 ]
 
@@ -254,7 +254,7 @@ disable_timestamp = true
 keep_model_order = true
 
 [tool.apify.openapi-spec]
-version = "v2-2026-11-18T151559Z"
+version = "v2-2026-12-17T150442Z"
 
 [tool.uv]
 exclude-newer = "24 hours"

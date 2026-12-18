@@ -20,9 +20,9 @@ class RefundRequestCreate:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         reason (str | Unset):
-        to_wallet (bool | Unset): Ignored. Refunds are issued as Zinn® credit to the account wallet (owner ruling
-            2026-10-26); the field is accepted so older clients are not refused. ⛔ No schema `default` (a defaulted property
-            becomes REQUIRED in the generated TypeScript).
+        to_wallet (bool | Unset): Ignored. Refunds are issued as Zinn® credit to the account wallet; the field is
+            accepted so older clients are not refused. ⛔ No schema `default` (a defaulted property becomes REQUIRED in the
+            generated TypeScript).
     """
 
     org_id: UUID | Unset = UNSET

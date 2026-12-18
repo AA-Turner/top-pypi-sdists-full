@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[CreatePresalesTicketResponse202 | Error | PresalesTicketAccepted]:
     """Ask a question before you buy — no account.
 
-     The "Ask before you buy" form on the public site (owner ruling 2026-11-02). Files a GUEST ticket on
-    the sales desk with category `presales`; the presales AI answers it and the reply reaches the asker
-    by e-mail, and staff are notified with a subject that starts `Pre-sales ticket:`.
+     The "Ask before you buy" form on the public site. Files a GUEST ticket on the sales desk with
+    category `presales`; the presales AI answers it and the reply reaches the asker by e-mail, and staff
+    are notified with a subject that starts `Pre-sales ticket:`.
 
     **Anonymous** — no credential, no tenant. Controls fire cheapest first: a fail-closed per-IP
     (3/hour) and global (300/hour) budget, a honeypot field (`website`, answered `202` silently), the
@@ -117,9 +117,9 @@ def sync(
 ) -> CreatePresalesTicketResponse202 | Error | PresalesTicketAccepted | None:
     """Ask a question before you buy — no account.
 
-     The "Ask before you buy" form on the public site (owner ruling 2026-11-02). Files a GUEST ticket on
-    the sales desk with category `presales`; the presales AI answers it and the reply reaches the asker
-    by e-mail, and staff are notified with a subject that starts `Pre-sales ticket:`.
+     The "Ask before you buy" form on the public site. Files a GUEST ticket on the sales desk with
+    category `presales`; the presales AI answers it and the reply reaches the asker by e-mail, and staff
+    are notified with a subject that starts `Pre-sales ticket:`.
 
     **Anonymous** — no credential, no tenant. Controls fire cheapest first: a fail-closed per-IP
     (3/hour) and global (300/hour) budget, a honeypot field (`website`, answered `202` silently), the
@@ -151,9 +151,9 @@ async def asyncio_detailed(
 ) -> Response[CreatePresalesTicketResponse202 | Error | PresalesTicketAccepted]:
     """Ask a question before you buy — no account.
 
-     The "Ask before you buy" form on the public site (owner ruling 2026-11-02). Files a GUEST ticket on
-    the sales desk with category `presales`; the presales AI answers it and the reply reaches the asker
-    by e-mail, and staff are notified with a subject that starts `Pre-sales ticket:`.
+     The "Ask before you buy" form on the public site. Files a GUEST ticket on the sales desk with
+    category `presales`; the presales AI answers it and the reply reaches the asker by e-mail, and staff
+    are notified with a subject that starts `Pre-sales ticket:`.
 
     **Anonymous** — no credential, no tenant. Controls fire cheapest first: a fail-closed per-IP
     (3/hour) and global (300/hour) budget, a honeypot field (`website`, answered `202` silently), the
@@ -188,9 +188,9 @@ async def asyncio(
 ) -> CreatePresalesTicketResponse202 | Error | PresalesTicketAccepted | None:
     """Ask a question before you buy — no account.
 
-     The "Ask before you buy" form on the public site (owner ruling 2026-11-02). Files a GUEST ticket on
-    the sales desk with category `presales`; the presales AI answers it and the reply reaches the asker
-    by e-mail, and staff are notified with a subject that starts `Pre-sales ticket:`.
+     The "Ask before you buy" form on the public site. Files a GUEST ticket on the sales desk with
+    category `presales`; the presales AI answers it and the reply reaches the asker by e-mail, and staff
+    are notified with a subject that starts `Pre-sales ticket:`.
 
     **Anonymous** — no credential, no tenant. Controls fire cheapest first: a fail-closed per-IP
     (3/hour) and global (300/hour) budget, a honeypot field (`website`, answered `202` silently), the

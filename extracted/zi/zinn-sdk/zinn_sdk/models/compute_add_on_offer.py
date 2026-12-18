@@ -46,7 +46,7 @@ class ComputeAddOnOffer:
                 which erases the disk. ⛔⛤ **Nothing in the catalogue is `build` today.** Until 2026-08-31 CloudLinux and both
                 Plesk editions were, on the reasoning that cloud-init runs only at create — which is true of cloud-init and
                 false of the products. See.
-            amount_minor (int): Sell price in integer minor units (§2.8). `0` for bare.
+            amount_minor (int): Sell price in integer minor units. `0` for bare.
             currency (str):
             orderable (bool): Whether it can be bought right now — a question about stock, not configuration.
             supported_images (list[str]): Exact operating-system image ids this add-on installs on. ⛔ **An EMPTY array means
@@ -61,10 +61,9 @@ class ComputeAddOnOffer:
                 rather than absent, so a client never has to write an existence check before a value check. `out_of_stock`
                 resolves on its own when a serial is released; `unstocked` means no pool exists behind the row and needs an
                 operator.
-            arm_supported_images (list[str] | None | Unset): s1014 VPS-RANGES r15. The image ids this add-on installs on an
-                **Arm** size. `null` = not sold on Arm at all (CloudLinux, LiteSpeed, KernelCare); an empty array = any Arm
-                image; Plesk = `["ubuntu-22.04"]` (owner ruling 2026-10-23). The order screen hides a `null` add-on when an Arm
-                size is chosen; the cart refuses it too.
+            arm_supported_images (list[str] | None | Unset): r15. The image ids this add-on installs on an **Arm** size.
+                `null` = not sold on Arm at all (CloudLinux, LiteSpeed, KernelCare); an empty array = any Arm image; Plesk =
+                `["ubuntu-22.04"]`. The order screen hides a `null` add-on when an Arm size is chosen; the cart refuses it too.
     """
 
     code: str

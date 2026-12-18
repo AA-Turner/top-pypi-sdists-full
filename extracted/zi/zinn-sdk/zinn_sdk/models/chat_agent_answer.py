@@ -33,9 +33,9 @@ class ChatAgentAnswer:
             `unavailable` is our own fault and also names none. ⛔ On the public widget endpoint every refusal carries the
             same neutral `reply` — a visitor holds no key and pays no bill, so a key or credit instruction is never
             addressed to them.
-        failure (None | Unset | VendorFailure): The classified §2.57 failure behind a refusal — which vendor, whose key,
-            which door. ⛔ Returned ONLY by the owner's preview endpoint; the public widget endpoint never carries it,
-            because it names the vendor.
+        failure (None | Unset | VendorFailure): The classified failure behind a refusal — which vendor, whose key, which
+            door. ⛔ Returned ONLY by the owner's preview endpoint; the public widget endpoint never carries it, because it
+            names the vendor.
     """
 
     conversation_id: UUID

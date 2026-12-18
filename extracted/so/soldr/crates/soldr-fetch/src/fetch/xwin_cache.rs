@@ -64,7 +64,9 @@ const CASE_INSENSITIVE_ALIASES_STAMP: &str = ".case-aliases-insensitive-v1";
 /// Resolve the local xwin-cache directory for `target`. Materializes
 /// the bundle on first call; subsequent calls return the cached path
 /// immediately.
-fn xwin_bundle_spec(target_triple: &str) -> Result<(&'static str, &'static str), SoldrError> {
+pub(super) fn xwin_bundle_spec(
+    target_triple: &str,
+) -> Result<(&'static str, &'static str), SoldrError> {
     match target_triple {
         "x86_64-pc-windows-msvc" => Ok((XWIN_CACHE_X86_64_URL, XWIN_CACHE_X86_64_SHA256)),
         "aarch64-pc-windows-msvc" => Ok((XWIN_CACHE_AARCH64_URL, XWIN_CACHE_AARCH64_SHA256)),
@@ -121,6 +123,12 @@ pub async fn ensure_xwin_cache(
             }
         }
     }
+    super::toolchain_lower::record_lower_miss(
+        paths,
+        "xwin-cache",
+        MANAGED_XWIN_CACHE_VERSION,
+        &install_dir,
+    );
     paths.ensure_dirs()?;
     let stamp = install_dir.join(".complete");
     if stamp.is_file() && case_aliases_stamp(&install_dir).is_file() {

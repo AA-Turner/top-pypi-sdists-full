@@ -66,8 +66,7 @@ def sync_detailed(
 
      Returns the **calling** key's own metadata and permissions (`scopes`) and the organization it
     belongs to — never the secret or its hash. A billing-panel module's "Test connection" compares
-    `scopes` with the permissions it needs and names the ones missing before a paid order fails on one
-    (P7-212).
+    `scopes` with the permissions it needs and names the ones missing before a paid order fails on one.
 
     Requires only a valid API key: **no permission key**, because a key granted nothing must still be
     able to learn that it was granted nothing, and what it reads is only its own grant. There is no id
@@ -100,8 +99,7 @@ def sync(
 
      Returns the **calling** key's own metadata and permissions (`scopes`) and the organization it
     belongs to — never the secret or its hash. A billing-panel module's "Test connection" compares
-    `scopes` with the permissions it needs and names the ones missing before a paid order fails on one
-    (P7-212).
+    `scopes` with the permissions it needs and names the ones missing before a paid order fails on one.
 
     Requires only a valid API key: **no permission key**, because a key granted nothing must still be
     able to learn that it was granted nothing, and what it reads is only its own grant. There is no id
@@ -130,8 +128,7 @@ async def asyncio_detailed(
 
      Returns the **calling** key's own metadata and permissions (`scopes`) and the organization it
     belongs to — never the secret or its hash. A billing-panel module's "Test connection" compares
-    `scopes` with the permissions it needs and names the ones missing before a paid order fails on one
-    (P7-212).
+    `scopes` with the permissions it needs and names the ones missing before a paid order fails on one.
 
     Requires only a valid API key: **no permission key**, because a key granted nothing must still be
     able to learn that it was granted nothing, and what it reads is only its own grant. There is no id
@@ -162,8 +159,7 @@ async def asyncio(
 
      Returns the **calling** key's own metadata and permissions (`scopes`) and the organization it
     belongs to — never the secret or its hash. A billing-panel module's "Test connection" compares
-    `scopes` with the permissions it needs and names the ones missing before a paid order fails on one
-    (P7-212).
+    `scopes` with the permissions it needs and names the ones missing before a paid order fails on one.
 
     Requires only a valid API key: **no permission key**, because a key granted nothing must still be
     able to learn that it was granted nothing, and what it reads is only its own grant. There is no id

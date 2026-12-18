@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: PutAdsVideoBody,
 ) -> Response[AdsVideoResponse | Error]:
-    """Save (or clear) the customer's own YouTube channel on a Google connection (za-201).
+    """Save (or clear) the customer's own YouTube channel on a Google connection.
 
      Gated on `ads.manage`; audit action `ads.youtube_channel_set` / `ads.youtube_channel_cleared`.
     `youtube_channel_id` is the channel ID from YouTube Studio (`UC` + 22 characters); `""` clears it.
@@ -131,7 +131,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: PutAdsVideoBody,
 ) -> AdsVideoResponse | Error | None:
-    """Save (or clear) the customer's own YouTube channel on a Google connection (za-201).
+    """Save (or clear) the customer's own YouTube channel on a Google connection.
 
      Gated on `ads.manage`; audit action `ads.youtube_channel_set` / `ads.youtube_channel_cleared`.
     `youtube_channel_id` is the channel ID from YouTube Studio (`UC` + 22 characters); `""` clears it.
@@ -166,7 +166,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: PutAdsVideoBody,
 ) -> Response[AdsVideoResponse | Error]:
-    """Save (or clear) the customer's own YouTube channel on a Google connection (za-201).
+    """Save (or clear) the customer's own YouTube channel on a Google connection.
 
      Gated on `ads.manage`; audit action `ads.youtube_channel_set` / `ads.youtube_channel_cleared`.
     `youtube_channel_id` is the channel ID from YouTube Studio (`UC` + 22 characters); `""` clears it.
@@ -204,7 +204,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: PutAdsVideoBody,
 ) -> AdsVideoResponse | Error | None:
-    """Save (or clear) the customer's own YouTube channel on a Google connection (za-201).
+    """Save (or clear) the customer's own YouTube channel on a Google connection.
 
      Gated on `ads.manage`; audit action `ads.youtube_channel_set` / `ads.youtube_channel_cleared`.
     `youtube_channel_id` is the channel ID from YouTube Studio (`UC` + 22 characters); `""` clears it.

@@ -22,8 +22,8 @@ T = TypeVar("T", bound="MarketplaceListingUpdate")
 class MarketplaceListingUpdate:
     """
     Attributes:
-        description (str | Unset): s1006 — plain-text long description (blank line between paragraphs, `- ` list lines).
-            ⛔ Changing it, the title, the summary or the FAQ on a live third-party listing sends it back to review, like any
+        description (str | Unset): Plain-text long description (blank line between paragraphs, `- ` list lines). ⛔
+            Changing it, the title, the summary or the FAQ on a live third-party listing sends it back to review, like any
             other content change.
         faqs (list[MarketplaceFaq] | Unset): Question/answer pairs; an entry missing either half is dropped.
         inclusion_items (list[MarketplaceListingUpdateInclusionItemsItem] | Unset): The handover checklist a buyer

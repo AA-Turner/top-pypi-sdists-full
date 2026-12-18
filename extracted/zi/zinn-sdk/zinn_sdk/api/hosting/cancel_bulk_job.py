@@ -79,10 +79,10 @@ def sync_detailed(
 ) -> Response[BulkJob | Error]:
     """Stop a running bulk job.
 
-     Stops handing out sites (P3-147). Every `pending` or `paused` item becomes `cancelled` with code
-    `stopped` and is never touched; an item whose turn had already come finishes and records what really
-    happened. The job settles as `cancelled`. A job that has already finished is a `422`. Requires
-    `sites.view` plus the operation's own key. Synchronous: one database update, no workflow call.
+     Stops handing out sites. Every `pending` or `paused` item becomes `cancelled` with code `stopped`
+    and is never touched; an item whose turn had already come finishes and records what really happened.
+    The job settles as `cancelled`. A job that has already finished is a `422`. Requires `sites.view`
+    plus the operation's own key. Synchronous: one database update, no workflow call.
 
     Args:
         bulk_job_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -114,10 +114,10 @@ def sync(
 ) -> BulkJob | Error | None:
     """Stop a running bulk job.
 
-     Stops handing out sites (P3-147). Every `pending` or `paused` item becomes `cancelled` with code
-    `stopped` and is never touched; an item whose turn had already come finishes and records what really
-    happened. The job settles as `cancelled`. A job that has already finished is a `422`. Requires
-    `sites.view` plus the operation's own key. Synchronous: one database update, no workflow call.
+     Stops handing out sites. Every `pending` or `paused` item becomes `cancelled` with code `stopped`
+    and is never touched; an item whose turn had already come finishes and records what really happened.
+    The job settles as `cancelled`. A job that has already finished is a `422`. Requires `sites.view`
+    plus the operation's own key. Synchronous: one database update, no workflow call.
 
     Args:
         bulk_job_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -144,10 +144,10 @@ async def asyncio_detailed(
 ) -> Response[BulkJob | Error]:
     """Stop a running bulk job.
 
-     Stops handing out sites (P3-147). Every `pending` or `paused` item becomes `cancelled` with code
-    `stopped` and is never touched; an item whose turn had already come finishes and records what really
-    happened. The job settles as `cancelled`. A job that has already finished is a `422`. Requires
-    `sites.view` plus the operation's own key. Synchronous: one database update, no workflow call.
+     Stops handing out sites. Every `pending` or `paused` item becomes `cancelled` with code `stopped`
+    and is never touched; an item whose turn had already come finishes and records what really happened.
+    The job settles as `cancelled`. A job that has already finished is a `422`. Requires `sites.view`
+    plus the operation's own key. Synchronous: one database update, no workflow call.
 
     Args:
         bulk_job_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -177,10 +177,10 @@ async def asyncio(
 ) -> BulkJob | Error | None:
     """Stop a running bulk job.
 
-     Stops handing out sites (P3-147). Every `pending` or `paused` item becomes `cancelled` with code
-    `stopped` and is never touched; an item whose turn had already come finishes and records what really
-    happened. The job settles as `cancelled`. A job that has already finished is a `422`. Requires
-    `sites.view` plus the operation's own key. Synchronous: one database update, no workflow call.
+     Stops handing out sites. Every `pending` or `paused` item becomes `cancelled` with code `stopped`
+    and is never touched; an item whose turn had already come finishes and records what really happened.
+    The job settles as `cancelled`. A job that has already finished is a `422`. Requires `sites.view`
+    plus the operation's own key. Synchronous: one database update, no workflow call.
 
     Args:
         bulk_job_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

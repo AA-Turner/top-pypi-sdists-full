@@ -18,8 +18,9 @@ from pydantic import BaseModel
 from pydantic_core import to_json
 from temporalio.api.common.v1 import Payload
 
-from mistralai.workflows.core.encoding import CUSTOM_ENCODING_FORMAT
+from mistralai.workflows.core.encoding import CUSTOM_ENCODING_FORMAT, build_temporal_payload_metadata
 from mistralai.workflows.core.temporal.payload_codec import MistralWorkflowsPayloadCodec
+from mistralai.workflows.core.temporal.payload_converter import WithContextJSONPayloadConverter
 from mistralai.workflows.models import (
     EncodedPayloadOptions,
     EncryptedStrField,
@@ -489,7 +490,7 @@ class TestPayloadMetadataCodec:
         [encoded] = await self._make_codec().encode([self._make_input_payload(context)])
         [decoded] = await self._make_codec().decode([encoded])
 
-        result = PayloadWithContext.model_validate_json(decoded.data)
+        result = WithContextJSONPayloadConverter().from_payload(decoded)
         assert result.context.continued_run_id == "run-prev"
         assert result.context.first_execution_run_id == "run-first"
         assert result.context.schedule_id == "my-schedule"
@@ -500,10 +501,115 @@ class TestPayloadMetadataCodec:
         [encoded] = await self._make_codec().encode([self._make_input_payload(context)])
         [decoded] = await self._make_codec().decode([encoded])
 
-        result = PayloadWithContext.model_validate_json(decoded.data)
+        result = WithContextJSONPayloadConverter().from_payload(decoded)
         assert result.context.continued_run_id is None
         assert result.context.first_execution_run_id is None
         assert result.context.schedule_id is None
+
+
+class TestStoredFormCodec:
+    """The converter writes the stored form; the codec only encodes its data."""
+
+    CONTEXT = WorkflowContext(namespace="ns", execution_id="exec-1", execution_token="tok", extensions={"k": "v"})
+
+    def _to_payload(self, value: object, **kwargs: object) -> Payload:
+        payload = WithContextJSONPayloadConverter().to_payload(
+            PayloadWithContext(context=self.CONTEXT, payload=to_json(value), **kwargs)
+        )
+        assert payload is not None
+        return payload
+
+    @pytest.mark.asyncio
+    async def test_stores_the_payload_json_with_the_context_in_metadata(self):
+        codec = MistralWorkflowsPayloadCodec(payload_offloading_config=None, payload_encryption_config=None)
+
+        [encoded] = await codec.encode([self._to_payload({"a": 1}, empty=True)])
+
+        assert encoded.data == b'{"a":1}'
+        assert dict(encoded.metadata) == build_temporal_payload_metadata(self.CONTEXT, [], empty_payload=True)
+
+    @pytest.mark.asyncio
+    async def test_stores_a_payload_with_context_document_the_same_way(self):
+        codec = MistralWorkflowsPayloadCodec(payload_offloading_config=None, payload_encryption_config=None)
+        document = PayloadWithContext(context=self.CONTEXT, payload=to_json({"a": 1}), carried_state={"c": 2})
+
+        [from_document] = await codec.encode(
+            [
+                Payload(
+                    metadata={PayloadMetadataKeys.ENCODING: CUSTOM_ENCODING_FORMAT.encode()},
+                    data=document.model_dump_json().encode(),
+                )
+            ]
+        )
+        [from_stored_form] = await codec.encode([self._to_payload({"a": 1}, carried_state={"c": 2})])
+
+        assert from_document == from_stored_form
+
+    @pytest.mark.parametrize("mode", [PayloadEncryptionMode.FULL, PayloadEncryptionMode.PARTIAL])
+    @pytest.mark.parametrize("carried_state", [{}, {"cursor": "abc"}])
+    @pytest.mark.asyncio
+    async def test_encrypted_round_trip(self, mode, carried_state):
+        codec = MistralWorkflowsPayloadCodec(
+            payload_offloading_config=None,
+            payload_encryption_config=PayloadEncryptionConfig(mode=mode, main_key=TEST_MAIN_KEY),
+        )
+        value = PayloadWithPartialEncryption(secret=EncryptedStrField(data="top-secret"), not_secret="visible")
+
+        [encoded] = await codec.encode([self._to_payload(value, carried_state=carried_state)])
+        [decoded] = await codec.decode([encoded])
+        result = WithContextJSONPayloadConverter().from_payload(decoded, type_hint=PayloadWithPartialEncryption)
+
+        assert b"top-secret" not in encoded.data
+        assert result.payload == value
+        assert result.context == self.CONTEXT
+        assert result.carried_state == carried_state
+
+
+class TestCodecBatches:
+    CONTEXT = WorkflowContext(namespace="ns", execution_id="exec-1")
+
+    def _payloads(self) -> list[Payload]:
+        converter = WithContextJSONPayloadConverter()
+        payloads = [
+            converter.to_payload(
+                PayloadWithContext(context=self.CONTEXT, payload=to_json({"i": i, "pad": "x" * 200 * i}))
+            )
+            for i in range(5)
+        ]
+        return [
+            *(payload for payload in payloads if payload is not None),
+            Payload(metadata={PayloadMetadataKeys.ENCODING: b"json/plain"}, data=b'{"plain": true}'),
+        ]
+
+    @pytest.mark.parametrize("offloading", [False, True])
+    @pytest.mark.asyncio
+    async def test_a_batch_round_trips_in_order(self, offloading):
+        blob_storage = InMemoryBlobStorage()
+        with patch(
+            "mistralai.extra.workflows.encoding.payload_encoder.get_blob_storage",
+            side_effect=Mock(return_value=blob_storage),
+        ):
+            codec = MistralWorkflowsPayloadCodec(
+                payload_offloading_config=(
+                    PayloadOffloadingConfig(min_size_bytes=300, storage_config={}) if offloading else None
+                ),
+                payload_encryption_config=PayloadEncryptionConfig(
+                    mode=PayloadEncryptionMode.FULL, main_key=TEST_MAIN_KEY
+                ),
+            )
+            payloads = self._payloads()
+
+            decoded = await codec.decode(await codec.encode(payloads))
+
+        assert [payload.data for payload in decoded] == [payload.data for payload in payloads]
+        assert bool(blob_storage.blobs) is offloading
+
+    @pytest.mark.asyncio
+    async def test_an_empty_batch(self):
+        codec = MistralWorkflowsPayloadCodec(payload_offloading_config=None, payload_encryption_config=None)
+
+        assert await codec.encode([]) == []
+        assert await codec.decode([]) == []
 
 
 class TestNonEnvelopePayloadCodec:

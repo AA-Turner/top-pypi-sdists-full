@@ -2,7 +2,7 @@
 import codecs
 import os
 
-__version__ = '1.4.29'
+__version__ = '1.4.30'
 __author__ = 'Jimmy Liu'
 
 """

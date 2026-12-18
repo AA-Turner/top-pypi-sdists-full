@@ -19,18 +19,18 @@ T = TypeVar("T", bound="AdsAutopilot")
 
 @_attrs_define
 class AdsAutopilot:
-    """za-14 — what the autopilot does on one connected ad account.
+    """What the autopilot does on one connected ad account.
 
     Attributes:
         connection_id (UUID):
         platform (str):  Example: google.
-        own_values (AdsAutopilotOwnValues): WASTEFIX r3 (za-79) — "Automatic actions, your values": each threshold the
-            waste autopilot decides by, the customer's value beside the recommended one (the screen's "Recommended" label
-            and "Reset to recommended"). Set through `updateAdsConnection` (`waste_threshold_minor`, `cluster_min_terms`,
+        own_values (AdsAutopilotOwnValues): WASTEFIX r3 — "Automatic actions, your values": each threshold the waste
+            autopilot decides by, the customer's value beside the recommended one (the screen's "Recommended" label and
+            "Reset to recommended"). Set through `updateAdsConnection` (`waste_threshold_minor`, `cluster_min_terms`,
             `modes.negatives`).
         steps (list[AdsAutopilotStepsItem]):
         last_run (AdsAutopilotLastRunType0 | None):
-        account_hold (AdsAutopilotAccountHoldType0 | None): whether Google has paused the whole account (advertiser
+        account_hold (AdsAutopilotAccountHoldType0 | None): Whether Google has paused the whole account (advertiser
             verification, suspension, billing), read every hour. While `held`, no automatic change judged on traffic is sent
             or queued; the hour it lifts the autopilot resumes and every running push test's end date moves on by the days
             it was paused (`tests_extended`). Null before the account was first checked. Read from rows only.

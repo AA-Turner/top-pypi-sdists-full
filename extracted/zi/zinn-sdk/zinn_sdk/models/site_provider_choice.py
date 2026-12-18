@@ -18,11 +18,11 @@ class SiteProviderChoice:
             managed (bool): The platform chooses the **vendor**, and does not disclose which; `vendors` is then empty and a
                 client renders no picker rather than a disabled one.
 
-                ⛔ It is `false` on every line today, including Footprint-Free (owner ruling, 2026-09-09). A Footprint-Free
-                customer chooses the CDN vendor exactly as V1 let them; what stays ours and undisclosed is **which account** of
-                that vendor their site lands on, which is where the footprint actually comes from. Naming the vendor costs none
-                of it — a `dig` reveals it in a second — while naming the account would defeat the rotation the line is sold on.
-                The field remains because a future line may genuinely not offer the choice. Example: False.
+                ⛔ It is `false` on every line today, including Footprint-Free. A Footprint-Free customer chooses the CDN vendor
+                exactly as V1 let them; what stays ours and undisclosed is **which account** of that vendor their site lands on,
+                which is where the footprint actually comes from. Naming the vendor costs none of it — a `dig` reveals it in a
+                second — while naming the account would defeat the rotation the line is sold on. The field remains because a
+                future line may genuinely not offer the choice. Example: False.
             vendors (list[str]): Vendor keys with a usable account serving this organization. Example: ['bunnycdn',
                 'cdn77'].
     """

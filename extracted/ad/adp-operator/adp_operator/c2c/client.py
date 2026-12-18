@@ -138,6 +138,8 @@ class C2CClient(C2CNodeRuntime):
             generation = self.operator_registry.resolve_executor(operator_name)
             if generation is None:
                 return {"status": "not_found", "operator_name": operator_name}
+            # 注销前先取消守护 Timer，避免移除 member 与 stop() 之间又启动 Generation。
+            generation.set_watchdog(False)
             was_primary = generation is self.business_supervisor
             generation.on_change = None
             generation.on_empty = None

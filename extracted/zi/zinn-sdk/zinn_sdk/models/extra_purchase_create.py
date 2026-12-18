@@ -35,19 +35,18 @@ class ExtraPurchaseCreate:
             "connect a site first", which is a false explanation, since the product has nothing to do with any site. A
             domain the caller cannot see is a `404`, exactly as a site is: that is the tenancy check, and the product line
             it decides eligibility against is read from the domain rather than defaulting to line-agnostic.
-        mailbox_id (None | Unset | UUID): P1-123: the mailbox a **mailbox size upgrade** (`mailbox_storage_25gb`,
+        mailbox_id (None | Unset | UUID): The mailbox a **mailbox size upgrade** (`mailbox_storage_25gb`,
             `mailbox_storage_50gb`) is bought for. It must be a mailbox of `org_id`: any other mailbox, or none, is a `422`
             at checkout **before any money moves**. Sending it with a mailbox pack is a `422`. When the upgrade lapses the
             mailbox falls back to the included 10 GB; no mail is deleted.
-        mail_service_id (None | Unset | UUID): P1-123: the mail domain (mail service) a **mailbox pack**
-            (`mailbox_pack_10`, ten more mailboxes at the included 10 GB) is bought for. It must belong to `org_id`: any
-            other, or none, is a `422` at checkout before any money moves. A pack never lifts the platform's per-domain
-            mailbox limit. A fulfilment failure after payment puts the purchase on HOLD with a staff alert; it is never
-            refunded automatically (refunds are Zinn® credit only). ANS-305: a pack may instead be bought for a **domain
-            with no mail service yet** (a free transfer grants no mailboxes) by sending `domain_id` and no
-            `mail_service_id`; fulfilment then creates the domain's mail service with the pack's ten mailboxes. A domain
-            that is not `org_id`'s, that already has a mail service, or whose DNS is run by an external app is a keyed `422`
-            at checkout before any money moves.
+        mail_service_id (None | Unset | UUID): The mail domain (mail service) a **mailbox pack** (`mailbox_pack_10`, ten
+            more mailboxes at the included 10 GB) is bought for. It must belong to `org_id`: any other, or none, is a `422`
+            at checkout before any money moves. A pack never lifts the platform's per-domain mailbox limit. A fulfilment
+            failure after payment puts the purchase on HOLD with a staff alert; it is never refunded automatically (refunds
+            are Zinn® credit only).: a pack may instead be bought for a **domain with no mail service yet** (a free transfer
+            grants no mailboxes) by sending `domain_id` and no `mail_service_id`; fulfilment then creates the domain's mail
+            service with the pack's ten mailboxes. A domain that is not `org_id`'s, that already has a mail service, or
+            whose DNS is run by an external app is a keyed `422` at checkout before any money moves.
         source (ExtraPurchaseCreateSource | Unset): Partner attribution: `zinnhub` for a sale started on Zinn Hub®
             (needs `ref`), `v1` for one started in the PBN.LTD app. Stored on the purchase; an unknown value, or `ref`
             without `source`, is a `400` before any money moves.
@@ -56,12 +55,11 @@ class ExtraPurchaseCreate:
             (backup first, health probe after each change, automatic undo). REQUIRED (`true`) for `seo_fix_pack_small`,
             `seo_fix_pack_full` and `ai_site_speedup`; without it the purchase is a 422 on this field before any order or
             charge. Recorded on the run. Default: False.
-        seo_budget_minor (int | None | Unset): DAY-1105: the monthly amount, USD minor units, for the custom SEO
-            Autopilot budget (`seo_autopilot_custom`) and for no other code. It must be at least the row's price, in whole
-            $10 steps, at most $20,000; anything else is a `422` before any money moves. The amount is quoted in the
-            customer's currency by the same conversion as the catalogue, locked on the purchase (renewals bill it) and 60%
-            of it becomes the monthly link budget. Paid at checkout only (`pay_with: credit` with an amount is a keyed
-            `422`).
+        seo_budget_minor (int | None | Unset): The monthly amount, USD minor units, for the custom SEO Autopilot budget
+            (`seo_autopilot_custom`) and for no other code. It must be at least the row's price, in whole $10 steps, at most
+            $20,000; anything else is a `422` before any money moves. The amount is quoted in the customer's currency by the
+            same conversion as the catalogue, locked on the purchase (renewals bill it) and 60% of it becomes the monthly
+            link budget. Paid at checkout only (`pay_with: credit` with an amount is a keyed `422`).
         currency (None | str | Unset): The currency the customer was quoted in on the catalogue screen. Omit it and the
             engine uses the `X-Zinn-Currency` header. `Extra` rows are stored in the base currency only, so the charge
             converts per request off the cached FX rates and **captures the converted amount immutably** on the purchase —
@@ -80,8 +78,7 @@ class ExtraPurchaseCreate:
         settle (ExtraPurchaseCreateSettle | Unset): `charge` (the default) charges at once as it always has. `checkout`
             places the order and answers `202` with its `payment` step, charging nothing, so the customer picks the method
             and credit in the checkout panel first (CHK-CONTRACT step B). Default: ExtraPurchaseCreateSettle.CHARGE.
-        pay_with (ExtraPurchaseCreatePayWith | Unset): Where the money comes from. Owner ruling 2026-08-24: *"Credit
-            pays, or card — customer picks"*.
+        pay_with (ExtraPurchaseCreatePayWith | Unset): Where the money comes from.
 
             Only the AI products (`ai_webmaster`, `ai_update_guard` and any other row in those categories) accept `credit`;
             anything else is a `422`. That restriction is not a feature flag — the AI credit purse is a **single-purpose

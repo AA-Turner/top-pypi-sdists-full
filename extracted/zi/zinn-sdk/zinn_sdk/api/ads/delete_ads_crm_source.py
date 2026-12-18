@@ -74,7 +74,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Remove one CRM / sheet / call-log source (za-160).
+    """Remove one CRM / sheet / call-log source.
 
      Gated on `ads.manage`; audit action `ads.crm_source_removed`. Forgets the credential in Vault and
     stops the sync; outcomes already made stay (the network may already hold them).
@@ -109,7 +109,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Remove one CRM / sheet / call-log source (za-160).
+    """Remove one CRM / sheet / call-log source.
 
      Gated on `ads.manage`; audit action `ads.crm_source_removed`. Forgets the credential in Vault and
     stops the sync; outcomes already made stay (the network may already hold them).
@@ -139,7 +139,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Remove one CRM / sheet / call-log source (za-160).
+    """Remove one CRM / sheet / call-log source.
 
      Gated on `ads.manage`; audit action `ads.crm_source_removed`. Forgets the credential in Vault and
     stops the sync; outcomes already made stay (the network may already hold them).
@@ -172,7 +172,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Remove one CRM / sheet / call-log source (za-160).
+    """Remove one CRM / sheet / call-log source.
 
      Gated on `ads.manage`; audit action `ads.crm_source_removed`. Forgets the credential in Vault and
     stops the sync; outcomes already made stay (the network may already hold them).

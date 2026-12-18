@@ -81,7 +81,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsConversionSetup | Error]:
-    """Conversion setup — GA4 key-event import or the server-side upload, each measured (za-12).
+    """Conversion setup — GA4 key-event import or the server-side upload, each measured.
 
      Gated on `ads.view`. Reads the account live (every conversion action, the upload actions and, for
     the chosen GA4 key events, the conversions credited over the last `quiet_days`) and spends nothing.
@@ -119,7 +119,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsConversionSetup | Error | None:
-    """Conversion setup — GA4 key-event import or the server-side upload, each measured (za-12).
+    """Conversion setup — GA4 key-event import or the server-side upload, each measured.
 
      Gated on `ads.view`. Reads the account live (every conversion action, the upload actions and, for
     the chosen GA4 key events, the conversions credited over the last `quiet_days`) and spends nothing.
@@ -152,7 +152,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsConversionSetup | Error]:
-    """Conversion setup — GA4 key-event import or the server-side upload, each measured (za-12).
+    """Conversion setup — GA4 key-event import or the server-side upload, each measured.
 
      Gated on `ads.view`. Reads the account live (every conversion action, the upload actions and, for
     the chosen GA4 key events, the conversions credited over the last `quiet_days`) and spends nothing.
@@ -188,7 +188,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsConversionSetup | Error | None:
-    """Conversion setup — GA4 key-event import or the server-side upload, each measured (za-12).
+    """Conversion setup — GA4 key-event import or the server-side upload, each measured.
 
      Gated on `ads.view`. Reads the account live (every conversion action, the upload actions and, for
     the chosen GA4 key events, the conversions credited over the last `quiet_days`) and spends nothing.

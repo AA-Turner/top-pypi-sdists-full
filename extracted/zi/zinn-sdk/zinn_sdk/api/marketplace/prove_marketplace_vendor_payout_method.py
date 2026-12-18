@@ -83,7 +83,7 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePayoutMethod]:
     """Show that the destination belongs to you.
 
-     §7c's proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
+     proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
     (NOWPayments): PayPal and crypto are proved by the e-mailed link
     (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this endpoint now only
     serves a PayPal destination already in the staff queue under the older `account_email` proof;
@@ -121,7 +121,7 @@ def sync(
 ) -> Error | MarketplacePayoutMethod | None:
     """Show that the destination belongs to you.
 
-     §7c's proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
+     proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
     (NOWPayments): PayPal and crypto are proved by the e-mailed link
     (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this endpoint now only
     serves a PayPal destination already in the staff queue under the older `account_email` proof;
@@ -154,7 +154,7 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePayoutMethod]:
     """Show that the destination belongs to you.
 
-     §7c's proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
+     proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
     (NOWPayments): PayPal and crypto are proved by the e-mailed link
     (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this endpoint now only
     serves a PayPal destination already in the staff queue under the older `account_email` proof;
@@ -190,7 +190,7 @@ async def asyncio(
 ) -> Error | MarketplacePayoutMethod | None:
     """Show that the destination belongs to you.
 
-     §7c's proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
+     proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
     (NOWPayments): PayPal and crypto are proved by the e-mailed link
     (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this endpoint now only
     serves a PayPal destination already in the staff queue under the older `account_email` proof;

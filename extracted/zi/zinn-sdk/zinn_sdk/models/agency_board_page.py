@@ -34,7 +34,7 @@ class AgencyBoardPage:
 
             ⛔ A CODE, not a sentence, and it carried the entitlement layer's English prose until W39-A measured what that
             meant: this console ships in 57 locales and was rendering the sentence verbatim, so an agency reading the
-            product in German got an English refusal on the one screen where they are already blocked (§2.7).
+            product in German got an English refusal on the one screen where they are already blocked.
 
             ⭐ It is also where a QUOTA refusal belongs — a plan that includes boards but has run out of them is a different
             refusal with the same consequence for the button, and one field beats two concepts a console must combine.

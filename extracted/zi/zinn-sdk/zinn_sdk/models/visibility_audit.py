@@ -37,22 +37,22 @@ class VisibilityAudit:
             market they sell in, checked daily. `backlinks` — the live link profile and what has been gained and lost since
             the last reading. `keyword_research` — which search phrases are worth targeting, how many people search them
             each month, how hard the first page is to break into, and what advertisers pay for a click; each idea in
-            `summary.ideas` also carries `difficulty_type` (easy 0-39, medium 40-69, hard 70+; null without a score;
-            DAY-0506), `competition` (0-100), `intent` (the vendor's main search intent, or null) and `monthly_searches` (12
-            months, oldest first; empty on a run stored before 2026-11-28); an idea the related-searches add-on found
-            (P5-058, `related` on `runVisibilityAudit`) also carries `source: related`. `competitors` — which sites compete
-            with this domain in the organic results, how much they overlap, and the phrases they win that this domain does
-            not. `domain_score` — what a domain is measurably worth in search: its organic traffic, how many phrases it
-            ranks for, and what that traffic would cost to buy as advertising. `link_watch` — the individual links the
-            customer watches, each page opened by our own fetcher and checked for the link still being there, still followed
-            and still carrying its anchor. Part of Backlink Monitoring, never sold on its own, and never charged: no vendor
-            is called. `brand_mentions` — which public web pages mention the phrases the customer listens for (a brand, a
-            product, a person), in what tone, and how that count moves; each phrase is checked on its own schedule.
-            `local_rank` — where a business sits on Google Maps, in the local 3-pack on the results page and in the organic
-            results, for chosen keywords searched from chosen towns; each keyword in each town is one check of the plan's
-            monthly allowance, never a credit charge. `brand_serp` — brand page 1: what Google's first page shows for the
-            customer's brand and up to four variants, each new result read for tone, with an alert on a NEW negative one;
-            sold only per check from Zinn® credits (`funding: credits`).
+            `summary.ideas` also carries `difficulty_type` (easy 0-39, medium 40-69, hard 70+, null without a score),
+            `competition` (0-100), `intent` (the vendor's main search intent, or null) and `monthly_searches` (12 months,
+            oldest first; empty on a run stored before 2026-11-28); an idea the related-searches add-on found (`related` on
+            `runVisibilityAudit`) also carries `source: related`. `competitors` — which sites compete with this domain in
+            the organic results, how much they overlap, and the phrases they win that this domain does not. `domain_score` —
+            what a domain is measurably worth in search: its organic traffic, how many phrases it ranks for, and what that
+            traffic would cost to buy as advertising. `link_watch` — the individual links the customer watches, each page
+            opened by our own fetcher and checked for the link still being there, still followed and still carrying its
+            anchor. Part of Backlink Monitoring, never sold on its own, and never charged: no vendor is called.
+            `brand_mentions` — which public web pages mention the phrases the customer listens for (a brand, a product, a
+            person), in what tone, and how that count moves; each phrase is checked on its own schedule. `local_rank` —
+            where a business sits on Google Maps, in the local 3-pack on the results page and in the organic results, for
+            chosen keywords searched from chosen towns; each keyword in each town is one check of the plan's monthly
+            allowance, never a credit charge. `brand_serp` — brand page 1: what Google's first page shows for the customer's
+            brand and up to four variants, each new result read for tone, with an alert on a NEW negative one; sold only per
+            check from Zinn® credits (`funding: credits`).
         status (VisibilityAuditStatus): `partial` is a first-class state, not a tidy-up. An AI-visibility run asks
             several engines and one may be unreachable; a crawl may stop at its page budget. Recording either as `complete`
             would let a shrinking denominator report an improving score — the fewer engines answer, the higher the mention
@@ -76,6 +76,13 @@ class VisibilityAudit:
             `visibility.ai_citation.lost` / `.gained` and is the only thing that notifies a customer; the
             `rank_ai_overview_missing` / `rank_ai_mode_missing` findings are the corresponding **states**, true on every run
             until they change.
+
+            A `rank` row's `position` counts the site's best-placed **own country address**: when the site's home page
+            declares `hreflang` alternates on other hosts (e.g. `zinndigital.ae` beside `zinndigital.com`) and one of them
+            is placed better than the site's own host, `position` and `url` are that variant's and `via` names its host
+            (render *"#1 via zinndigital.ae"*); `via` is `null` when the site's own host holds the place. `own_position` is
+            always the site's own host's place (`null` = not found). `delta` and the rank-drop alert use `position`, so a
+            country site holding the place is never reported as a drop.
 
             For `ai_visibility`, each `answers[]` row says whether the target was **found** as well as **cited**: `found` is
             `true` when the target's site was among the pages the engine's web search returned (`found_url` is that page,

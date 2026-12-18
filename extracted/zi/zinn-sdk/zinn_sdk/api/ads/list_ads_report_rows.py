@@ -104,7 +104,7 @@ def sync_detailed(
     end: datetime.date,
     offset: int | Unset = 0,
 ) -> Response[Error | ListAdsReportRowsResponse200]:
-    """Daily campaign rows for Looker Studio (za-200).
+    """Daily campaign rows for Looker Studio.
 
      Gated on `ads.view`. One row per day, ad account and campaign over `start`..`end` (inclusive, at
     most 400 days) for the organisations the caller may view; `org_id` narrows to that organisation and
@@ -150,7 +150,7 @@ def sync(
     end: datetime.date,
     offset: int | Unset = 0,
 ) -> Error | ListAdsReportRowsResponse200 | None:
-    """Daily campaign rows for Looker Studio (za-200).
+    """Daily campaign rows for Looker Studio.
 
      Gated on `ads.view`. One row per day, ad account and campaign over `start`..`end` (inclusive, at
     most 400 days) for the organisations the caller may view; `org_id` narrows to that organisation and
@@ -191,7 +191,7 @@ async def asyncio_detailed(
     end: datetime.date,
     offset: int | Unset = 0,
 ) -> Response[Error | ListAdsReportRowsResponse200]:
-    """Daily campaign rows for Looker Studio (za-200).
+    """Daily campaign rows for Looker Studio.
 
      Gated on `ads.view`. One row per day, ad account and campaign over `start`..`end` (inclusive, at
     most 400 days) for the organisations the caller may view; `org_id` narrows to that organisation and
@@ -235,7 +235,7 @@ async def asyncio(
     end: datetime.date,
     offset: int | Unset = 0,
 ) -> Error | ListAdsReportRowsResponse200 | None:
-    """Daily campaign rows for Looker Studio (za-200).
+    """Daily campaign rows for Looker Studio.
 
      Gated on `ads.view`. One row per day, ad account and campaign over `start`..`end` (inclusive, at
     most 400 days) for the organisations the caller may view; `org_id` narrows to that organisation and

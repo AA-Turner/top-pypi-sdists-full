@@ -28,8 +28,8 @@ class SeoOfferCatalogueOffersItemProductsItem:
         key (str):
         kind (SeoOfferCatalogueOffersItemProductsItemKind):
         available (bool):
-        audience (SeoOfferCatalogueOffersItemProductsItemAudience | Unset): zs-658: shown only to a site hosted with us,
-            or only to one hosted elsewhere (the list a site receives is already filtered).
+        audience (SeoOfferCatalogueOffersItemProductsItemAudience | Unset): Shown only to a site hosted with us, or only
+            to one hosted elsewhere (the list a site receives is already filtered).
         facts (SeoOfferCatalogueOffersItemProductsItemFacts | Unset): Read from the live row: `price_minor` and
             `interval` (extra, plan, domain, bundle with `list_minor`, `saving_minor`, `parts`), or `from_minor` and
             `listings` (market, aged), or `path` and `terms` (account), or for `cdn` `price_minor` (the monthly minimum),

@@ -2,12 +2,41 @@ use test_case::test_case;
 
 use astral_yaml::ParseOptions;
 use astral_yaml_dev::{edit_diff, indoc, span_snapshot};
-use astral_yaml_serde::{Editable, Error, Spanned, Tagged};
+use astral_yaml_serde::{Editable, Error, ErrorKind, Spanned, Tagged};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 struct Config {
     timeout: Spanned<u8>,
+}
+
+// https://yaml.org/spec/1.2.2/#51-character-set
+#[test]
+fn typed_spans_follow_escapes_inserted_when_loading() {
+    let document = Editable::<Config>::parse("label: 'a\u{80}b'\ntimeout: 30\n").unwrap();
+    let timeout = &document.value().timeout;
+    assert_eq!(timeout.span.slice(document.source()), Some("30"));
+}
+
+#[test]
+fn a_transaction_that_leaves_the_syntax_unchanged_keeps_the_loaded_value() {
+    #[derive(Deserialize)]
+    struct Settings {
+        port: u16,
+        #[serde(skip)]
+        loaded: std::rc::Rc<()>,
+    }
+
+    let mut settings = Editable::<Settings>::parse("port: 80\n").unwrap();
+    let loaded = settings.value().loaded.clone();
+    let port = settings.value().port;
+    settings
+        .edit_at(["port"], |mut field| {
+            field.set(443)?;
+            field.set(port)
+        })
+        .unwrap();
+    assert!(std::rc::Rc::ptr_eq(&loaded, &settings.value().loaded));
 }
 
 #[test]
@@ -17,24 +46,17 @@ fn typed_edits_preserve_unknown_fields_and_refresh_metadata() {
         unknown : ['keep',  100]
     "};
     let mut config: Editable<Config> = source.parse().unwrap();
-    let before = config.to_yaml();
     config.set_at(["timeout"], 100).unwrap();
-    let timeout = &config.value().timeout;
+    let yaml = config.source().to_owned();
+    let timeout = config.into_value().timeout;
     let field = (format!("timeout = {}", timeout.value), timeout.span);
-    insta::assert_snapshot!(span_snapshot(config.syntax().source(), [field]), @"
+    insta::assert_snapshot!(span_snapshot(&yaml, [field]), @"
       |
     1 | timeout: 100 # seconds
       |          ^^^ timeout = 100
     2 | unknown : ['keep',  100]
       |
     ");
-    insta::assert_snapshot!(edit_diff(&before, config.syntax().source()), @"
-    @@ -1,2 +1,2 @@
-    -timeout: 30 # seconds
-    +timeout: 100 # seconds
-     unknown : ['keep',  100]
-    ");
-    assert_eq!(config.into_inner().timeout.value, 100);
 }
 
 // https://yaml.org/spec/1.2.2/#823-block-nodes
@@ -84,27 +106,73 @@ fn duplicate_keys_abort_edits_even_when_the_field_handles_the_error() {
     let error = document
         .edit(|root| root.field("options")?.into_mapping()?.key_at(1)?.set("a"))
         .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Syntax);
+    assert_eq!(
+        error.source_range().unwrap().source(),
+        "options: {a: 1, a: 2}\n"
+    );
     insta::assert_snapshot!(error, @"duplicate mapping key at bytes 16..17 (line 1, column 17)");
     assert_eq!(document.source(), source);
     assert_eq!(document.value().options.0.as_ref().unwrap()["b"], 2);
 }
 
-#[test_case("[&a [*a], { *a : 0, *a : 1 }]", false; "aliases of the same recursive key")]
-#[test_case("{ ? &a [*a] : 0, ? *a : 1 }", false; "an alias and its recursive key")]
-#[test_case("{ ? &a [*a] : 0, ? &b [*b] : 1 }", true; "distinct recursive keys")]
-#[test_case("{? {{x: 0, x: 1}: ok}: a, other: b}", false; "invalid key within a mapping key")]
-#[test_case("{? {ok: {x: 0, x: 1}}: a, other: b}", false; "invalid value within a mapping key")]
-#[test_case("outer: {1: a, 01: b}", false; "unvisited equivalent integer keys")]
-fn unvisited_mappings_compare_yaml_keys(source: &str, unique: bool) {
-    // Keys compare by tag and content. Equality of distinct cyclic nodes is implementation-defined.
-    // https://yaml.org/spec/1.2.2/#3213-node-comparison
-    match Editable::<Unvisited>::parse(source) {
-        Ok(_) => assert!(unique),
-        Err(error) => {
-            assert!(!unique);
-            assert_eq!(error.message, "duplicate mapping key");
-        }
+#[test]
+fn duplicate_key_diagnostics_retain_the_normalized_input() {
+    let error = Editable::<Unvisited>::parse("key: 1\r\nkey: 2\r\n").unwrap_err();
+    let range = error.source_range().unwrap();
+    assert_eq!(range.source(), "key: 1\nkey: 2\n");
+    assert_eq!(range.text(), "key");
+}
+
+// https://yaml.org/spec/1.2.2/#911-document-prefix
+#[test]
+fn duplicate_key_diagnostics_retain_the_candidate_before_restoring_stream_marks() {
+    let source = "{a: 12, b: 34}\n\u{feff}# post\n";
+    let mut document = Editable::<Unvisited>::parse(source).unwrap();
+    let error = document
+        .edit(|mut root| {
+            root.set_collection_style(astral_yaml::CollectionStyle::Block)?;
+            root.into_mapping()?.key_at(1)?.set("a")
+        })
+        .unwrap_err();
+    let range = error.source_range().unwrap();
+    assert_eq!(range.source(), "a: 12\na: 34\n# post\n");
+    assert_eq!(range.text(), "a");
+    insta::assert_snapshot!(error, @"duplicate mapping key at bytes 6..7 (line 2, column 1)");
+    assert_eq!(document.source(), source);
+}
+
+// https://yaml.org/spec/1.2.2/#333-recognized-and-valid-tags
+#[test_case("outer: {a: x, !!int bad: y}"; "key")]
+#[test_case("outer: {a: !!int bad}"; "value")]
+fn invalid_tags_are_rejected_even_in_unvisited_mappings(source: &str) {
+    let error = Editable::<Unvisited>::parse(source).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Syntax);
+    assert_eq!(error.source_range().unwrap().text(), "bad");
+}
+
+// https://yaml.org/spec/1.2.2/#71-alias-nodes
+#[test]
+fn skipped_mappings_do_not_expand_alias_keys() {
+    use std::fmt::Write;
+
+    // Each anchor adds a sequence and an alias to the path through the key.
+    // The syntax is shallow, but expanding the key exceeds the Serde depth limit.
+    let mut source = String::from("[[&k0 [0]");
+    for index in 1..=32 {
+        write!(source, ", &k{index} [*k{}]", index - 1).unwrap();
     }
+    source.push_str("], {*k32 : 0, other: 1}]");
+
+    let mut document = Editable::<(Unvisited, Unvisited)>::parse(&source).unwrap();
+    document
+        .edit(|root| root.item(1)?.into_mapping()?.value_at(1)?.set(2))
+        .unwrap();
+
+    let error =
+        Editable::<(Unvisited, serde::de::IgnoredAny)>::parse(document.source()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Serde);
+    assert_eq!(error.message, "deserialization resource limit exceeded");
 }
 
 #[test_case(0; "integer overflow")]
@@ -156,12 +224,26 @@ fn typed_parse_rejects_invalid_documents(source: &str) {
 }
 
 #[test]
+fn an_out_of_range_tagged_integer_leaves_the_document_unchanged() {
+    let source = "a: 1\n";
+    let mut document = Editable::<Unvisited>::parse(source).unwrap();
+    let replacement = Tagged {
+        tag: "tag:yaml.org,2002:int".into(),
+        value: "-170141183460469231731687303715884105729",
+    };
+    let error = document.set_at(["a"], replacement).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Serde);
+    assert_eq!(error.message, "integer out of range");
+    assert_eq!(document.source(), source);
+}
+
+#[test]
 fn tags_and_nulls_use_the_existing_deserialization_policy() {
     // The shorthand and verbatim spellings identify explicit node tags.
     // https://yaml.org/spec/1.2.2/#691-node-tags
     let mut value = Editable::<Tagged<Option<u8>>>::parse("!!null null").unwrap();
     assert_eq!(value.value().value, None);
-    let before = value.to_yaml();
+    let before = value.source().to_owned();
     value
         .edit(|mut root| {
             root.set(Tagged {
@@ -205,7 +287,7 @@ fn typed_metadata_and_errors_use_the_lf_source() {
     +timeout: 100 # seconds
     ");
 
-    let before = config.to_yaml();
+    let before = config.source().to_owned();
     assert!(
         config
             .edit(|root| root.field("timeout")?.set("invalid"))
@@ -256,7 +338,7 @@ fn application_errors_preserve_their_payload_and_roll_back_both_views() {
     let source = "timeout: 30 # seconds\n";
     let mut config = Editable::<Config>::parse(source).unwrap();
     let result: Result<(), ApplicationError> = config.try_edit(|root| {
-        root.field("timeout")?.set(60)?;
+        root.at(["timeout"])?.set(60)?;
         Err(ApplicationError::Cancelled(
             "reload was cancelled".to_owned(),
         ))
@@ -360,6 +442,27 @@ impl<'de> Deserialize<'de> for Unvisited {
     }
 }
 
+// https://yaml.org/spec/1.2.2/#3213-node-comparison
+#[test]
+fn draft_and_commit_detect_equal_keys_in_a_shared_cycle() {
+    let source = "[&a [&b [*a, 1], &c [*a, 2], *b, *c], {*b : x, *c : y}]";
+    let mut document = Editable::<Unvisited>::parse(source).unwrap();
+    let error = document
+        .edit(|mut root| {
+            root.reborrow().item(0)?.item(1)?.item(1)?.set(1)?;
+            let error = root
+                .item(1)?
+                .read::<astral_yaml_serde::Value>()
+                .unwrap_err();
+            assert_eq!(error.message, "duplicate mapping key");
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(error.message, "duplicate mapping key");
+    assert_eq!(error.source_range().unwrap().text(), "*c");
+    assert_eq!(document.source(), source);
+}
+
 #[test]
 fn explicit_limits_apply_to_initial_and_committed_typed_parsing() {
     let depth = ParseOptions::default().max_depth + 1;
@@ -406,10 +509,8 @@ fn edits_at_the_stream_start_produce_readable_utf8(source: &str, mapping: bool) 
         })
         .unwrap();
 
-    for yaml in [
-        document.to_yaml(),
-        document.syntax().normalized_yaml().unwrap(),
-    ] {
+    let normalized = document.syntax().normalized_yaml().unwrap();
+    for yaml in [document.source(), &normalized] {
         astral_yaml::Source::from_bytes(yaml.as_bytes()).unwrap();
     }
 }
@@ -421,7 +522,7 @@ fn editable_source_has_a_utf8_stream_prefix(source: &str, expected: &str) {
     // The byte order mark identifies UTF-8 when the stream starts with a non-ASCII character.
     // https://yaml.org/spec/1.2.2/#52-character-encodings
     let document = Editable::<String>::parse(source).unwrap();
-    assert_eq!(document.into_yaml(), expected);
+    assert_eq!(document.into_source(), expected);
 }
 
 #[test]

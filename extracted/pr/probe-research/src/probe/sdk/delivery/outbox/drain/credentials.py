@@ -218,7 +218,18 @@ def _route_fingerprint(settings, ingest: bool) -> str | None:
 _LOOK_UP = object()
 
 
-def _settings_for_op(
+def _settings_for_op(context: dict | None, **options):
+    """`_find_settings_for_op`, sent with the key limit the op was queued under: one machine key serves the
+    CLI and the daemon (`X-Probe-Key-Limit: daemon`), so a daemon's write never goes out at the CLI's full
+    power, whoever drains it. An unstamped op keeps this process's own. `options`: `_find_settings_for_op`'s."""
+    settings = _find_settings_for_op(context, **options)
+    stamp = (context or {}).get("principal")
+    if isinstance(stamp, dict) and stamp.get("fingerprint") and settings is not None:
+        settings.key_limit = stamp.get("key_limit") or None
+    return settings
+
+
+def _find_settings_for_op(
     context: dict | None, *, ingest: bool = False, account: tuple[str, str] | None = None,
     env: dict | None = None, adopted: "tuple[str, str] | None | object" = _LOOK_UP,
 ):

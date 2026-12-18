@@ -270,6 +270,8 @@ BranchingSchemeMaximalSpaces::BranchingSchemeMaximalSpaces(
     }
 
     compute_blocks();
+    for (Corner corner: corner_ids_)
+        corners_[corner].block_geometries.resize(corners_[corner].blocks.size());
 
     for (ResourceId resource_id = 0;
             resource_id < bin_type.number_of_resources();
@@ -373,39 +375,27 @@ BranchingSchemeMaximalSpaces::Block BranchingSchemeMaximalSpaces::build_block(
     const CornerData& corner_data = corners_[corner];
     Block block;
     block.items = items;
-    TrapezoidSet& block_trapezoid_set = block.trapezoid_set;
-    block_trapezoid_set.item_type_id = -1;
-    block_trapezoid_set.angle = 0.0;
-    block_trapezoid_set.mirror = false;
-    block_trapezoid_set.x_min = +std::numeric_limits<LengthDbl>::infinity();
-    block_trapezoid_set.x_max = -std::numeric_limits<LengthDbl>::infinity();
-    block_trapezoid_set.y_min = +std::numeric_limits<LengthDbl>::infinity();
-    block_trapezoid_set.y_max = -std::numeric_limits<LengthDbl>::infinity();
-
-    // For each trapezoid shape of the block, the item it belongs to.
-    std::vector<ItemPos> shapes_item_pos;
-    for (ItemPos item_pos = 0; item_pos < (ItemPos)items.size(); ++item_pos) {
-        const BlockItem& item = items[item_pos];
+    block.aabb.x_min = +std::numeric_limits<LengthDbl>::infinity();
+    block.aabb.x_max = -std::numeric_limits<LengthDbl>::infinity();
+    block.aabb.y_min = +std::numeric_limits<LengthDbl>::infinity();
+    block.aabb.y_max = -std::numeric_limits<LengthDbl>::infinity();
+    AreaDbl core_rectangle_area = -1.0;
+    for (const BlockItem& item: items) {
         const TrapezoidSet& trapezoid_set = corner_data.trapezoid_sets[item.trapezoid_set_id];
         const ItemType& item_type = instance().item_type(trapezoid_set.item_type_id);
-        for (const auto& item_shape_trapezoids: trapezoid_set.shapes) {
-            block_trapezoid_set.shapes.push_back({});
-            for (const GeneralizedTrapezoid& trapezoid: item_shape_trapezoids)
-                block_trapezoid_set.shapes.back().push_back(shifted(trapezoid, item.x, item.y));
-            shapes_item_pos.push_back(item_pos);
-        }
-        for (const auto& item_shape_trapezoids: trapezoid_set.shapes_inflated) {
-            block_trapezoid_set.shapes_inflated.push_back({});
-            for (const GeneralizedTrapezoid& trapezoid: item_shape_trapezoids)
-                block_trapezoid_set.shapes_inflated.back().push_back(shifted(trapezoid, item.x, item.y));
-        }
-        block_trapezoid_set.x_min = (std::min)(block_trapezoid_set.x_min, item.x + trapezoid_set.x_min);
-        block_trapezoid_set.x_max = (std::max)(block_trapezoid_set.x_max, item.x + trapezoid_set.x_max);
-        block_trapezoid_set.y_min = (std::min)(block_trapezoid_set.y_min, item.y + trapezoid_set.y_min);
-        block_trapezoid_set.y_max = (std::max)(block_trapezoid_set.y_max, item.y + trapezoid_set.y_max);
+        block.aabb.x_min = (std::min)(block.aabb.x_min, item.x + trapezoid_set.x_min);
+        block.aabb.x_max = (std::max)(block.aabb.x_max, item.x + trapezoid_set.x_max);
+        block.aabb.y_min = (std::min)(block.aabb.y_min, item.y + trapezoid_set.y_min);
+        block.aabb.y_max = (std::max)(block.aabb.y_max, item.y + trapezoid_set.y_max);
         if (corner == 0) {
-            for (AxisAlignedBoundingBox rectangle: corner_data.trapezoid_sets_rectangles[item.trapezoid_set_id])
-                block.rectangles.push_back(rectangle.shift(item.x, item.y));
+            for (AxisAlignedBoundingBox rectangle: corner_data.trapezoid_sets_rectangles[item.trapezoid_set_id]) {
+                rectangle.shift(item.x, item.y);
+                AreaDbl area = (rectangle.x_max - rectangle.x_min) * (rectangle.y_max - rectangle.y_min);
+                if (area > core_rectangle_area) {
+                    core_rectangle_area = area;
+                    block.core_rectangle = rectangle;
+                }
+            }
         }
 
         block.number_of_items++;
@@ -431,29 +421,37 @@ BranchingSchemeMaximalSpaces::Block BranchingSchemeMaximalSpaces::build_block(
             instance(),
             instance().bin_type_id(0),
             block.item_copies);
+    return block;
+}
 
-    AreaDbl core_rectangle_area = -1.0;
-    for (const AxisAlignedBoundingBox& rectangle: block.rectangles) {
-        AreaDbl area = (rectangle.x_max - rectangle.x_min) * (rectangle.y_max - rectangle.y_min);
-        if (area > core_rectangle_area) {
-            core_rectangle_area = area;
-            block.core_rectangle = rectangle;
+bool BranchingSchemeMaximalSpaces::covered(
+        Corner corner,
+        const std::vector<BlockItem>& items,
+        ItemPos item_pos,
+        const AxisAlignedBoundingBox& aabb,
+        bool above) const
+{
+    const CornerData& corner_data = corners_[corner];
+    for (ItemPos other_item_pos = 0;
+            other_item_pos < (ItemPos)items.size();
+            ++other_item_pos) {
+        if (other_item_pos == item_pos)
+            continue;
+        const BlockItem& item = items[other_item_pos];
+        const TrapezoidSet& trapezoid_set = corner_data.trapezoid_sets[item.trapezoid_set_id];
+        // The bounding box of the item contains its trapezoids: skip the
+        // items none of which trapezoids can pass the tests below.
+        if (!shape::strictly_lesser(item.x + trapezoid_set.x_min, aabb.x_max)
+                || !shape::strictly_greater(item.x + trapezoid_set.x_max, aabb.x_min)) {
+            continue;
         }
-    }
-
-    // Return 'true' iff an item of the block other than 'item_pos' has a
-    // trapezoid overlapping 'aabb' horizontally and above (or below) it.
-    auto covered = [&block_trapezoid_set, &shapes_item_pos](
-            ItemPos item_pos,
-            const AxisAlignedBoundingBox& aabb,
-            bool above)
-    {
-        for (ItemShapePos shape_pos = 0;
-                shape_pos < (ItemShapePos)block_trapezoid_set.shapes.size();
-                ++shape_pos) {
-            if (shapes_item_pos[shape_pos] == item_pos)
-                continue;
-            for (const GeneralizedTrapezoid& trapezoid: block_trapezoid_set.shapes[shape_pos]) {
+        if (above && shape::strictly_lesser(item.y + trapezoid_set.y_max, aabb.y_min))
+            continue;
+        if (!above && shape::strictly_greater(item.y + trapezoid_set.y_min, aabb.y_max))
+            continue;
+        for (const auto& item_shape_trapezoids: trapezoid_set.shapes) {
+            for (const GeneralizedTrapezoid& item_trapezoid: item_shape_trapezoids) {
+                GeneralizedTrapezoid trapezoid = shifted(item_trapezoid, item.x, item.y);
                 if (!shape::strictly_lesser(trapezoid.x_min(), aabb.x_max)
                         || !shape::strictly_greater(trapezoid.x_max(), aabb.x_min)) {
                     continue;
@@ -464,28 +462,15 @@ BranchingSchemeMaximalSpaces::Block BranchingSchemeMaximalSpaces::build_block(
                     return true;
             }
         }
-        return false;
-    };
-
-    // Supporting parts: the ones not covered by another item of the block.
-    for (ItemPos item_pos = 0; item_pos < (ItemPos)items.size(); ++item_pos) {
-        const BlockItem& item = items[item_pos];
-        const TrapezoidSet& trapezoid_set = corner_data.trapezoid_sets[item.trapezoid_set_id];
-        for (ShapePos supporting_part_pos: trapezoid_set.supporting_parts) {
-            Support support = corner_data.supporting_parts[supporting_part_pos];
-            support.shape.shift(item.x, item.y);
-            support.aabb = support.shape.compute_min_max();
-            if (covered(item_pos, support.aabb, true))
-                continue;
-            block_trapezoid_set.supporting_parts.push_back(block.supporting_parts.size());
-            block.supporting_parts_aabb = shape::merge(block.supporting_parts_aabb, support.aabb);
-            block.supporting_parts.push_back(support);
-        }
     }
+    return false;
+}
 
-    // Supported parts: the ones of the lowest item which are not covered by
-    // another item of the block. Resting the block on the supported parts of
-    // its other items would mostly lead to the same positions.
+ItemPos BranchingSchemeMaximalSpaces::lowest_item_pos(
+        Corner corner,
+        const std::vector<BlockItem>& items) const
+{
+    const CornerData& corner_data = corners_[corner];
     ItemPos lowest_item_pos = -1;
     for (ItemPos item_pos = 0; item_pos < (ItemPos)items.size(); ++item_pos) {
         const BlockItem& item = items[item_pos];
@@ -506,21 +491,112 @@ BranchingSchemeMaximalSpaces::Block BranchingSchemeMaximalSpaces::build_block(
             lowest_item_pos = item_pos;
         }
     }
-    {
-        const BlockItem& item = items[lowest_item_pos];
+    return lowest_item_pos;
+}
+
+std::vector<Support> BranchingSchemeMaximalSpaces::compute_supported_parts(
+        Corner corner,
+        const std::vector<BlockItem>& items) const
+{
+    const CornerData& corner_data = corners_[corner];
+    std::vector<Support> supported_parts;
+    ItemPos item_pos = lowest_item_pos(corner, items);
+    const BlockItem& item = items[item_pos];
+    const TrapezoidSet& trapezoid_set = corner_data.trapezoid_sets[item.trapezoid_set_id];
+    for (ShapePos supported_part_pos: trapezoid_set.supported_parts) {
+        Support support = corner_data.supported_parts[supported_part_pos];
+        support.shape.shift(item.x, item.y);
+        support.aabb = support.shape.compute_min_max();
+        if (covered(corner, items, item_pos, support.aabb, false))
+            continue;
+        supported_parts.push_back(support);
+    }
+    return supported_parts;
+}
+
+void BranchingSchemeMaximalSpaces::build_block_trapezoid_set(
+        Corner corner,
+        const Block& block) const
+{
+    const CornerData& corner_data = corners_[corner];
+    TrapezoidSet& block_trapezoid_set = block_trapezoid_set_;
+    block_trapezoid_set.item_type_id = -1;
+    block_trapezoid_set.angle = 0.0;
+    block_trapezoid_set.mirror = false;
+    block_trapezoid_set.x_min = block.aabb.x_min;
+    block_trapezoid_set.x_max = block.aabb.x_max;
+    block_trapezoid_set.y_min = block.aabb.y_min;
+    block_trapezoid_set.y_max = block.aabb.y_max;
+
+    // The vectors of the shapes are reused, to keep their capacities.
+    ItemShapePos number_of_shapes = 0;
+    for (const BlockItem& item: block.items) {
         const TrapezoidSet& trapezoid_set = corner_data.trapezoid_sets[item.trapezoid_set_id];
-        for (ShapePos supported_part_pos: trapezoid_set.supported_parts) {
-            Support support = corner_data.supported_parts[supported_part_pos];
-            support.shape.shift(item.x, item.y);
-            support.aabb = support.shape.compute_min_max();
-            if (covered(lowest_item_pos, support.aabb, false))
-                continue;
-            block_trapezoid_set.supported_parts.push_back(block.supported_parts.size());
-            block.supported_parts.push_back(support);
+        for (const auto& item_shape_trapezoids: trapezoid_set.shapes) {
+            if (number_of_shapes == (ItemShapePos)block_trapezoid_set.shapes.size())
+                block_trapezoid_set.shapes.push_back({});
+            std::vector<GeneralizedTrapezoid>& shape_trapezoids
+                = block_trapezoid_set.shapes[number_of_shapes];
+            shape_trapezoids.clear();
+            for (const GeneralizedTrapezoid& trapezoid: item_shape_trapezoids)
+                shape_trapezoids.push_back(shifted(trapezoid, item.x, item.y));
+            number_of_shapes++;
+        }
+    }
+    while ((ItemShapePos)block_trapezoid_set.shapes.size() > number_of_shapes)
+        block_trapezoid_set.shapes.pop_back();
+}
+
+BranchingSchemeMaximalSpaces::BlockGeometry BranchingSchemeMaximalSpaces::build_block_geometry(
+        Corner corner,
+        const Block& block) const
+{
+    const CornerData& corner_data = corners_[corner];
+    const std::vector<BlockItem>& items = block.items;
+    BlockGeometry geometry;
+    for (const BlockItem& item: items) {
+        const TrapezoidSet& trapezoid_set = corner_data.trapezoid_sets[item.trapezoid_set_id];
+        for (const auto& item_shape_trapezoids: trapezoid_set.shapes_inflated) {
+            geometry.shapes_inflated.push_back({});
+            for (const GeneralizedTrapezoid& trapezoid: item_shape_trapezoids)
+                geometry.shapes_inflated.back().push_back(shifted(trapezoid, item.x, item.y));
+        }
+        if (corner == 0) {
+            for (AxisAlignedBoundingBox rectangle: corner_data.trapezoid_sets_rectangles[item.trapezoid_set_id])
+                geometry.rectangles.push_back(rectangle.shift(item.x, item.y));
         }
     }
 
-    return block;
+    // Supporting parts: the ones not covered by another item of the block.
+    for (ItemPos item_pos = 0; item_pos < (ItemPos)items.size(); ++item_pos) {
+        const BlockItem& item = items[item_pos];
+        const TrapezoidSet& trapezoid_set = corner_data.trapezoid_sets[item.trapezoid_set_id];
+        for (ShapePos supporting_part_pos: trapezoid_set.supporting_parts) {
+            Support support = corner_data.supporting_parts[supporting_part_pos];
+            support.shape.shift(item.x, item.y);
+            support.aabb = support.shape.compute_min_max();
+            if (covered(corner, items, item_pos, support.aabb, true))
+                continue;
+            geometry.supporting_parts_aabb = shape::merge(geometry.supporting_parts_aabb, support.aabb);
+            geometry.supporting_parts.push_back(support);
+        }
+    }
+
+    return geometry;
+}
+
+const BranchingSchemeMaximalSpaces::BlockGeometry& BranchingSchemeMaximalSpaces::block_geometry(
+        Corner corner,
+        ItemPos block_id) const
+{
+    const CornerData& corner_data = corners_[corner];
+    std::shared_ptr<const BlockGeometry>& geometry = corner_data.block_geometries[block_id];
+    if (geometry == nullptr) {
+        geometry = std::make_shared<const BlockGeometry>(build_block_geometry(
+                    corner,
+                    corner_data.blocks[block_id]));
+    }
+    return *geometry;
 }
 
 void BranchingSchemeMaximalSpaces::compute_blocks()
@@ -571,7 +647,7 @@ void BranchingSchemeMaximalSpaces::compute_blocks()
             continue;
         if (periodic_block.number_of_items <= 1)
             continue;
-        std::vector<Block> corner_blocks(4);
+        std::vector<std::vector<BlockItem>> corner_items(4);
         for (Corner corner: corner_ids_) {
             std::vector<BlockItem> items;
             for (const SolutionItem& solution_item: periodic_block.items) {
@@ -588,12 +664,12 @@ void BranchingSchemeMaximalSpaces::compute_blocks()
                 item.y = position.y;
                 items.push_back(item);
             }
-            corner_blocks[corner] = build_block(corner, items);
+            corner_items[corner] = items;
         }
-        if (corner_blocks[0].supported_parts.empty())
+        if (compute_supported_parts(0, corner_items[0]).empty())
             continue;
         for (Corner corner: corner_ids_)
-            corners_[corner].blocks.push_back(corner_blocks[corner]);
+            corners_[corner].blocks.push_back(build_block(corner, corner_items[corner]));
     }
 }
 
@@ -603,8 +679,10 @@ const std::shared_ptr<BranchingSchemeMaximalSpaces::Node> BranchingSchemeMaximal
     node->id = node_id_++;
     node->item_number_of_copies.assign(instance().number_of_item_types(), 0);
 
+    auto defect_trapezoids = std::make_shared<std::vector<GeneralizedTrapezoid>>();
     for (const DefectTrapezoid& defect: corners_[0].bin_type.defects)
-        node->trapezoids.push_back(defect.trapezoid);
+        defect_trapezoids->push_back(defect.trapezoid);
+    node->trapezoids.push_back(defect_trapezoids);
 
     EmptySpace space;
     const AxisAlignedBoundingBox& bin_aabb = corners_[0].bin_aabb;
@@ -656,10 +734,6 @@ const std::shared_ptr<BranchingSchemeMaximalSpaces::Node> BranchingSchemeMaximal
             node->valid_block_ids.push_back(block_id);
     node->items_aabb = fixed_items_aabb_;
     remove_unusable_spaces(*node);
-    node->greedy_value = node->profit;
-    node->greedy_number_of_items = node->number_of_items;
-    if (minimize_extent_)
-        node->greedy_extent = extent(*node);
     return node;
 }
 
@@ -760,10 +834,10 @@ bool BranchingSchemeMaximalSpaces::may_fit(
             block.core_rectangle.y_max - block.core_rectangle.y_min,
             space.by * factor)
         && !shape::strictly_greater(
-            block.trapezoid_set.x_max - block.trapezoid_set.x_min,
+            block.aabb.x_max - block.aabb.x_min,
             corners_[0].bin_aabb.x_max - corners_[0].bin_aabb.x_min)
         && !shape::strictly_greater(
-            block.trapezoid_set.y_max - block.trapezoid_set.y_min,
+            block.aabb.y_max - block.aabb.y_min,
             corners_[0].bin_aabb.y_max - corners_[0].bin_aabb.y_min);
 }
 
@@ -799,7 +873,7 @@ void BranchingSchemeMaximalSpaces::select_empty_space(
     for (const Node::PlacedBlock& placed_block: node.placed_blocks) {
         // Position of the block in the frame of the corner.
         Point position = mirrored(Point{placed_block.x, placed_block.y}, corner);
-        const Block& block = corner_data.blocks[placed_block.block_id];
+        const BlockGeometry& block = block_geometry(corner, placed_block.block_id);
         AxisAlignedBoundingBox block_aabb = block.supporting_parts_aabb;
         block_aabb.shift(position.x, position.y);
         if (!touches_bottom(block_aabb))
@@ -828,8 +902,8 @@ void BranchingSchemeMaximalSpaces::select_empty_space(
         const Block& block = blocks()[block_id];
         if (!may_fit(block, space))
             continue;
-        LengthDbl block_width = block.trapezoid_set.x_max - block.trapezoid_set.x_min;
-        LengthDbl block_height = block.trapezoid_set.y_max - block.trapezoid_set.y_min;
+        LengthDbl block_width = block.aabb.x_max - block.aabb.x_min;
+        LengthDbl block_height = block.aabb.y_max - block.aabb.y_min;
         blocks_width = (std::max)(blocks_width, block_width);
         blocks_height = (std::max)(blocks_height, block_height);
 
@@ -880,18 +954,20 @@ void BranchingSchemeMaximalSpaces::select_empty_space(
     for (const Shape& supporting_shape: generator.supporting_shapes) {
         AxisAlignedBoundingBox aabb = supporting_shape.compute_min_max();
         generator.supporting_shapes_obstacles.push_back({});
-        for (const GeneralizedTrapezoid& trapezoid: node.trapezoids) {
-            LengthDbl x_max = (mirror_x)? -trapezoid.x_min(): trapezoid.x_max();
-            LengthDbl y_top = (mirror_y)? -trapezoid.y_bottom(): trapezoid.y_top();
-            LengthDbl y_bottom = (mirror_y)? -trapezoid.y_top(): trapezoid.y_bottom();
-            if (!shape::strictly_greater(x_max, generator.x_wall_min))
-                continue;
-            if (!shape::strictly_greater(y_top, aabb.y_min - blocks_height))
-                continue;
-            if (!shape::strictly_lesser(y_bottom, aabb.y_max + blocks_height))
-                continue;
-            generator.supporting_shapes_obstacles.back().push_back(
-                    mirrored(trapezoid, corner));
+        for (const auto& trapezoids: node.trapezoids) {
+            for (const GeneralizedTrapezoid& trapezoid: *trapezoids) {
+                LengthDbl x_max = (mirror_x)? -trapezoid.x_min(): trapezoid.x_max();
+                LengthDbl y_top = (mirror_y)? -trapezoid.y_bottom(): trapezoid.y_top();
+                LengthDbl y_bottom = (mirror_y)? -trapezoid.y_top(): trapezoid.y_bottom();
+                if (!shape::strictly_greater(x_max, generator.x_wall_min))
+                    continue;
+                if (!shape::strictly_greater(y_top, aabb.y_min - blocks_height))
+                    continue;
+                if (!shape::strictly_lesser(y_bottom, aabb.y_max + blocks_height))
+                    continue;
+                generator.supporting_shapes_obstacles.back().push_back(
+                        mirrored(trapezoid, corner));
+            }
         }
     }
 }
@@ -905,7 +981,11 @@ BranchingSchemeMaximalSpaces::Insertion BranchingSchemeMaximalSpaces::best_inser
     const CornerData& corner_data = corners_[generator.corner];
     LengthDbl bin_width = corner_data.bin_type.x_max - corner_data.bin_type.x_min;
     const Block& block = corner_data.blocks[block_id];
-    const TrapezoidSet& block_trapezoid_set = block.trapezoid_set;
+    build_block_trapezoid_set(generator.corner, block);
+    const TrapezoidSet& block_trapezoid_set = block_trapezoid_set_;
+    std::vector<Support> supported_parts = compute_supported_parts(
+            generator.corner,
+            block.items);
     LengthDbl block_width = block_trapezoid_set.x_max - block_trapezoid_set.x_min;
     LengthDbl block_height = block_trapezoid_set.y_max - block_trapezoid_set.y_min;
     LengthDbl x_wall = (std::max)(corner_data.bin_aabb.x_min, space.xs() - block_width);
@@ -915,7 +995,7 @@ BranchingSchemeMaximalSpaces::Insertion BranchingSchemeMaximalSpaces::best_inser
             supporting_shape_pos < (ShapePos)generator.supporting_shapes.size();
             ++supporting_shape_pos) {
         const Shape& supporting_shape = generator.supporting_shapes[supporting_shape_pos];
-        for (const Support& supported_part: block.supported_parts) {
+        for (const Support& supported_part: supported_parts) {
             TrapezoidSetSlider slider(
                     block_trapezoid_set,
                     supporting_shape,
@@ -1128,13 +1208,25 @@ void BranchingSchemeMaximalSpaces::apply_insertion(
     placed_block.y = position.y;
     node.placed_blocks.push_back(placed_block);
 
-    for (const auto& item_shape_trapezoids: block.trapezoid_set.shapes_inflated)
-        for (const GeneralizedTrapezoid& trapezoid: item_shape_trapezoids)
-            node.trapezoids.push_back(shifted(trapezoid, position.x, position.y));
+    const BlockGeometry& geometry = block_geometry(0, insertion.block_id);
+    auto block_trapezoids = std::make_shared<std::vector<GeneralizedTrapezoid>>();
+    for (const auto& item_shape_trapezoids: geometry.shapes_inflated) {
+        for (const GeneralizedTrapezoid& trapezoid: item_shape_trapezoids) {
+            GeneralizedTrapezoid shifted_trapezoid = shifted(trapezoid, position.x, position.y);
+            // Shifting a very thin trapezoid may make it flat, by rounding:
+            // it can't be overlapped anymore, and it can't be mirrored (see
+            // 'mirrored').
+            if (!(shifted_trapezoid.y_bottom() < shifted_trapezoid.y_top()))
+                continue;
+            block_trapezoids->push_back(shifted_trapezoid);
+        }
+    }
+    node.trapezoids.push_back(block_trapezoids);
 
-    // Update the profit before the resource consumptions: the penalties
-    // depend on the previous consumptions. Both depend on the copies already
-    // in the node: update them before the number of copies.
+    // Update the value and the profit before the resource consumptions: the
+    // penalties depend on the previous consumptions. They all depend on the
+    // copies already in the node: update them before the number of copies.
+    node.value += insertion_value(node, block);
     node.profit += insertion_profit(node, block);
     add_resource_consumption(
             node.resource_consumption,
@@ -1179,17 +1271,15 @@ void BranchingSchemeMaximalSpaces::apply_insertion(
     node.item_area += block.item_area;
     node.number_of_items += block.number_of_items;
     node.number_of_blocks++;
-    AxisAlignedBoundingBox block_aabb;
-    block_aabb.x_min = block.trapezoid_set.x_min;
-    block_aabb.x_max = block.trapezoid_set.x_max;
-    block_aabb.y_min = block.trapezoid_set.y_min;
-    block_aabb.y_max = block.trapezoid_set.y_max;
+    AxisAlignedBoundingBox block_aabb = block.aabb;
     block_aabb.shift(position.x, position.y);
     node.items_aabb = shape::merge(node.items_aabb, block_aabb);
+    node.blocks_item_area += block.item_area;
+    update_guide(node, insertion.corner, block_aabb);
 
     // Update the empty spaces. The new ones too small for all the valid
     // blocks are discarded (see 'may_fit').
-    std::vector<AxisAlignedBoundingBox> rectangles = block.rectangles;
+    std::vector<AxisAlignedBoundingBox> rectangles = geometry.rectangles;
     for (AxisAlignedBoundingBox& rectangle: rectangles)
         rectangle.shift(position.x, position.y);
     LengthDbl minimum_width = std::numeric_limits<LengthDbl>::infinity();
@@ -1228,22 +1318,75 @@ void BranchingSchemeMaximalSpaces::remove_unusable_spaces(Node& node) const
     }
 }
 
-void BranchingSchemeMaximalSpaces::complete_greedily(Node& node) const
+void BranchingSchemeMaximalSpaces::update_guide(
+        Node& node,
+        Corner corner,
+        const AxisAlignedBoundingBox& block_aabb) const
 {
-    for (;;) {
-        if (parameters_.timer.needs_to_end())
-            break;
-        InsertionGenerator generator;
-        Insertion insertion;
-        if (!this->insertion(node, generator, 0, insertion))
-            break;
-        apply_insertion(node, insertion);
+    // Extend the rectangle of the corner to the block.
+    const AxisAlignedBoundingBox& bin_aabb = corners_[0].bin_aabb;
+    AxisAlignedBoundingBox& corner_rectangle = node.corner_rectangles[corner];
+    corner_rectangle = shape::merge(corner_rectangle, block_aabb);
+    if ((corner & 1) == 0) {
+        corner_rectangle.x_min = bin_aabb.x_min;
+    } else {
+        corner_rectangle.x_max = bin_aabb.x_max;
+    }
+    if ((corner & 2) == 0) {
+        corner_rectangle.y_min = bin_aabb.y_min;
+    } else {
+        corner_rectangle.y_max = bin_aabb.y_max;
+    }
+
+    // Area of the union of the rectangles of the corners, by
+    // inclusion-exclusion: the intersection of rectangles is a rectangle.
+    std::vector<const AxisAlignedBoundingBox*> rectangles;
+    for (const AxisAlignedBoundingBox& rectangle: node.corner_rectangles)
+        if (rectangle.x_min < rectangle.x_max && rectangle.y_min < rectangle.y_max)
+            rectangles.push_back(&rectangle);
+    node.covered_area = 0.0;
+    for (int subset = 1; subset < (1 << rectangles.size()); ++subset) {
+        AxisAlignedBoundingBox intersection;
+        intersection.x_min = -std::numeric_limits<LengthDbl>::infinity();
+        intersection.x_max = +std::numeric_limits<LengthDbl>::infinity();
+        intersection.y_min = -std::numeric_limits<LengthDbl>::infinity();
+        intersection.y_max = +std::numeric_limits<LengthDbl>::infinity();
+        int subset_size = 0;
+        for (int pos = 0; pos < (int)rectangles.size(); ++pos) {
+            if ((subset & (1 << pos)) == 0)
+                continue;
+            subset_size++;
+            intersection.x_min = (std::max)(intersection.x_min, rectangles[pos]->x_min);
+            intersection.x_max = (std::min)(intersection.x_max, rectangles[pos]->x_max);
+            intersection.y_min = (std::max)(intersection.y_min, rectangles[pos]->y_min);
+            intersection.y_max = (std::min)(intersection.y_max, rectangles[pos]->y_max);
+        }
+        if (intersection.x_min >= intersection.x_max
+                || intersection.y_min >= intersection.y_max) {
+            continue;
+        }
+        AreaDbl area = (intersection.x_max - intersection.x_min)
+            * (intersection.y_max - intersection.y_min);
+        node.covered_area += (subset_size % 2 == 1)? area: -area;
+    }
+
+    // Guide.
+    node.guide = node.value;
+    if (node.value > 0 && node.covered_area > 0) {
+        double density = (std::min)(1.0, node.blocks_item_area / node.covered_area);
+        node.guide *= std::pow(density, parameters_.beta);
     }
 }
 
 std::shared_ptr<BranchingSchemeMaximalSpaces::Node> BranchingSchemeMaximalSpaces::next_child(
         const std::shared_ptr<Node>& parent) const
 {
+    // The children of the last expanded node have all been generated.
+    std::shared_ptr<Node> last_expanded_node = last_expanded_node_.lock();
+    if (last_expanded_node != nullptr && last_expanded_node != parent)
+        release_expanded_node(*last_expanded_node);
+    last_expanded_node_ = parent;
+
     if (parent->next_child_pos == 0)
         parent->insertion_generator = std::make_shared<InsertionGenerator>();
     NodeId rank = parent->next_child_pos;
@@ -1256,27 +1399,17 @@ std::shared_ptr<BranchingSchemeMaximalSpaces::Node> BranchingSchemeMaximalSpaces
 
     auto node = std::make_shared<Node>(*parent);
     apply_insertion(*node, insertion);
-    Node greedy_node = *node;
-    complete_greedily(greedy_node);
-    report_solution(greedy_node, "greedy");
-    node->greedy_value = greedy_node.profit;
-    node->greedy_number_of_items = greedy_node.number_of_items;
-    if (minimize_extent_)
-        node->greedy_extent = extent(greedy_node);
     return node;
 }
 
-bool BranchingSchemeMaximalSpaces::greedy_better(
-        const Node& node_1,
-        const Node& node_2) const
+void BranchingSchemeMaximalSpaces::release_expanded_node(Node& node) const
 {
-    bool complete_1 = (node_1.greedy_number_of_items == instance().number_of_items());
-    bool complete_2 = (node_2.greedy_number_of_items == instance().number_of_items());
-    if (complete_1 != complete_2)
-        return complete_1;
-    if (complete_1)
-        return shape::strictly_lesser(node_1.greedy_extent, node_2.greedy_extent);
-    return node_1.greedy_value > node_2.greedy_value;
+    if (node.next_child_pos == 0)
+        node.next_child_pos = 1;
+    node.insertion_generator = nullptr;
+    std::vector<std::shared_ptr<const std::vector<GeneralizedTrapezoid>>>().swap(node.trapezoids);
+    std::vector<EmptySpace>().swap(node.empty_spaces);
+    std::vector<ItemPos>().swap(node.valid_block_ids);
 }
 
 bool BranchingSchemeMaximalSpaces::better(
@@ -1285,14 +1418,16 @@ bool BranchingSchemeMaximalSpaces::better(
 {
     switch (instance().objective()) {
     case Objective::Knapsack: case Objective::Feasibility: {
-        return node_2->greedy_value < node_1->greedy_value;
+        return node_2->profit < node_1->profit;
     } case Objective::OpenDimensionX:
     case Objective::OpenDimensionY:
     case Objective::BinPackingWithLeftovers: {
         // Only the solutions packing all the items are feasible.
-        if (node_1->greedy_number_of_items != instance().number_of_items())
+        if (node_1->number_of_items != instance().number_of_items())
             return false;
-        return greedy_better(*node_1, *node_2);
+        if (node_2->number_of_items != instance().number_of_items())
+            return true;
+        return shape::strictly_lesser(extent(*node_1), extent(*node_2));
     } default: {
         std::stringstream ss;
         ss << FUNC_SIGNATURE << ": "
@@ -1316,9 +1451,9 @@ bool BranchingSchemeMaximalSpaces::bound(
     case Objective::BinPackingWithLeftovers: {
         // The extent of a node is a lower bound of the ones of its
         // descendants.
-        if (node_2->greedy_number_of_items != instance().number_of_items())
+        if (node_2->number_of_items != instance().number_of_items())
             return false;
-        return !shape::strictly_lesser(extent(*node_1), node_2->greedy_extent);
+        return !shape::strictly_lesser(extent(*node_1), extent(*node_2));
     } default: {
         std::stringstream ss;
         ss << FUNC_SIGNATURE << ": "
@@ -1333,9 +1468,7 @@ bool BranchingSchemeMaximalSpaces::bound(
 Solution BranchingSchemeMaximalSpaces::to_solution(
         const std::shared_ptr<Node>& node) const
 {
-    Node greedy_node = *node;
-    complete_greedily(greedy_node);
-    return node_to_solution(greedy_node);
+    return node_to_solution(*node);
 }
 
 void BranchingSchemeMaximalSpaces::report_solution(

@@ -19,6 +19,7 @@
 //! `invalid value 'x' for '--jobs <N>'`, cargo says `could not parse`.
 
 use crate::common;
+use soldr_cli::core::CommandEnvExt as _;
 
 use std::process::Command;
 
@@ -34,15 +35,15 @@ fn fixture() -> std::path::PathBuf {
     dir
 }
 
-fn run(args: &[&str], env: Option<(&str, &str)>) -> String {
+fn run(args: &[&str], env: Option<(soldr_cli::core::EnvKey, &str)>) -> String {
     let dir = fixture();
     let mut cmd = Command::new(common::soldr_bin());
     common::scrub_outer_soldr_env(&mut cmd);
     cmd.args(args)
         .current_dir(&dir)
-        .env("SOLDR_ALLOW_UNPINNED", "1");
+        .env_key(soldr_cli::core::EnvKey::SoldrAllowUnpinned, "1");
     if let Some((k, v)) = env {
-        cmd.env(k, v);
+        cmd.env_key(k, v);
     }
     let out = cmd.output().expect("run soldr");
     format!(
@@ -99,7 +100,10 @@ fn double_dash_jobs_reaches_cargo() {
 
 #[test]
 fn cargo_build_jobs_env_reaches_cargo() {
-    let text = run(&["build"], Some(("CARGO_BUILD_JOBS", "notanumber")));
+    let text = run(
+        &["build"],
+        Some((soldr_cli::core::EnvKey::CargoBuildJobs, "notanumber")),
+    );
     assert!(
         rejected_by_cargo(&text),
         "CARGO_BUILD_JOBS must reach cargo under `soldr build`; got:\n{text}"
@@ -113,7 +117,7 @@ fn cargo_build_jobs_env_reaches_cargo() {
 fn cargo_front_door_honours_the_env_too() {
     let text = run(
         &["cargo", "build"],
-        Some(("CARGO_BUILD_JOBS", "notanumber")),
+        Some((soldr_cli::core::EnvKey::CargoBuildJobs, "notanumber")),
     );
     assert!(
         rejected_by_cargo(&text),

@@ -16,22 +16,21 @@ T = TypeVar("T", bound="AdsZarazConnection")
 
 @_attrs_define
 class AdsZarazConnection:
-    """A Cloudflare zone connected for Zaraz (za-131). The token is in Vault, never here; `token_hint` is its last four
-    characters.
+    """A Cloudflare zone connected for Zaraz. The token is in Vault, never here; `token_hint` is its last four characters.
 
-        Attributes:
-            id (UUID):
-            org_id (UUID):
-            provider (AdsZarazConnectionProvider):
-            zone_id (str):
-            zone_name (str):
-            account_name (str):
-            status (AdsZarazConnectionStatus):
-            workflow (str): Zaraz's publishing workflow on the zone as last read: realtime or preview.
-            token_hint (str):
-            last_error (str): The last check's refusal code (empty when it passed).
-            last_checked_at (datetime.datetime | None):
-            connected_at (datetime.datetime):
+    Attributes:
+        id (UUID):
+        org_id (UUID):
+        provider (AdsZarazConnectionProvider):
+        zone_id (str):
+        zone_name (str):
+        account_name (str):
+        status (AdsZarazConnectionStatus):
+        workflow (str): Zaraz's publishing workflow on the zone as last read: realtime or preview.
+        token_hint (str):
+        last_error (str): The last check's refusal code (empty when it passed).
+        last_checked_at (datetime.datetime | None):
+        connected_at (datetime.datetime):
     """
 
     id: UUID

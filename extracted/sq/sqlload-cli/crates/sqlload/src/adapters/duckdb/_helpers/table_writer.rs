@@ -13,6 +13,7 @@ use crate::adapters::duckdb::main::_append_batch::append_batch;
 use crate::adapters::duckdb::main::_execute_statements::execute_statements;
 use crate::adapters::duckdb::main::_open_bucket::open_bucket;
 use crate::adapters::duckdb::main::_pull_files::pull_files;
+use crate::adapters::duckdb::main::_query_text::query_text;
 use crate::adapters::duckdb::models::{DuckDbConnection, DuckDbSql, DuckDbWriter, ExternalStage};
 use crate::adapters::motherduck_bridge::main::_chunk_parquet::chunk_parquet;
 use crate::column_types::main::is_variant::is_variant;
@@ -20,7 +21,8 @@ use crate::file_store::main::delete_files::delete_files;
 use crate::file_store::main::write_file::write_file;
 use crate::loader::errors::LoaderError;
 use crate::memory_budget::main::large_values::large_values;
-use crate::memory_budget::models::DuckDbShare;
+use crate::memory_budget::main::merge_route::merge_route;
+use crate::memory_budget::models::{DuckDbShare, MergeRoute};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -111,6 +113,28 @@ impl TableWriter for DuckDbWriter {
 
     fn own_memory_limit(&self) -> Option<u64> {
         self.destination.own_limit
+    }
+
+    /// DuckDB updates a merge's matched rows by reading back, outside its `memory_limit`, the strings of every row of their vectors ([`merge_route`]); in a test build, `SQLLOAD_TEST_MERGE_ROUTE = "rebuild"` rebuilds the table wherever it may be, so a test compares both routes on a small table.
+    async fn merge_route(
+        &mut self,
+        query: Option<String>,
+        (table, rebuilds): (&str, bool),
+    ) -> Result<MergeRoute, LoaderError> {
+        let (Some(query), Some(share)) = (query, self.destination.memory) else {
+            return Ok(MergeRoute::InPlace);
+        };
+        let text = query_text(&self.destination, query)
+            .await?
+            .unwrap_or_default();
+        #[cfg(feature = "container-tests")]
+        let share = match std::env::var("SQLLOAD_TEST_MERGE_ROUTE")
+            .is_ok_and(|route| route == crate::adapters::duckdb::constants::REBUILT_MERGE_ROUTE)
+        {
+            true => DuckDbShare { bytes: 0, ..share },
+            false => share,
+        };
+        merge_route(table, &text, (&share, rebuilds)).map_err(LoaderError::Invalid)
     }
 
     async fn checkpoint(&mut self, force: bool) -> Result<(), LoaderError> {

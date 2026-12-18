@@ -15,10 +15,10 @@ T = TypeVar("T", bound="MemberClientAccess")
 
 @_attrs_define
 class MemberClientAccess:
-    """Which client accounts a team member of a reseller or agency may reach (ANS-147). Unlimited (the default), a member
-    reaches the organisation and every client account under it. Limited, they reach the organisation plus the named
-    client accounts (and their own sub-accounts) only, and they cannot invite, remove or re-role members, change
-    anyone's client access, or create API keys.
+    """Which client accounts a team member of a reseller or agency may reach. Unlimited (the default), a member reaches the
+    organisation and every client account under it. Limited, they reach the organisation plus the named client accounts
+    (and their own sub-accounts) only, and they cannot invite, remove or re-role members, change anyone's client access,
+    or create API keys.
 
         Attributes:
             user_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.

@@ -22,10 +22,10 @@ class ListExternalSitesResponse200:
     Attributes:
         items (list[ExternalSite]):
         total (int):
-        backup_pool (ListExternalSitesResponse200BackupPoolType0 | None | Unset): The account's agency backup pool
-            (ANS-228), or null when it holds none or the request spans more than one organisation. `sites` and `pool_bytes`
-            are what the paid bundle and its extras grant; `sites_used` counts the connected external sites inside the pool
-            and `used_bytes` sums their last stored backup.
+        backup_pool (ListExternalSitesResponse200BackupPoolType0 | None | Unset): The account's agency backup pool, or
+            null when it holds none or the request spans more than one organisation. `sites` and `pool_bytes` are what the
+            paid bundle and its extras grant; `sites_used` counts the connected external sites inside the pool and
+            `used_bytes` sums their last stored backup.
     """
 
     items: list[ExternalSite]

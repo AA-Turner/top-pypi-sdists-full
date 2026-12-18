@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar, Union
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.get_settings_response_200_slack_connection_kind import GetSettingsResponse200SlackConnectionKind
 from ..models.get_settings_response_200_webhook_events_item import GetSettingsResponse200WebhookEventsItem
 from ..types import UNSET, Unset
 
@@ -38,6 +39,8 @@ class GetSettingsResponse200:
         slack_oauth_client_id (Union[Unset, str]):
         slack_oauth_client_secret (Union[Unset, str]):
         slack_connection_notice (Union[Unset, str]): Why Slack needs to be reconnected, until it is.
+        slack_connection_kind (Union[Unset, GetSettingsResponse200SlackConnectionKind]): Which Slack app's signing
+            secret verifies the connection's requests.
         teams_team_id (Union[Unset, str]):
         teams_command_script (Union[Unset, str]):
         teams_team_name (Union[Unset, str]):
@@ -89,6 +92,7 @@ class GetSettingsResponse200:
     slack_oauth_client_id: Union[Unset, str] = UNSET
     slack_oauth_client_secret: Union[Unset, str] = UNSET
     slack_connection_notice: Union[Unset, str] = UNSET
+    slack_connection_kind: Union[Unset, GetSettingsResponse200SlackConnectionKind] = UNSET
     teams_team_id: Union[Unset, str] = UNSET
     teams_command_script: Union[Unset, str] = UNSET
     teams_team_name: Union[Unset, str] = UNSET
@@ -129,6 +133,10 @@ class GetSettingsResponse200:
         slack_oauth_client_id = self.slack_oauth_client_id
         slack_oauth_client_secret = self.slack_oauth_client_secret
         slack_connection_notice = self.slack_connection_notice
+        slack_connection_kind: Union[Unset, str] = UNSET
+        if not isinstance(self.slack_connection_kind, Unset):
+            slack_connection_kind = self.slack_connection_kind.value
+
         teams_team_id = self.teams_team_id
         teams_command_script = self.teams_command_script
         teams_team_name = self.teams_team_name
@@ -223,6 +231,8 @@ class GetSettingsResponse200:
             field_dict["slack_oauth_client_secret"] = slack_oauth_client_secret
         if slack_connection_notice is not UNSET:
             field_dict["slack_connection_notice"] = slack_connection_notice
+        if slack_connection_kind is not UNSET:
+            field_dict["slack_connection_kind"] = slack_connection_kind
         if teams_team_id is not UNSET:
             field_dict["teams_team_id"] = teams_team_id
         if teams_command_script is not UNSET:
@@ -318,6 +328,13 @@ class GetSettingsResponse200:
         slack_oauth_client_secret = d.pop("slack_oauth_client_secret", UNSET)
 
         slack_connection_notice = d.pop("slack_connection_notice", UNSET)
+
+        _slack_connection_kind = d.pop("slack_connection_kind", UNSET)
+        slack_connection_kind: Union[Unset, GetSettingsResponse200SlackConnectionKind]
+        if isinstance(_slack_connection_kind, Unset):
+            slack_connection_kind = UNSET
+        else:
+            slack_connection_kind = GetSettingsResponse200SlackConnectionKind(_slack_connection_kind)
 
         teams_team_id = d.pop("teams_team_id", UNSET)
 
@@ -461,6 +478,7 @@ class GetSettingsResponse200:
             slack_oauth_client_id=slack_oauth_client_id,
             slack_oauth_client_secret=slack_oauth_client_secret,
             slack_connection_notice=slack_connection_notice,
+            slack_connection_kind=slack_connection_kind,
             teams_team_id=teams_team_id,
             teams_command_script=teams_command_script,
             teams_team_name=teams_team_name,

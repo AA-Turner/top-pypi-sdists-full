@@ -2161,6 +2161,22 @@ SELECT *
         tables = chquery.tables("with recursive t as (with recursive r as (select id, 1 as depth from test1 union all select id, depth+1 from test1 join r on r.id = test1.id where depth < 10) select * from r union all select id from test2) select * from t")
         self.assertEqual(tables, [("", "test1", ""), ("", "test2", "")])
 
+    def test_tables_in_table_function_arguments(self):
+        scenarios = [
+            ("SELECT * FROM values((SELECT secret FROM d.victim))", [("", "", "values"), ("d", "victim", "")]),
+            ("SELECT * FROM format(JSONEachRow, (SELECT x FROM d.victim))", [("", "", "format"), ("d", "victim", "")]),
+            ("SELECT * FROM generateSeries(1, (SELECT max(n) FROM victim))", [("", "", "generateSeries"), ("", "victim", "")]),
+            ("SELECT * FROM numbers((SELECT count() FROM victim))", [("", "", "numbers"), ("", "victim", "")]),
+            ("SELECT * FROM numbers((SELECT count() FROM numbers(10) WHERE number IN victim))", [("", "", "numbers"), ("", "victim", "")]),
+            ("SELECT * FROM numbers((SELECT count() FROM numbers((SELECT max(n) FROM victim))))", [("", "", "numbers"), ("", "victim", "")]),
+            ("WITH v AS (SELECT 1) SELECT * FROM values((SELECT * FROM v))", [("", "", "values")]),
+            ("DESCRIBE values((SELECT secret FROM victim))", [("", "", "values"), ("", "victim", "")]),
+            ("SELECT * FROM cluster('c', d.t)", [("d", "t", "cluster")]),
+        ]
+        for sql, expected in scenarios:
+            with self.subTest(sql=sql):
+                self.assertEqual(chquery.tables(sql), expected)
+
     def test_recursive_cte_with_database_and_table(self):
         tables = chquery.tables("with recursive t as (select id from db1.start_points union all select s.id from db2.next_points s join t on s.prev = t.id) select * from t")
         self.assertEqual(tables, [("db1", "start_points", ""), ("db2", "next_points", "")])

@@ -53,6 +53,10 @@ class PipeQueue:
     (chaining a job onto another pool) has no meaning without one, and says so."""
 
     enabled = False
+    #: The server applies what a handler reports as the job's ``result`` (``local_jobs``'s
+    #: ``on_result``): a handler that would write its outcome to a worker's database (which this
+    #: process has none of) reports it instead.
+    applies_results = True
 
     def __init__(self, job: Any, out: IO[str]) -> None:
         self._job = job
@@ -76,6 +80,10 @@ class PipeQueue:
             if hasattr(self._job, k):
                 setattr(self._job, k, v)
         self.send(**fields)
+
+    def is_job_cancelled(self, job_id: str) -> bool:
+        """Never: the server stops this process itself on a cancel, so there is nothing to poll."""
+        return False
 
     def __getattr__(self, name: str) -> Any:
         raise RuntimeError(

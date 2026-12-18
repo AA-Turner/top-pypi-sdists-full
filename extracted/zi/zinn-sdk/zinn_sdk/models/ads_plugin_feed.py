@@ -24,7 +24,7 @@ class AdsPluginFeed:
         platform (str):
         enabled (bool):
         checked_at (datetime.datetime | None): When the tracking step last read the account for the feed.
-        change_id (None | UUID): The create waiting in the change queue
+        change_id (None | UUID): The create waiting in the change queue, if any.
         window_days (int):
         roles (list[AdsPluginFeedRolesItem]):
     """

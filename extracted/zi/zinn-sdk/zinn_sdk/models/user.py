@@ -41,8 +41,8 @@ class User:
         date_format (UserDateFormat | Unset): Date order, or empty to follow the language.
         analytics_opted_out (bool | Unset): Whether this person has asked NOT to have their use of the app measured.
 
-            ⚖️ Owner ruling 2026-08-24: product analytics inside the signed-in app runs on legitimate interest, disclosed in
-            the privacy notice, with a real switch in account settings — not behind a cookie banner. Default `false`.
+            Product analytics inside the signed-in app runs on legitimate interest, disclosed in the privacy notice, with a
+            real switch in account settings — not behind a cookie banner. Default `false`.
 
             ⛔ Served here and not merely accepted on `PATCH`, because the settings screen has to render the switch in its
             CURRENT position. A write-only preference renders as "off" on every page load, so someone who opted out sees
@@ -54,7 +54,7 @@ class User:
             and breaks every existing fixture for a distinction the wire does not actually draw.
         marketing_opt_out (bool | Unset): Whether this person has opted out of marketing e-mail ("Don't email me offers
             and tips") from the organisations they belong to. Served so the settings switch renders in its current position.
-            Default `false` (we may e-mail — owner ruling 2026-08-26, opt-out / soft opt-in).
+            Default `false`.
     """
 
     id: UUID

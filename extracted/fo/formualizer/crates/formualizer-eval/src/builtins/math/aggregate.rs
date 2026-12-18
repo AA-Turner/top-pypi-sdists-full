@@ -197,6 +197,25 @@ fn eval_sum_impl<'a, 'b, 'c>(
     for arg in args {
         match resolve_aggregate_argument(arg, ctx)? {
             AggregateArgument::Range(view) => {
+                let (rows, cols) = view.dims();
+                // A short column or a single row costs more to project into Arrow
+                // slices than to visit directly. Long columns retain bulk lane reads.
+                if (rows == 1 || (cols == 1 && rows <= 16)) && view.tail().is_none() {
+                    let error = view.visit_sum_axis(|number| {
+                        if snap_to_zero {
+                            if let Some(number) = number {
+                                last_step = (total, number);
+                                total += number;
+                            }
+                        } else {
+                            total += number.unwrap_or(0.0);
+                        }
+                    })?;
+                    if let Some(error) = error {
+                        return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(error)));
+                    }
+                    continue;
+                }
                 let core = view.core_sub_view();
                 // Propagate errors from core first, then uniform tails
                 for res in core.errors_slices() {
@@ -2000,6 +2019,13 @@ fn row_visibility_contract(
 #[derive(Debug)]
 pub struct SubtotalFn;
 
+/// Aggregates references with the operation a function number selects, skipping nested subtotals.
+///
+/// # Remarks
+/// - Function numbers 1–11 select AVERAGE, COUNT, COUNTA, MAX, MIN, PRODUCT, STDEV.S, STDEV.P, SUM, VAR.S and VAR.P.
+/// - Rows hidden by a filter are always skipped; 101–111 select the same operations and also skip manually hidden rows.
+/// - Referenced cells that hold SUBTOTAL or AGGREGATE results are skipped, so nested totals are not counted twice.
+///
 /// [formualizer-docgen:schema:start]
 /// Name: SUBTOTAL
 /// Type: SubtotalFn

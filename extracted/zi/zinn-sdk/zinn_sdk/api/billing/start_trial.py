@@ -88,17 +88,17 @@ def sync_detailed(
     47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which is the
     opposite of what the button says.
 
-    ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan** (owner ruling
-    2026-07-29): cloud and VPS live in the same line as plans that do carry a trial, so a line-shaped
-    request could not express "never on billable per-instance compute" at all.
+    ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan**: cloud and VPS live
+    in the same line as plans that do carry a trial, so a line-shaped request could not express "never
+    on billable per-instance compute" at all.
 
-    One trial per organization **per product line** (owner ruling 2026-10-16, s1014 L58: an account may
-    trial WordPress AND PBN, once each), enforced by a database constraint as well as a check — so a
-    double-click races safely and the loser is refused rather than granted a second trial. Existing and
-    paying customers may trial any line they never had; a plan on a line refuses only that line's trial
-    (`refusal.trial.alreadySubscribedLine`). ⚖️ 2026-10-21 (ZEAB2): a card-required trial (Developer
-    Hosting — 14 days, or 30 with `campaign: zeabur`) is refused with `refusal.trial.cardRequired` until
-    a verified card is on file; the card is never charged.
+    One trial per organization **per product line** (an account may trial WordPress AND PBN, once each),
+    enforced by a database constraint as well as a check — so a double-click races safely and the loser
+    is refused rather than granted a second trial. Existing and paying customers may trial any line they
+    never had; a plan on a line refuses only that line's trial (`refusal.trial.alreadySubscribedLine`).
+    ⚖️ 2026-10-21 (ZEAB2): a card-required trial (Developer Hosting — 14 days, or 30 with `campaign:
+    zeabur`) is refused with `refusal.trial.cardRequired` until a verified card is on file; the card is
+    never charged.
 
     Args:
         body (TrialStart):
@@ -134,17 +134,17 @@ def sync(
     47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which is the
     opposite of what the button says.
 
-    ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan** (owner ruling
-    2026-07-29): cloud and VPS live in the same line as plans that do carry a trial, so a line-shaped
-    request could not express "never on billable per-instance compute" at all.
+    ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan**: cloud and VPS live
+    in the same line as plans that do carry a trial, so a line-shaped request could not express "never
+    on billable per-instance compute" at all.
 
-    One trial per organization **per product line** (owner ruling 2026-10-16, s1014 L58: an account may
-    trial WordPress AND PBN, once each), enforced by a database constraint as well as a check — so a
-    double-click races safely and the loser is refused rather than granted a second trial. Existing and
-    paying customers may trial any line they never had; a plan on a line refuses only that line's trial
-    (`refusal.trial.alreadySubscribedLine`). ⚖️ 2026-10-21 (ZEAB2): a card-required trial (Developer
-    Hosting — 14 days, or 30 with `campaign: zeabur`) is refused with `refusal.trial.cardRequired` until
-    a verified card is on file; the card is never charged.
+    One trial per organization **per product line** (an account may trial WordPress AND PBN, once each),
+    enforced by a database constraint as well as a check — so a double-click races safely and the loser
+    is refused rather than granted a second trial. Existing and paying customers may trial any line they
+    never had; a plan on a line refuses only that line's trial (`refusal.trial.alreadySubscribedLine`).
+    ⚖️ 2026-10-21 (ZEAB2): a card-required trial (Developer Hosting — 14 days, or 30 with `campaign:
+    zeabur`) is refused with `refusal.trial.cardRequired` until a verified card is on file; the card is
+    never charged.
 
     Args:
         body (TrialStart):
@@ -175,17 +175,17 @@ async def asyncio_detailed(
     47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which is the
     opposite of what the button says.
 
-    ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan** (owner ruling
-    2026-07-29): cloud and VPS live in the same line as plans that do carry a trial, so a line-shaped
-    request could not express "never on billable per-instance compute" at all.
+    ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan**: cloud and VPS live
+    in the same line as plans that do carry a trial, so a line-shaped request could not express "never
+    on billable per-instance compute" at all.
 
-    One trial per organization **per product line** (owner ruling 2026-10-16, s1014 L58: an account may
-    trial WordPress AND PBN, once each), enforced by a database constraint as well as a check — so a
-    double-click races safely and the loser is refused rather than granted a second trial. Existing and
-    paying customers may trial any line they never had; a plan on a line refuses only that line's trial
-    (`refusal.trial.alreadySubscribedLine`). ⚖️ 2026-10-21 (ZEAB2): a card-required trial (Developer
-    Hosting — 14 days, or 30 with `campaign: zeabur`) is refused with `refusal.trial.cardRequired` until
-    a verified card is on file; the card is never charged.
+    One trial per organization **per product line** (an account may trial WordPress AND PBN, once each),
+    enforced by a database constraint as well as a check — so a double-click races safely and the loser
+    is refused rather than granted a second trial. Existing and paying customers may trial any line they
+    never had; a plan on a line refuses only that line's trial (`refusal.trial.alreadySubscribedLine`).
+    ⚖️ 2026-10-21 (ZEAB2): a card-required trial (Developer Hosting — 14 days, or 30 with `campaign:
+    zeabur`) is refused with `refusal.trial.cardRequired` until a verified card is on file; the card is
+    never charged.
 
     Args:
         body (TrialStart):
@@ -219,17 +219,17 @@ async def asyncio(
     47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which is the
     opposite of what the button says.
 
-    ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan** (owner ruling
-    2026-07-29): cloud and VPS live in the same line as plans that do carry a trial, so a line-shaped
-    request could not express "never on billable per-instance compute" at all.
+    ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan**: cloud and VPS live
+    in the same line as plans that do carry a trial, so a line-shaped request could not express "never
+    on billable per-instance compute" at all.
 
-    One trial per organization **per product line** (owner ruling 2026-10-16, s1014 L58: an account may
-    trial WordPress AND PBN, once each), enforced by a database constraint as well as a check — so a
-    double-click races safely and the loser is refused rather than granted a second trial. Existing and
-    paying customers may trial any line they never had; a plan on a line refuses only that line's trial
-    (`refusal.trial.alreadySubscribedLine`). ⚖️ 2026-10-21 (ZEAB2): a card-required trial (Developer
-    Hosting — 14 days, or 30 with `campaign: zeabur`) is refused with `refusal.trial.cardRequired` until
-    a verified card is on file; the card is never charged.
+    One trial per organization **per product line** (an account may trial WordPress AND PBN, once each),
+    enforced by a database constraint as well as a check — so a double-click races safely and the loser
+    is refused rather than granted a second trial. Existing and paying customers may trial any line they
+    never had; a plan on a line refuses only that line's trial (`refusal.trial.alreadySubscribedLine`).
+    ⚖️ 2026-10-21 (ZEAB2): a card-required trial (Developer Hosting — 14 days, or 30 with `campaign:
+    zeabur`) is refused with `refusal.trial.cardRequired` until a verified card is on file; the card is
+    never charged.
 
     Args:
         body (TrialStart):

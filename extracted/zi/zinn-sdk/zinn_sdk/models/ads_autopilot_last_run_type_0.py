@@ -24,19 +24,19 @@ class AdsAutopilotLastRunType0:
         keywords_paused (int):
         keywords_added (int):
         changes_proposed (int): Changes kept for a person to approve (approve-first).
-        assets_unlinked (int | Unset): za-77: disapproved assets unlinked from their campaigns on this account (each
-            undoable from the change list; the asset itself is kept).
-        keywords_collided (int | Unset): za-81: search terms the collision check kept from becoming keywords (each would
-            take searches from another ad group of this account).
-        keywords_held (int | Unset): za-81: new keywords not added because Google holds the whole account (za-80);
-            retried once the hold lifts.
-        goals_queued (int | Unset): za-78: conversion-goal changes (a recording sale or lead made primary, a page view
-            or download made secondary) waiting for the customer's approval.
-        goals_held (int | Unset): za-78: conversion-goal changes not proposed because Google holds the whole account
-            (za-80); retried once the hold lifts.
-        goals_refused (int | Unset): za-78: conversion-goal changes refused at the gate (`goalStarves`: no recording
-            primary goal would be left; `goalUnreadable`: the account's conversion actions could not be read to check,
-            proposed again by the next audit; or the account is not in good standing).
+        assets_unlinked (int | Unset): Disapproved assets unlinked from their campaigns on this account (each undoable
+            from the change list; the asset itself is kept).
+        keywords_collided (int | Unset): Search terms the collision check kept from becoming keywords (each would take
+            searches from another ad group of this account).
+        keywords_held (int | Unset): New keywords not added because Google holds the whole account; retried once the
+            hold lifts.
+        goals_queued (int | Unset): Conversion-goal changes (a recording sale or lead made primary, a page view or
+            download made secondary) waiting for the customer's approval.
+        goals_held (int | Unset): Conversion-goal changes not proposed because Google holds the whole account; retried
+            once the hold lifts.
+        goals_refused (int | Unset): Conversion-goal changes refused at the gate (`goalStarves`: no recording primary
+            goal would be left; `goalUnreadable`: the account's conversion actions could not be read to check, proposed
+            again by the next audit; or the account is not in good standing).
     """
 
     id: UUID

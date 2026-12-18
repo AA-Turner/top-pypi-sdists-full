@@ -16,7 +16,7 @@ class EmailMarketingColdEnrolResult:
         added (int):
         already_enrolled (int):
         suppressed (int):
-        invalid (int): Leads the address check found invalid; they are never enrolled (P5-026).
+        invalid (int): Leads the address check found invalid; they are never enrolled.
         bought_google_signin (int): Leads bought through Find leads that were not enrolled because every mailbox on the
             sequence is connected with Sign in with Google; bought leads are never sent through the Google sign-in (connect
             an SMTP or Microsoft mailbox to email them).

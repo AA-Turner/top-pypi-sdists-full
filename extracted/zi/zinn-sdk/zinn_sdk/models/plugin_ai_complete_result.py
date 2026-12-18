@@ -21,7 +21,7 @@ class PluginAiCompleteResult:
     """
     Attributes:
         funding (PluginAiCompleteResultFunding): `byo`: the org's own key saved in Zinn® paid, and nothing was charged.
-        charged_micros (int): Total Zinn® credits debited by this call
+        charged_micros (int): Total Zinn® credits debited by this call, USD micros.
         balance_micros (int): The org's balance after this call.
         currency (PluginAiCompleteResultCurrency):
         results (list[PluginAiCompleteResultResultsItem]):

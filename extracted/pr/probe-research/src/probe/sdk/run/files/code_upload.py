@@ -32,6 +32,8 @@ DEFAULT_CODE_STORAGE = CODE_STORAGE_ARTIFACTS
 #: (seconds) overrides it.
 CAPTURE_DEADLINE_SECONDS = 600.0
 _SIGNED_QUERY = re.compile(r"\?[^\s'\"]*")
+#: Lines the warning names per withheld file; the run's record keeps more.
+_LINES_SHOWN = 5
 
 
 def _code_storage() -> str:
@@ -68,7 +70,7 @@ def _warn_credential_skips(manifest: dict) -> None:
     a file WITHHELD because its content looks like a credential, and any TRACKED
     file stopped by name or content (a committed file missing from a capture
     breaks its restore). An untracked `.env` skipped by name is expected and
-    stays in the record only. Rule names only, never a value."""
+    stays in the record only. Rule names and line numbers only, never a value."""
     skipped = [s for s in manifest.get("skipped") or [] if isinstance(s, dict)]
     hits = [s for s in skipped if s.get("found_in") == "content"]
     slow = [s for s in skipped if s.get("found_in") == "scan_time"]
@@ -83,12 +85,13 @@ def _warn_credential_skips(manifest: dict) -> None:
     parts = []
     if hits:
         rules = sorted({str(r) for s in hits for r in s.get("rules") or ()})
-        marked = [dict(s, path=f"{s.get('path')} (tracked)") if s.get("tracked") else s for s in hits]
+        marked = [dict(s, path=_format_hit(s)) for s in hits]
         parts.append(
             f"withheld {len(hits)} file(s) whose contents look like a credential "
             f"({', '.join(rules)}): {_names(marked)}. A snapshot stores exact bytes and "
-            "never redacts, so these were not uploaded; move the key to an environment "
-            "variable or a gitignored file to capture the rest of the file"
+            "never redacts, so these were not uploaded; move the key on that line to an environment "
+            "variable or a gitignored file to capture the rest of the file (no key there: "
+            "`probe feedback send` the rule and line)"
         )
     if tracked:
         parts.append(
@@ -107,6 +110,16 @@ def _warn_credential_skips(manifest: dict) -> None:
         "(reason 'secret' or 'scan_budget') on the run's code snapshot.",
         stacklevel=3,
     )
+
+def _format_hit(skip: dict) -> str:
+    """`bonds.py (tracked, lines 12, 40)`: a withheld file with where its hits are, never what they are (D4)."""
+    notes = ["tracked"] if skip.get("tracked") else []
+    lines = [str(n) for n in skip.get("lines") or () if isinstance(n, int)]
+    if lines:
+        shown = ", ".join(lines[:_LINES_SHOWN]) + (", ..." if len(lines) > _LINES_SHOWN else "")
+        notes.append(f"line{'s' if len(lines) > 1 else ''} {shown}")
+    return f"{skip.get('path')} ({', '.join(notes)})" if notes else str(skip.get("path"))
+
 
 #: Set by a caller that reports a failed upload in its OWN words (the
 #: code-bytes archive), so `Run._warn_not_uploaded` stays quiet for that call

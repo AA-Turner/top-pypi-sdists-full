@@ -17,9 +17,9 @@ T = TypeVar("T", bound="ComputeCataloguePanel")
 
 @_attrs_define
 class ComputeCataloguePanel:
-    """CLOUD-U2 (P3-007): whether "With the Zinn® panel" can be ordered on this range. The machine half — an image in
-    `images` and at least `min_ram_mb` of memory — is judged per size with these numbers by the screen and again by the
-    order, which refuses `422`.
+    """Whether "With the Zinn® panel" can be ordered on this range. The machine half — an image in `images` and at least
+    `min_ram_mb` of memory — is judged per size with these numbers by the screen and again by the order, which refuses
+    `422`.
 
         Attributes:
             offered (bool):
@@ -28,12 +28,12 @@ class ComputeCataloguePanel:
                 empty when the panel is not offered. An order with the panel on any other image is refused `422`
                 (`refusal.compute.panelImageNotSupported`).
             refusal (None | str): The refusal key naming why this range cannot have the panel, or null.
-            build_wait (ComputePanelBuildWaitType0 | None): P3-005: how long a server ordered now with the Zinn® panel
-                should take to be ready for sites. A panel server is built on a bounded number of build slots; the rest wait for
-                one, so the screen states the wait BEFORE payment. `estimated_minutes` is one build (measured median, or the
-                measured typical build when there is no recent sample) per full round of slots ahead plus this order's own,
-                rounded up to 5. Null when the panel is not offered on the range or the queue could not be read — never a
-                guessed estimate. Cached for 60 seconds.
+            build_wait (ComputePanelBuildWaitType0 | None): How long a server ordered now with the Zinn® panel should take
+                to be ready for sites. A panel server is built on a bounded number of build slots; the rest wait for one, so the
+                screen states the wait BEFORE payment. `estimated_minutes` is one build (measured median, or the measured
+                typical build when there is no recent sample) per full round of slots ahead plus this order's own, rounded up to
+                5. Null when the panel is not offered on the range or the queue could not be read — never a guessed estimate.
+                Cached for 60 seconds.
             image_providers (ComputeCataloguePanelImageProviders | Unset): TESTSERVER r1 (2026-12-04). An image in `images`
                 that the panel is proven on in only some data centres maps to the provider ids (as in `data[].id`) that may take
                 it with the panel; an image absent here has no such limit. The picker hides the image with the panel on any

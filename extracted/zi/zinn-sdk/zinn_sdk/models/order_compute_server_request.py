@@ -53,12 +53,12 @@ class OrderComputeServerRequest:
                 convenience.** That provider answers a build with no key by returning a **root password** in its response body,
                 and `null` when a key is sent. An order with no key therefore mints a root credential that would exist in our
                 process, our logs and our exception reports; refusing is how it never exists.
-            management (OrderComputeServerRequestManagement | Unset): CLOUD-U2 (P3-007). How the server is run: `panel` =
-                With the Zinn® panel (our free web stack converged on it and managed from the dashboard), `bare` = Bare server,
-                I manage it. Omitted or blank = `bare` (R2: the panel is only ever given when the order names it; the
-                dashboard's order form always sends the choice). An explicit `panel` that cannot run (Windows, under 2 GB or an
-                unknown size, a range we do not hold the account for, or with a Docker or Kubernetes `blueprint`) is refused
-                `422` (`refusal.compute.panel*`) and nothing is charged.
+            management (OrderComputeServerRequestManagement | Unset): How the server is run: `panel` = With the Zinn® panel
+                (our free web stack converged on it and managed from the dashboard), `bare` = Bare server, I manage it. Omitted
+                or blank = `bare` (R2: the panel is only ever given when the order names it; the dashboard's order form always
+                sends the choice). An explicit `panel` that cannot run (Windows, under 2 GB or an unknown size, a range we do
+                not hold the account for, or with a Docker or Kubernetes `blueprint`) is refused `422`
+                (`refusal.compute.panel*`) and nothing is charged.
             managed_care (bool | Unset): Server Care on a pay-by-the-hour machine (`orderMeteredComputeServer`; a monthly
                 machine takes it on its cart line). The care's monthly price joins the meter's hourly rate (`ceil((plan + care)
                 / 730)` an hour, never above the month) from the machine's first care report; nothing is charged for care before

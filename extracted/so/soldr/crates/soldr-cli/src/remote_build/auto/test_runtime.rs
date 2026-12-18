@@ -1,3 +1,4 @@
+use crate::core::CommandEnvExt as _;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
@@ -30,13 +31,13 @@ pub(super) async fn try_relay(
 ) -> io::Result<Option<i32>> {
     let started = Instant::now();
     if [
-        "RUSTDOC",
-        "RUSTDOCFLAGS",
-        "CARGO_ENCODED_RUSTDOCFLAGS",
-        "CARGO_BUILD_RUSTDOCFLAGS",
+        crate::core::EnvKey::Rustdoc,
+        crate::core::EnvKey::Rustdocflags,
+        crate::core::EnvKey::CargoEncodedRustdocflags,
+        crate::core::EnvKey::CargoBuildRustdocflags,
     ]
     .iter()
-    .any(|name| std::env::var_os(name).is_some())
+    .any(|name| name.get_os().is_some())
     {
         return Ok(None);
     }
@@ -135,7 +136,7 @@ async fn run_request(
         .kill_on_drop(true);
     test_runtime_env::apply(&mut command, root, request.package_environment)?;
     if request.merged_doctest {
-        command.env("RUSTDOC_DOCTEST_BIN_PATH", &executable);
+        command.env_key(crate::core::EnvKey::RustdocDoctestBinPath, &executable);
     }
     let output = command.output().await?;
     Ok(wire::TestRuntimeResult {

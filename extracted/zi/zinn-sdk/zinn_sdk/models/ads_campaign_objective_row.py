@@ -20,14 +20,14 @@ T = TypeVar("T", bound="AdsCampaignObjectiveRow")
 
 @_attrs_define
 class AdsCampaignObjectiveRow:
-    """One campaign's objective, its proposal and the judgement against it (za-184).
+    """One campaign's objective, its proposal and the judgement against it.
 
     Attributes:
         campaign_id (str):
         campaign (str):
         platform (AdsCampaignObjectiveRowPlatform):
         channel (str):
-        step (str): The bid-strategy ladder step it is on (§39).
+        step (str): The bid-strategy ladder step it is on.
         currency (str):
         objective (AdsObjectiveTargets | None):
         pending (AdsObjectiveTargets | None):

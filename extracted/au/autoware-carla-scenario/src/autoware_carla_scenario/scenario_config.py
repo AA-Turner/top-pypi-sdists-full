@@ -87,12 +87,16 @@ class ServerConfig:
     #: framework installs it, docs/mini_carla.md).  mini-carla runs the map's
     #: OpenDRIVE (the one ``map.pack`` carries, the ``map.directory`` /
     #: ``map.source`` one, ``map.xodr_path``, or the one read for a CARLA town
-    #: and cached), and refuses cameras and LiDARs.
+    #: and cached), and refuses cameras and LiDARs.  ``in_process`` is
+    #: mini-carla running in this interpreter (the in-browser preview under
+    #: Pyodide, #3570): registered by typesafe_carla's Pyodide build in the
+    #: entry point group ``autoware_carla_scenario.in_process_simulator``,
+    #: given the run's map, and never launched.
     backend: str = "carla"
 
-    #: With ``backend: mini_carla``, a directory of ``<Name>.xodr`` files the
-    #: simulator offers as maps as well as the run's own; *None*: only the
-    #: run's map and the built-in ``GridTown``.
+    #: With ``backend: mini_carla`` or ``in_process``, a directory of
+    #: ``<Name>.xodr`` files the simulator offers as maps as well as the
+    #: run's own; *None*: only the run's map and the built-in ``GridTown``.
     mini_carla_maps_dir: str | None = None
 
     #: Cooldown (seconds) between consecutive scenario runs.  Gives the
@@ -531,7 +535,8 @@ class DriverControlSpec:
     (``max_steer_angle_rad``, ``yaw_rate_trim_limit_rad``), not both: one
     angle set both ways is refused.  Each is ``None`` here, the controller's
     default (the server's full lock, 53 degrees on CARLA 1.0 and 56 on 0.10,
-    and 25 degrees), so that an override of either one works (#2241).
+    and 25 degrees; the pitch limits, ``max_pitch_*`` and ``min_pitch_*``, 0.1 and
+    -0.1 rad), so that an override of either one works (#2241).
     ``steer_exponent`` is ``None`` too, the server's (1 on CARLA 1.0, 2 on
     0.10; carla_release).
     """
@@ -610,6 +615,12 @@ class DriverControlSpec:
     ego_nearest_dist_threshold: float = 3.0
     ego_nearest_yaw_threshold: float = 1.046
     accel_lowpass_gain: float = 0.9
+    enable_slope_compensation: bool = True
+    lpf_pitch_gain: float = 0.8
+    max_pitch_deg: Optional[float] = None
+    max_pitch_rad: Optional[float] = None
+    min_pitch_deg: Optional[float] = None
+    min_pitch_rad: Optional[float] = None
     speed_kp: float = 1.0
     speed_ki: float = 0.1
     integral_limit: float = 3.0
@@ -722,22 +733,24 @@ class DriverConfig:
 
     #: Where the world's map is written at scenario start, as
     #: ``<map_dir>/<map_id>/``, for the policy to read from its own copy; every
-    #: light is then sent with where to stop for it.  ``null`` writes no map.
-    #: Needs roadgen (the ``map`` extra).
-    map_dir: str | None = None
+    #: light is then sent with where to stop for it.  ``null`` (the default)
+    #: writes it to the user's cache
+    #: (``~/.cache/autoware_carla_scenario/driver_maps``), ``false`` writes no
+    #: map and sends no lights.  See :attr:`DriverClientConfig.map_dir`.
+    map_dir: str | bool | None = None
 
     #: The formats to write, by roadgen exporter name.
     map_formats: list[str] = field(default_factory=lambda: ["lanelet2"])
 
     #: A local Lanelet2 (``.osm``) file written into the map set as it is,
     #: instead of the one roadgen converts from the world's OpenDRIVE.  ``null``
-    #: converts it with roadgen.  Needs ``map_dir``.  It carries no roadgen
+    #: converts it with roadgen.  Needs a map (``map_dir`` not false).  It carries no roadgen
     #: trace, so stop lines resolved against it name no lanelets.
     lanelet2_path: str | None = None
 
     #: Whether every drive also carries the run so far as a T4Scene, the scene
-    #: exchange format of tier4/T4Scene (docs/t4_scene.md).  Needs
-    #: :attr:`map_dir` and :attr:`send_renderer_data`.  See
+    #: exchange format of tier4/T4Scene (docs/t4_scene.md).  Needs a map
+    #: (:attr:`map_dir` not false) and :attr:`send_renderer_data`.  See
     #: :attr:`DriverClientConfig.t4_scene`.
     t4_scene: bool = False
 

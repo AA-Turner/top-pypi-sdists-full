@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AdsAudienceCrmFeed")
 
 @_attrs_define
 class AdsAudienceCrmFeed:
-    """a Customer Match list filled from one of the customer's own CRM sources. People whose lead or deal is at one of
+    """A Customer Match list filled from one of the customer's own CRM sources. People whose lead or deal is at one of
     `stages` join; a person who leaves those stages, or whose CRM consent field reads a refusal, is removed. The
     Customer Match attestation is this source's OWN (both consents, who and when) — never the CRM source's ad-
     measurement `consent_attested`. Until both are attested the CRM is not read for the list. Counts only, never a
@@ -24,7 +24,7 @@ class AdsAudienceCrmFeed:
             stages (list[str]):
             attest_ad_user_data (bool):
             attest_ad_personalization (bool):
-            attested (bool): Both attested
+            attested (bool): Both attested, with who and when.
             attested_by (str):
             attested_at (datetime.datetime | None):
             last_fed_at (datetime.datetime | None):

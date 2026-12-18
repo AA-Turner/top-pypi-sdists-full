@@ -24,6 +24,13 @@ class VisibilityAuditSummary:
     `.gained` and is the only thing that notifies a customer; the `rank_ai_overview_missing` / `rank_ai_mode_missing`
     findings are the corresponding **states**, true on every run until they change.
 
+    A `rank` row's `position` counts the site's best-placed **own country address**: when the site's home page declares
+    `hreflang` alternates on other hosts (e.g. `zinndigital.ae` beside `zinndigital.com`) and one of them is placed
+    better than the site's own host, `position` and `url` are that variant's and `via` names its host (render *"#1 via
+    zinndigital.ae"*); `via` is `null` when the site's own host holds the place. `own_position` is always the site's own
+    host's place (`null` = not found). `delta` and the rank-drop alert use `position`, so a country site holding the
+    place is never reported as a drop.
+
     For `ai_visibility`, each `answers[]` row says whether the target was **found** as well as **cited**: `found` is
     `true` when the target's site was among the pages the engine's web search returned (`found_url` is that page,
     `found_count` how many pages the search returned), `false` when the engine searched and the site was absent, and

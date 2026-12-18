@@ -92,8 +92,8 @@ def sync_detailed(
 ) -> Response[ConnectionRegions | Error]:
     """List the regions a connected cloud server account can build in.
 
-     ANS-052. For a connected **cloud server** account (`compute_digitalocean`), the regions that account
-    can build a server in right now, each with how many server sizes it offers there, read live from the
+     For a connected **cloud server** account (`compute_digitalocean`), the regions that account can
+    build a server in right now, each with how many server sizes it offers there, read live from the
     provider with the stored credential. A read only: nothing is created and nothing is spent. Region
     names are our own "City, CC" labels. `422` for a provider that is not a cloud server account; `503`
     when the provider could not be read (never an empty list standing in for "could not check").
@@ -166,8 +166,8 @@ def sync(
 ) -> ConnectionRegions | Error | None:
     """List the regions a connected cloud server account can build in.
 
-     ANS-052. For a connected **cloud server** account (`compute_digitalocean`), the regions that account
-    can build a server in right now, each with how many server sizes it offers there, read live from the
+     For a connected **cloud server** account (`compute_digitalocean`), the regions that account can
+    build a server in right now, each with how many server sizes it offers there, read live from the
     provider with the stored credential. A read only: nothing is created and nothing is spent. Region
     names are our own "City, CC" labels. `422` for a provider that is not a cloud server account; `503`
     when the provider could not be read (never an empty list standing in for "could not check").
@@ -235,8 +235,8 @@ async def asyncio_detailed(
 ) -> Response[ConnectionRegions | Error]:
     """List the regions a connected cloud server account can build in.
 
-     ANS-052. For a connected **cloud server** account (`compute_digitalocean`), the regions that account
-    can build a server in right now, each with how many server sizes it offers there, read live from the
+     For a connected **cloud server** account (`compute_digitalocean`), the regions that account can
+    build a server in right now, each with how many server sizes it offers there, read live from the
     provider with the stored credential. A read only: nothing is created and nothing is spent. Region
     names are our own "City, CC" labels. `422` for a provider that is not a cloud server account; `503`
     when the provider could not be read (never an empty list standing in for "could not check").
@@ -307,8 +307,8 @@ async def asyncio(
 ) -> ConnectionRegions | Error | None:
     """List the regions a connected cloud server account can build in.
 
-     ANS-052. For a connected **cloud server** account (`compute_digitalocean`), the regions that account
-    can build a server in right now, each with how many server sizes it offers there, read live from the
+     For a connected **cloud server** account (`compute_digitalocean`), the regions that account can
+    build a server in right now, each with how many server sizes it offers there, read live from the
     provider with the stored credential. A read only: nothing is created and nothing is spent. Region
     names are our own "City, CC" labels. `422` for a provider that is not a cloud server account; `503`
     when the provider could not be read (never an empty list standing in for "could not check").

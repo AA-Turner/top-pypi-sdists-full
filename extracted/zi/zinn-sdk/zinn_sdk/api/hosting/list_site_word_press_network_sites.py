@@ -88,10 +88,10 @@ def sync_detailed(
 ) -> Response[Error | ListSiteWordPressNetworkSitesResponse200]:
     """List the sub-sites of a WordPress multisite network.
 
-     The sub-sites of the site's WordPress multisite network (ANS-060), read from the site with one `wp
-    site list`. On a single-site install `is_multisite` is `false` and `data` is empty, so a client
-    never infers "single site" from an empty list. A network whose database did not answer is an error,
-    never an empty list.
+     The sub-sites of the site's WordPress multisite network, read from the site with one `wp site list`.
+    On a single-site install `is_multisite` is `false` and `data` is empty, so a client never infers
+    "single site" from an empty list. A network whose database did not answer is an error, never an
+    empty list.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -123,10 +123,10 @@ def sync(
 ) -> Error | ListSiteWordPressNetworkSitesResponse200 | None:
     """List the sub-sites of a WordPress multisite network.
 
-     The sub-sites of the site's WordPress multisite network (ANS-060), read from the site with one `wp
-    site list`. On a single-site install `is_multisite` is `false` and `data` is empty, so a client
-    never infers "single site" from an empty list. A network whose database did not answer is an error,
-    never an empty list.
+     The sub-sites of the site's WordPress multisite network, read from the site with one `wp site list`.
+    On a single-site install `is_multisite` is `false` and `data` is empty, so a client never infers
+    "single site" from an empty list. A network whose database did not answer is an error, never an
+    empty list.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -153,10 +153,10 @@ async def asyncio_detailed(
 ) -> Response[Error | ListSiteWordPressNetworkSitesResponse200]:
     """List the sub-sites of a WordPress multisite network.
 
-     The sub-sites of the site's WordPress multisite network (ANS-060), read from the site with one `wp
-    site list`. On a single-site install `is_multisite` is `false` and `data` is empty, so a client
-    never infers "single site" from an empty list. A network whose database did not answer is an error,
-    never an empty list.
+     The sub-sites of the site's WordPress multisite network, read from the site with one `wp site list`.
+    On a single-site install `is_multisite` is `false` and `data` is empty, so a client never infers
+    "single site" from an empty list. A network whose database did not answer is an error, never an
+    empty list.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -186,10 +186,10 @@ async def asyncio(
 ) -> Error | ListSiteWordPressNetworkSitesResponse200 | None:
     """List the sub-sites of a WordPress multisite network.
 
-     The sub-sites of the site's WordPress multisite network (ANS-060), read from the site with one `wp
-    site list`. On a single-site install `is_multisite` is `false` and `data` is empty, so a client
-    never infers "single site" from an empty list. A network whose database did not answer is an error,
-    never an empty list.
+     The sub-sites of the site's WordPress multisite network, read from the site with one `wp site list`.
+    On a single-site install `is_multisite` is `false` and `data` is empty, so a client never infers
+    "single site" from an empty list. A network whose database did not answer is an error, never an
+    empty list.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

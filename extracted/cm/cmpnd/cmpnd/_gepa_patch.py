@@ -140,7 +140,7 @@ def _run_tracked_compile(
 
     from . import callback as dspy_callback
     from . import program_naming
-    from .optimizers import gepa_callback, tracker
+    from .optimizers import gepa_callback, gepa_settings, tracker
 
     trk = tracker.OptimizationTracker(optimizer_type="gepa", program_name="")
     if client_config is not None:
@@ -158,14 +158,10 @@ def _run_tracked_compile(
 
     trk = callback._tracker
 
-    # Build the config dict from the GEPA instance, then hand the live program to
-    # the shared enrichment helper (one definition of the optimization_run payload
-    # shape, reused by the deploy path).
-    config = {}
-    for key in ["auto", "max_metric_calls", "max_full_evals", "seed", "log_dir"]:
-        val = getattr(gepa, key, None)
-        if val is not None:
-            config[key] = val
+    # Record the optimizer's settings as a hosted run records its own, then hand the
+    # live program to the shared enrichment helper (one definition of the
+    # optimization_run payload shape, reused by the deploy path).
+    config = gepa_settings.recorded_settings(gepa)
 
     lm = None
     try:

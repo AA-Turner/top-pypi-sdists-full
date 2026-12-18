@@ -28,15 +28,15 @@ class SiteRegionMoveOptions:
         current_region (str): The city code the site is in now.
         offered (bool): Whether region moves are sold to this account.
         blocked_reason (SiteRegionMoveOptionsBlockedReason): Why no move can start now. `dns_elsewhere` is no longer
-            returned (ANS-056): a site whose DNS is held elsewhere moves, see `customer_dns`; the value stays in the enum
-            for older clients. `on_own_server`: the site is on, or moving to or back from, the customer's own server; a city
-            move is not offered there (the site's own-server card carries the story), and a start answers `422` (like
+            returned: a site whose DNS is held elsewhere moves, see `customer_dns`; the value stays in the enum for older
+            clients. `on_own_server`: the site is on, or moving to or back from, the customer's own server; a city move is
+            not offered there (the site's own-server card carries the story), and a start answers `422` (like
             `not_on_fleet`). Only a region move (a `customer_request` job) is ever returned as `active_move`; any other open
             job blocks a start with `move_in_progress` but is not shown.
-        customer_dns (bool): ANS-056: the site's DNS is held outside Zinn®, so a move will ask the customer to change
-            ONE record (shown as the move's `dns_record`). The new copy is built first; the site is frozen and switched only
-            once public DNS answers the new box (checked every 5 minutes, for up to 7 days; after that the move ends and
-            nothing changed).
+        customer_dns (bool): The site's DNS is held outside Zinn®, so a move will ask the customer to change ONE record
+            (shown as the move's `dns_record`). The new copy is built first; the site is frozen and switched only once
+            public DNS answers the new box (checked every 5 minutes, for up to 7 days; after that the move ends and nothing
+            changed).
         regions (list[SiteRegionMoveOptionsRegionsItem]):
         active_move (None | SiteRegionMove):
         move_back (None | SiteRegionMoveOptionsMoveBackType0): The last move can be taken back to `region` until
@@ -44,10 +44,10 @@ class SiteRegionMoveOptions:
         estimate (None | SiteRegionMoveOptionsEstimateType0): The MEASURED move time, from click to serving in the new
             city: the median and p90 in minutes over the newest finished moves, re-measured on every staff save of the
             switch. null while fewer than three moves have finished.
-        fee (RegionMoveFee): What the NEXT move of this site costs (P4-037), shown before the click. One move per site
-            every 12 months is free; then the `region_move` price row (USD 19.99, converted to the account currency), NET of
-            tax. A reseller's client is never charged: the reseller pays at wholesale on its statement (`payer: reseller`,
-            no amount shown).
+        fee (RegionMoveFee): What the NEXT move of this site costs, shown before the click. One move per site every 12
+            months is free; then the `region_move` price row (USD 19.99, converted to the account currency), NET of tax. A
+            reseller's client is never charged: the reseller pays at wholesale on its statement (`payer: reseller`, no
+            amount shown).
     """
 
     site_id: UUID

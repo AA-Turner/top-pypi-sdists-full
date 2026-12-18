@@ -63,7 +63,7 @@ class SiteBackup:
             Measured on a real site the day this shipped: a night that changed **2 files** reused 136,518,848 bytes and
             shipped 1,132 — against a 41,344,028-byte full archive the platform would previously have taken, every night,
             for ever.
-        last_restored_at (datetime.datetime | None): When this backup was last restored FROM. ADR 0013 §6 — an untested
+        last_restored_at (datetime.datetime | None): When this backup was last restored FROM. ADR 0013 — an untested
             backup is not a backup, so the platform records that it was used.
         restore_status (SiteBackupRestoreStatus): The outcome of the latest restore FROM this backup. Blank means never
             restored (or restored before outcomes were recorded); `running` from the moment a restore is accepted;

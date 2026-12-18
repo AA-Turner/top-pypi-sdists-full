@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tensor-grep
-Version: 2.1.16
+Version: 2.1.17
 Requires-Dist: typer>=0.12
 Requires-Dist: rich>=13.0
 Requires-Dist: certifi>=2026.10.19
@@ -109,7 +109,7 @@ Requires-Python: >=3.11
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
 
 <!--
-release_docs_current_tag: v2.1.16
+release_docs_current_tag: v2.1.17
 -->
 
 <div align="center">

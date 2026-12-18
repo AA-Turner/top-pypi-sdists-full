@@ -17,18 +17,17 @@ T = TypeVar("T", bound="SitePhpSettings")
 
 @_attrs_define
 class SitePhpSettings:
-    """A site's PHP extensions, its changeable `php.ini` settings with the plan's ceilings, and its LVE resource tier, §7
-    and §7b.
+    """A site's PHP extensions, its changeable `php.ini` settings with the plan's ceilings, and its LVE resource tier.
 
-        Attributes:
-            php_version (str): The alt-php version this site runs, dotted (`8.3`). Empty if unset.
-            extensions (list[SitePhpExtension]):
-            ini (list[SitePhpBandedOption]):
-            lve (None | SiteLveState): The site's resource tier and its 24-hour throttle history. `null` when the machine
-                serving the site has no CloudLinux LVE (a customer's own server), so no tier or history exists to show.
-            applied_at (datetime.datetime | None): When these settings were last confirmed by the machine. `null` means they
-                have never been pushed — a different fact from "pushed and matched", and the only one of the two that needs an
-                engineer.
+    Attributes:
+        php_version (str): The alt-php version this site runs, dotted (`8.3`). Empty if unset.
+        extensions (list[SitePhpExtension]):
+        ini (list[SitePhpBandedOption]):
+        lve (None | SiteLveState): The site's resource tier and its 24-hour throttle history. `null` when the machine
+            serving the site has no CloudLinux LVE (a customer's own server), so no tier or history exists to show.
+        applied_at (datetime.datetime | None): When these settings were last confirmed by the machine. `null` means they
+            have never been pushed — a different fact from "pushed and matched", and the only one of the two that needs an
+            engineer.
     """
 
     php_version: str

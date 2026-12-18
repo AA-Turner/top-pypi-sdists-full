@@ -475,20 +475,25 @@ impl<D: Domain> Domain for VectorDomain<D> {
 /// Alias for BitVec<u8,Lsb0>
 pub type BitVector = BitVec<u8, Lsb0>;
 
-/// A domain that contains all vectors of only Boolean values
+/// A domain that contains all vectors of only Boolean values.
 ///
-/// If a maximum weight is specified, then it is restricted to all vectors up to a specified Hamming weight
+/// If a maximum weight is specified, it restricts the number of true bits.
+/// If size is specified, vectors must have exactly that many bits.
 #[derive(Clone, PartialEq)]
 pub struct BitVectorDomain {
     pub max_weight: Option<usize>,
+    pub size: Option<usize>,
 }
 impl Debug for BitVectorDomain {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), std::fmt::Error> {
-        let weight_str = self
-            .max_weight
-            .map(|max_weight| format!("weight={:?}", max_weight))
-            .unwrap_or_default();
-        write!(f, "BitVectorDomain({})", weight_str)
+        match (self.size, self.max_weight) {
+            (Some(size), Some(weight)) => {
+                write!(f, "BitVectorDomain(size={size}, weight={weight})")
+            }
+            (Some(size), None) => write!(f, "BitVectorDomain(size={size})"),
+            (None, Some(weight)) => write!(f, "BitVectorDomain(weight={weight})"),
+            (None, None) => write!(f, "BitVectorDomain()"),
+        }
     }
 }
 impl Default for BitVectorDomain {
@@ -498,7 +503,10 @@ impl Default for BitVectorDomain {
 }
 impl BitVectorDomain {
     pub fn new() -> Self {
-        BitVectorDomain { max_weight: None }
+        BitVectorDomain {
+            max_weight: None,
+            size: None,
+        }
     }
     pub fn with_max_weight(mut self, max_weight: usize) -> Self {
         self.max_weight = Some(max_weight);
@@ -508,15 +516,26 @@ impl BitVectorDomain {
         self.max_weight = None;
         self
     }
+    pub fn with_size(mut self, size: usize) -> Self {
+        self.size = Some(size);
+        self
+    }
+    pub fn without_size(mut self) -> Self {
+        self.size = None;
+        self
+    }
 }
 impl Domain for BitVectorDomain {
-    type Carrier = BitVector; //
+    type Carrier = BitVector;
     fn member(&self, val: &Self::Carrier) -> Fallible<bool> {
-        Ok(if let Some(max_weight) = self.max_weight {
-            val.count_ones() <= max_weight
-        } else {
-            true
-        })
+        if let Some(size) = self.size {
+            if val.len() != size {
+                return Ok(false);
+            }
+        }
+        Ok(self
+            .max_weight
+            .map_or(true, |max_weight| val.count_ones() <= max_weight))
     }
 }
 
@@ -643,5 +662,37 @@ mod contrib {
                 .ok_or_else(|| err!(FailedCast, "failed to downcast to carrier type"))?;
             self.form_domain.member(val)
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn test_bounded_float_nan_membership() -> Fallible<()> {
+        let bounds = Some(Bounds::new_closed((0.0_f64, 1.0_f64))?);
+        let with_nan = AtomDomain::<f64>::new(bounds.clone(), Some(NaN::new()));
+        let without_nan = AtomDomain::<f64>::new(bounds, None);
+
+        assert!(with_nan.member(&f64::NAN)?);
+        assert!(!without_nan.member(&f64::NAN)?);
+        assert!(with_nan.member(&0.0)?);
+        assert!(with_nan.member(&0.5)?);
+        assert!(with_nan.member(&1.0)?);
+        assert!(!with_nan.member(&-0.5)?);
+        assert!(!with_nan.member(&1.5)?);
+        assert!(!with_nan.member(&f64::INFINITY)?);
+
+        let bounds = Some(Bounds::new_closed((0.0_f32, 1.0_f32))?);
+        let with_nan = AtomDomain::<f32>::new(bounds.clone(), Some(NaN::new()));
+        let without_nan = AtomDomain::<f32>::new(bounds, None);
+
+        assert!(with_nan.member(&f32::NAN)?);
+        assert!(!without_nan.member(&f32::NAN)?);
+        assert!(with_nan.member(&0.5)?);
+        assert!(!with_nan.member(&1.5)?);
+        assert!(!with_nan.member(&f32::NEG_INFINITY)?);
+        Ok(())
     }
 }

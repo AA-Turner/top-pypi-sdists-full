@@ -16,7 +16,9 @@ guards a shared `$HOME` with a witness. The witness must not move: it is
 `_machine_witness()` (`/etc/machine-id` or macOS hardware UUID), never the hostname,
 which a captive WiFi renamed and so forked a laptop's identity.
 
-Full rationale: DESIGN.md in this folder.
+Full rationale: DESIGN.md in this folder. The tap, the hooks and the stdlib senders read the id
+through a stdlib twin that never mints (`foundation/machine_slot/device_identity.py`): change a rule here, change it there
+(`tests/sdk/settings/test_device_identity_tap_twin.py` pins the two).
 """
 
 from __future__ import annotations
@@ -309,6 +311,26 @@ def _stamp(path: Path, witness: str | None) -> None:
         pass
 
 
+def get_device_headers(*, should_mint: bool = True) -> dict[str, str]:
+    """This machine's `X-Probe-Device`, or {} when no id can be read (or, with `should_mint`, saved): the one
+    reader every sender on this host uses. The SDK transport mints on first use, as `device_instance_id` does; a
+    sender that only carries a key (`LimitedKey`, the local stdio MCP) passes `should_mint=False` and never writes
+    an id file on a computer that had none: a machine key was minted beside an id, and a fresh one would only name
+    another computer. Never raises."""
+    from probe.foundation.request_identity.request_identity import device_headers
+
+    try:
+        return device_headers(device_instance_id() if should_mint else read_device_instance_id())
+    except Exception:  # noqa: BLE001 - no id reads as a client predating device identity
+        return {}
+
+
+def read_device_instance_id() -> str | None:
+    """This machine's id as saved, read by the same rules as `device_instance_id`, or None where none was made: never
+    mints (it may still record the stable witness on a file this machine already owns, `_stamp`)."""
+    return _resolve_device_instance_id(should_mint=False)
+
+
 def device_instance_id() -> str | None:
     """This machine's id, minting one on first use.
 
@@ -316,6 +338,10 @@ def device_instance_id() -> str | None:
     would differ per invocation and mint a device row per command, so callers send
     nothing and the server behaves as for a client without device identity.
     """
+    return _resolve_device_instance_id(should_mint=True)
+
+
+def _resolve_device_instance_id(*, should_mint: bool) -> str | None:
     path = device_file()
     fingerprint = _home_fingerprint()
     witness = _machine_witness()
@@ -396,6 +422,8 @@ def device_instance_id() -> str | None:
             _stamp(path, witness)
             return current
 
+    if not should_mint:
+        return None
     # Serialize the first mint: two concurrent `probe` processes would both mint, leaving two permanent device rows.
     lock = path.with_suffix(".lock")
     holder = None

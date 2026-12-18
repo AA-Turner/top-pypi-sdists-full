@@ -860,6 +860,14 @@ class WorkerConfig(_SdkSettings):
         default="https://api.mistral.ai",
         validation_alias=AliasChoices("SERVER_URL", "server_url"),
     )
+    events_server_url: str | None = Field(  # type: ignore[pydantic-alias]
+        default=None,
+        validation_alias=AliasChoices("EVENTS_SERVER_URL", "events_server_url"),
+        description=(
+            "Base URL for publishing workflow events only, e.g. an in-cluster events API pool. Defaults to "
+            "server_url; every other call, including event route token minting, still uses server_url."
+        ),
+    )
     allow_multiple_workers: bool = True
     enable_config_discovery: bool = True
     mistral_api_headers: dict[str, str] | None = None
@@ -884,6 +892,15 @@ class WorkerConfig(_SdkSettings):
     versioning: WorkerVersioningConfig = Field(default_factory=WorkerVersioningConfig)
     deployment_location: DeploymentLocationConfig = Field(default_factory=DeploymentLocationConfig)
     graph: GraphConfig = Field(default_factory=GraphConfig)
+    # The sequence plugin's mode, defaulted by the server (whoami): on where its sequence API is.
+    # Remotely defaulted: never assign it in a validator.
+    sequence_remote_storage_enabled: Annotated[bool, RemotelyOverridable()] = Field(  # type: ignore[pydantic-alias]
+        default=False,
+        validation_alias=AliasChoices(
+            "MISTRALAI_WORKFLOWS_SEQUENCE_REMOTE_STORAGE_ENABLED", "sequence_remote_storage_enabled"
+        ),
+        description="Store sequence histories in the Workflows API instead of inside the ref.",
+    )
 
     workflow_name_prefix: str = Field(default="", description="If set, all workflows will be prefixed with this value.")
     default_enforce_determinism: bool = Field(
@@ -903,6 +920,20 @@ class WorkerConfig(_SdkSettings):
     max_concurrent_workflow_tasks: int | None = Field(default=None, ge=2)
     # 0 would disable the cache and replay every workflow from history on each task.
     max_cached_workflows: int = Field(default=1000, gt=0)
+    experimental_log_slow_workflow_activations: bool = Field(
+        default=False,
+        description=(
+            "Experimental. Log each workflow activation that takes 1 s or more, with its CPU time, its wait for the "
+            "GIL and its garbage collections, and each garbage collection that takes 0.5 s or more."
+        ),
+    )
+    experimental_schedule_full_garbage_collections: bool = Field(
+        default=False,
+        description=(
+            "Experimental. Run Python's full garbage collections between workflow activations instead of inside them, "
+            "where their pause counts against Temporal's 2 s deadlock deadline (TMPRL1101)."
+        ),
+    )
     # On shutdown the worker stops polling, then gives running activities this long to finish before it
     # cancels them; 0 cancels them at once. Keep it below the platform's SIGTERM-to-SIGKILL delay (30 s
     # by default on Kubernetes), leaving room for the telemetry flush.

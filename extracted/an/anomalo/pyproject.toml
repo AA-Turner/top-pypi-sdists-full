@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "anomalo"
-version = "0.61.0"
+version = "0.61.1"
 description = "Python bindings for the Anomalo API"
 readme = "README.public.md"
 license = "Apache-2.0"
@@ -38,7 +38,7 @@ packages = ["anomalo"]
 
 [tool.uv]
 exclude-newer = "4 days"
-exclude-newer-package = {pyopenssl = false, certifi = false}
+exclude-newer-package = {pyopenssl = false, certifi = false, urllib3 = "2026-12-16T00:00:00Z"}
 [tool.ruff]
 extend = "../../pyproject.toml"
 target-version = "py38"

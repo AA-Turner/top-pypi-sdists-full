@@ -82,10 +82,10 @@ pub(crate) const SHIM_ARGV0_ENV: &str = "SOLDR_ARGV0_SHIM";
 /// The variable is removed on the way through: it describes *this* process's
 /// invocation, and a child that inherited it would misidentify itself.
 pub(crate) fn apply_shim_argv0_override(raw_args: Vec<String>) -> Vec<String> {
-    let Some(shim_path) = env::var_os(SHIM_ARGV0_ENV) else {
+    let Some(shim_path) = crate::core::EnvKey::SoldrArgv0Shim.get_os() else {
         return raw_args;
     };
-    env::remove_var(SHIM_ARGV0_ENV);
+    crate::core::EnvKey::SoldrArgv0Shim.remove_var();
     let Some(shim_path) = shim_path.to_str().filter(|value| !value.is_empty()) else {
         return raw_args;
     };
@@ -112,14 +112,14 @@ pub(crate) fn maybe_dispatch(raw_args: &[String]) -> Option<MulticallDispatch> {
             let forwarded = &raw_args[1..];
             if tool == "cargo"
                 && is_dylint_package_metadata_probe(forwarded)
-                && env::var_os("SOLDR_PORCELAIN").is_none()
+                && crate::core::EnvKey::SoldrPorcelain.get_os().is_none()
                 && crate::dylint_toolchain::prepared_scope_is_inherited()
             {
                 // Dylint asks each lint package for its metadata before building.
                 // The parent has prepared the nightly and this probe cannot compile.
                 // Forward the probe before the CLI runtime starts.
-                env::remove_var("MAKEFLAGS");
-                env::remove_var("CARGO_MAKEFLAGS");
+                crate::core::EnvKey::Makeflags.remove_var();
+                crate::core::EnvKey::CargoMakeflags.remove_var();
                 let code = crate::toolchain::run_toolchain_passthrough(tool, forwarded)
                     .unwrap_or_else(|error| {
                         eprintln!("soldr: {error}");
@@ -165,11 +165,10 @@ pub(crate) fn toolchain_shim_should_defer_to_rustc_wrapper(raw_args: &[String]) 
 }
 
 fn is_rustc_wrapper_passthrough_tool(arg: &str) -> bool {
-    let stem = Path::new(arg)
-        .file_stem()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or(arg);
-    matches!(stem, "rustc" | "clippy-driver")
+    // soldr#4965: delegate to `wrapper::is_wrapper_invocation` so compiler-named
+    // shims and wrapper dispatch share one list (`rustc`, `clippy-driver`,
+    // `dylint-driver`) and cannot drift again.
+    crate::wrapper::is_wrapper_invocation(arg)
 }
 
 fn classify_argv0(argv0: &str) -> Option<ShimIdentity> {
@@ -237,7 +236,7 @@ fn strip_self_from_path(argv0: &str) {
     let Some(shim_dir) = current_shim_dir(argv0) else {
         return;
     };
-    let Some(existing) = env::var_os("PATH") else {
+    let Some(existing) = crate::core::EnvKey::Path.get_os() else {
         return;
     };
     let separator =
@@ -248,7 +247,7 @@ fn strip_self_from_path(argv0: &str) {
         };
     let existing = existing.to_string_lossy();
     let new_path = filter_path(&existing, &shim_dir, separator);
-    env::set_var("PATH", new_path);
+    crate::core::EnvKey::Path.set_var(new_path);
 }
 
 /// Which directory to drop from `PATH` — the one the *shim* lives in.
@@ -316,7 +315,7 @@ fn filter_path(existing: &str, shim_dir: &Path, separator: char) -> String {
 }
 
 fn run_zccache_soldr() -> i32 {
-    let rustc_argv: Vec<String> = env::args().skip(1).collect();
+    let mut rustc_argv: Vec<String> = env::args().skip(1).collect();
     if rustc_argv.is_empty() {
         eprintln!(
             "zccache-soldr: missing compiler-path argument (wrapper contract is \
@@ -325,6 +324,13 @@ fn run_zccache_soldr() -> i32 {
         crate::exit_guard::mark_spoke();
         return 2;
     }
+    // Resolve bare compiler names (e.g. `clang` from cross-compile `CC_*`
+    // values like `CC_x86_64_apple_darwin="clang --target=..."`) against the
+    // client's PATH before IPC, matching standalone `zccache` (soldr#5026).
+    rustc_argv[0] = resolve_zccache_soldr_compiler(
+        &rustc_argv[0],
+        crate::core::EnvKey::Path.get_os().as_deref(),
+    );
 
     match crate::compile_dispatch::dispatch_compile(
         &rustc_argv,
@@ -338,6 +344,19 @@ fn run_zccache_soldr() -> i32 {
             101
         }
     }
+}
+
+/// Resolve a bare compiler executable name (no path separators) against `PATH`
+/// before forwarding `zccache-soldr <compiler> <args...>` over IPC.
+/// Explicit paths and unresolved names are returned unchanged.
+fn resolve_zccache_soldr_compiler(compiler: &str, path_value: Option<&std::ffi::OsStr>) -> String {
+    if compiler.is_empty() || compiler.contains('/') || compiler.contains('\\') {
+        return compiler.to_string();
+    }
+    path_value
+        .and_then(|path| crate::exec_cmd::find_on_path(compiler, path))
+        .map(|resolved| resolved.to_string_lossy().into_owned())
+        .unwrap_or_else(|| compiler.to_string())
 }
 
 fn run_clang_shim(tool: ClangTool) -> i32 {
@@ -410,7 +429,7 @@ fn argv_has_msvc_target(args: &[OsString]) -> bool {
 }
 
 fn locate_in_path(binary: &str, strip_self: bool) -> Option<PathBuf> {
-    let original_path = env::var_os("PATH").unwrap_or_default();
+    let original_path = crate::core::EnvKey::Path.get_os().unwrap_or_default();
     let strip_dir = if strip_self {
         env::current_exe()
             .ok()
@@ -490,7 +509,7 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             Self {
                 _lock: lock,
-                original: env::var_os("PATH"),
+                original: crate::core::EnvKey::Path.get_os(),
             }
         }
     }
@@ -498,8 +517,8 @@ mod tests {
     impl Drop for PathEnvGuard {
         fn drop(&mut self) {
             match self.original.take() {
-                Some(path) => env::set_var("PATH", path),
-                None => env::remove_var("PATH"),
+                Some(path) => crate::core::EnvKey::Path.set_var(path),
+                None => crate::core::EnvKey::Path.remove_var(),
             }
         }
     }
@@ -519,14 +538,14 @@ mod tests {
             let lock = crate::TEST_PROCESS_ENV_LOCK
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            env::set_var(SHIM_ARGV0_ENV, value);
+            crate::core::EnvKey::SoldrArgv0Shim.set_var(value);
             Self { _lock: lock }
         }
     }
 
     impl Drop for ShimEnvGuard {
         fn drop(&mut self) {
-            env::remove_var(SHIM_ARGV0_ENV);
+            crate::core::EnvKey::SoldrArgv0Shim.remove_var();
         }
     }
 
@@ -573,7 +592,7 @@ mod tests {
         assert_eq!(restored[1], "/toolchains/1.94.1/bin/rustc");
 
         // And the variable does not survive into any child process.
-        assert!(env::var_os(SHIM_ARGV0_ENV).is_none());
+        assert!(crate::core::EnvKey::SoldrArgv0Shim.get_os().is_none());
     }
 
     #[test]
@@ -581,7 +600,7 @@ mod tests {
         let _lock = crate::TEST_PROCESS_ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        env::remove_var(SHIM_ARGV0_ENV);
+        crate::core::EnvKey::SoldrArgv0Shim.remove_var();
         // A hardlinked shim -- the overwhelmingly common case -- must be
         // untouched, including argv[0].
         let hardlink = args(&["/wheel/shims/cargo", "build", "--release"]);
@@ -624,11 +643,11 @@ mod tests {
         } else {
             ':'
         };
-        env::set_var("PATH", format!("{shim_dir}{separator}{other}"));
+        crate::core::EnvKey::Path.set_var(format!("{shim_dir}{separator}{other}"));
 
         strip_self_from_path(&format!("{shim_dir}{}rustc", std::path::MAIN_SEPARATOR));
 
-        let path = env::var("PATH").unwrap();
+        let path = crate::core::EnvKey::Path.var().unwrap();
         assert!(
             !path.split(separator).any(|entry| entry == shim_dir),
             "{path}"
@@ -804,6 +823,46 @@ mod tests {
     }
 
     #[test]
+    fn compiler_shims_defer_nested_dylint_driver_probes_to_rustc_wrapper() {
+        // soldr#4965: Cargo invokes `<rustc-shim> <dylint-driver> <real-rustc> ...`
+        // for nested Dylint driver probes (including `--print=file-names`). The
+        // compiler shim must defer to `wrapper::run_rustc_wrapper` rather than
+        // dispatching `rustc` with `dylint-driver` and `rustc` as two inputs.
+        let probe = args(&[
+            "/shims/rustc",
+            "/drivers/dylint-driver",
+            "/toolchain/rustc",
+            "-",
+            "--crate-name",
+            "___",
+            "--print=file-names",
+        ]);
+        assert!(
+            toolchain_shim_should_defer_to_rustc_wrapper(&probe),
+            "rustc shim must defer nested dylint-driver probe to rustc wrapper"
+        );
+        assert!(toolchain_shim_should_defer_to_rustc_wrapper(&args(&[
+            "rustc.exe",
+            "dylint-driver.exe",
+            "rustc.exe",
+            "-vV",
+        ])));
+        assert!(toolchain_shim_should_defer_to_rustc_wrapper(&args(&[
+            "/shims/clippy-driver",
+            "/drivers/dylint-driver",
+            "/toolchain/rustc",
+            "-vV",
+        ])));
+        // Non-compiler shims stay on normal multicall dispatch.
+        assert!(!toolchain_shim_should_defer_to_rustc_wrapper(&args(&[
+            "/shims/cargo",
+            "/drivers/dylint-driver",
+            "/toolchain/rustc",
+            "-vV",
+        ])));
+    }
+
+    #[test]
     fn cargo_rustc_multicall_preserves_every_argument() {
         let raw_args = [
             "/tmp/soldr-shims/cargo",
@@ -876,4 +935,33 @@ fn dylint_probe_fast_path_matches_only_the_read_only_package_query() {
         "--format-version".into(),
         "1".into(),
     ]));
+}
+
+#[cfg(test)]
+#[test]
+fn zccache_soldr_resolves_bare_compiler_on_path_and_preserves_explicit_paths() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+    let managed_bin = temp.path().join("managed-llvm-bin");
+    std::fs::create_dir_all(&managed_bin).expect("mkdir");
+    let clang_name = crate::platform::executable::name::native("fake-clang-5026");
+    let fake_clang = managed_bin.join(&clang_name);
+    std::fs::write(&fake_clang, b"#!/bin/sh\nexit 0\n").expect("write fake clang");
+    let path_value = std::env::join_paths([&managed_bin]).expect("join PATH");
+
+    assert_eq!(
+        resolve_zccache_soldr_compiler("fake-clang-5026", Some(path_value.as_os_str())),
+        fake_clang.to_string_lossy()
+    );
+    assert_eq!(
+        resolve_zccache_soldr_compiler("missing-compiler-5026", Some(path_value.as_os_str())),
+        "missing-compiler-5026"
+    );
+    assert_eq!(
+        resolve_zccache_soldr_compiler("/explicit/bin/clang", Some(path_value.as_os_str())),
+        "/explicit/bin/clang"
+    );
+    assert_eq!(
+        resolve_zccache_soldr_compiler("./clang", Some(path_value.as_os_str())),
+        "./clang"
+    );
 }

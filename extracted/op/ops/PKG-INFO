@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: ops
-Version: 3.10.1
+Version: 3.11.0
 Summary: The Python library behind great charms
 Project-URL: Homepage, https://canonical.com/juju/docs/ops/latest/
 Project-URL: Repository, https://github.com/canonical/operator
@@ -22,14 +22,16 @@ Requires-Dist: pyyaml==6.*
 Requires-Dist: websocket-client==1.*
 Provides-Extra: harness
 Provides-Extra: testing
-Requires-Dist: ops-scenario==8.10.1; extra == 'testing'
+Requires-Dist: ops-scenario==8.11.0; extra == 'testing'
 Provides-Extra: tracing
-Requires-Dist: ops-tracing==3.10.1; extra == 'tracing'
+Requires-Dist: ops-tracing==3.11.0; extra == 'tracing'
 Description-Content-Type: text/markdown
 
 # The `ops` library
 
 ![CI Status](https://github.com/canonical/operator/actions/workflows/framework-tests.yaml/badge.svg)
+
+**NOTE: We've restricted opening PRs to collaborators during Canonical's end-of-year break. We'll be resting and spending time with family, and back open for business early to mid January.**
 
 The `ops` library is a Python framework for developing and testing Kubernetes and machine [charms](https://charmhub.io/). While charms can be written in any language, `ops` defines the latest standard, and charmers are encouraged to use Python with `ops` for all charms. The library is an official component of the Charm SDK, itself a part of [the Juju universe](https://canonical.com/juju).
 

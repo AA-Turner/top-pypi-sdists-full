@@ -17,8 +17,8 @@ T = TypeVar("T", bound="AdsAuditRun")
 
 @_attrs_define
 class AdsAuditRun:
-    """One audit of one ad account (za-39: the platform-neutral audit for Microsoft Advertising; the Google audit for
-    Google). Counts only, never vendor text.
+    """One audit of one ad account (: the platform-neutral audit for Microsoft Advertising, the Google audit for Google).
+    Counts only, never vendor text.
 
         Attributes:
             id (UUID):

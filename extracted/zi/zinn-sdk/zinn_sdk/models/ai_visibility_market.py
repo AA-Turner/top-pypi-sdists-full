@@ -22,7 +22,7 @@ class AiVisibilityMarket:
         language_code (str):
         language_name (str):
         chat_gpt (bool): Whether ChatGPT answers exist for this market.
-        included (bool | Unset): On a brand's list
+        included (bool | Unset): On a brand's list, whether this market is the included one.
     """
 
     location_code: int

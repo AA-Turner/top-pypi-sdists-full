@@ -13,3 +13,4 @@ from .button_action import *
 from .motivo import *
 from .destino_externo import *
 from .recepcion import *
+from .flujo_borrador import *

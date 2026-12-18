@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 from .plan import Plan, PlanTypedDict
-from autumn_sdk.types import BaseModel, Nullable, UNSET_SENTINEL, UnrecognizedStr
+from autumn_sdk.types import (
+    BaseModel,
+    Nullable,
+    OptionalNullable,
+    UNSET,
+    UNSET_SENTINEL,
+    UnrecognizedStr,
+)
 from autumn_sdk.utils import FieldMetadata, HeaderMetadata
 import pydantic
 from pydantic import model_serializer
@@ -19,7 +26,7 @@ class ListSubscriptionsGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.7.0"
+    ] = "2.8.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -59,6 +66,8 @@ class ListSubscriptionsParamsTypedDict(TypedDict):
     r"""Statuses to include. Defaults to active and scheduled. past_due matches plans with overdue payments, which read as status active with past_due true."""
     plan_id: NotRequired[str]
     r"""Only return rows for this plan."""
+    expand: NotRequired[List[str]]
+    r"""Extra fields to include. Pass processor.store to add the store a RevenueCat plan was bought through."""
 
 
 class ListSubscriptionsParams(BaseModel):
@@ -80,10 +89,21 @@ class ListSubscriptionsParams(BaseModel):
     plan_id: Optional[str] = None
     r"""Only return rows for this plan."""
 
+    expand: Optional[List[str]] = None
+    r"""Extra fields to include. Pass processor.store to add the store a RevenueCat plan was bought through."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["customer_id", "entity_id", "limit", "start_cursor", "statuses", "plan_id"]
+            [
+                "customer_id",
+                "entity_id",
+                "limit",
+                "start_cursor",
+                "statuses",
+                "plan_id",
+                "expand",
+            ]
         )
         serialized = handler(self)
         m = {}
@@ -107,6 +127,57 @@ ListSubscriptionsScope = Union[
     UnrecognizedStr,
 ]
 r"""Whether this subscription is attached at the customer level or entity level."""
+
+
+ListSubscriptionsType = Union[
+    Literal[
+        "stripe",
+        "revenuecat",
+        "quartz",
+    ],
+    UnrecognizedStr,
+]
+r"""The billing processor that bills this plan."""
+
+
+class ListSubscriptionsProcessorTypedDict(TypedDict):
+    type: ListSubscriptionsType
+    r"""The billing processor that bills this plan."""
+    store: NotRequired[Nullable[str]]
+    r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+
+
+class ListSubscriptionsProcessor(BaseModel):
+    type: ListSubscriptionsType
+    r"""The billing processor that bills this plan."""
+
+    store: OptionalNullable[str] = UNSET
+    r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["store"])
+        nullable_fields = set(["store"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
 
 
 ListSubscriptionsListStatus = Union[
@@ -155,6 +226,8 @@ class ListSubscriptionsListTypedDict(TypedDict):
     r"""Timestamp when this row was created."""
     scope: NotRequired[ListSubscriptionsScope]
     r"""Whether this subscription is attached at the customer level or entity level."""
+    processor: NotRequired[Nullable[ListSubscriptionsProcessorTypedDict]]
+    r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
     plan: NotRequired[PlanTypedDict]
 
 
@@ -210,11 +283,14 @@ class ListSubscriptionsList(BaseModel):
     scope: Optional[ListSubscriptionsScope] = None
     r"""Whether this subscription is attached at the customer level or entity level."""
 
+    processor: OptionalNullable[ListSubscriptionsProcessor] = UNSET
+    r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
+
     plan: Optional[Plan] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["scope", "plan"])
+        optional_fields = set(["scope", "processor", "plan"])
         nullable_fields = set(
             [
                 "canceled_at",
@@ -222,6 +298,7 @@ class ListSubscriptionsList(BaseModel):
                 "trial_ends_at",
                 "current_period_start",
                 "current_period_end",
+                "processor",
                 "entity_id",
             ]
         )

@@ -14,15 +14,11 @@ from trilogy.core.enums import (
     Derivation,
     Purpose,
 )
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildFilterItem,
-)
-from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
-from trilogy.core.processing.condition_utility import (
-    gather_non_null_proofs,
-    where_of,
-)
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
+from trilogy.core.models.build.functions import BuildFilterItem
+from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
+from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.functional_dependency import (
     build_fd_closure,
     strict_fd_determines_all,
@@ -64,10 +60,8 @@ from .parent_folds import (
     _crosses_unsourced_barrier,
 )
 from .placement_base import feeder_conditions_implied
-from .planned_keys import (
-    _may_cover,
-    _side_cover,
-)
+from .planned_key_sides import _side_cover
+from .planned_keys import _may_cover
 from .projection import (
     concept_satisfiable,
 )

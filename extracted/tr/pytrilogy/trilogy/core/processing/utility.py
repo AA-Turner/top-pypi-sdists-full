@@ -14,25 +14,18 @@ from trilogy.core.enums import (
     JoinType,
     Purpose,
 )
-from trilogy.core.models.author import ConceptRef
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildDatasource,
-    BuildFunction,
-    BuildGrain,
-    generate_concept_name,
-)
-from trilogy.core.models.execute import (
-    CTE,
-    Join,
-    QueryDatasource,
-    SourceJoin,
-    UnionCTE,
-    UnnestJoin,
-)
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import BuildFunction
+from trilogy.core.models.build.naming import generate_concept_name
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import sourced_arguments
-from trilogy.core.processing.condition_utility import decompose_condition
+from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.statements.author import MultiSelectStatement, SelectStatement
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.utility import unique

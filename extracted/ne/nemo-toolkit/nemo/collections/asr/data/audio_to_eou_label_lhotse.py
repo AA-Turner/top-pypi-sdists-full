@@ -1,4 +1,5 @@
-# Copyright (c) 2025, NVIDIA CORPORATION.  All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2025, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -25,6 +26,8 @@ from omegaconf import DictConfig, OmegaConf
 
 from nemo.collections.asr.parts.preprocessing.perturb import process_augmentations
 from nemo.collections.asr.parts.preprocessing.segment import AudioSegment
+from nemo.collections.asr.parts.utils.eou_utils import EOB_STRING, EOU_STRING  # noqa: F401 (re-exported)
+from nemo.collections.common.data.lhotse.audio_loading import LhotseAudioLoadingDatasetMixin
 from nemo.collections.common.tokenizers.aggregate_tokenizer import TokenizerWrapper
 from nemo.collections.common.tokenizers.tokenizer_spec import TokenizerSpec
 from nemo.core.neural_types import AudioSignal, LabelsType, LengthsType, NeuralType
@@ -34,8 +37,6 @@ NON_SPEECH_LABEL = 0
 SPEECH_LABEL = 1
 EOU_LABEL = 2
 EOB_LABEL = 3
-EOU_STRING = '<EOU>'
-EOB_STRING = '<EOB>'
 
 # These augmentations are not supported yet, since they will need to change the SOU/EOU timestamps
 EOU_INVALID_AUGMENTATIONS = ['random_segment', 'speed', 'time_stretch']
@@ -72,7 +73,7 @@ class RandomPaddingConfig:
     post_pad_duration: float = 3.0  # amount of right-padding when pad_distribution='constant'
 
 
-class LhotseSpeechToTextBpeEOUDataset(torch.utils.data.Dataset):
+class LhotseSpeechToTextBpeEOUDataset(LhotseAudioLoadingDatasetMixin, torch.utils.data.Dataset):
     """
     This dataset processes the audio data and the corresponding text data to generate the ASR labels,
     along with EOU labels for each frame. The audios used in this dataset should only contain speech with
@@ -205,7 +206,7 @@ class LhotseSpeechToTextBpeEOUDataset(torch.utils.data.Dataset):
             )
 
     def __getitem__(self, cuts: CutSet) -> AudioToTextEOUBatch:
-        audio, audio_lens, cuts = self.load_audio(cuts)
+        audio, audio_lens, cuts = self.load_audio_with_cuts(cuts)
         audio_signals = []
         audio_lengths = []
         eou_targets = []

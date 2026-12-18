@@ -14,7 +14,7 @@ T = TypeVar("T", bound="MarketplaceListingMultipleType0")
 
 @_attrs_define
 class MarketplaceListingMultipleType0:
-    """the business multiple: the asking price divided by the annual profit (12 x the listing's monthly profit), in
+    """The business multiple: the asking price divided by the annual profit (12 x the listing's monthly profit), in
     hundredths (`250` = 2.50x). An ESTIMATE and NOT ADVICE (`estimate` and `not_advice` are always true). `basis` says
     where the profit came from: `verified` (a reading Zinn® took itself), `supplied` (a file the seller uploaded) or
     `declared` (typed by the seller, unverified). Null when the listing has no positive profit or no price, and while

@@ -44,11 +44,11 @@ class AdsAnalyticsRow:
         campaign_id (str | Unset):
         account (str | Unset):
         country (str | Unset):
-        device (AdsAnalyticsRowDevice | Unset): za-282: the device of a `by=device` row.
+        device (AdsAnalyticsRowDevice | Unset): The device of a `by=device` row.
         offering_id (None | Unset | UUID):
         kind (str | Unset):
         assigned (bool | Unset):
-        own (bool | Unset): za-287: a `by=client` row that is the agency's OWN accounts (not a client's).
+        own (bool | Unset): A `by=client` row that is the agency's OWN accounts (not a client's).
     """
 
     cost_micros: int

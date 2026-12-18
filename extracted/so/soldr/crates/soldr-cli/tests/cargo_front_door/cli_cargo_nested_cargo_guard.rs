@@ -12,6 +12,7 @@
 //! observes nothing there), so the fixtures are skipped on Windows.
 
 use crate::common::*;
+use soldr_cli::core::CommandEnvExt as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -99,20 +100,24 @@ fn build_script(marker: &Path, nested_args: &[&str], extra_env: &[(&str, &str)])
     )
 }
 
-fn run_outer_build(workspace: &Path, cache_root: &Path, extra_env: &[(&str, &str)]) -> Output {
+fn run_outer_build(
+    workspace: &Path,
+    cache_root: &Path,
+    extra_env: &[(soldr_cli::core::EnvKey, &str)],
+) -> Output {
     let mut command = isolated_soldr_command();
     command
         .args(["--no-cache", "cargo", "build"])
         .current_dir(workspace)
-        .env("SOLDR_CACHE_DIR", cache_root)
-        .env("ZCCACHE_DISABLE", "1")
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, cache_root)
+        .env_key(soldr_cli::core::EnvKey::ZccacheDisable, "1")
         // Backstop only: without the guard the nested Cargo waits forever,
         // and this makes the pre-fix run fail by deadline rather than hang
         // the suite. A guarded run finishes long before it.
-        .env("SOLDR_CARGO_WAIT_TIMEOUT_SECS", "45")
-        .env_remove(NESTED_CARGO_ENV);
+        .env_key(soldr_cli::core::EnvKey::SoldrCargoWaitTimeoutSecs, "45")
+        .env_remove_key(soldr_cli::core::EnvKey::SoldrNestedCargo);
     for (key, value) in extra_env {
-        command.env(key, value);
+        command.env_key(*key, value);
     }
     command.output().expect("run soldr cargo build")
 }
@@ -299,7 +304,11 @@ fn env_only_target_override_requires_the_scoped_permit() {
 
     let (root, workspace) = nested_workspace("nested-cargo-env-permit", &build_rs);
     let cache_root = root.join("soldr-cache");
-    let permitted = run_outer_build(&workspace, &cache_root, &[(NESTED_CARGO_ENV, "allow")]);
+    let permitted = run_outer_build(
+        &workspace,
+        &cache_root,
+        &[(soldr_cli::core::EnvKey::SoldrNestedCargo, "allow")],
+    );
     assert!(
         permitted.status.success(),
         "the explicit permit must let the isolated nested build run\n{}",

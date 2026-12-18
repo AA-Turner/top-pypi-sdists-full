@@ -92,6 +92,7 @@ __all__ = (
     "ServeOnType",
     "ServiceName",
     "SslProtocolType",
+    "StatusReasonCodeType",
     "StreamingDistributionDeployedWaiterName",
     "TrustStoreStatusType",
     "ValidationTokenHostType",
@@ -225,6 +226,15 @@ ResponseHeadersPolicyTypeType = Literal["custom", "managed"]
 SSLSupportMethodType = Literal["sni-only", "static-ip", "vip"]
 ServeOnType = Literal["any", "anycast-ip-list-only"]
 SslProtocolType = Literal["SSLv3", "TLSv1", "TLSv1.1", "TLSv1.2"]
+StatusReasonCodeType = Literal[
+    "domain-control-not-established",
+    "http-only-expired-distribution-certificate",
+    "http-only-expired-tenant-certificate",
+    "http-only-no-covering-certificate",
+    "https-distribution-certificate",
+    "https-tenant-certificate",
+    "not-evaluated",
+]
 StreamingDistributionDeployedWaiterName = Literal["streaming_distribution_deployed"]
 TrustStoreStatusType = Literal["active", "failed", "pending"]
 ValidationTokenHostType = Literal["cloudfront", "self-hosted"]
@@ -323,6 +333,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

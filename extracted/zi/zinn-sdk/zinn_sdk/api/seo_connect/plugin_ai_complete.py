@@ -87,12 +87,12 @@ def sync_detailed(
 ) -> Response[Error | PluginAiCompleteResult]:
     """Run the Zinn® SEO plugin's AI on Zinn® credits. Spends credits.
 
-     The alternative to the site owner's own AI key in the plugin (zs-197): up to 20 independent requests
-    in one call, run concurrently, each metered on the one Zinn® AI meter (surface `plugin_ai`) and
-    debited from the connected site's org — filed against the site, so its monthly limit and the agency
-    overview count it. A request that fails is reported in place (`ok: false` with a `failure`) and
-    charged nothing; the others still return. A `schema` (a JSON object schema) asks for a structured
-    answer, returned as `data`. The model is the cheapest one we have verified and can price. Needs the
+     The alternative to the site owner's own AI key in the plugin: up to 20 independent requests in one
+    call, run concurrently, each metered on the one Zinn® AI meter (surface `plugin_ai`) and debited
+    from the connected site's org — filed against the site, so its monthly limit and the agency overview
+    count it. A request that fails is reported in place (`ok: false` with a `failure`) and charged
+    nothing; the others still return. A `schema` (a JSON object schema) asks for a structured answer,
+    returned as `data`. The model is the cheapest one we have verified and can price. Needs the
     `seo.spend` scope.
 
     Refused before anything is sent or spent (`403`, with a `failure` of class `refused`): no Zinn®
@@ -129,12 +129,12 @@ def sync(
 ) -> Error | PluginAiCompleteResult | None:
     """Run the Zinn® SEO plugin's AI on Zinn® credits. Spends credits.
 
-     The alternative to the site owner's own AI key in the plugin (zs-197): up to 20 independent requests
-    in one call, run concurrently, each metered on the one Zinn® AI meter (surface `plugin_ai`) and
-    debited from the connected site's org — filed against the site, so its monthly limit and the agency
-    overview count it. A request that fails is reported in place (`ok: false` with a `failure`) and
-    charged nothing; the others still return. A `schema` (a JSON object schema) asks for a structured
-    answer, returned as `data`. The model is the cheapest one we have verified and can price. Needs the
+     The alternative to the site owner's own AI key in the plugin: up to 20 independent requests in one
+    call, run concurrently, each metered on the one Zinn® AI meter (surface `plugin_ai`) and debited
+    from the connected site's org — filed against the site, so its monthly limit and the agency overview
+    count it. A request that fails is reported in place (`ok: false` with a `failure`) and charged
+    nothing; the others still return. A `schema` (a JSON object schema) asks for a structured answer,
+    returned as `data`. The model is the cheapest one we have verified and can price. Needs the
     `seo.spend` scope.
 
     Refused before anything is sent or spent (`403`, with a `failure` of class `refused`): no Zinn®
@@ -166,12 +166,12 @@ async def asyncio_detailed(
 ) -> Response[Error | PluginAiCompleteResult]:
     """Run the Zinn® SEO plugin's AI on Zinn® credits. Spends credits.
 
-     The alternative to the site owner's own AI key in the plugin (zs-197): up to 20 independent requests
-    in one call, run concurrently, each metered on the one Zinn® AI meter (surface `plugin_ai`) and
-    debited from the connected site's org — filed against the site, so its monthly limit and the agency
-    overview count it. A request that fails is reported in place (`ok: false` with a `failure`) and
-    charged nothing; the others still return. A `schema` (a JSON object schema) asks for a structured
-    answer, returned as `data`. The model is the cheapest one we have verified and can price. Needs the
+     The alternative to the site owner's own AI key in the plugin: up to 20 independent requests in one
+    call, run concurrently, each metered on the one Zinn® AI meter (surface `plugin_ai`) and debited
+    from the connected site's org — filed against the site, so its monthly limit and the agency overview
+    count it. A request that fails is reported in place (`ok: false` with a `failure`) and charged
+    nothing; the others still return. A `schema` (a JSON object schema) asks for a structured answer,
+    returned as `data`. The model is the cheapest one we have verified and can price. Needs the
     `seo.spend` scope.
 
     Refused before anything is sent or spent (`403`, with a `failure` of class `refused`): no Zinn®
@@ -206,12 +206,12 @@ async def asyncio(
 ) -> Error | PluginAiCompleteResult | None:
     """Run the Zinn® SEO plugin's AI on Zinn® credits. Spends credits.
 
-     The alternative to the site owner's own AI key in the plugin (zs-197): up to 20 independent requests
-    in one call, run concurrently, each metered on the one Zinn® AI meter (surface `plugin_ai`) and
-    debited from the connected site's org — filed against the site, so its monthly limit and the agency
-    overview count it. A request that fails is reported in place (`ok: false` with a `failure`) and
-    charged nothing; the others still return. A `schema` (a JSON object schema) asks for a structured
-    answer, returned as `data`. The model is the cheapest one we have verified and can price. Needs the
+     The alternative to the site owner's own AI key in the plugin: up to 20 independent requests in one
+    call, run concurrently, each metered on the one Zinn® AI meter (surface `plugin_ai`) and debited
+    from the connected site's org — filed against the site, so its monthly limit and the agency overview
+    count it. A request that fails is reported in place (`ok: false` with a `failure`) and charged
+    nothing; the others still return. A `schema` (a JSON object schema) asks for a structured answer,
+    returned as `data`. The model is the cheapest one we have verified and can price. Needs the
     `seo.spend` scope.
 
     Refused before anything is sent or spent (`403`, with a `failure` of class `refused`): no Zinn®

@@ -69,11 +69,10 @@ def sync_detailed(
 ) -> Response[Error | SeoProLicence]:
     """The site's Zinn® SEO Pro weekly rank-tracking allowance.
 
-     P5-066. A verified, paid (never trial) Zinn® SEO Pro licence installed on THIS connected site gives
-    a weekly allowance of rank-tracked phrases (Personal / Business / Agency), used before Zinn®
-    credits; the week starts Monday 00:00 UTC. `weekly_allowance` is 0 until the plugin posts its
-    licence and the engine verifies it with Freemius, and again 26 hours after the last verification.
-    Needs `seo.read`.
+     A verified, paid (never trial) Zinn® SEO Pro licence installed on THIS connected site gives a weekly
+    allowance of rank-tracked phrases (Personal / Business / Agency), used before Zinn® credits; the
+    week starts Monday 00:00 UTC. `weekly_allowance` is 0 until the plugin posts its licence and the
+    engine verifies it with Freemius, and again 26 hours after the last verification. Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -98,11 +97,10 @@ def sync(
 ) -> Error | SeoProLicence | None:
     """The site's Zinn® SEO Pro weekly rank-tracking allowance.
 
-     P5-066. A verified, paid (never trial) Zinn® SEO Pro licence installed on THIS connected site gives
-    a weekly allowance of rank-tracked phrases (Personal / Business / Agency), used before Zinn®
-    credits; the week starts Monday 00:00 UTC. `weekly_allowance` is 0 until the plugin posts its
-    licence and the engine verifies it with Freemius, and again 26 hours after the last verification.
-    Needs `seo.read`.
+     A verified, paid (never trial) Zinn® SEO Pro licence installed on THIS connected site gives a weekly
+    allowance of rank-tracked phrases (Personal / Business / Agency), used before Zinn® credits; the
+    week starts Monday 00:00 UTC. `weekly_allowance` is 0 until the plugin posts its licence and the
+    engine verifies it with Freemius, and again 26 hours after the last verification. Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -123,11 +121,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoProLicence]:
     """The site's Zinn® SEO Pro weekly rank-tracking allowance.
 
-     P5-066. A verified, paid (never trial) Zinn® SEO Pro licence installed on THIS connected site gives
-    a weekly allowance of rank-tracked phrases (Personal / Business / Agency), used before Zinn®
-    credits; the week starts Monday 00:00 UTC. `weekly_allowance` is 0 until the plugin posts its
-    licence and the engine verifies it with Freemius, and again 26 hours after the last verification.
-    Needs `seo.read`.
+     A verified, paid (never trial) Zinn® SEO Pro licence installed on THIS connected site gives a weekly
+    allowance of rank-tracked phrases (Personal / Business / Agency), used before Zinn® credits; the
+    week starts Monday 00:00 UTC. `weekly_allowance` is 0 until the plugin posts its licence and the
+    engine verifies it with Freemius, and again 26 hours after the last verification. Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -150,11 +147,10 @@ async def asyncio(
 ) -> Error | SeoProLicence | None:
     """The site's Zinn® SEO Pro weekly rank-tracking allowance.
 
-     P5-066. A verified, paid (never trial) Zinn® SEO Pro licence installed on THIS connected site gives
-    a weekly allowance of rank-tracked phrases (Personal / Business / Agency), used before Zinn®
-    credits; the week starts Monday 00:00 UTC. `weekly_allowance` is 0 until the plugin posts its
-    licence and the engine verifies it with Freemius, and again 26 hours after the last verification.
-    Needs `seo.read`.
+     A verified, paid (never trial) Zinn® SEO Pro licence installed on THIS connected site gives a weekly
+    allowance of rank-tracked phrases (Personal / Business / Agency), used before Zinn® credits; the
+    week starts Monday 00:00 UTC. `weekly_allowance` is 0 until the plugin posts its licence and the
+    engine verifies it with Freemius, and again 26 hours after the last verification. Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

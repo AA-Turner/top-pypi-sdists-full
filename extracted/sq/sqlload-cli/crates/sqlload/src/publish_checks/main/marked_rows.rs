@@ -17,6 +17,8 @@ pub async fn marked_rows(commit: &CheckedCommit<'_>, mark: &MarkWrite) -> Result
         columns: commit.columns,
         mode: &mode,
         hashed: &[],
+        carried: None,
+        replaces: None,
         layout: &TableLayout::default(),
         built: None,
         spared_load: None,

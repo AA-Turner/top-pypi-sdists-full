@@ -4,14 +4,16 @@
 # See https://peps.python.org/pep-0563/
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Coroutine, Generator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Generic, TypeAlias, TypeVar, cast, overload
 
+from durabletask.async_context import AsyncOrchestrationContext as AsyncOrchestrationContext
 from durabletask.entities import DurableEntity, EntityInstanceId, EntityLock, EntityContext
 import durabletask.internal.helpers as pbh
 import durabletask.internal.orchestrator_service_pb2 as pb
@@ -612,6 +614,30 @@ class Task(ABC, Generic[T]):
         # Dict insertion order preserves subscription order for shared races.
         self._parents = {}
 
+    def __await__(self) -> Generator[Any, Any, T]:
+        """Wait for this task in a replay-driven ``async def`` orchestrator.
+
+        A local asyncio waiter does not own or cancel the durable operation.
+        Awaiting outside a durable orchestrator's event loop, including with no
+        running loop, raises ``RuntimeError``.
+        """
+        from durabletask.internal.asyncio_loop import DurableEventLoop
+
+        loop = asyncio._get_running_loop()
+        if not isinstance(loop, DurableEventLoop):
+            raise RuntimeError("Durable tasks can only be awaited inside a durable orchestrator.")
+        return (yield from loop.wait_durable(self).__await__())
+
+    async def wait(self) -> T:
+        """Borrow this operation's result through a fresh native coroutine.
+
+        Suitable for ``asyncio.create_task`` and task groups. Calling this
+        method does not schedule another durable operation. Each call creates
+        an independent waiter; cancelling it does not cancel the underlying
+        operation, timer, or event subscription, or any other waiter.
+        """
+        return await self
+
     @property
     def is_complete(self) -> bool:
         """Returns True if the task has completed, False otherwise."""
@@ -826,28 +852,47 @@ class RetryableTask(CompletableTask[T]):
     def increment_attempt_count(self) -> None:
         self._attempt_count += 1
 
-    def compute_next_delay(self) -> timedelta | None:
+    def compute_next_delay(self, current_time: datetime | None = None) -> timedelta | None:
+        """Compute the retry delay using the supplied orchestration time.
+
+        Naive timestamps are treated as UTC. If omitted, current_time defaults
+        to wall-clock UTC for compatibility with callers outside the executor.
+        """
         if self._attempt_count >= self._retry_policy.max_number_of_attempts:
             return None
 
-        retry_expiration: datetime = datetime.max
-        if self._retry_policy.retry_timeout is not None and self._retry_policy.retry_timeout != datetime.max:
-            retry_expiration = self._start_time + self._retry_policy.retry_timeout
+        if self._retry_policy.retry_timeout is not None:
+            if current_time is None:
+                current_time = datetime.now(tz=UTC)
+            if current_time.utcoffset() is not None:
+                current_time = current_time.astimezone(UTC).replace(tzinfo=None)
+            start_time = self._start_time
+            if start_time.utcoffset() is not None:
+                start_time = start_time.astimezone(UTC).replace(tzinfo=None)
+            if current_time - start_time >= self._retry_policy.retry_timeout:
+                return None
 
         if self._retry_policy.backoff_coefficient is None:
             backoff_coefficient = 1.0
         else:
             backoff_coefficient = self._retry_policy.backoff_coefficient
 
-        if datetime.now(tz=UTC).replace(tzinfo=None) < retry_expiration:
-            next_delay_f = math.pow(backoff_coefficient, self._attempt_count - 1) * self._retry_policy.first_retry_interval.total_seconds()
+        first_retry_seconds = self._retry_policy.first_retry_interval.total_seconds()
+        exponent = self._attempt_count - 1
+        try:
+            # math.pow converts its arguments, so avoid converting the coefficient when it is unused.
+            multiplier = 1.0 if exponent == 0 else math.pow(backoff_coefficient, exponent)
+            next_delay_f = multiplier * first_retry_seconds
+        except OverflowError:
+            # The uncapped delay is unrepresentable; let max_retry_interval bound it.
+            next_delay_f = math.inf if first_retry_seconds > 0 else 0.0
 
-            if self._retry_policy.max_retry_interval is not None:
-                next_delay_f = min(next_delay_f, self._retry_policy.max_retry_interval.total_seconds())
+        max_retry_interval = self._retry_policy.max_retry_interval
+        if max_retry_interval is not None and next_delay_f >= max_retry_interval.total_seconds():
+            # Return the configured cap exactly; converting it through a float can round or overflow.
+            return max_retry_interval
 
-            return timedelta(seconds=next_delay_f)
-
-        return None
+        return timedelta(seconds=next_delay_f)
 
 
 class TimerTask(CancellableTask[None]):
@@ -942,8 +987,17 @@ class ActivityContext:
         return self._task_id
 
 
-# Orchestrators are generators that yield tasks, receive any type, and return TOutput
-Orchestrator: TypeAlias = Callable[[OrchestrationContext, TInput], Generator[Task[Any], Any, TOutput] | TOutput]
+# Generator and immediate-result orchestrators use eager durable task handles.
+SyncOrchestrator: TypeAlias = Callable[
+    [OrchestrationContext, TInput],
+    Generator[Task[Any], Any, TOutput] | TOutput,
+]
+
+AsyncOrchestrator: TypeAlias = Callable[
+    [AsyncOrchestrationContext, TInput], Coroutine[Any, Any, TOutput],
+]
+
+Orchestrator: TypeAlias = SyncOrchestrator[TInput, TOutput] | AsyncOrchestrator[TInput, TOutput]
 
 # Activities are simple functions that can be scheduled by orchestrators
 Activity: TypeAlias = Callable[[ActivityContext, TInput], TOutput]
@@ -971,7 +1025,9 @@ class RetryPolicy:
         backoff_coefficient : float | None
             The backoff coefficient to use for calculating the next retry interval.
         max_retry_interval : timedelta | None
-            The maximum retry interval to use for any retry attempt.
+            The maximum retry interval to use for any retry attempt. Defaults to
+            ``None`` (uncapped); setting a cap is recommended whenever
+            ``backoff_coefficient`` is greater than 1.
         retry_timeout : timedelta | None
             The maximum amount of time to spend retrying the operation.
         """
@@ -1010,7 +1066,7 @@ class RetryPolicy:
 
     @property
     def max_retry_interval(self) -> timedelta | None:
-        """The maximum retry interval to use for any retry attempt."""
+        """The maximum retry interval to use for any retry attempt, or ``None`` if uncapped."""
         return self._max_retry_interval
 
     @property

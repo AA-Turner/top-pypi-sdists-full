@@ -25,7 +25,7 @@ from trilogy.core.constants import (
     WORKING_PATH_CONCEPT,
     rowset_alias_prefix,
 )
-from trilogy.core.domain_graph import derived_key_inputs
+from trilogy.core.domain_minting import derived_key_inputs
 from trilogy.core.enums import (
     ConceptSource,
     Derivation,
@@ -40,19 +40,20 @@ from trilogy.core.exceptions import (
     InvalidSyntaxException,
     UndefinedConceptException,
 )
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptArgs,
     ConceptRef,
-    CustomFunctionFactory,
-    CustomType,
-    Function,
-    MultiSelectLineage,
-    RowsetItem,
-    SelectLineage,
     UndefinedConcept,
     UndefinedConceptFull,
     address_with_namespace,
+)
+from trilogy.core.models.author.custom import CustomFunctionFactory, CustomType
+from trilogy.core.models.author.functions import Function
+from trilogy.core.models.author.lineage import (
+    MultiSelectLineage,
+    RowsetItem,
+    SelectLineage,
 )
 from trilogy.core.models.core import DataType, StructType
 from trilogy.core.models.datasource import (
@@ -64,7 +65,8 @@ from trilogy.utility import safe_open
 
 if TYPE_CHECKING:
     from trilogy.core.domain_graph import DomainGraph
-    from trilogy.core.models.build import BuildConcept, BuildEnvironment
+    from trilogy.core.models.build.concept import BuildConcept
+    from trilogy.core.models.build.environment import BuildEnvironment
     from trilogy.parsing.helpers import Meta
 
 
@@ -386,7 +388,7 @@ def _same_model(left: tuple[tuple, ...], right: tuple[tuple, ...]) -> bool:
 class DuplicateOrigin:
     """Where a duplicated environment came from and what both held then:
     enough to say later which of its concepts are still its parent's, so the
-    parent's built baseline serves them (`query_processor._inherited_caches`).
+    parent's built baseline serves them (`query_build_caches._inherited_caches`).
     Every object named here is held, so an identity check cannot false-hit on
     a recycled id."""
 
@@ -856,7 +858,7 @@ _datasource_ta: _TypeAdapter | None = None
 def _concept_adapter():
     global _concept_ta
     if _concept_ta is None:
-        from trilogy.core.models.author import Concept
+        from trilogy.core.models.author.concept import Concept
 
         _concept_ta = _TypeAdapter(Concept)
     return _concept_ta
@@ -872,7 +874,7 @@ def _datasource_adapter():
 def _custom_type_adapter():
     global _custom_type_ta
     if _custom_type_ta is None:
-        from trilogy.core.models.author import CustomType
+        from trilogy.core.models.author.custom import CustomType
 
         _custom_type_ta = _TypeAdapter(CustomType)
     return _custom_type_ta
@@ -1146,7 +1148,7 @@ class Environment:
         """The exact factory `materialize_for_select` builds (env merges folded
         into the scoped joins) — one construction for the full, baseline and
         delta materializations so the three cannot diverge."""
-        from trilogy.core.models.build import Factory
+        from trilogy.core.models.build.factory.factory import Factory
 
         return Factory(
             self,
@@ -1369,13 +1371,13 @@ class Environment:
         against prior merge declarations plus the two endpoints' own
         structural derivation edges. Deliberately shallow — the full graph is
         a build-time artifact; this only needs the facts already in hand."""
-        from trilogy.core.domain_graph import (
-            DomainGraph,
+        from trilogy.core.domain_edges import (
             EdgeScope,
             declared_edge_from_join,
             structural_domain_edge,
             tag_scoped_joins,
         )
+        from trilogy.core.domain_graph import DomainGraph
 
         edge = declared_edge_from_join(*pair, scope=EdgeScope.GLOBAL)
         if edge is None:
@@ -1401,7 +1403,7 @@ class Environment:
 
     def build_stamp(self) -> tuple:
         """Identifies one content state for everything a build reads; see
-        `query_processor._session_build_caches` for what each part covers."""
+        `query_build_caches._session_build_caches` for what each part covers."""
         return (
             self.concepts.structure_version,
             self.datasources.content_version,
@@ -1895,7 +1897,7 @@ class Environment:
         self, input: str, namespace: str | None = None, persist: bool = False
     ) -> tuple[Environment, list]:
         from trilogy import parse
-        from trilogy.core.query_processor import process_persist
+        from trilogy.core.query_persist import process_persist
         from trilogy.core.statements.author import (
             MultiSelectStatement,
             PersistStatement,

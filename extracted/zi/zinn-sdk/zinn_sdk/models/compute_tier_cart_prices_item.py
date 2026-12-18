@@ -15,7 +15,7 @@ class ComputeTierCartPricesItem:
     """
     Attributes:
         interval (ComputeTierCartPricesItemInterval):
-        amount_minor (int): The price
+        amount_minor (int): The price, minor units.
         currency (str): ISO 4217 code of `amount_minor`.
     """
 

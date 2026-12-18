@@ -59,13 +59,13 @@ class SiteMigrationCreate:
             are distinct because the second is a customer who was about to replace the wrong site. The server decides which
             path this is, never the client: a caller able to skip the confirmation by omitting the field would be a control
             enforced on the far side of the request. Case- and whitespace-insensitive. Default: ''.
-        resync_of (None | Unset | UUID): P4-052 ("Copy the latest changes from your old host"): the id of a COMPLETED,
-            not rolled-back move of THIS site that this move repeats. The transfer is a full copy; the apply step writes
-            only what differs, behind the same typed confirmation and safety backup as any move over a live site. A re-sync
-            is website only: `include_mail` is forced to `false`, because the move it repeats already cut the mail over. The
-            source login must be sent again (it was deleted when that move finished). Refused before the source is
-            contacted, with 422 `resync_source_not_found` (no such move of this site), `resync_source_not_finished`
-            (running, failed or cancelled) or `resync_source_rolled_back` (the customer put it back).
+        resync_of (None | Unset | UUID): The id of a COMPLETED, not rolled-back move of THIS site that this move
+            repeats. The transfer is a full copy; the apply step writes only what differs, behind the same typed
+            confirmation and safety backup as any move over a live site. A re-sync is website only: `include_mail` is forced
+            to `false`, because the move it repeats already cut the mail over. The source login must be sent again (it was
+            deleted when that move finished). Refused before the source is contacted, with 422 `resync_source_not_found` (no
+            such move of this site), `resync_source_not_finished` (running, failed or cancelled) or
+            `resync_source_rolled_back` (the customer put it back).
     """
 
     source: MigrationSource

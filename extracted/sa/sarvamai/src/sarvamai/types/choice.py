@@ -24,7 +24,7 @@ class Choice(UniversalBaseModel):
 
     logprobs: typing.Optional[typing.Dict[str, typing.Any]] = pydantic.Field(default=None)
     """
-    Token log probabilities when supported (`sarvam-105b`, `gemma4`, `glm5.3-flash`, `deepseekv4.1-flash-1017`, `deepseekv4.1-flash-1017-interactive`, `deepseekv4-pro`, `qwen38-27b`). Not supported on `glm5.3` or `kimi-k3.1-pro`, which return `400` when `logprobs` is set.
+    Token log probabilities when supported (`sarvam-105b`, `gemma4`, `glm5.3-flash`, `deepseekv4.1-flash-1017`, `deepseekv4.1-flash-1017-interactive`, `deepseekv4.1-flash-1214`, `deepseekv4-pro`, `qwen38-27b`). Not supported on `glm5.3` or `kimi-k3.1-pro`, which return `400` when `logprobs` is set.
     """
 
     message: ChatCompletionResponseMessage

@@ -82,13 +82,13 @@ def sync_detailed(
     """How many free domains the organization has left to claim, and on which endings.
 
      The one read behind the Domains screen's "you have a free domain to claim" notice, the add-site
-    wizard's domain offer, the home card and the MCP tool `domain_free_allowance` (P1-105). `remaining`
-    is summed over every live plan, net of a free domain claimed on a plan since cancelled (it holds the
-    next plan's slot for 12 months); `-1` with `unlimited: true` is a staff grant. Only a yearly term
-    grants a free domain (owner ruling A012), and a claimed domain stays with us for `lock_months`
-    unless its normal first-year price is paid (`getDomainIncludedRelease`). **Reports rather than
-    refuses**: an organization with no plan gets `remaining: 0`. Claim it through the normal domain
-    search and order, which applies the allowance at checkout. Requires `sites.view`.
+    wizard's domain offer, the home card and the MCP tool `domain_free_allowance`. `remaining` is summed
+    over every live plan, net of a free domain claimed on a plan since cancelled (it holds the next
+    plan's slot for 12 months); `-1` with `unlimited: true` is a staff grant. Only a yearly term grants
+    a free domain, and a claimed domain stays with us for `lock_months` unless its normal first-year
+    price is paid (`getDomainIncludedRelease`). **Reports rather than refuses**: an organization with no
+    plan gets `remaining: 0`. Claim it through the normal domain search and order, which applies the
+    allowance at checkout. Requires `sites.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -121,13 +121,13 @@ def sync(
     """How many free domains the organization has left to claim, and on which endings.
 
      The one read behind the Domains screen's "you have a free domain to claim" notice, the add-site
-    wizard's domain offer, the home card and the MCP tool `domain_free_allowance` (P1-105). `remaining`
-    is summed over every live plan, net of a free domain claimed on a plan since cancelled (it holds the
-    next plan's slot for 12 months); `-1` with `unlimited: true` is a staff grant. Only a yearly term
-    grants a free domain (owner ruling A012), and a claimed domain stays with us for `lock_months`
-    unless its normal first-year price is paid (`getDomainIncludedRelease`). **Reports rather than
-    refuses**: an organization with no plan gets `remaining: 0`. Claim it through the normal domain
-    search and order, which applies the allowance at checkout. Requires `sites.view`.
+    wizard's domain offer, the home card and the MCP tool `domain_free_allowance`. `remaining` is summed
+    over every live plan, net of a free domain claimed on a plan since cancelled (it holds the next
+    plan's slot for 12 months); `-1` with `unlimited: true` is a staff grant. Only a yearly term grants
+    a free domain, and a claimed domain stays with us for `lock_months` unless its normal first-year
+    price is paid (`getDomainIncludedRelease`). **Reports rather than refuses**: an organization with no
+    plan gets `remaining: 0`. Claim it through the normal domain search and order, which applies the
+    allowance at checkout. Requires `sites.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -155,13 +155,13 @@ async def asyncio_detailed(
     """How many free domains the organization has left to claim, and on which endings.
 
      The one read behind the Domains screen's "you have a free domain to claim" notice, the add-site
-    wizard's domain offer, the home card and the MCP tool `domain_free_allowance` (P1-105). `remaining`
-    is summed over every live plan, net of a free domain claimed on a plan since cancelled (it holds the
-    next plan's slot for 12 months); `-1` with `unlimited: true` is a staff grant. Only a yearly term
-    grants a free domain (owner ruling A012), and a claimed domain stays with us for `lock_months`
-    unless its normal first-year price is paid (`getDomainIncludedRelease`). **Reports rather than
-    refuses**: an organization with no plan gets `remaining: 0`. Claim it through the normal domain
-    search and order, which applies the allowance at checkout. Requires `sites.view`.
+    wizard's domain offer, the home card and the MCP tool `domain_free_allowance`. `remaining` is summed
+    over every live plan, net of a free domain claimed on a plan since cancelled (it holds the next
+    plan's slot for 12 months); `-1` with `unlimited: true` is a staff grant. Only a yearly term grants
+    a free domain, and a claimed domain stays with us for `lock_months` unless its normal first-year
+    price is paid (`getDomainIncludedRelease`). **Reports rather than refuses**: an organization with no
+    plan gets `remaining: 0`. Claim it through the normal domain search and order, which applies the
+    allowance at checkout. Requires `sites.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -192,13 +192,13 @@ async def asyncio(
     """How many free domains the organization has left to claim, and on which endings.
 
      The one read behind the Domains screen's "you have a free domain to claim" notice, the add-site
-    wizard's domain offer, the home card and the MCP tool `domain_free_allowance` (P1-105). `remaining`
-    is summed over every live plan, net of a free domain claimed on a plan since cancelled (it holds the
-    next plan's slot for 12 months); `-1` with `unlimited: true` is a staff grant. Only a yearly term
-    grants a free domain (owner ruling A012), and a claimed domain stays with us for `lock_months`
-    unless its normal first-year price is paid (`getDomainIncludedRelease`). **Reports rather than
-    refuses**: an organization with no plan gets `remaining: 0`. Claim it through the normal domain
-    search and order, which applies the allowance at checkout. Requires `sites.view`.
+    wizard's domain offer, the home card and the MCP tool `domain_free_allowance`. `remaining` is summed
+    over every live plan, net of a free domain claimed on a plan since cancelled (it holds the next
+    plan's slot for 12 months); `-1` with `unlimited: true` is a staff grant. Only a yearly term grants
+    a free domain, and a claimed domain stays with us for `lock_months` unless its normal first-year
+    price is paid (`getDomainIncludedRelease`). **Reports rather than refuses**: an organization with no
+    plan gets `remaining: 0`. Claim it through the normal domain search and order, which applies the
+    allowance at checkout. Requires `sites.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

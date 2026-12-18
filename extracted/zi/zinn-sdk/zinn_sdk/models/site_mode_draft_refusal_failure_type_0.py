@@ -11,7 +11,7 @@ T = TypeVar("T", bound="SiteModeDraftRefusalFailureType0")
 
 @_attrs_define
 class SiteModeDraftRefusalFailureType0:
-    """The vendor-failure class when a provider failed (§2.57), else null."""
+    """The vendor-failure class when a provider failed, else null."""
 
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

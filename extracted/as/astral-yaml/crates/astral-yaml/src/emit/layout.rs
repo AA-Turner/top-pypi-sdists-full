@@ -1,5 +1,6 @@
-use super::{FlowWrite, ListIndentation, SerializationPolicy};
-use crate::CollectionStyle;
+use super::flow::FlowWrite;
+use super::{EmitOptions, ListIndentation};
+use crate::{Collection, CollectionStyle};
 
 /// The location of a node relative to the preceding YAML syntax.
 #[derive(Clone, Copy, Debug)]
@@ -41,39 +42,6 @@ impl Position {
     }
 }
 
-/// A collection's delimiters and entry separators.
-#[derive(Clone, Copy, Debug)]
-pub enum Collection {
-    /// A YAML sequence.
-    Sequence,
-    /// A YAML mapping.
-    Mapping,
-}
-
-impl Collection {
-    /// Select block indentation or inline delimiters. Empty collections are inline.
-    #[must_use]
-    #[inline]
-    pub fn layout(self, position: Position, policy: SerializationPolicy, empty: bool) -> Layout {
-        if empty || policy.collection_style == CollectionStyle::Flow {
-            return Layout {
-                kind: self,
-                block: false,
-                column: 0,
-            };
-        }
-        let column = match (self, position, policy.list_indentation) {
-            (Self::Sequence, Position::AfterKey(indent), ListIndentation::MatchParent) => indent,
-            _ => position.indent(),
-        };
-        Layout {
-            kind: self,
-            block: true,
-            column,
-        }
-    }
-}
-
 /// Layout of one collection.
 #[derive(Clone, Copy, Debug)]
 pub struct Layout {
@@ -83,6 +51,30 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Select block indentation or inline delimiters. Empty collections are inline.
+    #[must_use]
+    #[inline]
+    pub fn new(kind: Collection, position: Position, options: EmitOptions, empty: bool) -> Self {
+        if empty || options.collection_style == CollectionStyle::Flow {
+            return Self {
+                kind,
+                block: false,
+                column: 0,
+            };
+        }
+        let column = match (kind, position, options.list_indentation) {
+            (Collection::Sequence, Position::AfterKey(indent), ListIndentation::MatchParent) => {
+                indent
+            }
+            _ => position.indent(),
+        };
+        Self {
+            kind,
+            block: true,
+            column,
+        }
+    }
+
     /// Column of the first entry, if in block style.
     #[must_use]
     #[inline]
@@ -139,7 +131,7 @@ impl Layout {
         start: usize,
     ) -> Result<std::ops::Range<usize>, E> {
         let end = output.as_ref().len();
-        if end - start <= super::IMPLICIT_KEY_LIMIT {
+        if end - start <= crate::parser::IMPLICIT_KEY_LIMIT {
             return Ok(start..end);
         }
         self.mark_long_key(output, start, end)

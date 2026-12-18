@@ -88,17 +88,17 @@ def sync_detailed(
 ) -> Response[AccountImportCheck | AccountImportStarted | Error]:
     """Import a whole hosting account - every picked site, from one sign-in.
 
-     P4-050. A customer leaving a cPanel host with many sites signs in once (`POST /v1/migrations/probe`
-    lists the account's `sites`) and picks the sites to bring. Each pick is checked exactly as a new
-    site is (the domain rules, duplicates, the organisation's own sites and the plan's remaining room,
-    flagged `over_plan_limit` so the screen can offer the plan that fits). With `dry_run` nothing is
-    created and the check is answered (200). Otherwise one import job is started (202) with one item per
-    valid pick: each item creates its site and starts that site's own migration through the same path as
-    `POST /v1/migrations`, ten at a time with no cap on how many, and one site failing never stops the
-    others. The sign-in is held in the secret store, never on a row or in a response, and is destroyed
-    when the job settles. Requires `hosting.import.manage` and `sites.create`; the ownership attestation
-    is required once for the whole account. Name the organisation with `X-Zinn-Org` when you belong to
-    more than one.
+     A customer leaving a cPanel host with many sites signs in once (`POST /v1/migrations/probe` lists
+    the account's `sites`) and picks the sites to bring. Each pick is checked exactly as a new site is
+    (the domain rules, duplicates, the organisation's own sites and the plan's remaining room, flagged
+    `over_plan_limit` so the screen can offer the plan that fits). With `dry_run` nothing is created and
+    the check is answered (200). Otherwise one import job is started (202) with one item per valid pick:
+    each item creates its site and starts that site's own migration through the same path as `POST
+    /v1/migrations`, ten at a time with no cap on how many, and one site failing never stops the others.
+    The sign-in is held in the secret store, never on a row or in a response, and is destroyed when the
+    job settles. Requires `hosting.import.manage` and `sites.create`; the ownership attestation is
+    required once for the whole account. Name the organisation with `X-Zinn-Org` when you belong to more
+    than one.
 
     Args:
         body (AccountImportRequest): The account's sign-in (the `MigrationCredentials` fields;
@@ -130,17 +130,17 @@ def sync(
 ) -> AccountImportCheck | AccountImportStarted | Error | None:
     """Import a whole hosting account - every picked site, from one sign-in.
 
-     P4-050. A customer leaving a cPanel host with many sites signs in once (`POST /v1/migrations/probe`
-    lists the account's `sites`) and picks the sites to bring. Each pick is checked exactly as a new
-    site is (the domain rules, duplicates, the organisation's own sites and the plan's remaining room,
-    flagged `over_plan_limit` so the screen can offer the plan that fits). With `dry_run` nothing is
-    created and the check is answered (200). Otherwise one import job is started (202) with one item per
-    valid pick: each item creates its site and starts that site's own migration through the same path as
-    `POST /v1/migrations`, ten at a time with no cap on how many, and one site failing never stops the
-    others. The sign-in is held in the secret store, never on a row or in a response, and is destroyed
-    when the job settles. Requires `hosting.import.manage` and `sites.create`; the ownership attestation
-    is required once for the whole account. Name the organisation with `X-Zinn-Org` when you belong to
-    more than one.
+     A customer leaving a cPanel host with many sites signs in once (`POST /v1/migrations/probe` lists
+    the account's `sites`) and picks the sites to bring. Each pick is checked exactly as a new site is
+    (the domain rules, duplicates, the organisation's own sites and the plan's remaining room, flagged
+    `over_plan_limit` so the screen can offer the plan that fits). With `dry_run` nothing is created and
+    the check is answered (200). Otherwise one import job is started (202) with one item per valid pick:
+    each item creates its site and starts that site's own migration through the same path as `POST
+    /v1/migrations`, ten at a time with no cap on how many, and one site failing never stops the others.
+    The sign-in is held in the secret store, never on a row or in a response, and is destroyed when the
+    job settles. Requires `hosting.import.manage` and `sites.create`; the ownership attestation is
+    required once for the whole account. Name the organisation with `X-Zinn-Org` when you belong to more
+    than one.
 
     Args:
         body (AccountImportRequest): The account's sign-in (the `MigrationCredentials` fields;
@@ -167,17 +167,17 @@ async def asyncio_detailed(
 ) -> Response[AccountImportCheck | AccountImportStarted | Error]:
     """Import a whole hosting account - every picked site, from one sign-in.
 
-     P4-050. A customer leaving a cPanel host with many sites signs in once (`POST /v1/migrations/probe`
-    lists the account's `sites`) and picks the sites to bring. Each pick is checked exactly as a new
-    site is (the domain rules, duplicates, the organisation's own sites and the plan's remaining room,
-    flagged `over_plan_limit` so the screen can offer the plan that fits). With `dry_run` nothing is
-    created and the check is answered (200). Otherwise one import job is started (202) with one item per
-    valid pick: each item creates its site and starts that site's own migration through the same path as
-    `POST /v1/migrations`, ten at a time with no cap on how many, and one site failing never stops the
-    others. The sign-in is held in the secret store, never on a row or in a response, and is destroyed
-    when the job settles. Requires `hosting.import.manage` and `sites.create`; the ownership attestation
-    is required once for the whole account. Name the organisation with `X-Zinn-Org` when you belong to
-    more than one.
+     A customer leaving a cPanel host with many sites signs in once (`POST /v1/migrations/probe` lists
+    the account's `sites`) and picks the sites to bring. Each pick is checked exactly as a new site is
+    (the domain rules, duplicates, the organisation's own sites and the plan's remaining room, flagged
+    `over_plan_limit` so the screen can offer the plan that fits). With `dry_run` nothing is created and
+    the check is answered (200). Otherwise one import job is started (202) with one item per valid pick:
+    each item creates its site and starts that site's own migration through the same path as `POST
+    /v1/migrations`, ten at a time with no cap on how many, and one site failing never stops the others.
+    The sign-in is held in the secret store, never on a row or in a response, and is destroyed when the
+    job settles. Requires `hosting.import.manage` and `sites.create`; the ownership attestation is
+    required once for the whole account. Name the organisation with `X-Zinn-Org` when you belong to more
+    than one.
 
     Args:
         body (AccountImportRequest): The account's sign-in (the `MigrationCredentials` fields;
@@ -207,17 +207,17 @@ async def asyncio(
 ) -> AccountImportCheck | AccountImportStarted | Error | None:
     """Import a whole hosting account - every picked site, from one sign-in.
 
-     P4-050. A customer leaving a cPanel host with many sites signs in once (`POST /v1/migrations/probe`
-    lists the account's `sites`) and picks the sites to bring. Each pick is checked exactly as a new
-    site is (the domain rules, duplicates, the organisation's own sites and the plan's remaining room,
-    flagged `over_plan_limit` so the screen can offer the plan that fits). With `dry_run` nothing is
-    created and the check is answered (200). Otherwise one import job is started (202) with one item per
-    valid pick: each item creates its site and starts that site's own migration through the same path as
-    `POST /v1/migrations`, ten at a time with no cap on how many, and one site failing never stops the
-    others. The sign-in is held in the secret store, never on a row or in a response, and is destroyed
-    when the job settles. Requires `hosting.import.manage` and `sites.create`; the ownership attestation
-    is required once for the whole account. Name the organisation with `X-Zinn-Org` when you belong to
-    more than one.
+     A customer leaving a cPanel host with many sites signs in once (`POST /v1/migrations/probe` lists
+    the account's `sites`) and picks the sites to bring. Each pick is checked exactly as a new site is
+    (the domain rules, duplicates, the organisation's own sites and the plan's remaining room, flagged
+    `over_plan_limit` so the screen can offer the plan that fits). With `dry_run` nothing is created and
+    the check is answered (200). Otherwise one import job is started (202) with one item per valid pick:
+    each item creates its site and starts that site's own migration through the same path as `POST
+    /v1/migrations`, ten at a time with no cap on how many, and one site failing never stops the others.
+    The sign-in is held in the secret store, never on a row or in a response, and is destroyed when the
+    job settles. Requires `hosting.import.manage` and `sites.create`; the ownership attestation is
+    required once for the whole account. Name the organisation with `X-Zinn-Org` when you belong to more
+    than one.
 
     Args:
         body (AccountImportRequest): The account's sign-in (the `MigrationCredentials` fields;

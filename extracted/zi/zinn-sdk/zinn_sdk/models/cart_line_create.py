@@ -48,6 +48,10 @@ class CartLineCreate:
         held_line_id (None | Unset | UUID): Only on a `local_presence_addon` line bought on its own: the HELD order line
             (same org, same `domain_name`) the registry refused for a non-local owner. Paying the add-on releases that line
             and retries it at once.
+        domain_id (None | Unset | UUID): DOMAINFEE. Only on a `domain_update_fee` line: this org's own registered domain
+            whose registry charges for a nameserver change (see `getDomainUpdateFeeQuote`).
+        nameservers (list[str] | Unset): DOMAINFEE. Only on a `domain_update_fee` line: the 2-13 nameservers the paid
+            change sets, validated as the nameserver endpoint validates them. Submitted once paid.
         privacy (bool | Unset):  Default: True.
         auto_renew (bool | Unset):  Default: True.
         availability_token (str | Unset): The signed token from `searchDomains` for this exact name. Optional: an
@@ -82,20 +86,20 @@ class CartLineCreate:
             the default; the basket adds an `aged_domain_transfer` fee line at our standard transfer-in price for the TLD,
             which includes a year's renewal) or `code` (the transfer code is sent to you; no fee). A TLD with no transfer
             price is switched to `code` on the next basket read and its line metadata carries `code_only: true`. AGEDORDER
-            r6 (owner 2026-12-14): `registrar` (your own registrar account) is refused with a 422. IDDOMAINS (owner
-            2026-12-16): a `.id` name (incl. `.co.id`, `.my.id`, ...) is always `managed` — we hold it for you in our
-            managed account, it shows in your My domains with its DNS, nameservers are changed on request and we renew it
-            (auto-renew on). Any other kind sent for a `.id` name is switched to `managed` on the next basket read (line
-            metadata `managed_only: true`); `managed` for a non-`.id` name is a 422.
+            r6: `registrar` (your own registrar account) is refused with a 422. IDDOMAINS: a `.id` name (incl. `.co.id`,
+            `.my.id`,...) is always `managed` — we hold it for you in our managed account, it shows in your My domains with
+            its DNS, nameservers are changed on request and we renew it (auto-renew on). Any other kind sent for a `.id`
+            name is switched to `managed` on the next basket read (line metadata `managed_only: true`); `managed` for a
+            non-`.id` name is a 422.
         listing_package_id (None | Unset | UUID): Required for a `marketplace_package` line — the package on a **live**
             listing being bought. The price is the seller's and is re-read on every basket read, so a client-sent amount is
             ignored. A paused listing, an inactive package, a currency other than the basket's, or your own Zinn® are each a
             `422` naming the reason.
-        requirements (CartLineCreateRequirements | Unset): P5-140 (e): the buyer's brief for a `marketplace_package`
-            line, answered BEFORE paying, as `{key: value}` against the listing's questions
-            (`MarketplacePublicListing.requirements`). A missing required answer, an unknown question or a value of the
-            wrong kind is a `422` before any order exists. On payment the brief is submitted to the sale and the seller's
-            delivery clock starts at once. Ignored on any other line kind.
+        requirements (CartLineCreateRequirements | Unset): The buyer's brief for a `marketplace_package` line, answered
+            BEFORE paying, as `{key: value}` against the listing's questions (`MarketplacePublicListing.requirements`). A
+            missing required answer, an unknown question or a value of the wrong kind is a `422` before any order exists. On
+            payment the brief is submitted to the sale and the seller's delivery clock starts at once. Ignored on any other
+            line kind.
         interval (BillingInterval | Unset): The recurrence a price is quoted for.
         prepaid_term_months (int | Unset): SEOUPFRONT: an SEO services package paid monthly (`1`, the default) or for
             its upfront term (`OrderConfig.prepaid_terms`, 3 months today) at the upfront price. Only on an SEO services
@@ -130,7 +134,7 @@ class CartLineCreate:
             organisation already uses or an account out of good standing is a `422` at add-to-cart — while the customer can
             still fix it, and before any money moves.
 
-            `label` and `size` are required for a new database. P5-211: a line with `read_copy_of` buys a READ COPY of that
+            `label` and `size` are required for a new database.: a line with `read_copy_of` buys a READ COPY of that
             existing PostgreSQL database instead; it is priced at the copied database's own plan, takes its label and size
             from it, and is refused with a `422` for MySQL (read copies need a 3-member cluster), a database that is not
             available yet, or one already at the read-copy limit.
@@ -141,6 +145,8 @@ class CartLineCreate:
     tld: str | Unset = UNSET
     period_years: int | Unset = UNSET
     held_line_id: None | Unset | UUID = UNSET
+    domain_id: None | Unset | UUID = UNSET
+    nameservers: list[str] | Unset = UNSET
     privacy: bool | Unset = True
     auto_renew: bool | Unset = True
     availability_token: str | Unset = UNSET
@@ -175,6 +181,18 @@ class CartLineCreate:
             held_line_id = str(self.held_line_id)
         else:
             held_line_id = self.held_line_id
+
+        domain_id: None | str | Unset
+        if isinstance(self.domain_id, Unset):
+            domain_id = UNSET
+        elif isinstance(self.domain_id, UUID):
+            domain_id = str(self.domain_id)
+        else:
+            domain_id = self.domain_id
+
+        nameservers: list[str] | Unset = UNSET
+        if not isinstance(self.nameservers, Unset):
+            nameservers = self.nameservers
 
         privacy = self.privacy
 
@@ -253,6 +271,10 @@ class CartLineCreate:
             field_dict["period_years"] = period_years
         if held_line_id is not UNSET:
             field_dict["held_line_id"] = held_line_id
+        if domain_id is not UNSET:
+            field_dict["domain_id"] = domain_id
+        if nameservers is not UNSET:
+            field_dict["nameservers"] = nameservers
         if privacy is not UNSET:
             field_dict["privacy"] = privacy
         if auto_renew is not UNSET:
@@ -320,6 +342,25 @@ class CartLineCreate:
             return cast(None | Unset | UUID, data)
 
         held_line_id = _parse_held_line_id(d.pop("held_line_id", UNSET))
+
+        def _parse_domain_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                domain_id_type_0 = UUID(data)
+
+                return domain_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        domain_id = _parse_domain_id(d.pop("domain_id", UNSET))
+
+        nameservers = cast(list[str], d.pop("nameservers", UNSET))
 
         privacy = d.pop("privacy", UNSET)
 
@@ -434,6 +475,8 @@ class CartLineCreate:
             tld=tld,
             period_years=period_years,
             held_line_id=held_line_id,
+            domain_id=domain_id,
+            nameservers=nameservers,
             privacy=privacy,
             auto_renew=auto_renew,
             availability_token=availability_token,

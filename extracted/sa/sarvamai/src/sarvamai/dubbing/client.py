@@ -6,6 +6,7 @@ import typing
 
 import httpx
 
+from .._presigned_http import async_storage_client, storage_client
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
 from ..types.create_dubbing_job_response import CreateDubbingJobResponse
@@ -325,30 +326,31 @@ class DubbingClient:
         client.dubbing.upload(created.data.upload_url, "sample.wav")
         client.dubbing.start(job_id=created.data.job_id)
         """
-        if isinstance(file, (str, os.PathLike)):
-            path = os.fspath(file)
-            resolved_content_type = content_type or _guess_upload_content_type(path)
-            with open(path, "rb") as fh:
-                response = httpx.put(
+        with storage_client(self) as session:
+            if isinstance(file, (str, os.PathLike)):
+                path = os.fspath(file)
+                resolved_content_type = content_type or _guess_upload_content_type(path)
+                with open(path, "rb") as fh:
+                    response = session.put(
+                        upload_url,
+                        content=fh,
+                        headers={
+                            "Content-Type": resolved_content_type,
+                            "x-ms-blob-type": "BlockBlob",
+                        },
+                        timeout=timeout,
+                    )
+            else:
+                resolved_content_type = content_type or _guess_upload_content_type(getattr(file, "name", None))
+                response = session.put(
                     upload_url,
-                    content=fh,
+                    content=file,
                     headers={
                         "Content-Type": resolved_content_type,
                         "x-ms-blob-type": "BlockBlob",
                     },
                     timeout=timeout,
                 )
-        else:
-            resolved_content_type = content_type or _guess_upload_content_type(getattr(file, "name", None))
-            response = httpx.put(
-                upload_url,
-                content=file,
-                headers={
-                    "Content-Type": resolved_content_type,
-                    "x-ms-blob-type": "BlockBlob",
-                },
-                timeout=timeout,
-            )
         response.raise_for_status()
         return response
 
@@ -695,7 +697,7 @@ class AsyncDubbingClient:
         else:
             resolved_content_type = content_type or _guess_upload_content_type(getattr(file, "name", None))
             content = file.read() if hasattr(file, "read") else file
-        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout)) as session:
+        async with async_storage_client(self) as session:
             response = await session.put(
                 upload_url,
                 content=content,
@@ -703,6 +705,7 @@ class AsyncDubbingClient:
                     "Content-Type": resolved_content_type,
                     "x-ms-blob-type": "BlockBlob",
                 },
+                timeout=httpx.Timeout(timeout),
             )
         response.raise_for_status()
         return response

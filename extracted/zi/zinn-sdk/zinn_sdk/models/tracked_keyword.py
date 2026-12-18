@@ -29,9 +29,9 @@ class TrackedKeyword:
             device (TrackedKeywordDevice | Unset): Q321 (V1 "Google versions"): the device the search is made from. Empty is
                 desktop. The same phrase on desktop and on mobile is two keywords, each counted against the allowance and each
                 checked and billed, exactly as V1 counts a version.
-            engine (TrackedKeywordEngine | Unset): P5-058: the search engine the position is read on. Empty is Google. The
-                same phrase on Google and on Bing is two keywords, each with its own history, each counted against the allowance
-                and each checked and billed at the measured price.
+            engine (TrackedKeywordEngine | Unset): The search engine the position is read on. Empty is Google. The same
+                phrase on Google and on Bing is two keywords, each with its own history, each counted against the allowance and
+                each checked and billed at the measured price.
     """
 
     phrase: str

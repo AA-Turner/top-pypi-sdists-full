@@ -66,9 +66,9 @@ def sync_detailed(
     """The help sections the signed-in caller may read.
 
      The panel's help topic tabs. A direct customer gets exactly `GET /v1/public/kb/categories`. A
-    reseller's client (ANS-146) gets only the sections that hold at least one article it may read
-    through `GET /v1/help/articles`, so no tab opens on our reseller programme, plugin or developer
-    guides, or on a product line its reseller does not sell to it.
+    reseller's client gets only the sections that hold at least one article it may read through `GET
+    /v1/help/articles`, so no tab opens on our reseller programme, plugin or developer guides, or on a
+    product line its reseller does not sell to it.
 
     Args:
         locale (str | Unset):
@@ -100,9 +100,9 @@ def sync(
     """The help sections the signed-in caller may read.
 
      The panel's help topic tabs. A direct customer gets exactly `GET /v1/public/kb/categories`. A
-    reseller's client (ANS-146) gets only the sections that hold at least one article it may read
-    through `GET /v1/help/articles`, so no tab opens on our reseller programme, plugin or developer
-    guides, or on a product line its reseller does not sell to it.
+    reseller's client gets only the sections that hold at least one article it may read through `GET
+    /v1/help/articles`, so no tab opens on our reseller programme, plugin or developer guides, or on a
+    product line its reseller does not sell to it.
 
     Args:
         locale (str | Unset):
@@ -129,9 +129,9 @@ async def asyncio_detailed(
     """The help sections the signed-in caller may read.
 
      The panel's help topic tabs. A direct customer gets exactly `GET /v1/public/kb/categories`. A
-    reseller's client (ANS-146) gets only the sections that hold at least one article it may read
-    through `GET /v1/help/articles`, so no tab opens on our reseller programme, plugin or developer
-    guides, or on a product line its reseller does not sell to it.
+    reseller's client gets only the sections that hold at least one article it may read through `GET
+    /v1/help/articles`, so no tab opens on our reseller programme, plugin or developer guides, or on a
+    product line its reseller does not sell to it.
 
     Args:
         locale (str | Unset):
@@ -161,9 +161,9 @@ async def asyncio(
     """The help sections the signed-in caller may read.
 
      The panel's help topic tabs. A direct customer gets exactly `GET /v1/public/kb/categories`. A
-    reseller's client (ANS-146) gets only the sections that hold at least one article it may read
-    through `GET /v1/help/articles`, so no tab opens on our reseller programme, plugin or developer
-    guides, or on a product line its reseller does not sell to it.
+    reseller's client gets only the sections that hold at least one article it may read through `GET
+    /v1/help/articles`, so no tab opens on our reseller programme, plugin or developer guides, or on a
+    product line its reseller does not sell to it.
 
     Args:
         locale (str | Unset):

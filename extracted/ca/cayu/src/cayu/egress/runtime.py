@@ -20,10 +20,11 @@ import re
 import secrets
 import shutil
 import tempfile
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from hashlib import sha256
+from types import MappingProxyType
 from typing import Any, BinaryIO, Literal, TypeVar
 
 from cayu._exception_groups import (
@@ -85,6 +86,7 @@ from cayu.egress.adapter import (
     _await_bounded_cleanup_task,
 )
 from cayu.egress.authority import _copy_egress_authority_identity
+from cayu.egress.aws import AWS_PLACEHOLDER_SECRET, is_aws_credential_variable
 from cayu.egress.broker import (
     DEFAULT_EGRESS_BROWSER_MAX_RESPONSE_BYTES,
     DEFAULT_EGRESS_MAX_ACTIVE_UPSTREAM_OPERATIONS,
@@ -95,8 +97,12 @@ from cayu.egress.broker import (
     _bounded_timeout,
     _bounded_upstream_operations,
 )
-from cayu.egress.credential_kinds import validate_credential_kind
-from cayu.egress.destinations import normalize_egress_hostname, validate_approved_destinations
+from cayu.egress.credential_kinds import (
+    uses_virtual_credential_namespace,
+    validate_credential_kind,
+)
+from cayu.egress.destinations import validate_approved_destinations
+from cayu.egress.grants import _normalize_credential_destinations
 from cayu.egress.transitions import (
     _EGRESS_AUTHORITY_PARKED_OUTCOME,
     EgressAuthorityAdoptionHandler,
@@ -153,6 +159,7 @@ from cayu.execution_profiles import (
 )
 from cayu.knowledge.base import KnowledgeStore
 from cayu.knowledge.scopes import KnowledgeAccessScope
+from cayu.runners._secrets import validate_runner_env_file_environment
 from cayu.runners._subprocess import (
     copy_runner_env,
     validate_binary_input_stream,
@@ -226,6 +233,15 @@ _GUEST_CA_FILE_MODE = 0o644
 _CREDENTIALLESS_EGRESS_AUTHORITY_FINGERPRINT = sha256(
     b"cayu.egress-credential-authority.v1\0credentialless"
 ).hexdigest()
+# Optional per-request fields of ``EgressDecision``, carried in the event only when set.
+_EGRESS_REQUEST_RECORD_FIELDS = (
+    "credential",
+    "aws_service",
+    "aws_region",
+    "aws_operation",
+    "request_bytes",
+    "response_bytes",
+)
 VIRTUAL_EGRESS_EVENT_TYPES = (
     EventType.CREDENTIAL_MODE_SELECTED,
     EventType.EGRESS_GRANT_MINTED,
@@ -255,7 +271,10 @@ class VirtualCredentialSpec:
 
     env_name: str
     secret: SecretRef
-    destination: str
+    # The exact hosts the credential may be presented to: normalized, deduplicated
+    # and sorted. No suffix or wildcard: a provider's shared domain can include
+    # hosts that other customers of the provider control.
+    destinations: tuple[str, ...]
     policy_name: str
     credential_kind: CredentialKind = "stripe_bearer"
     ttl_seconds: float | None = None
@@ -263,8 +282,12 @@ class VirtualCredentialSpec:
     def __post_init__(self) -> None:
         object.__setattr__(
             self,
-            "destination",
-            normalize_egress_hostname(self.destination, field_name="destination"),
+            "destinations",
+            tuple(
+                sorted(
+                    _normalize_credential_destinations(self.destinations, field_name="destinations")
+                )
+            ),
         )
         object.__setattr__(self, "credential_kind", validate_credential_kind(self.credential_kind))
 
@@ -568,6 +591,13 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
     Each of ``setup_commands`` may run for ``setup_command_timeout_s`` (default
     300 s); a failure names the command's exit code or timeout and ends with
     a masked tail of its output.
+
+    ``environment`` sets fixed, non-secret variables in every sandbox: a region,
+    a placeholder an SDK requires, a switch that turns a lookup off. They are
+    added after the adapter's own variables and before the credentials'. A name
+    that is also a credential's ``env_name``, or a value in the virtual
+    credential namespace, is refused at construction; a name the adapter's
+    binding also sets is refused when the sandbox is prepared.
     """
 
     def __init__(
@@ -582,6 +612,7 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
         image: str = DEFAULT_SANDBOX_IMAGE,
         setup_commands: Sequence[str] = (),
         setup_command_timeout_s: int = DEFAULT_SETUP_COMMAND_TIMEOUT_SECONDS,
+        environment: Mapping[str, str] = MappingProxyType({}),
         adapter: SandboxEgressAdapter | None = None,
         adapter_registry: EgressAdapterRegistry | None = None,
         runner_kind: str | None = None,
@@ -693,6 +724,10 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
         self._image = image
         self._setup_commands = tuple(setup_commands)
         self._setup_command_timeout_s = validate_setup_command_timeout(setup_command_timeout_s)
+        self._environment = _validate_fixed_environment(environment, credentials)
+        if selected_runner_kind == "docker":
+            # Docker passes the overlay through an env file, which has no line breaks.
+            validate_runner_env_file_environment(self._environment)
         self._adapter = adapter
         self._adapter_registry = adapter_registry
         self._runner_kind = selected_runner_kind
@@ -800,8 +835,10 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
             policies=self._policies,
             bindings=(
                 *(
+                    # One binding per host, so a single-host credential keeps
+                    # the binding, and the fingerprint, it always had.
                     EgressAuthorityBindingIdentity(
-                        destination=spec.destination,
+                        destination=destination,
                         policy_name=spec.policy_name,
                         credential_kind=spec.credential_kind,
                         credential_authority_fingerprint=(
@@ -809,6 +846,7 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
                         ),
                     )
                     for spec in self._credentials
+                    for destination in spec.destinations
                 ),
                 *(
                     EgressAuthorityBindingIdentity(
@@ -903,6 +941,9 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
             raise EgressAuthorityTransitionConflict(
                 "Egress authority adoption cannot substitute a fresh backend allocation."
             )
+        _require_no_binding_environment_collision(
+            managed_runner._egress_binding.env, self._environment
+        )
 
         persisted = await coordinator.authorize(authorized)
         if persisted.state is EgressAuthorityTransitionState.REFUSED:
@@ -941,7 +982,7 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
                 session_id=authorized.session_id,
                 env_name=spec.env_name,
                 secret=spec.secret,
-                destination=spec.destination,
+                destinations=spec.destinations,
                 credential_kind=spec.credential_kind,
                 policy_name=spec.policy_name,
                 ttl_seconds=spec.ttl_seconds,
@@ -980,7 +1021,7 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
             upstream_total_timeout_s=self._upstream_total_timeout_s,
         )
         revoker = _EgressAuthorityRevoker(grants=grants, broker=broker)
-        target_credential_env = {grant.env_name: grant.presented_value for grant in grants}
+        target_credential_env = _guest_environment(self._environment, grants)
         target_egress_destinations = _ordered_destinations(
             grants,
             self._approved_destinations,
@@ -1058,6 +1099,7 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
             raise EgressAuthorityTransitionConflict(
                 "Egress authority adoption requires its managed teardown binding."
             )
+        managed_runner._fixed_environment = self._environment
         binding.replace_authority_resources(
             grants=managed_runner._egress_grants,
             redactor=managed_runner._output_redactor,
@@ -1099,13 +1141,16 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
             raise EgressAuthorityTransitionConflict(
                 "Egress authority renewal belongs to another session environment."
             )
+        _require_no_binding_environment_collision(
+            managed_runner._egress_binding.env, self._environment
+        )
         registry = VirtualCredentialRegistry()
         grants = tuple(
             registry.mint(
                 session_id=session_id,
                 env_name=spec.env_name,
                 secret=spec.secret,
-                destination=spec.destination,
+                destinations=spec.destinations,
                 credential_kind=spec.credential_kind,
                 policy_name=spec.policy_name,
                 ttl_seconds=spec.ttl_seconds,
@@ -1126,7 +1171,7 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
         await managed_runner._renew_egress_authority(
             authority=expected_authority,
             target_grants=grants,
-            target_credential_env={grant.env_name: grant.presented_value for grant in grants},
+            target_credential_env=_guest_environment(self._environment, grants),
             target_egress_destinations=destinations,
             target_revoker=revoker,
             target_redactor=SecretRedactor(tuple(grant.presented_value for grant in grants)),
@@ -1438,7 +1483,7 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
                 session_id=request.session_id,
                 env_name=spec.env_name,
                 secret=spec.secret,
-                destination=spec.destination,
+                destinations=spec.destinations,
                 credential_kind=spec.credential_kind,
                 policy_name=spec.policy_name,
                 ttl_seconds=spec.ttl_seconds,
@@ -1508,7 +1553,8 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
             ca_host = os.path.join(ca_dir, "ca.pem")
             _write_guest_ca_file(ca_host, binding.ca_cert_pem or b"")
 
-            env_overlay = {**binding.env, **{g.env_name: g.presented_value for g in grants}}
+            _require_no_binding_environment_collision(binding.env, self._environment)
+            env_overlay = {**binding.env, **_guest_environment(self._environment, grants)}
             guest_ca_path = _required_binding_field(binding, "guest_ca_path")
             runner_request = VirtualEgressRunnerRequest(
                 name=f"cayu-egress-sandbox-{secrets.token_hex(4)}",
@@ -1615,6 +1661,7 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
                 ca_dir=ca_dir,
                 authority_revoker=authority_revoker,
                 egress_grants=tuple(grants),
+                fixed_environment=self._environment,
                 egress_destinations=runner_request.egress_destinations,
                 output_redactor=SecretRedactor(tuple(grant.presented_value for grant in grants)),
                 audit=audit,
@@ -2373,6 +2420,7 @@ class _EgressManagedRunner(Runner):
         environment_name: str,
         environment_fingerprint: str,
         audit: _EgressAuditBridge | None = None,
+        fixed_environment: Mapping[str, str] = MappingProxyType({}),
     ) -> None:
         if not isinstance(output_redactor, SecretRedactor):
             raise TypeError("output_redactor must be a SecretRedactor.")
@@ -2387,6 +2435,7 @@ class _EgressManagedRunner(Runner):
         self._ca_dir = ca_dir
         self._authority_revoker = authority_revoker
         self._egress_grants = tuple(egress_grants)
+        self._fixed_environment = fixed_environment
         self._egress_destinations = tuple(egress_destinations)
         if not self._egress_destinations:
             raise ValueError("Managed egress runner requires at least one destination.")
@@ -2494,6 +2543,18 @@ class _EgressManagedRunner(Runner):
         """Forward an exact workload declaration owned by the inner runner."""
 
         return self._runner.workload_authority(name)
+
+    def _interactive_secret_values(self, values: Iterable[str]) -> tuple[str, ...]:
+        """Secret values for an interactive process, without the fixed variables.
+
+        Sidecar runners declare every overlay value secret. The factory's fixed
+        variables are plain configuration, and a short one ("1", "true") would
+        otherwise be redacted from every result and refused in tool arguments.
+        """
+
+        grant_values = {grant.presented_value for grant in self._egress_grants}
+        fixed_values = set(self._fixed_environment.values()) - grant_values
+        return tuple(value for value in dict.fromkeys(values) if value not in fixed_values)
 
     def output_secret_values_present(self) -> bool | None:
         """Combine virtual-egress grants with the inner runner's authority."""
@@ -3172,9 +3233,9 @@ class _EgressManagedRunner(Runner):
                     target_authority=target_authority,
                     target_broker=self._authority_revoker._broker,
                     target_grants=self._egress_grants,
-                    target_credential_env={
-                        grant.env_name: grant.presented_value for grant in self._egress_grants
-                    },
+                    target_credential_env=_guest_environment(
+                        self._fixed_environment, self._egress_grants
+                    ),
                     target_egress_destinations=self._egress_destinations,
                 )
                 reconciliation_task = asyncio.create_task(
@@ -4686,12 +4747,10 @@ class _EgressInteractiveProcessCapability(RunnerInteractiveProcessCapability):
 
     @property
     def secret_values(self) -> tuple[str, ...]:
-        return tuple(
-            dict.fromkeys(
-                (
-                    *(grant.presented_value for grant in self._runner._egress_grants),
-                    *self._inner.secret_values,
-                )
+        return self._runner._interactive_secret_values(
+            (
+                *(grant.presented_value for grant in self._runner._egress_grants),
+                *self._inner.secret_values,
             )
         )
 
@@ -4734,7 +4793,9 @@ class _EgressInteractiveProcess(RunnerInteractiveProcess):
         self._runner = runner
         self._process = process
         self._dispatch_id: int | None = dispatch_id
-        self._secret_values = tuple(dict.fromkeys((*secret_values, *process.secret_values)))
+        self._secret_values = runner._interactive_secret_values(
+            (*secret_values, *process.secret_values)
+        )
 
     @property
     def secret_values(self) -> tuple[str, ...]:
@@ -4964,6 +5025,11 @@ class _EgressAuditBridge:
                     "reason": decision.reason,
                     "authorization_kind": decision.authorization_kind,
                     **({"error_code": decision.error_code} if decision.error_code else {}),
+                    **{
+                        name: value
+                        for name in _EGRESS_REQUEST_RECORD_FIELDS
+                        if (value := getattr(decision, name)) is not None
+                    },
                 },
             ),
             self._execution_profile_fingerprint,
@@ -5917,7 +5983,7 @@ class _EgressTeardownBinding(WorkspaceBinding):
 def _grant_payload(grant: VirtualCredentialGrant) -> dict[str, Any]:
     return {
         "grant_id": grant.grant_id,
-        "destination": grant.destination,
+        "destinations": sorted(grant.destinations),
         "credential_kind": grant.credential_kind,
         "policy_name": grant.policy_name,
         "env_name": grant.env_name,
@@ -5946,6 +6012,65 @@ def _required_binding_field(binding: EgressBinding, field_name: str) -> str:
     return value
 
 
+def _validate_fixed_environment(
+    environment: Mapping[str, str],
+    credentials: Sequence[VirtualCredentialSpec],
+) -> Mapping[str, str]:
+    if not isinstance(environment, Mapping):
+        raise TypeError("environment must be a mapping of variable names to values.")
+    copied = copy_runner_env(dict(environment), inherit_env=False)
+    credential_names = {credential.env_name for credential in credentials}
+    colliding = sorted(name for name in copied if name in credential_names)
+    if colliding:
+        raise ValueError(
+            "environment names must not repeat a virtual credential env_name: "
+            + ", ".join(colliding)
+        )
+    # Only names are reported: a refused value may be a credential.
+    virtual = sorted(
+        name for name, value in copied.items() if uses_virtual_credential_namespace(value)
+    )
+    if virtual:
+        raise ValueError(
+            "environment values must not use the virtual credential namespace: "
+            + ", ".join(virtual)
+        )
+    # A real AWS key, secret or token never enters a sandbox: the only AWS credential
+    # variable a factory sets itself is the SDK's placeholder secret.
+    aws_credentials = sorted(
+        name
+        for name, value in copied.items()
+        if is_aws_credential_variable(name) and value != AWS_PLACEHOLDER_SECRET
+    )
+    if aws_credentials:
+        raise ValueError(
+            "environment must not hold AWS credentials; use an aws_sigv4 credential "
+            "and AWS_SANDBOX_ENVIRONMENT's placeholder: " + ", ".join(aws_credentials)
+        )
+    return MappingProxyType(copied)
+
+
+def _require_no_binding_environment_collision(
+    binding_env: Mapping[str, str],
+    environment: Mapping[str, str],
+) -> None:
+    colliding = sorted(name for name in environment if name in binding_env)
+    if colliding:
+        raise ValueError(
+            "environment names must not repeat a variable the egress adapter sets: "
+            + ", ".join(colliding)
+        )
+
+
+def _guest_environment(
+    environment: Mapping[str, str],
+    grants: Iterable[VirtualCredentialGrant],
+) -> dict[str, str]:
+    """The factory's fixed variables, then one variable per credential grant."""
+
+    return {**environment, **{grant.env_name: grant.presented_value for grant in grants}}
+
+
 def _duplicate_env_names(credentials: Sequence[VirtualCredentialSpec]) -> tuple[str, ...]:
     seen: set[str] = set()
     duplicates: set[str] = set()
@@ -5968,7 +6093,7 @@ def _ordered_destinations(
     return tuple(
         dict.fromkeys(
             [
-                *(grant.destination for grant in grants),
+                *(host for grant in grants for host in sorted(grant.destinations)),
                 *(destination.destination for destination in approved_destinations),
             ]
         )

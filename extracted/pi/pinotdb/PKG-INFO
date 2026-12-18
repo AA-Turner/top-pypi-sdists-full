@@ -1,15 +1,14 @@
 Metadata-Version: 2.4
 Name: pinotdb
-Version: 9.2.2
+Version: 10.0.1
 Summary: Python DB-API and SQLAlchemy dialect for Pinot.
 License: MIT
 License-File: LICENSE
 Author: Beto Dealmeida
 Author-email: beto@dealmeida.net
-Requires-Python: >=3.10,<4
+Requires-Python: >=3.11,<4
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -18,11 +17,10 @@ Classifier: Programming Language :: Python :: 3.15
 Provides-Extra: sqlalchemy
 Requires-Dist: ciso8601 (>=2.1.3,<3.0.0)
 Requires-Dist: greenlet (>=3.2.4,<4) ; extra == "sqlalchemy"
-Requires-Dist: h11 (==0.16.0)
-Requires-Dist: httpx (>=0.28.1,<0.29)
+Requires-Dist: httpx2 (>=2.18.1,<3)
 Requires-Dist: requests (>=2.25.0,<3.0.0) ; extra == "sqlalchemy"
 Requires-Dist: sqlalchemy (>=2.0,<3) ; extra == "sqlalchemy"
-Requires-Dist: urllib3 (==2.8.0)
+Requires-Dist: urllib3 (>=2.8.0,<3)
 Project-URL: Homepage, https://github.com/startreedata/pinot-dbapi
 Description-Content-Type: text/markdown
 
@@ -119,6 +117,21 @@ metrics. Both statistics dictionaries exclude result rows, query errors, and
 `traceInfo`. For the full payload, use
 `cursor.raw_query_response["response"]`.
 
+### HTTP client
+
+Broker queries go through [httpx2](https://github.com/pydantic/httpx2), the
+maintained fork of httpx, so pinotdb needs Python 3.11 or newer. To share a
+client, pass `session=httpx2.Client(...)` to `connect` (or an
+`httpx2.AsyncClient` to `connect_async`). If you're upgrading from a pinotdb
+that used httpx:
+
+- A session made with the original `httpx` still works for now, with a
+  `FutureWarning`. Create it with `httpx2` instead.
+- Network and HTTP errors now come from `httpx2`, so catch `httpx2.ReadTimeout`
+  or `httpx2.HTTPStatusError` rather than the `httpx` classes.
+- TLS verification uses the operating system's trust store instead of
+  `certifi`, so a slim container image needs its CA certificates installed.
+
 ### Native query results (9.2+)
 
 `execute_native()` returns a `NativeQueryResult` with column names, native column
@@ -128,7 +141,7 @@ columns. Read `result.rows` directly: `fetchall()` belongs to the DB-API
 `execute()` path.
 
 ```python
-import httpx
+import httpx2
 from pinotdb import connect
 
 sql = "SELECT playerID, yearID FROM baseballStats WHERE yearID >= %(year)s LIMIT 5"
@@ -137,7 +150,7 @@ with connect(host="localhost", port=8000) as cursor:
         sql,
         {"year": 2010},
         query_options="timeoutMs=4000;clientQueryId=example-native",
-        timeout=httpx.Timeout(5.0, connect=1.0),
+        timeout=httpx2.Timeout(5.0, connect=1.0),
     )
     print(result.metadata.completeness, result.columns, len(result.rows))
     stage_stats = cursor.query_statistics.get("stageStats", {})
@@ -165,13 +178,13 @@ async def query_native():
     async with connect_async(host="localhost", port=8000) as cursor:
         return await cursor.execute_native(
             sql, {"year": 2010}, allow_partial=True,
-            timeout=httpx.Timeout(5.0, connect=1.0),
+            timeout=httpx2.Timeout(5.0, connect=1.0),
         )
 ```
 
 Missing result tables or required metadata remain `unknown`; a complete empty
 result retains its schema. Complete execution describes the submitted SQL, not
-full dataset coverage or rows beyond its LIMIT. Per-call HTTPX timeouts bound
+full dataset coverage or rows beyond its LIMIT. Per-call httpx2 timeouts bound
 network phases; they do not guarantee an overall deadline or native cancellation.
 Native calls do not retry automatically. See
 [the runnable sync/async example](examples/native_query.py): run
@@ -443,43 +456,53 @@ After you make sure you have them installed, test the library:
 
 ## Release
 
-The preferred release path is the GitHub Actions workflow:
+Releases go through the GitHub Actions workflow
 [Pinotdb Pypi Publisher](https://github.com/startreedata/pinot-dbapi/actions/workflows/pinotdb-pypi-publisher.yml).
+`master` is protected, so the version bump lands through a normal pull request
+first, and the workflow releases that commit as-is without pushing to any branch.
 
-It will:
+1. Open a pull request that bumps the version with `poetry version <new_version>`
+   (it only changes `pyproject.toml`), and merge it once CI passes.
+2. Open the workflow page, click `Run workflow`, and enter the same `version`.
 
-1. Check out the selected branch.
-2. Bump `pyproject.toml` to the requested version.
-3. Generate a changelog from the previous `release-*` tag.
-4. Commit the version bump and create the `release-<version>` tag.
-5. Create a GitHub Release.
-6. Build and publish `pinotdb` to [PyPI](https://pypi.org/project/pinotdb/).
+The workflow then:
+
+1. Checks out `ref` and checks that `pyproject.toml` already has `version`.
+2. Checks that the `release-<version>` tag and the PyPI release don't exist yet.
+3. Builds the package.
+4. Generates a changelog from the previous `release-*` tag.
+5. Publishes `pinotdb` to [PyPI](https://pypi.org/project/pinotdb/).
+6. Pushes the `release-<version>` tag on that commit and creates a GitHub Release.
 
 ### GitHub Actions release workflow
 
-Before using the workflow, make sure the repository has these GitHub Actions secrets:
+The workflow needs these GitHub Actions secrets:
 
-1. `RELEASE_PAT`
-2. `PYPI_USERNAME`
-3. `PYPI_PASSWORD`
+1. `PYPI_USERNAME`
+2. `PYPI_PASSWORD`
 
 If you are publishing with a PyPI API token, set:
 
 1. `PYPI_USERNAME=__token__`
 2. `PYPI_PASSWORD=<your_api_token_generated_from_pypi.org>`
 
-Then open the workflow page and click `Run workflow`.
-
 Inputs:
 
-1. `ref`: Branch to release from. Defaults to `master`.
-2. `version`: Exact version to release, for example `9.0.1`.
+1. `ref`: Branch, tag or commit to release. Defaults to `master`.
+2. `version`: Exact version to release, for example `9.2.4`. It must match
+   `pyproject.toml` at `ref`, or the run stops before tagging or publishing.
 
 Notes:
 
-1. `ref` must be a branch name on `origin`. The workflow commits the version bump back to that branch before creating the release tag.
-2. The release tag format is `release-<version>`.
-3. `RELEASE_PAT` must be able to push to the protected release branch, for example `master`.
+1. The release tag format is `release-<version>`.
+2. The workflow only pushes the release tag, so the default workflow token is
+   enough; it needs no token that can bypass branch protection.
+3. PyPI never accepts a version again once it has been used, even if that
+   upload was deleted, so publishing comes before tagging: a refused version
+   leaves nothing behind, and you can bump to the next one and retry.
+4. If a run fails after PyPI accepted the upload, push the tag and create the
+   GitHub Release by hand (see Manual release) rather than re-running the
+   workflow.
 
 ### Manual release
 
@@ -497,19 +520,14 @@ Or publish with username and password:
 $ poetry publish --username=<your_username> --password='<your_password>'
 ```
 
-Then run the release steps:
+Then, from a checkout of the commit to release (its `pyproject.toml` already at
+the new version, merged through a pull request), run the release steps:
 
 ```bash
-$ BRANCH=master
-$ VERSION=<new_version>
-$ poetry version "$VERSION"
 $ PINOTDB_VERSION=$(poetry version -s)
 $ poetry build
 $ poetry publish
-$ git add pyproject.toml
-$ git commit -m "Update version to pinotdb ${PINOTDB_VERSION}"
 $ git tag "release-${PINOTDB_VERSION}"
-$ git push origin "HEAD:${BRANCH}"
 $ git push origin "release-${PINOTDB_VERSION}"
 $ gh release create "release-${PINOTDB_VERSION}" \
     --title "Release release-${PINOTDB_VERSION}" \

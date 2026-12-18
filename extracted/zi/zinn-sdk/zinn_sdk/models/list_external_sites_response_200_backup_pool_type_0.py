@@ -11,9 +11,9 @@ T = TypeVar("T", bound="ListExternalSitesResponse200BackupPoolType0")
 
 @_attrs_define
 class ListExternalSitesResponse200BackupPoolType0:
-    """The account's agency backup pool (ANS-228), or null when it holds none or the request spans more than one
-    organisation. `sites` and `pool_bytes` are what the paid bundle and its extras grant; `sites_used` counts the
-    connected external sites inside the pool and `used_bytes` sums their last stored backup.
+    """The account's agency backup pool, or null when it holds none or the request spans more than one organisation.
+    `sites` and `pool_bytes` are what the paid bundle and its extras grant; `sites_used` counts the connected external
+    sites inside the pool and `used_bytes` sums their last stored backup.
 
         Attributes:
             sites (int):

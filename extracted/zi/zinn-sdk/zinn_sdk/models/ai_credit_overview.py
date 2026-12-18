@@ -29,20 +29,17 @@ class AiCreditOverview:
         packs (list[AiCreditPack]):
         settings (AiCreditSettings): The customer's standing instruction about topping up, and what has become of it.
 
-            Owner, 2026-08-24, reading `/ai` on production: *"The auto top section doesnt allow you to select when my
-            balance reaches x (min should be $5) recharge with x amount. Its just a toggle with no settings."* Two of the
-            fields he asked for already existed here and the screen never sent them, which is why it looked like a bare
-            toggle while the model looked finished.
+             Two of the fields he asked for already existed here and the screen never sent them, which is why it looked like
+            a bare toggle while the model looked finished.
         history (list[AiCreditHistoryLine]): The 25 most recent movements, newest first.
         funding_routes (list[AiProviderFunding]): Who pays for the next call, per provider. Read on the SAME request as
             the balance, so a screen cannot render a funding claim from one moment beside a balance from another.
         spends (list[AiCreditSpend]): Everything this credit buys — the metered surfaces derived from the engine's own
             meter, the credit-only spends that write no usage row, and the fixed-price AI products.
-        own_key_plan (AiOwnKeyPlan | Unset): The own-AI-key fee for this account (ANS-240, owner answers A099 + A240):
-            one plan per account, USD 10 a month or USD 100 a year, covering every AI feature run on the customer's own key.
-            While `in_force` is false nobody's own key is refused. An account on its 30 days' notice carries
-            `required_from`; once `own_key_allowed` is false, a call the own key would pay for pauses with `422
-            AI_OWN_KEY_PLAN` and nothing is charged.
+        own_key_plan (AiOwnKeyPlan | Unset): The own-AI-key fee for this account: one plan per account, USD 10 a month
+            or USD 100 a year, covering every AI feature run on the customer's own key. While `in_force` is false nobody's
+            own key is refused. An account on its 30 days' notice carries `required_from`; once `own_key_allowed` is false,
+            a call the own key would pay for pauses with `422 AI_OWN_KEY_PLAN` and nothing is charged.
     """
 
     state: AiCreditState

@@ -26,88 +26,122 @@ class LizardExtension(object):  # pylint: disable=R0903
             dest="ND",
             default=DEFAULT_ND_THRESHOLD)
 
-    def __call__(self, tokens, reader, l_depth=0):  # pylint: disable=R0912
+    def __call__(self, tokens, reader, l_depth=0):
+        implied_semicolons = None
+        if hasattr(reader, "implied_semicolons"):
+            tokens, implied_semicolons = reader.implied_semicolons(tokens)
+        return self._nesting_depth(tokens, reader, l_depth, implied_semicolons)
+
+    @staticmethod
+    def _nesting_depth(tokens, reader, l_depth, implied_semicolons):  # pylint: disable=R0912
         if hasattr(reader, "loops"):
             loops = reader.loops
         else:
-            loops = set(['if', 'foreach', 'for', 'while', '&&', '||',
-                         '?', 'catch', 'case', 'try', 'def'])
-        if hasattr(reader, "bracket"):
-            bracket = reader.bracket
-        else:
-            bracket = '}'
-        if hasattr(reader, "loop_indicator"):
-            loop_indicator = reader.loop_indicator
-        else:
-            loop_indicator = '{'
+            loops = {'if', 'foreach', 'for', 'while', 'catch', 'case', 'try', 'def'}
+            if '?' in getattr(reader, 'ternary_operators', ('?',)):
+                loops.add('?')
+        block_ends = getattr(reader, "block_ends", ('}',))
+        block_starts = getattr(reader, "block_starts", ('{',))
         if hasattr(reader, "indent_indicator"):
             indent_indicator = reader.indent_indicator
         else:
             indent_indicator = ';'
+        # Most tokens cannot change the depth: one lookup skips them.
+        depth_tokens = frozenset(
+            (indent_indicator, 'else', 'if', '(', ')')
+            + (('do',) if getattr(reader, 'has_do_while', False) else ())
+        ).union(block_ends, block_starts, loops)
+        context = reader.context
+        branch_prefixes = getattr(reader, 'else_if_prefixes', None)
+        before_word = branch_word = None
+        grouped_owner = getattr(reader, 'grouped_logical_object_owner', None)
+        recovered_groups = {}
+        if grouped_owner:
+            depth_tokens = depth_tokens.union(('${',))
+        previous = None
         for token in tokens:
-            # Don't add nesting for "if" when it immediately follows "else" (else if)
-            # Syntactically else if is equivalent to else {if} but should not increase depth
-            if token == 'else':
-                reader.context.set_prev_was_else(True)
-            elif token == loop_indicator or token == indent_indicator:
-                reader.context.clear_prev_was_else()
-            elif token == 'if' and token in loops and reader.context.get_prev_was_else():
-                reader.context.clear_prev_was_else()
-            # Handle opening parenthesis - start of condition
-            elif token == '(':
-                reader.context.set_in_condition(True)
-                reader.context.increment_condition_depth()
-                reader.context.set_logical_operator_added(False)  # Reset for new condition
-            # Handle closing parenthesis - end of condition
-            elif token == ')':
-                reader.context.decrement_condition_depth()
-                if reader.context.get_condition_depth() == 0:
-                    reader.context.set_in_condition(False)
-                    reader.context.set_logical_operator_added(False)
+            if implied_semicolons and implied_semicolons.before_token:
+                # The statement ends here as it does at a ";".
+                context.clear_prev_was_else()
+                if context.get_condition_depth() == 0:
+                    l_depth = context.end_statement()
+            if token in depth_tokens:
+                if token in block_ends:
+                    l_depth = context.close_block()
+                if token in block_starts or token == indent_indicator:
+                    context.clear_prev_was_else()
+                # Don't add nesting for "if" when it immediately follows "else" (else if)
+                # Syntactically else if is equivalent to else {if} but should not increase depth
+                if token == 'else' and not getattr(token, 'is_member_name', False):
+                    context.set_prev_was_else(True)
+                elif token == 'if' and token in loops and context.get_prev_was_else():
+                    context.clear_prev_was_else()
+                # Handle opening parenthesis - start of condition
+                elif token == '(':
+                    if (branch_prefixes is not None and before_word in branch_prefixes
+                            and reader.is_else_if(branch_word)
+                            and not context.current_function.levels_awaiting_body):
+                        l_depth = context.open_level()
+                    context.open_condition()
+                # Handle closing parenthesis - end of condition
+                elif token == ')':
+                    owner = context.close_condition()
+                    if recovered_groups and owner in recovered_groups and \
+                            owner.condition_depth < recovered_groups[owner]:
+                        del recovered_groups[owner]
 
-            # Handle logical operators && and || within conditions
-            elif token in ('&&', '||'):
-                if reader.context.get_in_condition():
-                    # Only add nesting depth for the first logical operator in a condition
-                    # Subsequent && or || operators in the same condition don't add depth
-                    if not reader.context.get_logical_operator_added():
-                        l_depth = reader.context.add_nd_condition()
-                        if not reader.context.get_loop_status():
-                            reader.context.add_hidden_bracket_condition()
-                            reader.context.loop_bracket_status()
-                        reader.context.set_logical_operator_added(True)
-                else:
-                    # Not in a condition, treat as regular nesting
-                    l_depth = reader.context.add_nd_condition()
-                    if not reader.context.get_loop_status():
-                        reader.context.add_hidden_bracket_condition()
-                        reader.context.loop_bracket_status()
+                elif token == 'do' and not getattr(token, 'is_member_name', False):
+                    context.start_do_body()
 
-            # Handle other loop keywords (if, for, while, etc.)
-            elif token in loops and token not in ('&&', '||') \
-                    and not getattr(token, 'is_optional', False):
-                l_depth = reader.context.add_nd_condition()
-                if not reader.context.get_loop_status():
-                    reader.context.add_hidden_bracket_condition()
-                    reader.context.loop_bracket_status()
+                # Handle other loop keywords (if, for, while, etc.)
+                elif token in loops \
+                        and not getattr(token, 'is_optional', False) \
+                        and not getattr(token, 'is_member_name', False):
+                    if token == 'while':
+                        context.end_do_body(previous, implied_semicolons)
+                    l_depth = context.open_level()
 
-            if token == loop_indicator:
-                reader.context.loop_bracket_status()
-            if token == bracket:
-                l_depth = reader.context.add_nd_condition(-1)
-            if token == indent_indicator:
-                hidden_brackets = reader.context.get_hidden_bracket()
-                check_loop_brackets(reader, l_depth, hidden_brackets)
+                if token in block_starts:
+                    owner = grouped_owner() if grouped_owner and token == '{' else None
+                    if owner is not None:
+                        # The reader abandons the provisional function here.
+                        recovered_groups.setdefault(owner, owner.condition_depth)
+                    elif (recovered_groups
+                          and getattr(implied_semicolons, 'opens_object', False)
+                          and context.current_function in recovered_groups):
+                        owner = context.current_function
+                    if owner is None:
+                        context.open_block()
+                    else:
+                        _open_expression_brace(owner)
+                elif token == '${' and context.current_function in recovered_groups:
+                    _open_expression_brace(context.current_function)
+                if token == indent_indicator and \
+                        context.get_condition_depth() == 0:
+                    l_depth = context.end_statement()
+            if branch_prefixes is not None:
+                # Check the prefix and keyword only when a condition opens.
+                before_word, branch_word = branch_word, token
             if l_depth < 0:
                 l_depth = 0
-                reader.context.reset_nd_complexity()
+                recovered_groups.pop(context.current_function, None)
+                context.reset_nd_complexity()
+            previous = token
             yield token
 
 
-def check_loop_brackets(reader, l_depth, hidden_brackets):
-    if hidden_brackets > 0:
-        reader.context.add_hidden_bracket_condition(-1)
-        l_depth = reader.context.add_nd_condition(-1)
+class _ExpressionBrace:
+    """The enclosing statement's pending levels, held until the expression closes."""
+
+    __slots__ = ('enclosing_levels',)
+
+    def __init__(self, enclosing_levels):
+        self.enclosing_levels = enclosing_levels
+
+
+def _open_expression_brace(function):
+    function.block_levels.append(_ExpressionBrace(function.levels_awaiting_body))
+    function.levels_awaiting_body = 0
 
 
 class NDFileInfoAddition(FileInfoBuilder):
@@ -121,50 +155,89 @@ class NDFileInfoAddition(FileInfoBuilder):
 
     def reset_nd_complexity(self):
         self.current_function.nesting_depth = 0
-        self.current_function.hidden_bracket = 0
-        self.current_function.bracket_loop = False
+        self.current_function.levels_awaiting_body = 0
+        self.current_function.block_levels = []
         self.current_function.prev_was_else = False
         self.reset_condition_tracking()
 
-    def add_hidden_bracket_condition(self, inc=1):
-        self.current_function.hidden_bracket += inc
+    def open_level(self):
+        """A structure opens a level that its body will close."""
+        self.current_function.levels_awaiting_body += 1
+        return self.add_nd_condition()
 
-    def get_hidden_bracket(self):
-        return self.current_function.hidden_bracket
+    def open_block(self):
+        """The block takes over the levels awaiting their body."""
+        function = self.current_function
+        function.block_levels.append(function.levels_awaiting_body)
+        function.levels_awaiting_body = 0
 
-    def loop_bracket_status(self):
-        tmp_bracket_loop = self.current_function.bracket_loop
-        self.current_function.bracket_loop = not tmp_bracket_loop
+    def close_block(self):
+        """Release the levels owned by the closing brace."""
+        function = self.current_function
+        levels = function.block_levels
+        released = levels.pop() if levels else 1
+        if isinstance(released, _ExpressionBrace):
+            # The enclosing levels have remained part of the nesting depth.
+            enclosing_levels = released.enclosing_levels
+            released = function.levels_awaiting_body
+            function.levels_awaiting_body = enclosing_levels
+        return self.add_nd_condition(-released)
 
-    def get_loop_status(self):
-        return self.current_function.bracket_loop
+    def end_statement(self):
+        """A statement ends the levels of a braceless body."""
+        function = self.current_function
+        levels = function.levels_awaiting_body
+        if not levels:
+            return function.nesting_depth
+        function.levels_awaiting_body = 0
+        return self.add_nd_condition(-levels)
 
-    def set_in_condition(self, in_condition):
-        self.current_function.in_condition = in_condition
+    def start_do_body(self):
+        """The trailing while needs the depth from before the body."""
+        function = self.current_function
+        if not hasattr(function, 'do_body_levels'):
+            function.do_body_levels = []
+        function.do_body_levels.append((len(function.block_levels), function.nesting_depth,
+                                        function.levels_awaiting_body))
 
-    def get_in_condition(self):
-        return self.current_function.in_condition
+    def end_do_body(self, previous, implied_semicolons):
+        """A while inside the body cannot close the do."""
+        function = self.current_function
+        levels = getattr(function, 'do_body_levels', ())
+        if not levels:
+            return
+        scope, depth, pending = levels[-1]
+        if getattr(implied_semicolons, 'while_closes_do_body',
+                   previous in (';', '}') and len(function.block_levels) == scope):
+            levels.pop()
+            del function.block_levels[scope:]
+            function.nesting_depth = depth
+            function.levels_awaiting_body = pending
 
-    def increment_condition_depth(self):
+    def open_condition(self):
+        """A "(" opens a condition, or a level inside one."""
         self.current_function.condition_depth += 1
 
-    def decrement_condition_depth(self):
-        if self.current_function.condition_depth > 0:
-            self.current_function.condition_depth -= 1
+    def close_condition(self):
+        """A ")" closes a level, and the condition with its last level."""
+        function = self.current_function
+        if function.condition_depth > 0:
+            function.condition_depth -= 1
+            return function
+        if self.stacked_functions:
+            # The function did not read the "(" of this ")": the reader
+            # started it inside a group that the function around it read.
+            enclosing = self.stacked_functions[-1]
+            if enclosing.condition_depth > 0:
+                enclosing.condition_depth -= 1
+                return enclosing
+        return None
 
     def get_condition_depth(self):
         return self.current_function.condition_depth
 
     def reset_condition_tracking(self):
-        self.current_function.in_condition = False
         self.current_function.condition_depth = 0
-        self.current_function.logical_operator_added = False
-
-    def set_logical_operator_added(self, added):
-        self.current_function.logical_operator_added = added
-
-    def get_logical_operator_added(self):
-        return self.current_function.logical_operator_added
 
     def set_prev_was_else(self, value):
         self.current_function.prev_was_else = value
@@ -204,11 +277,9 @@ def patch_append_method(frm, accept_class, method_name):
 def _init_nesting_depth_data(self, *_):
     self.nesting_depth = 0
     self.max_nesting_depth = 0
-    self.hidden_bracket = 0
-    self.bracket_loop = False
-    self.in_condition = False  # Track if we're inside a condition
+    self.levels_awaiting_body = 0  # structure levels closed by their body
+    self.block_levels = []  # levels or expression frames owned by open braces
     self.condition_depth = 0   # Track nesting depth within conditions
-    self.logical_operator_added = False  # Track if we've added nesting for logical operators in current condition
     self.prev_was_else = False  # Track "else if" to not add nesting for the if (Issue #418)
 
 

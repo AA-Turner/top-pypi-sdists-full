@@ -12,7 +12,7 @@ T = TypeVar("T", bound="ComputeResizeQuote")
 class ComputeResizeQuote:
     """What a resize would cost, as the provider stated it. ⛔ `amount` is the provider's own **string**, unparsed, and
     there is deliberately **no currency field**: inventing one to fit a money type would put a number in front of a
-    customer in the wrong currency (§2.8).
+    customer in the wrong currency.
 
         Attributes:
             spec (str): The size the figure is for. ⛔⛔ An opaque `sz-…` id on a customer response (SUPPLYCHK: a supplier's

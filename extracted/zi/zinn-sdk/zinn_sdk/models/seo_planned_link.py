@@ -23,20 +23,20 @@ class SeoPlannedLink:
     """
     Attributes:
         id (UUID):
-        tier (int): 1 points at the site
+        tier (int): 1 points at the site, 2 points at a tier-1 link.
         target_url (str):
         anchor (str):
         anchor_class (str): `brand`, `url`, `generic`, `partial`, `exact` and so on.
         link_type (str):
         dofollow (bool):
         source_domain (str): The vetted site this link comes from (an approved guest-post vendor or a free directory);
-            empty while no source in the pools fits yet (DAY-1069).
+            empty while no source in the pools fits yet.
         scheduled_on (datetime.date):
         state (SeoPlannedLinkState):
         live_url (str):
-        monitor (None | SeoPlannedLinkMonitorType0 | Unset): The last monthly check of a placed link (DAY-1100), null
-            before the first one: the target link is still on the page, still followed, and whether Google has the page
-            (`indexed` null = the index check could not answer, never "not indexed").
+        monitor (None | SeoPlannedLinkMonitorType0 | Unset): The last monthly check of a placed link, null before the
+            first one: the target link is still on the page, still followed, and whether Google has the page (`indexed` null
+            = the index check could not answer, never "not indexed").
     """
 
     id: UUID

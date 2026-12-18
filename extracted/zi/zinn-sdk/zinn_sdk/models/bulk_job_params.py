@@ -51,9 +51,9 @@ class BulkJobParams:
                 archive on the server for 30 days. Example: wp-content/uploads/old.php.
             version (str | Unset): `php_version` only. The PHP version to switch to (`8.3`). Each site's line decides
                 whether it is allowed, exactly as the single-site switch does. Example: 8.3.
-            enabled (bool | Unset): `force_https`: `true` forces HTTPS, `false` stops forcing it. `security_policy` (P3-074
-                bulk, required): automatic security fixes on or off, exactly as `PUT /v1/sites/{siteId}/wordpress/security-
-                fixes` `enabled`.
+            enabled (bool | Unset): `force_https`: `true` forces HTTPS, `false` stops forcing it. `security_policy` (bulk,
+                required): automatic security fixes on or off, exactly as `PUT /v1/sites/{siteId}/wordpress/security-fixes`
+                `enabled`.
             deactivate_unfixed (bool | Unset): `security_policy` only, required. Switch off a vulnerable plugin that has no
                 fix yet, once per plugin version. `true` needs `enabled: true`; otherwise the plan is refused
                 `refusal.bulk.securityPolicyInvalid`.

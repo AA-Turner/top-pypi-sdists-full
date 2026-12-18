@@ -74,7 +74,7 @@ def sync_detailed(
 
      Revokes the mandate and clears its default flag. Emits `payment_method.removed` carrying whether
     this was the organization's **last** mandate, so the customer can be warned rather than discovering
-    it at the next renewal (ADR 0011 §2).
+    it at the next renewal (ADR 0011).
 
     Args:
         payment_method_id (UUID):
@@ -107,7 +107,7 @@ def sync(
 
      Revokes the mandate and clears its default flag. Emits `payment_method.removed` carrying whether
     this was the organization's **last** mandate, so the customer can be warned rather than discovering
-    it at the next renewal (ADR 0011 §2).
+    it at the next renewal (ADR 0011).
 
     Args:
         payment_method_id (UUID):
@@ -135,7 +135,7 @@ async def asyncio_detailed(
 
      Revokes the mandate and clears its default flag. Emits `payment_method.removed` carrying whether
     this was the organization's **last** mandate, so the customer can be warned rather than discovering
-    it at the next renewal (ADR 0011 §2).
+    it at the next renewal (ADR 0011).
 
     Args:
         payment_method_id (UUID):
@@ -166,7 +166,7 @@ async def asyncio(
 
      Revokes the mandate and clears its default flag. Emits `payment_method.removed` carrying whether
     this was the organization's **last** mandate, so the customer can be warned rather than discovering
-    it at the next renewal (ADR 0011 §2).
+    it at the next renewal (ADR 0011).
 
     Args:
         payment_method_id (UUID):

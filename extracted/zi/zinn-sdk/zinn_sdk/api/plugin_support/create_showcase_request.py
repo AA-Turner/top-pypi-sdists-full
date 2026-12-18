@@ -78,10 +78,9 @@ def sync_detailed(
 ) -> Response[Error | PluginSupportDiscarded | ShowcaseRequestCreated]:
     """Ask for a site to be shown on a product website's showcase page.
 
-     The "Get featured" form on `pagebuildersandwich.com/showcase/` (owner, 2026-10-05: *"Yes, opt-in and
-    reviewed"*). Anonymous, from the visitor's browser. `consent` must be literally `true`: the visitor
-    ticked the box agreeing that the site, its name, the description and a screenshot may be shown
-    publicly.
+     The "Get featured" form on `pagebuildersandwich.com/showcase/` (*"Yes, opt-in and reviewed"*).
+    Anonymous, from the visitor's browser. `consent` must be literally `true`: the visitor ticked the
+    box agreeing that the site, its name, the description and a screenshot may be shown publicly.
 
     Files a `showcase` ticket in the plugin-support inbox (the sender gets the standard confirmation
     e-mail in their language) and a `pending` entry. The filing (the ticket's language detection and
@@ -124,10 +123,9 @@ def sync(
 ) -> Error | PluginSupportDiscarded | ShowcaseRequestCreated | None:
     """Ask for a site to be shown on a product website's showcase page.
 
-     The "Get featured" form on `pagebuildersandwich.com/showcase/` (owner, 2026-10-05: *"Yes, opt-in and
-    reviewed"*). Anonymous, from the visitor's browser. `consent` must be literally `true`: the visitor
-    ticked the box agreeing that the site, its name, the description and a screenshot may be shown
-    publicly.
+     The "Get featured" form on `pagebuildersandwich.com/showcase/` (*"Yes, opt-in and reviewed"*).
+    Anonymous, from the visitor's browser. `consent` must be literally `true`: the visitor ticked the
+    box agreeing that the site, its name, the description and a screenshot may be shown publicly.
 
     Files a `showcase` ticket in the plugin-support inbox (the sender gets the standard confirmation
     e-mail in their language) and a `pending` entry. The filing (the ticket's language detection and
@@ -165,10 +163,9 @@ async def asyncio_detailed(
 ) -> Response[Error | PluginSupportDiscarded | ShowcaseRequestCreated]:
     """Ask for a site to be shown on a product website's showcase page.
 
-     The "Get featured" form on `pagebuildersandwich.com/showcase/` (owner, 2026-10-05: *"Yes, opt-in and
-    reviewed"*). Anonymous, from the visitor's browser. `consent` must be literally `true`: the visitor
-    ticked the box agreeing that the site, its name, the description and a screenshot may be shown
-    publicly.
+     The "Get featured" form on `pagebuildersandwich.com/showcase/` (*"Yes, opt-in and reviewed"*).
+    Anonymous, from the visitor's browser. `consent` must be literally `true`: the visitor ticked the
+    box agreeing that the site, its name, the description and a screenshot may be shown publicly.
 
     Files a `showcase` ticket in the plugin-support inbox (the sender gets the standard confirmation
     e-mail in their language) and a `pending` entry. The filing (the ticket's language detection and
@@ -209,10 +206,9 @@ async def asyncio(
 ) -> Error | PluginSupportDiscarded | ShowcaseRequestCreated | None:
     """Ask for a site to be shown on a product website's showcase page.
 
-     The "Get featured" form on `pagebuildersandwich.com/showcase/` (owner, 2026-10-05: *"Yes, opt-in and
-    reviewed"*). Anonymous, from the visitor's browser. `consent` must be literally `true`: the visitor
-    ticked the box agreeing that the site, its name, the description and a screenshot may be shown
-    publicly.
+     The "Get featured" form on `pagebuildersandwich.com/showcase/` (*"Yes, opt-in and reviewed"*).
+    Anonymous, from the visitor's browser. `consent` must be literally `true`: the visitor ticked the
+    box agreeing that the site, its name, the description and a screenshot may be shown publicly.
 
     Files a `showcase` ticket in the plugin-support inbox (the sender gets the standard confirmation
     e-mail in their language) and a `pending` entry. The filing (the ticket's language detection and

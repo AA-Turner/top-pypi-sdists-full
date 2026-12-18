@@ -101,8 +101,8 @@ def sync_detailed(
     immediately (status `auto_approved`), once per customer per product family; otherwise a pro-rata
     request is recorded `pending` for staff approval. Domain registrations are final, cloud servers are
     excluded, and an order that is held or still being delivered is not refundable: those return 422 and
-    nothing is recorded (owner ruling 2026-11-28). The amount and approval path come from the server,
-    never the client. Requires `billing.payment.manage`.
+    nothing is recorded. The amount and approval path come from the server, never the client. Requires
+    `billing.payment.manage`.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -142,8 +142,8 @@ def sync(
     immediately (status `auto_approved`), once per customer per product family; otherwise a pro-rata
     request is recorded `pending` for staff approval. Domain registrations are final, cloud servers are
     excluded, and an order that is held or still being delivered is not refundable: those return 422 and
-    nothing is recorded (owner ruling 2026-11-28). The amount and approval path come from the server,
-    never the client. Requires `billing.payment.manage`.
+    nothing is recorded. The amount and approval path come from the server, never the client. Requires
+    `billing.payment.manage`.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -178,8 +178,8 @@ async def asyncio_detailed(
     immediately (status `auto_approved`), once per customer per product family; otherwise a pro-rata
     request is recorded `pending` for staff approval. Domain registrations are final, cloud servers are
     excluded, and an order that is held or still being delivered is not refundable: those return 422 and
-    nothing is recorded (owner ruling 2026-11-28). The amount and approval path come from the server,
-    never the client. Requires `billing.payment.manage`.
+    nothing is recorded. The amount and approval path come from the server, never the client. Requires
+    `billing.payment.manage`.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -217,8 +217,8 @@ async def asyncio(
     immediately (status `auto_approved`), once per customer per product family; otherwise a pro-rata
     request is recorded `pending` for staff approval. Domain registrations are final, cloud servers are
     excluded, and an order that is held or still being delivered is not refundable: those return 422 and
-    nothing is recorded (owner ruling 2026-11-28). The amount and approval path come from the server,
-    never the client. Requires `billing.payment.manage`.
+    nothing is recorded. The amount and approval path come from the server, never the client. Requires
+    `billing.payment.manage`.
 
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

@@ -14,7 +14,7 @@ T = TypeVar("T", bound="MarketplaceRecentSale")
 
 @_attrs_define
 class MarketplaceRecentSale:
-    """§6's social proof, with its one rule kept: the mask stays on. Selling a site does not make its domain public.
+    """social proof, with its one rule kept: the mask stays on. Selling a site does not make its domain public.
 
     Attributes:
         vertical_key (str):

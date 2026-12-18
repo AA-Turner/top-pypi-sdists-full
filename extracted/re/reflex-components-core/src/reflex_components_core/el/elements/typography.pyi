@@ -237,7 +237,7 @@ class Blockquote(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -497,7 +497,7 @@ class Dd(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -757,7 +757,7 @@ class Div(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1017,7 +1017,7 @@ class Dl(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1277,7 +1277,7 @@ class Dt(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1537,7 +1537,7 @@ class Figcaption(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1797,7 +1797,7 @@ class Figure(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -2057,7 +2057,7 @@ class Hr(VoidBaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -2317,7 +2317,7 @@ class Li(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -2579,7 +2579,7 @@ class Menu(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -2847,7 +2847,7 @@ class Ol(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -3107,7 +3107,7 @@ class P(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -3367,7 +3367,7 @@ class Pre(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -3627,7 +3627,7 @@ class Ul(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -3891,7 +3891,7 @@ class Ins(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -4155,7 +4155,7 @@ class Del(BaseHTML):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.

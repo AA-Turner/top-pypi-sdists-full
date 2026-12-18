@@ -84,11 +84,11 @@ def sync_detailed(
 ) -> Response[DnsRecordLive | Error]:
     """Check whether one DNS record is live for the public yet.
 
-     P4-026. Asks, once and right now, the zone's own authoritative nameservers (the same set `getDnsSoa`
-    asks) and two public resolvers (`1.1.1.1` and `8.8.8.8`, each on its own) for the record's name and
-    type, and compares their answers. `live`: every public resolver that answered returns exactly what
-    the authority serves. `spreading`: the authority has the change but a public resolver still returns
-    its cached copy (or the authority does not hold the stored value yet); `wait_seconds` is the longest
+     Asks, once and right now, the zone's own authoritative nameservers (the same set `getDnsSoa` asks)
+    and two public resolvers (`1.1.1.1` and `8.8.8.8`, each on its own) for the record's name and type,
+    and compares their answers. `live`: every public resolver that answered returns exactly what the
+    authority serves. `spreading`: the authority has the change but a public resolver still returns its
+    cached copy (or the authority does not hold the stored value yet); `wait_seconds` is the longest
     time a resolver said its cached copy has left, so the customer is told when. `unknown`: the
     authority, or every public resolver, could not be asked; never read it as live or not live.
     `published` says whether the authority holds the stored value, `null` when that cannot be judged
@@ -129,11 +129,11 @@ def sync(
 ) -> DnsRecordLive | Error | None:
     """Check whether one DNS record is live for the public yet.
 
-     P4-026. Asks, once and right now, the zone's own authoritative nameservers (the same set `getDnsSoa`
-    asks) and two public resolvers (`1.1.1.1` and `8.8.8.8`, each on its own) for the record's name and
-    type, and compares their answers. `live`: every public resolver that answered returns exactly what
-    the authority serves. `spreading`: the authority has the change but a public resolver still returns
-    its cached copy (or the authority does not hold the stored value yet); `wait_seconds` is the longest
+     Asks, once and right now, the zone's own authoritative nameservers (the same set `getDnsSoa` asks)
+    and two public resolvers (`1.1.1.1` and `8.8.8.8`, each on its own) for the record's name and type,
+    and compares their answers. `live`: every public resolver that answered returns exactly what the
+    authority serves. `spreading`: the authority has the change but a public resolver still returns its
+    cached copy (or the authority does not hold the stored value yet); `wait_seconds` is the longest
     time a resolver said its cached copy has left, so the customer is told when. `unknown`: the
     authority, or every public resolver, could not be asked; never read it as live or not live.
     `published` says whether the authority holds the stored value, `null` when that cannot be judged
@@ -169,11 +169,11 @@ async def asyncio_detailed(
 ) -> Response[DnsRecordLive | Error]:
     """Check whether one DNS record is live for the public yet.
 
-     P4-026. Asks, once and right now, the zone's own authoritative nameservers (the same set `getDnsSoa`
-    asks) and two public resolvers (`1.1.1.1` and `8.8.8.8`, each on its own) for the record's name and
-    type, and compares their answers. `live`: every public resolver that answered returns exactly what
-    the authority serves. `spreading`: the authority has the change but a public resolver still returns
-    its cached copy (or the authority does not hold the stored value yet); `wait_seconds` is the longest
+     Asks, once and right now, the zone's own authoritative nameservers (the same set `getDnsSoa` asks)
+    and two public resolvers (`1.1.1.1` and `8.8.8.8`, each on its own) for the record's name and type,
+    and compares their answers. `live`: every public resolver that answered returns exactly what the
+    authority serves. `spreading`: the authority has the change but a public resolver still returns its
+    cached copy (or the authority does not hold the stored value yet); `wait_seconds` is the longest
     time a resolver said its cached copy has left, so the customer is told when. `unknown`: the
     authority, or every public resolver, could not be asked; never read it as live or not live.
     `published` says whether the authority holds the stored value, `null` when that cannot be judged
@@ -212,11 +212,11 @@ async def asyncio(
 ) -> DnsRecordLive | Error | None:
     """Check whether one DNS record is live for the public yet.
 
-     P4-026. Asks, once and right now, the zone's own authoritative nameservers (the same set `getDnsSoa`
-    asks) and two public resolvers (`1.1.1.1` and `8.8.8.8`, each on its own) for the record's name and
-    type, and compares their answers. `live`: every public resolver that answered returns exactly what
-    the authority serves. `spreading`: the authority has the change but a public resolver still returns
-    its cached copy (or the authority does not hold the stored value yet); `wait_seconds` is the longest
+     Asks, once and right now, the zone's own authoritative nameservers (the same set `getDnsSoa` asks)
+    and two public resolvers (`1.1.1.1` and `8.8.8.8`, each on its own) for the record's name and type,
+    and compares their answers. `live`: every public resolver that answered returns exactly what the
+    authority serves. `spreading`: the authority has the change but a public resolver still returns its
+    cached copy (or the authority does not hold the stored value yet); `wait_seconds` is the longest
     time a resolver said its cached copy has left, so the customer is told when. `unknown`: the
     authority, or every public resolver, could not be asked; never read it as live or not live.
     `published` says whether the authority holds the stored value, `null` when that cannot be judged

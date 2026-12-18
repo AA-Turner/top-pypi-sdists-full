@@ -19,11 +19,10 @@ class MailDomainService:
     Attributes:
         id (UUID):
         status (MailServiceStatus): A mail service's lifecycle state.
-        provider (MailProvider): Which provider serves a domain's mail. `custom` is **the reseller's own provider**
-            (W40-MAIL, owner ruling 2026-09-06): a white-label reseller sells mail they buy elsewhere, declares its MX / SPF
-            / DKIM / autodiscover / client hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is
-            defaulted for it.
-        shown_status (str | Unset): The status a customer is shown; see `MailService.shown_status` (P4-066).
+        provider (MailProvider): Which provider serves a domain's mail. `custom` is **the reseller's own provider**: a
+            white-label reseller sells mail they buy elsewhere, declares its MX / SPF / DKIM / autodiscover / client
+            hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for it.
+        shown_status (str | Unset): The status a customer is shown; see `MailService.shown_status`.
     """
 
     id: UUID

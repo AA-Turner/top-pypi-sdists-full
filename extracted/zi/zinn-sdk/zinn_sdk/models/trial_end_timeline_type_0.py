@@ -12,9 +12,9 @@ T = TypeVar("T", bound="TrialEndTimelineType0")
 
 @_attrs_define
 class TrialEndTimelineType0:
-    """P1-071. What happens to the trial's sites after it ends, read from the rules that apply it (the template's grace
-    days and the live keep window): the day they stop serving and the earliest day they and all their backups are
-    deleted. `null` for a trial that is converted, cancelled or switched.
+    """What happens to the trial's sites after it ends, read from the rules that apply it (the template's grace days and
+    the live keep window): the day they stop serving and the earliest day they and all their backups are deleted. `null`
+    for a trial that is converted, cancelled or switched.
 
         Attributes:
             offline_at (datetime.datetime):

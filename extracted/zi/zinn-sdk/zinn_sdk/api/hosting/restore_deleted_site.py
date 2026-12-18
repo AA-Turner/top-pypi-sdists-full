@@ -103,10 +103,10 @@ def sync_detailed(
     window may have closed, or the purge may have run. A `422` carries the machine-readable reason
     (`no_backup`, `purged`, `domain_in_use`, `already_restored`, `abuse_hold`, `org_closed`,
     `not_in_good_standing`, `no_server`) so the client can say which it was. `not_in_good_standing`: the
-    org may not be spent for (§2.46) — a restore re-places and re-activates the site. `abuse_hold` also
-    covers a site the malware or abuse ladder, or an unpaid dev-work invoice, still holds: it is lifted
-    on its own ladder first, by staff as well. Both are checked before anything changes; the record
-    stays restorable.
+    org may not be spent for — a restore re-places and re-activates the site. `abuse_hold` also covers a
+    site the malware or abuse ladder, or an unpaid dev-work invoice, still holds: it is lifted on its
+    own ladder first, by staff as well. Both are checked before anything changes; the record stays
+    restorable.
 
     When the refusal is an unpaid balance, the request is KEPT (`restore_requested_at` on the record):
     paying restores the site automatically, before its purge date. Withdraw it with
@@ -163,10 +163,10 @@ def sync(
     window may have closed, or the purge may have run. A `422` carries the machine-readable reason
     (`no_backup`, `purged`, `domain_in_use`, `already_restored`, `abuse_hold`, `org_closed`,
     `not_in_good_standing`, `no_server`) so the client can say which it was. `not_in_good_standing`: the
-    org may not be spent for (§2.46) — a restore re-places and re-activates the site. `abuse_hold` also
-    covers a site the malware or abuse ladder, or an unpaid dev-work invoice, still holds: it is lifted
-    on its own ladder first, by staff as well. Both are checked before anything changes; the record
-    stays restorable.
+    org may not be spent for — a restore re-places and re-activates the site. `abuse_hold` also covers a
+    site the malware or abuse ladder, or an unpaid dev-work invoice, still holds: it is lifted on its
+    own ladder first, by staff as well. Both are checked before anything changes; the record stays
+    restorable.
 
     When the refusal is an unpaid balance, the request is KEPT (`restore_requested_at` on the record):
     paying restores the site automatically, before its purge date. Withdraw it with
@@ -218,10 +218,10 @@ async def asyncio_detailed(
     window may have closed, or the purge may have run. A `422` carries the machine-readable reason
     (`no_backup`, `purged`, `domain_in_use`, `already_restored`, `abuse_hold`, `org_closed`,
     `not_in_good_standing`, `no_server`) so the client can say which it was. `not_in_good_standing`: the
-    org may not be spent for (§2.46) — a restore re-places and re-activates the site. `abuse_hold` also
-    covers a site the malware or abuse ladder, or an unpaid dev-work invoice, still holds: it is lifted
-    on its own ladder first, by staff as well. Both are checked before anything changes; the record
-    stays restorable.
+    org may not be spent for — a restore re-places and re-activates the site. `abuse_hold` also covers a
+    site the malware or abuse ladder, or an unpaid dev-work invoice, still holds: it is lifted on its
+    own ladder first, by staff as well. Both are checked before anything changes; the record stays
+    restorable.
 
     When the refusal is an unpaid balance, the request is KEPT (`restore_requested_at` on the record):
     paying restores the site automatically, before its purge date. Withdraw it with
@@ -276,10 +276,10 @@ async def asyncio(
     window may have closed, or the purge may have run. A `422` carries the machine-readable reason
     (`no_backup`, `purged`, `domain_in_use`, `already_restored`, `abuse_hold`, `org_closed`,
     `not_in_good_standing`, `no_server`) so the client can say which it was. `not_in_good_standing`: the
-    org may not be spent for (§2.46) — a restore re-places and re-activates the site. `abuse_hold` also
-    covers a site the malware or abuse ladder, or an unpaid dev-work invoice, still holds: it is lifted
-    on its own ladder first, by staff as well. Both are checked before anything changes; the record
-    stays restorable.
+    org may not be spent for — a restore re-places and re-activates the site. `abuse_hold` also covers a
+    site the malware or abuse ladder, or an unpaid dev-work invoice, still holds: it is lifted on its
+    own ladder first, by staff as well. Both are checked before anything changes; the record stays
+    restorable.
 
     When the refusal is an unpaid balance, the request is KEPT (`restore_requested_at` on the record):
     paying restores the site automatically, before its purge date. Withdraw it with

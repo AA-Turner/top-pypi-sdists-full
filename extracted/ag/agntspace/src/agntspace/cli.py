@@ -9066,7 +9066,8 @@ def finance_list(
     since: str = typer.Option("", "--since", help="ISO YYYY-MM-DD lower bound"),
     until: str = typer.Option("", "--until", help="ISO YYYY-MM-DD upper bound"),
     merchant: str = typer.Option("", "--merchant", help="Merchant slug filter"),
-    project: str = typer.Option("", "--project", help="Project slug filter"),
+    project: str = typer.Option("", "--project", help="Project slug filter (a parent project includes its sub-projects)"),
+    only_project: bool = typer.Option(False, "--only-project", help="With --project: leave out its sub-projects"),
     unpaid: bool = typer.Option(False, "--unpaid", help="Only what is still owed (unpaid or partly paid)"),
     overdue: bool = typer.Option(False, "--overdue", help="Only past their due date and still owed"),
     limit: int = typer.Option(50, "--limit"),
@@ -9086,6 +9087,8 @@ def finance_list(
         params["merchant_slug"] = merchant
     if project:
         params["project_slug"] = project
+        if only_project:
+            params["include_sub_projects"] = "false"
     if unpaid:
         # The server's sentinel for "unpaid OR partly paid" — one stored value
         # cannot express the question people actually ask.

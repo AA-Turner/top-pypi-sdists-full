@@ -9,6 +9,7 @@
 mod common;
 
 mod agent_worktree_share;
+mod c_out_dir_cross_target;
 mod cli_cache;
 mod cli_cache_prune;
 mod cli_cache_snapshot;
@@ -18,8 +19,10 @@ mod cli_gc;
 mod cli_gc_auto_sweep;
 mod cli_gc_extras;
 mod cli_gc_git_checkouts;
+mod cli_gc_observability;
 mod cli_gc_registry_src;
 mod cli_gc_report_only;
+mod cli_gc_roots;
 mod cli_gc_rustup_purge;
 mod cli_gc_target;
 mod cli_gc_target_subtrees;

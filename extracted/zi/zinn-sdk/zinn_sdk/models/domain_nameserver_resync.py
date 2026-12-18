@@ -48,7 +48,7 @@ class DomainNameserverResync:
             nothing moved, no fee was accepted, and staff were alerted; `registry_waiting` the registrar was sent the change
             and has not confirmed it (a timeout, a 5xx or an unknown outcome): nothing was refused, and it is retried.
         last_trigger (DomainNameserverResyncLastTrigger):
-        rechecking (bool | Unset): P6e-067 — `true` when this read found a wait (`zone_not_answering`, `deferred`,
+        rechecking (bool | Unset): `True` when this read found a wait (`zone_not_answering`, `deferred`,
             `registry_waiting`) stamped more than an hour ago and handed it back to the domain's durable resync (at most
             once per five minutes), so the screen shows "checking again" and polls instead of presenting a stale result as
             current.

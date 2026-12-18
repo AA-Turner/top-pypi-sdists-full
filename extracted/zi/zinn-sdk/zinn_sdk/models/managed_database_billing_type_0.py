@@ -23,7 +23,7 @@ class ManagedDatabaseBillingType0:
         Attributes:
             subscription_id (UUID):
             status (str): `active`, `past_due`, `canceled`, …
-            amount_minor (int): The recurring charge in integer minor units (§2.8 — money is never a float).
+            amount_minor (int): The recurring charge in integer minor units (— money is never a float).
             currency (str):  Example: USD.
             interval (str): The cadence it recurs on. Managed databases are sold monthly.
             current_period_end (datetime.datetime | None | Unset): When the current period ends, i.e. when it next renews.

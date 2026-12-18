@@ -77,10 +77,10 @@ def sync_detailed(
 ) -> Response[ConnectAdsWordPressZarazResponse201 | Error]:
     """Connect the Cloudflare zone serving this site for Zaraz, from wp-admin.
 
-     za-312. Site token only; audit action `ads.zaraz_connect`. Among the zones the pasted token reaches,
-    the one serving the site's host is connected exactly as the dashboard's `createAdsZarazConnection`
-    does (READ and EDIT proved, nothing written). The token goes to Vault and is never stored on the
-    site, in the database or returned. Refusals (422, `refusal.adsconnect.zaraz.<code>`): `tokenShape`,
+     Site token only; audit action `ads.zaraz_connect`. Among the zones the pasted token reaches, the one
+    serving the site's host is connected exactly as the dashboard's `createAdsZarazConnection` does
+    (READ and EDIT proved, nothing written). The token goes to Vault and is never stored on the site, in
+    the database or returned. Refusals (422, `refusal.adsconnect.zaraz.<code>`): `tokenShape`,
     `tokenRejected`, `permissionMissing`, `zoneNotFound` (no reached zone serves this site),
     `zoneNotActive` (the zone's nameservers are not switched yet), `rateLimited`, `unavailable`,
     `unexpected`, `vaultUnavailable`.
@@ -114,10 +114,10 @@ def sync(
 ) -> ConnectAdsWordPressZarazResponse201 | Error | None:
     """Connect the Cloudflare zone serving this site for Zaraz, from wp-admin.
 
-     za-312. Site token only; audit action `ads.zaraz_connect`. Among the zones the pasted token reaches,
-    the one serving the site's host is connected exactly as the dashboard's `createAdsZarazConnection`
-    does (READ and EDIT proved, nothing written). The token goes to Vault and is never stored on the
-    site, in the database or returned. Refusals (422, `refusal.adsconnect.zaraz.<code>`): `tokenShape`,
+     Site token only; audit action `ads.zaraz_connect`. Among the zones the pasted token reaches, the one
+    serving the site's host is connected exactly as the dashboard's `createAdsZarazConnection` does
+    (READ and EDIT proved, nothing written). The token goes to Vault and is never stored on the site, in
+    the database or returned. Refusals (422, `refusal.adsconnect.zaraz.<code>`): `tokenShape`,
     `tokenRejected`, `permissionMissing`, `zoneNotFound` (no reached zone serves this site),
     `zoneNotActive` (the zone's nameservers are not switched yet), `rateLimited`, `unavailable`,
     `unexpected`, `vaultUnavailable`.
@@ -146,10 +146,10 @@ async def asyncio_detailed(
 ) -> Response[ConnectAdsWordPressZarazResponse201 | Error]:
     """Connect the Cloudflare zone serving this site for Zaraz, from wp-admin.
 
-     za-312. Site token only; audit action `ads.zaraz_connect`. Among the zones the pasted token reaches,
-    the one serving the site's host is connected exactly as the dashboard's `createAdsZarazConnection`
-    does (READ and EDIT proved, nothing written). The token goes to Vault and is never stored on the
-    site, in the database or returned. Refusals (422, `refusal.adsconnect.zaraz.<code>`): `tokenShape`,
+     Site token only; audit action `ads.zaraz_connect`. Among the zones the pasted token reaches, the one
+    serving the site's host is connected exactly as the dashboard's `createAdsZarazConnection` does
+    (READ and EDIT proved, nothing written). The token goes to Vault and is never stored on the site, in
+    the database or returned. Refusals (422, `refusal.adsconnect.zaraz.<code>`): `tokenShape`,
     `tokenRejected`, `permissionMissing`, `zoneNotFound` (no reached zone serves this site),
     `zoneNotActive` (the zone's nameservers are not switched yet), `rateLimited`, `unavailable`,
     `unexpected`, `vaultUnavailable`.
@@ -181,10 +181,10 @@ async def asyncio(
 ) -> ConnectAdsWordPressZarazResponse201 | Error | None:
     """Connect the Cloudflare zone serving this site for Zaraz, from wp-admin.
 
-     za-312. Site token only; audit action `ads.zaraz_connect`. Among the zones the pasted token reaches,
-    the one serving the site's host is connected exactly as the dashboard's `createAdsZarazConnection`
-    does (READ and EDIT proved, nothing written). The token goes to Vault and is never stored on the
-    site, in the database or returned. Refusals (422, `refusal.adsconnect.zaraz.<code>`): `tokenShape`,
+     Site token only; audit action `ads.zaraz_connect`. Among the zones the pasted token reaches, the one
+    serving the site's host is connected exactly as the dashboard's `createAdsZarazConnection` does
+    (READ and EDIT proved, nothing written). The token goes to Vault and is never stored on the site, in
+    the database or returned. Refusals (422, `refusal.adsconnect.zaraz.<code>`): `tokenShape`,
     `tokenRejected`, `permissionMissing`, `zoneNotFound` (no reached zone serves this site),
     `zoneNotActive` (the zone's nameservers are not switched yet), `rateLimited`, `unavailable`,
     `unexpected`, `vaultUnavailable`.

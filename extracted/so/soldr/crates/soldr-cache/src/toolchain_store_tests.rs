@@ -256,3 +256,161 @@ fn link_toolchain_dir_aborts_remaining_files_on_cross_device_error() {
     );
     assert_eq!(stats.skipped_files, 1);
 }
+
+/// soldr#4839: while a rustup mutation holds a home's lock, linking touches
+/// nothing in that home and reports the toolchain as busy.
+#[test]
+fn linking_skips_a_home_whose_lock_is_held_by_a_mutation() {
+    let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let store = root.path().join("store");
+    let home = root.path().join("rustup");
+    let rustc = home.join("toolchains/1.98.1/bin/rustc");
+    write(&rustc, b"rustc");
+
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder_home = home.clone();
+    let holder = std::thread::spawn(move || {
+        crate::core::rustup_home_lock::with_rustup_home_lock(&holder_home, "install", |_guard| {
+            locked_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok::<(), crate::core::SoldrError>(())
+        })
+        .unwrap();
+    });
+    locked_rx.recv().unwrap();
+
+    let (busy, completed) = link_rustup_home_until(&store, &home, &|| false);
+    assert!(completed);
+    assert_eq!(busy.busy_toolchains, 1);
+    assert_eq!(busy.files, 0);
+    assert!(!store.join("objects").exists() || collect_store_inodes(&store).is_empty());
+
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+    let linked = link_rustup_home(&store, &home);
+    assert_eq!(linked.busy_toolchains, 0);
+    assert_eq!(linked.new_objects, 1);
+}
+
+/// soldr#4848: rustup rewrites its records under `lib/rustlib/` through the
+/// existing inode. Two homes holding the same toolchain must not share them:
+/// a `target add` in one would rewrite the other's component list.
+#[test]
+fn rustup_records_stay_private_to_each_home() {
+    let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let store = root.path().join("store");
+    let name = "toolchains/1.85.0-x86_64-unknown-linux-gnu";
+    let homes = [root.path().join("home-a"), root.path().join("home-b")];
+    for home in &homes {
+        let dir = home.join(name);
+        write(&dir.join("bin/rustc"), b"rustc-bytes");
+        write(&dir.join("lib/rustlib/components"), b"rustc-x86_64\n");
+        write(
+            &dir.join("lib/rustlib/multirust-config.toml"),
+            b"config_version = \"1\"\n",
+        );
+        write(&dir.join("lib/rustlib/x86_64/lib/libstd.rlib"), b"std");
+    }
+    for home in &homes {
+        let stats = link_rustup_home(&store, home);
+        assert_eq!(stats.files, 2, "records are not counted as store files");
+        assert_eq!(stats.detached_records, 0);
+    }
+    let [a, b] = homes.map(|home| home.join(name));
+    assert!(
+        same(&a.join("bin/rustc"), &b.join("bin/rustc")),
+        "payload is shared"
+    );
+    assert!(same(
+        &a.join("lib/rustlib/x86_64/lib/libstd.rlib"),
+        &b.join("lib/rustlib/x86_64/lib/libstd.rlib")
+    ));
+
+    // What `rustup target add` does in home A: write through the inode.
+    let components = a.join("lib/rustlib/components");
+    assert!(!same(&components, &b.join("lib/rustlib/components")));
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&components)
+        .unwrap();
+    std::io::Write::write_all(&mut file, b"rust-std-wasm32-unknown-unknown\n").unwrap();
+    drop(file);
+    assert_eq!(
+        std::fs::read(b.join("lib/rustlib/components")).unwrap(),
+        b"rustc-x86_64\n",
+        "home B's component list must not change"
+    );
+}
+
+/// soldr#4848: homes an earlier soldr already linked share their records.
+/// The next pass gives each record its own inode again, content unchanged.
+#[test]
+fn records_an_earlier_pass_hardlinked_are_detached() {
+    let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let store = root.path().join("store");
+    let name = "toolchains/1.85.0-x86_64-unknown-linux-gnu";
+    let a = root.path().join("home-a").join(name);
+    let b = root.path().join("home-b").join(name);
+    write(&a.join("lib/rustlib/components"), b"rustc-x86_64\n");
+    std::fs::create_dir_all(b.join("lib/rustlib")).unwrap();
+    std::fs::hard_link(
+        a.join("lib/rustlib/components"),
+        b.join("lib/rustlib/components"),
+    )
+    .unwrap();
+    assert!(same(
+        &a.join("lib/rustlib/components"),
+        &b.join("lib/rustlib/components")
+    ));
+
+    let stats = link_rustup_home(&store, &root.path().join("home-a"));
+    assert_eq!(stats.detached_records, 1);
+    assert!(!same(
+        &a.join("lib/rustlib/components"),
+        &b.join("lib/rustlib/components")
+    ));
+    assert_eq!(
+        std::fs::read(a.join("lib/rustlib/components")).unwrap(),
+        b"rustc-x86_64\n"
+    );
+    // A second pass has nothing left to detach.
+    assert_eq!(
+        link_rustup_home(&store, &root.path().join("home-a")).detached_records,
+        0
+    );
+}
+
+/// soldr#4849: the stamp lives in the home, so a second root with its own
+/// store still sees that the toolchain is in use.
+#[test]
+fn home_use_stamps_are_seen_by_every_root_sharing_the_home() {
+    let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let home = root.path().join("home");
+    let now = SystemTime::now();
+    let week = Duration::from_secs(7 * 24 * 60 * 60);
+
+    // No toolchains directory: not a rustup home, nothing is written.
+    record_home_use(&home, "nightly-2026-08-15");
+    assert!(!home.join(HOME_USE_DIR).exists());
+
+    std::fs::create_dir_all(home.join("toolchains")).unwrap();
+    assert!(!home_used_within(&home, "nightly-2026-08-15", week, now));
+    record_home_use(&home, "nightly-2026-08-15");
+    // Bare and host-qualified names share one stamp.
+    let host = crate::platform::host::facts::triple();
+    assert!(home_used_within(
+        &home,
+        &format!("nightly-2026-08-15-{host}"),
+        week,
+        now
+    ));
+    assert!(!home_used_within(&home, "1.85.0", week, now));
+    // Idle past the threshold: no longer protected.
+    assert!(!home_used_within(
+        &home,
+        "nightly-2026-08-15",
+        week,
+        now + week + week
+    ));
+}

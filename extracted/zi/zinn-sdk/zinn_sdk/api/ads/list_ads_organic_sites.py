@@ -81,7 +81,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsOrganicSitesResponse200]:
-    """The Search Console properties this account's Google sign-in can read (za-191).
+    """The Search Console properties this account's Google sign-in can read.
 
      Gated on `ads.view`. One read of Google Search Console (`sites.list`) on the customer's own grant
     while they choose — never the platform's own-sites account. `422 organicNeedsScope` (the grant lacks
@@ -115,7 +115,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsOrganicSitesResponse200 | None:
-    """The Search Console properties this account's Google sign-in can read (za-191).
+    """The Search Console properties this account's Google sign-in can read.
 
      Gated on `ads.view`. One read of Google Search Console (`sites.list`) on the customer's own grant
     while they choose — never the platform's own-sites account. `422 organicNeedsScope` (the grant lacks
@@ -144,7 +144,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsOrganicSitesResponse200]:
-    """The Search Console properties this account's Google sign-in can read (za-191).
+    """The Search Console properties this account's Google sign-in can read.
 
      Gated on `ads.view`. One read of Google Search Console (`sites.list`) on the customer's own grant
     while they choose — never the platform's own-sites account. `422 organicNeedsScope` (the grant lacks
@@ -176,7 +176,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsOrganicSitesResponse200 | None:
-    """The Search Console properties this account's Google sign-in can read (za-191).
+    """The Search Console properties this account's Google sign-in can read.
 
      Gated on `ads.view`. One read of Google Search Console (`sites.list`) on the customer's own grant
     while they choose — never the platform's own-sites account. `422 organicNeedsScope` (the grant lacks

@@ -12,6 +12,7 @@
 //! lets the front door pass `SOLDR_NEXTEST_WRAPPER_NO_LAZY_BUILD=1` so the
 //! wrapper shim fails fast if the binary is still absent.
 
+use crate::core::CommandEnvExt as _;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -37,12 +38,17 @@ pub(super) fn ensure_prebuilt_if_needed(
     if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows {
         return Ok(());
     }
-    if std::env::var_os("SOLDR_NEXTEST_NATIVE_WRAPPER").is_some_and(|value| !value.is_empty()) {
+    if crate::core::EnvKey::SoldrNextestNativeWrapper
+        .get_os()
+        .is_some_and(|value| !value.is_empty())
+    {
         return Ok(());
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let env_target_dir = command_env_or_process(&prepared.command, "CARGO_TARGET_DIR");
-    let env_target = command_env_or_process(&prepared.command, "CARGO_BUILD_TARGET");
+    let env_target_dir =
+        command_env_or_process(&prepared.command, crate::core::EnvKey::CargoTargetDir);
+    let env_target =
+        command_env_or_process(&prepared.command, crate::core::EnvKey::CargoBuildTarget);
     let Some(plan) = plan_prebuild(
         &prepared.args,
         &cwd,
@@ -61,16 +67,7 @@ pub(super) fn ensure_prebuilt_if_needed(
         if let Some(dir) = prepared.command.get_current_dir() {
             build.current_dir(dir);
         }
-        for (key, value) in prepared.command.get_envs() {
-            match value {
-                Some(val) => {
-                    build.env(key, val);
-                }
-                None => {
-                    build.env_remove(key);
-                }
-            }
-        }
+        crate::core::env::copy_command_env(&prepared.command, &mut build);
         let status =
             crate::platform::wait::status_for(&mut build, crate::platform::wait::LONG_CHILD)
                 .map_err(|err| {
@@ -85,19 +82,24 @@ pub(super) fn ensure_prebuilt_if_needed(
             )));
         }
     }
-    prepared.command.env(NO_LAZY_BUILD_ENV_VAR, "1");
+    prepared
+        .command
+        .env_key(crate::core::EnvKey::SoldrNextestWrapperNoLazyBuild, "1");
     Ok(())
 }
 
-fn command_env_or_process(command: &std::process::Command, key: &str) -> Option<String> {
-    if let Some((_, value)) = command.get_envs().find(|(k, _)| *k == OsStr::new(key)) {
+fn command_env_or_process(
+    command: &std::process::Command,
+    key: crate::core::EnvKey,
+) -> Option<String> {
+    if let Some((_, value)) = command.get_envs().find(|(k, _)| key.matches(k)) {
         return value
             .and_then(OsStr::to_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToString::to_string);
     }
-    std::env::var(key)
+    key.var()
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())

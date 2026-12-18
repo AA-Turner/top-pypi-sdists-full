@@ -21,8 +21,8 @@ T = TypeVar("T", bound="AdsAnalyticsNarrative")
 
 @_attrs_define
 class AdsAnalyticsNarrative:
-    """za-285: the period narrative. `status` `empty` carries only `status` and `cached`. `text` is empty unless `status`
-    is `written`. `facts` are the cited facts (figures as the strings shown).
+    """The period narrative. `status` `empty` carries only `status` and `cached`. `text` is empty unless `status` is
+    `written`. `facts` are the cited facts (figures as the strings shown).
 
         Attributes:
             status (AdsAnalyticsNarrativeStatus):

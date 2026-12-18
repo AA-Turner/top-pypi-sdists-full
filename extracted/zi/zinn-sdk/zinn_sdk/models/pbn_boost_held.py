@@ -20,9 +20,9 @@ class PbnBoostHeld:
         renews (bool):
         renews_on (datetime.date | None):
         ends_on (datetime.date | None): The last day a boost whose removal is scheduled works.
-        amount_minor (int): What the current month was billed
+        amount_minor (int): What the current month was billed, in minor units of `currency`.
         currency (str):
-        comp (bool): True for a staff organization
+        comp (bool): True for a staff organization, which is not charged.
     """
 
     purchase_id: UUID

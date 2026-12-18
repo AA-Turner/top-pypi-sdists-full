@@ -87,13 +87,18 @@ def camera_checks(config, roles, *, model=None, readers_factory=None,
                 if model and not follows_server_contract(model) else None)
     readers_factory = readers_factory or CameraReaders
     specs = {role: config.camera(role) for role in roles}
-    speeds = {role: link_speed(spec) for role, spec in specs.items()}
     label = {role: f"{role.replace('_', ' ')} camera" for role in specs}
     try:
         import_check(RigFile(cameras=list(specs.values())))
     except Exception as exc:
         return [CheckResult("cameras", "fail", str(exc))]
     readers, results = None, []
+
+    def link_speeds():
+        # Opening resolves each RealSense's current USB identity; read the link behind it.
+        live = getattr(readers, "specs", None) or {}
+        return {role: link_speed(live.get(spec.id, spec)) for role, spec in specs.items()}
+
     try:
         readers = readers_factory(list(specs.values()))
         readers.open()
@@ -101,7 +106,9 @@ def camera_checks(config, roles, *, model=None, readers_factory=None,
             readers, {role: spec.id for role, spec in specs.items()},
             timeout_s=ready_timeout_s, max_age_s=1.0,
         )
+        speeds = link_speeds()
     except Exception as exc:
+        speeds = link_speeds()
         for role, spec in specs.items():
             if _slow_link(spec, speeds[role]):
                 results.append(CheckResult(label[role], "fail", (

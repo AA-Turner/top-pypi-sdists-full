@@ -25,13 +25,13 @@ class PublicCartItem:
     """
     Attributes:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        kind (PublicCartItemKind): `marketplace_package` (s1014 J08): one package of a live marketplace listing, bought
-            as a guest — the account is created at checkout and the line converts to the signed-in `marketplace_package`
-            cart line; its `name` is "Listing — Package". What this line buys. The public funnel sold domain registrations
-            only until owner ruling D-W15-2 put hosting, free trials and machines through the same checkout — a client MUST
-            branch on this rather than assuming a domain, or it renders an empty name for half the basket. `extra` joined in
-            2026-09-09 when addons became configurable alongside the plan they are bought with, and it is the one kind whose
-            price may be **recurring or one-off** — read `interval` rather than assuming a basket total is a single figure.
+        kind (PublicCartItemKind): `marketplace_package`: one package of a live marketplace listing, bought as a guest —
+            the account is created at checkout and the line converts to the signed-in `marketplace_package` cart line; its
+            `name` is "Listing — Package". What this line buys. The public funnel sold domain registrations only until
+            D-W15-2 put hosting, free trials and machines through the same checkout — a client MUST branch on this rather
+            than assuming a domain, or it renders an empty name for half the basket. `extra` joined in 2026-09-09 when
+            addons became configurable alongside the plan they are bought with, and it is the one kind whose price may be
+            **recurring or one-off** — read `interval` rather than assuming a basket total is a single figure.
         name (str): What the basket should CALL this line: the FQDN for a domain, the machine's name for a server, and
             `""` for a hosting plan (whose title the storefront already holds in its catalogue snapshot — looking it up here
             would be a query per line on every cart read).
@@ -45,18 +45,17 @@ class PublicCartItem:
         extra_code (str): The catalogue code of the service an `extra` line buys; `""` on every other kind. Served
             alongside `name` because this payload looks nothing up per line — without the code and the captured name an
             addon row would render as a price with nothing beside it.
-        is_trial (bool): Whether this line is a FREE TRIAL rather than a purchase (owner ruling 2026-08-09 — a trial
-            takes no card and starts immediately). A trial line is priced at **zero**, and a basket that shows 0.00 with no
-            other signal reads as a pricing fault: branch on this to label the line and to say "start trial" rather than
-            "pay" on the button beneath it.
+        is_trial (bool): Whether this line is a FREE TRIAL rather than a purchase (a trial takes no card and starts
+            immediately). A trial line is priced at **zero**, and a basket that shows 0.00 with no other signal reads as a
+            pricing fault: branch on this to label the line and to say "start trial" rather than "pay" on the button beneath
+            it.
         domain (None | PublicCartPlanDomain): On a `hosting_plan` line, which domain it is for; `null` on every other
             kind and whenever the visitor has not said yet.
 
             ⛔ `null` and "an answer of nothing" are different states: the basket has to be able to offer the question again
             rather than assume it was asked.
         included_domain_applied (bool): Whether this line was priced free against the plan's `included_domains`
-            allowance — the free domain a hosting plan grants (owner ruling 2026-08-14: free year one, on a staff-editable
-            TLD allow-list per plan).
+            allowance — the free domain a hosting plan grants (free year one, on a staff-editable TLD allow-list per plan).
 
             ⛔ **Branch on this rather than inferring it from "discounted to zero".** That inference is three facts about
             arithmetic standing in for one fact about intent, and it reads any other zero — a promo, a support credit — as
@@ -70,22 +69,22 @@ class PublicCartItem:
         currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         discount_minor (int):
         line_total_minor (int): Unit price less discount. Tax is added at checkout, not here.
-        allowed_years (None | PublicCartItemAllowedYearsType0 | Unset): s1014 DOMAINS: for a domain line, the terms
-            (years) it can be changed to with `updatePublicCartItem` — the extension's own range, served by the engine so
-            the basket, the dashboard and the AI read one source. Null on any other line.
-        brief (None | PublicCartItemBriefType0 | Unset): P5-140 (g): a `marketplace_package` line's brief, asked in the
-            basket BEFORE payment. `questions` in the `?locale=` language (the listing type's then the seller's, the
-            document the sale freezes), `answers` stored for this basket, and `missing` = a required question is unanswered
-            (checkout refuses until it is not). Null on every other line and on a package that asks nothing.
+        allowed_years (None | PublicCartItemAllowedYearsType0 | Unset): For a domain line, the terms (years) it can be
+            changed to with `updatePublicCartItem` — the extension's own range, served by the engine so the basket, the
+            dashboard and the AI read one source. Null on any other line.
+        brief (None | PublicCartItemBriefType0 | Unset): A `marketplace_package` line's brief, asked in the basket
+            BEFORE payment. `questions` in the `?locale=` language (the listing type's then the seller's, the document the
+            sale freezes), `answers` stored for this basket, and `missing` = a required question is unanswered (checkout
+            refuses until it is not). Null on every other line and on a package that asks nothing.
         listing_package_id (None | Unset | UUID): The package a `marketplace_package` line sells, for the checkout's tax
             quote (`POST /v1/public/pricing/tax-quote` rates it by the listing's service type); null on every other line
             (L66).
-        listed_amount_minor (int | None | Unset): on a marketplace line CHARGED in EUR/GBP, the listed USD price (minor
+        listed_amount_minor (int | None | Unset): On a marketplace line CHARGED in EUR/GBP, the listed USD price (minor
             units) it was converted from at the locked rate; null on every other line.
         listed_currency (None | str | Unset): The listing currency (`USD`) when `listed_amount_minor` is set, else null.
         region (str | Unset): On a `hosting_plan` line, the data centre its sites will be placed in, as the public city
             slug `GET /v1/catalog/regions` publishes (`helsinki`); `""` when the visitor left it to us, and on every other
-            kind (s1014 R37). The checkout page shows it and changes it with `updatePublicCartItem`.
+            kind. The checkout page shows it and changes it with `updatePublicCartItem`.
         is_premium (bool | Unset): Bound to a live per-name registrar quote rather than the TLD catalogue. The price
             holds for the availability token's TTL and is re-verified at checkout; a quote that has moved is a `409`, never
             a silent re-charge.

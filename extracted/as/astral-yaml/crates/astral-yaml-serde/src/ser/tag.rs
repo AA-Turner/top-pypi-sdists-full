@@ -1,8 +1,12 @@
 use crate::Error;
-use astral_yaml::emit::FlowWrite;
-use astral_yaml::schema::{self, CoreType, ScalarType};
+use astral_yaml::emit::__private::{FlowWrite, TagStyle};
+use astral_yaml::schema::{self, CoreType, ScalarError, ScalarType};
 use serde::{Serialize, ser};
 use std::fmt;
+
+pub(super) const MISMATCH: &str = "serialized value does not match its YAML tag";
+
+const SOME_NULL: &str = "Some payload would resolve to null under its YAML tag";
 
 pub(super) enum Constraint {
     NonSpecific,
@@ -12,15 +16,38 @@ pub(super) enum Constraint {
 }
 
 impl Constraint {
+    pub(super) fn check_none(&self) -> Result<(), Error> {
+        match self {
+            Self::NonSpecific | Self::Core(CoreType::Scalar(ScalarType::String)) => Err(
+                Error::new("None would resolve to a string under its YAML tag"),
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn require_some(&mut self) -> Result<(), Error> {
+        match self {
+            Self::Core(CoreType::Scalar(ScalarType::Null)) => return Err(Error::new(SOME_NULL)),
+            // Application tags ignore quoting when deciding whether a scalar is null.
+            Self::Application => *self = Self::NonNull,
+            _ => {}
+        }
+        Ok(())
+    }
+
     #[cold]
     pub(super) fn check_scalar(self, value: &str) -> Result<(), Error> {
         match self {
-            Self::Core(kind) if !kind.matches_scalar(value) => {
-                Err(Error::new("serialized value does not match its YAML tag"))
+            Self::Core(kind) => match kind.resolve_scalar(value) {
+                Ok(_) => Ok(()),
+                Err(ScalarError::OutOfRange(message)) => Err(Error::new(message)),
+                Err(ScalarError::WrongKind | ScalarError::WrongSpelling) => {
+                    Err(Error::new(MISMATCH))
+                }
+            },
+            Self::NonNull if schema::classify(value) == ScalarType::Null => {
+                Err(Error::new(SOME_NULL))
             }
-            Self::NonNull if schema::classify(value) == ScalarType::Null => Err(Error::new(
-                "Some payload would resolve to null under its YAML tag",
-            )),
             _ => Ok(()),
         }
     }
@@ -34,41 +61,18 @@ pub(super) struct Tag {
 impl Tag {
     pub(super) fn parse(tag: &str, output: &mut impl FlowWrite<Error>) -> Result<Self, Error> {
         output.check(tag.len())?;
-        let compact = tag.strip_prefix('!').is_some_and(|name| {
-            name.bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        });
-        if !compact {
-            output.check(tag.len().saturating_add(3))?;
-        }
+        let spelling = TagStyle::Compact.spelling(tag).map_err(Error::new)?;
+        output.check(spelling.iter().map(|part| part.len()).sum())?;
 
-        let spelling = if tag == "!" {
-            tag.to_owned()
+        let constraint = if tag == "!" {
+            Constraint::NonSpecific
+        } else if let Some(kind) = CoreType::from_tag(tag) {
+            Constraint::Core(kind)
         } else {
-            // Reuse the parser's URI and tag-handle validation. Comparing the
-            // expanded tag also rejects strings that inject additional YAML.
-            let spelling = format!("!<{tag}>");
-            let stream =
-                astral_yaml::parse(&spelling).map_err(|_| Error::new("invalid YAML tag"))?;
-            let expanded_tag = match stream.documents() {
-                [document] => stream
-                    .node(document.root)
-                    .and_then(|node| node.tag.as_ref()),
-                _ => None,
-            };
-            if expanded_tag.is_none_or(|property| property.value != tag) {
-                return Err(Error::new("invalid YAML tag"));
-            }
-
-            if compact { tag.to_owned() } else { spelling }
-        };
-
-        let constraint = match tag {
-            "!" => Constraint::NonSpecific,
-            _ => CoreType::from_tag(tag).map_or(Constraint::Application, Constraint::Core),
+            Constraint::Application
         };
         Ok(Self {
-            spelling,
+            spelling: spelling.concat(),
             constraint,
         })
     }

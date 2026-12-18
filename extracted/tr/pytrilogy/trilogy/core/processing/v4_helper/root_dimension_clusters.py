@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildFilterItem
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
     build_fd_determines_all,
@@ -19,7 +20,7 @@ from trilogy.core.processing.utility import walk_lineage
 
 from .constants import GROUPING_DERIVATIONS, DepthLabel
 from .models import GroupBucket, RootReason
-from .region_domains import RegionDomain
+from .region_domain_base import RegionDomain
 from .root_partition_base import _entity_key, _grouping_keys, _peel_into_entity_bucket
 
 

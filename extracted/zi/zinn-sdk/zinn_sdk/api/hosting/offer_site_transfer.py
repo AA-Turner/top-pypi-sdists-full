@@ -97,7 +97,7 @@ def sync_detailed(
     """Offer this site to another organization.
 
      Creates a transfer offer the receiving organization must accept. **Nothing moves until they do** —
-    consent is two-sided in both directions, push and pull alike (owner ruling 2026-08-14).
+    consent is two-sided in both directions, push and pull alike.
 
     **What the receiver inherits.** The remaining paid term travels with the site: the subscription
     moves as-is, same period end, same locked price, same currency, so the receiver has the paid period
@@ -153,7 +153,7 @@ def sync(
     """Offer this site to another organization.
 
      Creates a transfer offer the receiving organization must accept. **Nothing moves until they do** —
-    consent is two-sided in both directions, push and pull alike (owner ruling 2026-08-14).
+    consent is two-sided in both directions, push and pull alike.
 
     **What the receiver inherits.** The remaining paid term travels with the site: the subscription
     moves as-is, same period end, same locked price, same currency, so the receiver has the paid period
@@ -204,7 +204,7 @@ async def asyncio_detailed(
     """Offer this site to another organization.
 
      Creates a transfer offer the receiving organization must accept. **Nothing moves until they do** —
-    consent is two-sided in both directions, push and pull alike (owner ruling 2026-08-14).
+    consent is two-sided in both directions, push and pull alike.
 
     **What the receiver inherits.** The remaining paid term travels with the site: the subscription
     moves as-is, same period end, same locked price, same currency, so the receiver has the paid period
@@ -258,7 +258,7 @@ async def asyncio(
     """Offer this site to another organization.
 
      Creates a transfer offer the receiving organization must accept. **Nothing moves until they do** —
-    consent is two-sided in both directions, push and pull alike (owner ruling 2026-08-14).
+    consent is two-sided in both directions, push and pull alike.
 
     **What the receiver inherits.** The remaining paid term travels with the site: the subscription
     moves as-is, same period end, same locked price, same currency, so the receiver has the paid period

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, final, override
 
 from sarj_python_lint.rule_base import (
@@ -67,7 +68,8 @@ class PreferExceptionPropagation(ProjectRule):
             ),
             (
                 "Pydantic turns only ValueError and AssertionError raised in a validator into a ValidationError, so a "
-                "ValueError wrapper of any other caught class in a validator, or in a function it calls directly, abstains."
+                "ValueError wrapper of any other caught class in a validator, or in a function it calls directly, abstains. "
+                "Chaining a new literal ValueError message from a caught ValueError also abstains in that scope."
             ),
         ),
         examples={
@@ -210,12 +212,24 @@ def _generic_error(error: ast.Call, facts: AnnotationOrigins) -> bool:
 
 
 def _validation_error(handler: ast.ExceptHandler, error: ast.Call, facts: AnnotationOrigins) -> bool:
+    if builtin_error_name(error.func, facts) != "ValueError":
+        return False
     caught = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    if all(choice is not None and builtin_error_name(choice, facts) == "ValueError" for choice in caught):
+        raised = handler.body[-1]
+        argument = _message_argument(handler.body, error.args[0], handler.name)
+        if not (
+            isinstance(raised, ast.Raise)
+            and isinstance(raised.cause, ast.Name)
+            and raised.cause.id == handler.name
+            and isinstance(argument, ast.Constant)
+            and isinstance(argument.value, str)
+            and argument.value.strip()
+        ):
+            return False
     scope = facts.provenance.scope(handler)
     return (
-        builtin_error_name(error.func, facts) == "ValueError"
-        and any(choice is None or builtin_error_name(choice, facts) != "ValueError" for choice in caught)
-        and isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef)
+        isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef)
         and scope in caught_builtin_calls(facts.context).validators
     )
 
@@ -271,7 +285,7 @@ def _message_only_raise(handler: ast.ExceptHandler, facts: AnnotationOrigins) ->
     return None
 
 
-def _message_argument(body: list[ast.stmt], argument: ast.expr, caught: str | None) -> ast.expr | None:
+def _message_argument(body: Sequence[ast.stmt], argument: ast.expr, caught: str | None) -> ast.expr | None:
     if len(body) == 1:
         return argument
     assignment = body[0]

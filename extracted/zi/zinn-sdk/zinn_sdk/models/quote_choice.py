@@ -12,8 +12,7 @@ T = TypeVar("T", bound="QuoteChoice")
 @_attrs_define
 class QuoteChoice:
     """One dropdown option. ⛔ `label` is English: it is the engine's own enum label, and the public form renders its OWN
-    translated label keyed on `value` (§2.19). The label here is for an API consumer that has no catalogue, never for a
-    visitor.
+    translated label keyed on `value`. The label here is for an API consumer that has no catalogue, never for a visitor.
 
         Attributes:
             value (str):

@@ -15,7 +15,7 @@ T = TypeVar("T", bound="AdsTrackingHoldType0")
 
 @_attrs_define
 class AdsTrackingHoldType0:
-    """Why the autopilot is not judging this account today (za-116), or null.
+    """Why the autopilot is not judging this account today, or null.
 
     Attributes:
         reason (AdsTrackingHoldType0Reason | Unset):

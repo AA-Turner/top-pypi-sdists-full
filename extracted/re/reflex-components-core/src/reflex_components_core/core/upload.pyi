@@ -12,7 +12,7 @@ from reflex_base.components.component import (
     ComponentNamespace,
     MemoizationLeaf,
 )
-from reflex_base.constants import Dirs
+from reflex_base.constants import Endpoint
 from reflex_base.event import (
     CallableEventSpec,
     EventSpec,
@@ -21,9 +21,9 @@ from reflex_base.event import (
     passthrough_event_spec,
 )
 from reflex_base.style import Style
-from reflex_base.utils.imports import ImportVar
 from reflex_base.vars import VarData
 from reflex_base.vars.base import Var
+from reflex_base.vars.sequence import BackendEndpointVar
 
 from reflex_components_core.base.fragment import Fragment
 from reflex_components_core.core._upload import UploadChunkIterator, UploadFile
@@ -39,15 +39,7 @@ def clear_selected_files(id_: str = DEFAULT_UPLOAD_ID) -> EventSpec: ...
 def cancel_upload(upload_id: str) -> EventSpec: ...
 def get_upload_dir() -> Path: ...
 
-uploaded_files_url_prefix = Var(
-    _js_expr="getBackendURL(env.UPLOAD)",
-    _var_data=VarData(
-        imports={
-            f"$/{Dirs.STATE_PATH}": "getBackendURL",
-            "$/env.json": ImportVar(tag="env", is_default=True),
-        }
-    ),
-).to(str)
+uploaded_files_url_prefix = BackendEndpointVar.create(Endpoint.UPLOAD)
 
 def get_upload_url(file_path: str | Var[str]) -> Var[str]: ...
 

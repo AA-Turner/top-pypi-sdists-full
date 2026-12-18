@@ -41,7 +41,7 @@ class RawDecisionsClient:
         """
         Answers a set of typed questions about one input and returns a calibrated probability for every allowed option. The model does not generate text, so there is nothing to parse.
 
-        **Models:** `sarvam-prism` (serverless) and `clef` (Provisioned Throughput; also reads images).
+        **Models:** `sarvam-prism` and `clef` (which also reads images). Both are serverless.
 
         Requires `api-subscription-key`, or `Authorization: Bearer <key>`.
 
@@ -66,7 +66,7 @@ class RawDecisionsClient:
         Parameters
         ----------
         model : str
-            The decision model to use. `sarvam-prism` (Sarvam Prism, serverless) or `clef` (Clef, on Provisioned Throughput; also accepts base64 `images`, up to 65,536 tokens per request).
+            The decision model to use: `sarvam-prism` (Sarvam Prism) or `clef` (Clef, which also accepts base64 `images`, up to 65,536 tokens per request). Both are serverless: any API key can call them.
 
         state : StateParams
             The input to decide on: text, or an object or array that is rendered as compact JSON. Required; an empty string is allowed. It is never truncated: if any one question (state + question + options) exceeds 32,768 tokens the request fails with `422`.
@@ -231,7 +231,7 @@ class AsyncRawDecisionsClient:
         """
         Answers a set of typed questions about one input and returns a calibrated probability for every allowed option. The model does not generate text, so there is nothing to parse.
 
-        **Models:** `sarvam-prism` (serverless) and `clef` (Provisioned Throughput; also reads images).
+        **Models:** `sarvam-prism` and `clef` (which also reads images). Both are serverless.
 
         Requires `api-subscription-key`, or `Authorization: Bearer <key>`.
 
@@ -256,7 +256,7 @@ class AsyncRawDecisionsClient:
         Parameters
         ----------
         model : str
-            The decision model to use. `sarvam-prism` (Sarvam Prism, serverless) or `clef` (Clef, on Provisioned Throughput; also accepts base64 `images`, up to 65,536 tokens per request).
+            The decision model to use: `sarvam-prism` (Sarvam Prism) or `clef` (Clef, which also accepts base64 `images`, up to 65,536 tokens per request). Both are serverless: any API key can call them.
 
         state : StateParams
             The input to decide on: text, or an object or array that is rendered as compact JSON. Required; an empty string is allowed. It is never truncated: if any one question (state + question + options) exceeds 32,768 tokens the request fails with `422`.

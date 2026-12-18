@@ -544,6 +544,12 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
         self.interp.context.date_system()
     }
 
+    pub(crate) fn in_fixed_array_formula(&self) -> bool {
+        self.interp
+            .current_cell()
+            .is_some_and(|cell| self.interp.context.is_fixed_array_formula(cell))
+    }
+
     /// Returns whether this handle represents an explicitly omitted argument slot.
     ///
     /// This is false for absent arguments, explicit empty text, and blank references.
@@ -619,6 +625,17 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
             return None;
         }
         self.as_reference_or_eval().ok()
+    }
+
+    pub(crate) fn is_static_reference(&self) -> bool {
+        match self.expr {
+            ArgumentExpr::Ast(node) => crate::engine::refs::is_static_tree_reference(node),
+            ArgumentExpr::Arena {
+                id,
+                data_store,
+                sheet_registry,
+            } => crate::engine::refs::is_static_arena_reference(id, data_store, sheet_registry),
+        }
     }
 
     pub(crate) fn has_reference_operator(&self) -> bool {
@@ -1087,10 +1104,7 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
     /// Only syntactic reference expressions qualify: a computed value has no
     /// reference to preserve, and a reference-returning function is left to the
     /// ordinary by-ref path rather than evaluated a second time at bind time.
-    pub(crate) fn bound_reference_in_env(
-        &self,
-        env: &crate::interpreter::LocalEnv,
-    ) -> Option<ReferenceType> {
+    fn direct_reference_in_env(&self, env: &crate::interpreter::LocalEnv) -> Option<ReferenceType> {
         match &self.expr {
             ArgumentExpr::Ast(node) => match &node.node_type {
                 ASTNodeType::Reference { reference, .. } => {
@@ -1107,26 +1121,6 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
                         };
                     }
                     self.interp.reference_for_current_offset(reference).ok()
-                }
-                ASTNodeType::BinaryOp { op, .. }
-                    if matches!(
-                        *op,
-                        formualizer_parse::BinaryOperator::Range
-                            | formualizer_parse::BinaryOperator::Intersection
-                    ) =>
-                {
-                    self.interp
-                        .with_local_env(env.clone())
-                        .evaluate_ast_as_reference(node)
-                        .ok()
-                }
-                ASTNodeType::UnaryOp { op, expr }
-                    if *op == formualizer_parse::UnaryOperator::Spill =>
-                {
-                    self.interp
-                        .with_local_env(env.clone())
-                        .ast_spill_reference(expr)
-                        .ok()
                 }
                 _ => None,
             },
@@ -1152,29 +1146,152 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
                         data_store.reconstruct_reference_type_for_eval(ref_type, sheet_registry);
                     self.interp.reference_for_current_offset(&reference).ok()
                 }
-                Some(crate::engine::arena::AstNodeData::BinaryOp { operator, .. })
-                    if matches!(
-                        *operator,
-                        formualizer_parse::BinaryOperator::Range
-                            | formualizer_parse::BinaryOperator::Intersection
-                    ) =>
-                {
-                    self.interp
-                        .with_local_env(env.clone())
-                        .evaluate_arena_ast_as_reference(*id, data_store, sheet_registry)
-                        .ok()
-                }
-                Some(crate::engine::arena::AstNodeData::UnaryOp { operator, expr_id })
-                    if *operator == formualizer_parse::UnaryOperator::Spill =>
-                {
-                    self.interp
-                        .with_local_env(env.clone())
-                        .arena_spill_reference(*expr_id, data_store, sheet_registry)
-                        .ok()
-                }
                 _ => None,
             },
         }
+    }
+
+    /// None means the ordinary value path applies. Once a reference
+    /// operator has run, its result (including failure) is final.
+    fn reference_operator_in_env(
+        &self,
+        env: &crate::interpreter::LocalEnv,
+    ) -> Option<Result<crate::interpreter::BindingReference, ExcelError>> {
+        use crate::engine::arena::AstNodeData;
+        use crate::interpreter::BindingReference;
+        use formualizer_parse::{BinaryOperator, UnaryOperator};
+
+        let scoped = || self.interp.with_local_env(env.clone());
+        match self.expr {
+            ArgumentExpr::Ast(node) => match &node.node_type {
+                ASTNodeType::BinaryOp {
+                    op: BinaryOperator::Range,
+                    left,
+                    right,
+                } => {
+                    let interp = scoped();
+                    Some(interp.binding_range(|| {
+                        Ok((
+                            interp.evaluate_ast_as_reference(left)?,
+                            interp.evaluate_ast_as_reference(right)?,
+                        ))
+                    }))
+                }
+                ASTNodeType::BinaryOp {
+                    op: BinaryOperator::Intersection,
+                    ..
+                }
+                | ASTNodeType::UnaryOp {
+                    op: UnaryOperator::Spill,
+                    ..
+                } => Some(
+                    scoped()
+                        .evaluate_ast_as_reference(node)
+                        .map(BindingReference::Reference),
+                ),
+                _ => None,
+            },
+            ArgumentExpr::Arena {
+                id,
+                data_store,
+                sheet_registry,
+            } => match data_store.get_node(id)? {
+                AstNodeData::BinaryOp {
+                    operator: BinaryOperator::Range,
+                    left_id,
+                    right_id,
+                } => {
+                    let interp = scoped();
+                    Some(interp.binding_range(|| {
+                        Ok((
+                            interp.evaluate_arena_ast_as_reference(
+                                *left_id,
+                                data_store,
+                                sheet_registry,
+                            )?,
+                            interp.evaluate_arena_ast_as_reference(
+                                *right_id,
+                                data_store,
+                                sheet_registry,
+                            )?,
+                        ))
+                    }))
+                }
+                AstNodeData::BinaryOp {
+                    operator: BinaryOperator::Intersection,
+                    ..
+                }
+                | AstNodeData::UnaryOp {
+                    operator: UnaryOperator::Spill,
+                    ..
+                } => Some(
+                    scoped()
+                        .evaluate_arena_ast_as_reference(id, data_store, sheet_registry)
+                        .map(BindingReference::Reference),
+                ),
+                _ => None,
+            },
+        }
+    }
+
+    /// This argument's value ([`Self::value`]) together with its bound
+    /// reference under the current local environment.
+    ///
+    /// Asking for the two separately evaluates a reference-operator
+    /// expression (`A1:INDEX(A1:A3,n)`, `A1:A3 A2:B2`, `A1#`) twice: every
+    /// function in its operands runs twice, and a volatile operand can bind
+    /// a reference and a value that disagree. Here the reference is
+    /// resolved once and the value read from it. Other expressions keep
+    /// their ordinary value evaluation.
+    pub(crate) fn value_and_bound_reference(
+        &self,
+    ) -> Result<(crate::traits::CalcValue<'b>, Option<ReferenceType>), ExcelError> {
+        self.value_and_bound_reference_with(
+            self.interp.local_env(),
+            |reference| self.interp.eval_reference_to_calc(reference),
+            || self.value(),
+        )
+    }
+
+    /// [`Self::value_and_bound_reference`] under `env`, for a LET binding:
+    /// the value is [`Self::value_with_env`]'s.
+    pub(crate) fn value_and_bound_reference_in_env(
+        &self,
+        env: &crate::interpreter::LocalEnv,
+    ) -> Result<(crate::traits::CalcValue<'b>, Option<ReferenceType>), ExcelError> {
+        self.value_and_bound_reference_with(
+            env,
+            |reference| {
+                self.interp
+                    .with_local_env(env.clone())
+                    .eval_reference_to_calc(reference)
+            },
+            || self.value_with_env(env.clone()),
+        )
+    }
+
+    fn value_and_bound_reference_with(
+        &self,
+        env: &crate::interpreter::LocalEnv,
+        read_reference: impl FnOnce(&ReferenceType) -> Result<crate::traits::CalcValue<'b>, ExcelError>,
+        evaluate: impl FnOnce() -> Result<crate::traits::CalcValue<'b>, ExcelError>,
+    ) -> Result<(crate::traits::CalcValue<'b>, Option<ReferenceType>), ExcelError> {
+        use crate::interpreter::BindingReference;
+        let Some(attempt) = self.reference_operator_in_env(env) else {
+            let reference = self.direct_reference_in_env(env);
+            return Ok((evaluate()?, reference));
+        };
+        let (result, reference) = match attempt {
+            Ok(BindingReference::Reference(r)) => (read_reference(&r), Some(r)),
+            Ok(BindingReference::ErrorValue(e)) => {
+                (Ok(CalcValue::Scalar(LiteralValue::Error(e))), None)
+            }
+            Err(e) => (Err(e), None),
+        };
+        if let Some(collector) = self.interp.diagnostics {
+            collector.input(&result);
+        }
+        Ok((result?, reference))
     }
 
     pub fn inline_array_literal(&self) -> Result<Option<Vec<Vec<LiteralValue>>>, ExcelError> {
@@ -1331,7 +1448,7 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
                     .collect();
                 let ctx = DefaultFunctionContext::new_with_sheet(
                     self.interp.context,
-                    None,
+                    self.interp.current_cell(),
                     self.interp.current_sheet(),
                 );
                 let _origin = self.interp.reference_diagnostic_scope();
@@ -1390,7 +1507,7 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
                     .collect();
                 let ctx = DefaultFunctionContext::new_with_sheet(
                     self.interp.context,
-                    None,
+                    self.interp.current_cell(),
                     self.interp.current_sheet(),
                 );
                 let _origin = self.interp.reference_diagnostic_scope();
@@ -1519,10 +1636,34 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
         }
     }
 
+    // Literals and ordinary binary operators cannot produce a reference.
+    // Their value already has its own memo, so scalar results need no boxed
+    // reference-resolution caches (common in IF and OR conditions).
+    fn is_value_expression(&self) -> bool {
+        use crate::engine::arena::AstNodeData;
+        use formualizer_parse::BinaryOperator::{Intersection, Range, Union};
+        match &self.expr {
+            ArgumentExpr::Ast(node) => match &node.node_type {
+                ASTNodeType::Literal(_) | ASTNodeType::Omitted => true,
+                ASTNodeType::BinaryOp { op, .. } => !matches!(op, Range | Union | Intersection),
+                _ => false,
+            },
+            ArgumentExpr::Arena { id, data_store, .. } => match data_store.get_node(*id) {
+                Some(AstNodeData::Literal(_) | AstNodeData::Omitted) => true,
+                Some(AstNodeData::BinaryOp { operator, .. }) => {
+                    !matches!(operator, Range | Union | Intersection)
+                }
+                _ => false,
+            },
+        }
+    }
+
     pub(crate) fn resolve_reference_or_value(
         &self,
     ) -> Result<crate::function::FunctionResolution<'b>, ExcelError> {
-        if self.is_fixed_value() {
+        if self.is_fixed_value()
+            || (self.interp.diagnostics.is_none() && self.is_value_expression())
+        {
             return self.value().map(crate::function::FunctionResolution::Value);
         }
         let resolved = self
@@ -1530,12 +1671,31 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
             .cached_reference_or_value
             .get_or_init(|| self.compute_reference_or_value())
             .clone();
-        if let Ok(crate::function::FunctionResolution::Value(value)) = &resolved {
+        if self.cached_value.get().is_none()
+            && let Ok(crate::function::FunctionResolution::Value(value)) = &resolved
+        {
             let _ = self
                 .cached_value
                 .set(MemoizedValue::from_result(Ok(value.clone())));
         }
         resolved
+    }
+
+    /// Record operation-diagnostic input taint for a result produced from a
+    /// table argument resolved via [`Self::resolve_reference_or_value`] rather
+    /// than [`Self::resolve_once`].
+    ///
+    /// Recording against the actually produced lookup outcome avoids both
+    /// full-table resolution and spurious tainting on unresolved symbolic
+    /// references, invalid later-argument short-circuits, or non-`#NIMPL!`
+    /// table values.
+    pub(crate) fn record_table_result_diagnostics(
+        &self,
+        result: &Result<crate::traits::CalcValue<'b>, ExcelError>,
+    ) {
+        if let Some(collector) = self.interp.diagnostics {
+            collector.input(result);
+        }
     }
 
     fn compute_reference_or_value(
@@ -1564,6 +1724,22 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
     /// with `RETURNS_REFERENCE` first attempt reference evaluation, but fall back
     /// to their cached value when `eval_reference` returns `None`.
     pub(crate) fn resolve_once(&self) -> Result<ResolvedArgument<'b>, ExcelError> {
+        if self.interp.diagnostics.is_none() && self.is_value_expression() {
+            let memo = self
+                .cached_value
+                .get_or_init(|| MemoizedValue::from_result(self.compute_value()));
+            match memo {
+                MemoizedValue::Err(error) | MemoizedValue::FixedErr(error) => {
+                    return Err(error.clone());
+                }
+                MemoizedValue::Scalar(value, _) | MemoizedValue::FixedScalar(value, _)
+                    if !matches!(value, LiteralValue::Array(_)) =>
+                {
+                    return memo.to_result().map(ResolvedArgument::Value);
+                }
+                _ => {}
+            }
+        }
         let result = self
             .caches()
             .cached_resolved
@@ -1577,6 +1753,14 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
             }
         }
         result
+    }
+
+    pub(crate) fn needs_projection_matches(&self) -> bool {
+        self.interp.context.needs_projection_matches()
+    }
+
+    pub(crate) fn record_projection(&self, view: &RangeView<'_>) {
+        self.interp.context.record_projected_view(view);
     }
 
     /// Attaches the context's cancellation token and materialisation budget.
@@ -1626,6 +1810,21 @@ impl<'a, 'b> ArgumentHandle<'a, 'b> {
             crate::function::FunctionResolution::Value(value) => value,
         };
 
+        self.resolve_calc_value(value)
+    }
+
+    /// The caller consumes this expression once and does not need its memo.
+    pub(crate) fn resolve_for_single_use(self) -> Result<ResolvedArgument<'b>, ExcelError> {
+        if self.interp.diagnostics.is_none() && self.is_value_expression() {
+            return self.resolve_calc_value(self.compute_value()?);
+        }
+        self.resolve_once()
+    }
+
+    pub(crate) fn resolve_calc_value(
+        &self,
+        value: CalcValue<'b>,
+    ) -> Result<ResolvedArgument<'b>, ExcelError> {
         match value {
             CalcValue::Range(view) => Ok(ResolvedArgument::Range(
                 self.with_context_cancel_token(view),
@@ -2564,6 +2763,12 @@ pub trait FunctionProvider: Send + Sync {
 }
 
 pub trait EvaluationContext: Resolver + FunctionProvider + SourceResolver {
+    /// Whether this caller evaluates its expression using legacy array semantics.
+    #[doc(hidden)]
+    fn is_fixed_array_formula(&self, _cell: CellRef) -> bool {
+        false
+    }
+
     /// Evaluator hook for scenarios generated by the native XLSX loader.
     #[doc(hidden)]
     fn evaluate_what_if_table(
@@ -2616,6 +2821,18 @@ pub trait EvaluationContext: Resolver + FunctionProvider + SourceResolver {
     /// with more evaluates to `#NUM!`. The default is 256 MiB.
     fn materialized_array_text_bytes(&self) -> u64 {
         crate::engine::resource_ledger::DEFAULT_MATERIALIZED_ARRAY_TEXT_BYTES
+    }
+
+    /// Record additional worksheet reads when a function expands a view
+    /// beyond the argument that was resolved.
+    #[doc(hidden)]
+    fn record_projected_view(&self, _view: &RangeView<'_>) {}
+
+    /// Runtime cycle detection needs only the additional cells actually
+    /// selected. Freshness records the entire potential projection.
+    #[doc(hidden)]
+    fn needs_projection_matches(&self) -> bool {
+        false
     }
 
     /// Resolve a reference into a `RangeView` with clear bounds.
@@ -2689,6 +2906,31 @@ pub trait EvaluationContext: Resolver + FunctionProvider + SourceResolver {
             value,
             self.resolve_cell_format(sheet, row, col, current_sheet),
         ))
+    }
+
+    /// Optional scalar path for arena references whose sheet is already bound.
+    /// Contexts that record reads must record the point before returning it.
+    #[doc(hidden)]
+    fn resolve_bound_cell_reference_value(
+        &self,
+        _sheet: crate::SheetId,
+        _row: u32,
+        _col: u32,
+    ) -> Option<(LiteralValue, Option<crate::format::FormatId>)> {
+        None
+    }
+
+    /// Optional bound cell read for expressions whose result discards the format.
+    /// A recording context captures the same point as its formatted read.
+    #[doc(hidden)]
+    fn resolve_bound_cell_literal(
+        &self,
+        sheet: crate::SheetId,
+        row: u32,
+        col: u32,
+    ) -> Option<LiteralValue> {
+        self.resolve_bound_cell_reference_value(sheet, row, col)
+            .map(|(value, _)| value)
     }
 
     /// Resolve an interned format id to its reported class.

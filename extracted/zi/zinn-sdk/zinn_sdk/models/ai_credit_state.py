@@ -17,7 +17,7 @@ class AiCreditState:
         plan_credit_micros (int): The part of `balance_micros` an AI Hosting plan included, in USD micros. It is
             spendable on AI Hosting only (inference, the AI site builder and editor, chat, AI environments); every other
             credit-priced feature spends the rest (bought top-up credit) and refuses `PLAN_CREDITS_AI_HOSTING_ONLY` when
-            only plan credit is left (owner ruling 2026-11-03).
+            only plan credit is left.
         currency (str):  Example: USD.
         is_low (bool): Whether the upsell may speak. Decided server-side so the banner, the header chip and the AI page
             cannot disagree about one customer.
@@ -32,9 +32,9 @@ class AiCreditState:
         on_byo (bool): True only when a live customer key exists for EVERY provider we route to, so credits cannot be
             spent at all. The banner stays silent then. Not "this org has a key": one key still leaves the other providers
             billing credits.
-        buys_via_wallet (bool): ONE wallet (owner ruling 2026-12-06): true for a direct account, which buys a pack as a
-            wallet top-up (`POST /v1/wallet/top-ups` with `ai_pack`); false for a reseller (its pool is this ledger) and a
-            reseller's client, which buy through `POST /v1/extras/{code}/purchase`.
+        buys_via_wallet (bool): ONE wallet: true for a direct account, which buys a pack as a wallet top-up (`POST
+            /v1/wallet/top-ups` with `ai_pack`); false for a reseller (its pool is this ledger) and a reseller's client,
+            which buy through `POST /v1/extras/{code}/purchase`.
         wallet_room_micros (int): ONE wallet: what the account's wallet can still pay for AI once the AI ledger and the
             included allowance are used up (the same room the meter funds calls from). A direct account's credit pack lands
             in the wallet, so `balance_micros` alone reads 0 right after a purchase. Always 0 for the platform org.

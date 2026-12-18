@@ -234,7 +234,7 @@ DAEMON_HANDOVER_NOTICE = (
 )
 #: In each of the Probe service's machine folders (`service_root()/<key>`): the update's hold on new daemon workers
 #: (`probe.service.barrier.HOLD_NAME`), stamped when it ends (`barrier.HOLD_RELEASED_NAME`), and its barrier
-#: (`probe.service.paths.BARRIER_NAME`, also in the root from a service before the machine key). Older than these they
+#: (`probe.service.paths.BARRIER_NAME`; never the root's: no service lives there, F1 N1). Older than these they
 #: are stale (`barrier.HOLD_MAX_AGE_S`, `barrier.MAX_AGE_S`). tests/test_daemon_hooks.py holds them equal.
 UPDATE_HOLD_NAME = "workers.hold"
 UPDATE_HOLD_RELEASED_NAME = "workers.released"
@@ -267,8 +267,7 @@ def _update_hold(now: float) -> "tuple[bool, float]":
     this user's service), and when did the last hold end (0 when never)? Never
     raises."""
     try:
-        root = service_root()
-        folders = [root, *(p for p in root.iterdir() if p.is_dir())]
+        folders = [p for p in service_root().iterdir() if p.is_dir()]
     except (OSError, RuntimeError):
         return False, 0.0
     up, ended = False, 0.0
@@ -312,19 +311,42 @@ def daemon_degraded_notice(reason: "str | None") -> str:
     return DAEMON_DEGRADED_NOTICE.format(reason=DAEMON_REASON_WORDS.get(reason or "", "not running"))
 
 
+#: `X-Probe-Key-Limit` and the daemon's value (`probe.foundation.key_limit`): every request with the daemon's
+#: key carries it beside the key, here too (the hooks send with it).
+KEY_LIMIT_HEADER = "X-Probe-Key-Limit"
+DAEMON_KEY_LIMIT = "daemon"
+
+
+def load_machine_key(context: "dict | None") -> str:
+    """The context's `token` when it is marked as the machine key, else "". Twin of
+    `probe.sdk.settings.machine_key.load_machine_key`, stdlib for the hooks (tests pin the two)."""
+    import hashlib  # noqa: PLC0415 -- only on the key paths, never the status line's
+
+    token = context.get("token") if isinstance(context, dict) else None
+    if not isinstance(token, str) or not token.strip():
+        return ""
+    token = token.strip()
+    fingerprint = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+    if context.get("token_kind") != "machine" or context.get("token_sha256") != fingerprint:
+        return ""
+    return token
+
+
+def load_daemon_key(context: "dict | None") -> str:
+    """The daemon's key of a context as the daemon reads it (`model.endpoint`, less the environment): the
+    machine key, else the legacy `companion_token`; "" without one."""
+    context = context if isinstance(context, dict) else {}
+    legacy = context.get("companion_token")
+    return load_machine_key(context) or (legacy.strip() if isinstance(legacy, str) else "")
+
+
 def companion_key_held(config: "dict | None" = None) -> bool:
-    """Does the active context hold the daemon's own key (`companion_token`)?
+    """Does the active context hold a key the daemon works with (the machine key, else `companion_token`)?
 
     Without it the worker can never take the lease, so nothing should tell the
     agent the daemon records. Reads the same file the CLI and the tap do.
     """
-    data = _read_config() if config is None else config
-    contexts = data.get("contexts")
-    if isinstance(contexts, dict):
-        active = contexts.get(data.get("current_context") or "default")
-        data = active if isinstance(active, dict) else {}
-    value = data.get("companion_token")
-    return isinstance(value, str) and bool(value.strip())
+    return bool(load_daemon_key(get_active_context(config)))
 
 
 LEASE_SUFFIX = ".writer"
@@ -572,10 +594,10 @@ def can_probe_on_restart(session_id: str, reason: "str | None") -> bool:
 
 
 def _list_service_folders() -> "list[Path] | None":
-    """`service_root()` and its machine folders; [] with none; None when the root won't list."""
+    """`service_root()`'s machine folders (never the root: no service lives there, F1 N1); [] with none; None when
+    the root won't list."""
     try:
-        root = service_root()
-        return [root, *(p for p in root.iterdir() if p.is_dir())]
+        return [p for p in service_root().iterdir() if p.is_dir()]
     except FileNotFoundError:
         return []  # no service folder (pi's `serviceFolders` reads it so too)
     except (OSError, RuntimeError):
@@ -681,7 +703,7 @@ def _is_service_running(session_id: str) -> "bool | None":
     try:
         if os.name != "nt":
             root = service_root()  # `_home()` raises RuntimeError with no HOME and no passwd entry
-            folders = [root, *(p for p in root.iterdir() if p.is_dir())]
+            folders = [p for p in root.iterdir() if p.is_dir()]  # machine folders: no service lives in the root
     except FileNotFoundError:
         pass  # no service ever ran here as this user
     except (OSError, RuntimeError):
@@ -696,19 +718,16 @@ def _is_service_running(session_id: str) -> "bool | None":
         pass  # no watcher folder: no watcher
     except OSError:
         answers.append(None)  # a watcher it can't list may run: can't tell
-    # On Windows `os.kill(pid, 0)` would end the process: a watcher there can't be told. The root's empty lock is
-    # LegacyDoor's flock-only placeholder (a service's door for older clients): it names no process.
-    root_lock = folders[0] / SERVICE_LOCK_NAME if folders else None
-    answers += [None if os.name == "nt" else _is_pid_file_alive(path, empty=False if path == root_lock else None)
-                for path in pid_files]
+    # On Windows `os.kill(pid, 0)` would end the process: a watcher there can't be told.
+    answers += [None if os.name == "nt" else _is_pid_file_alive(path) for path in pid_files]
     return True if True in answers else (None if None in answers else False)
 
 
-def _is_pid_file_alive(path: Path, empty: "bool | None" = None) -> "bool | None":
+def _is_pid_file_alive(path: Path) -> "bool | None":
     """Does the process a pid file names (`<pid>` or `<pid> <start>`, `procid.alive`'s pair) still run? False when the
     file is gone or names no live process (a reused pid included: its start differs); None when that can't be told
     (the file won't read, is half-written or corrupt, the start time won't read, a process this one's pid
-    namespace may hide: `_is_gone_here`); `empty` for a zero-byte file (a lock never written to). Never raises:
+    namespace may hide: `_is_gone_here`; a zero-byte file, a lock never written to). Never raises:
     every hook and the status line read it."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -717,7 +736,7 @@ def _is_pid_file_alive(path: Path, empty: "bool | None" = None) -> "bool | None"
     except (OSError, ValueError):  # ValueError: not UTF-8
         return None
     if not text:
-        return empty
+        return None
     if "\ufffd" in text:
         return None  # a stand-in for bytes that were not UTF-8 (pi reads those as this character): can't tell
     parts = text.split()

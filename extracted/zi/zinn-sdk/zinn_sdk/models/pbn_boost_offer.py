@@ -19,7 +19,7 @@ class PbnBoostOffer:
         memory_mb (int):
         per_site_minor (int):
         minimum_minor (int):
-        price_minor (int): The monthly price for `sites` sites — max(minimum
+        price_minor (int): The monthly price for `sites` sites — max(minimum, per site x sites).
         currency (str):
         sites (int):
     """

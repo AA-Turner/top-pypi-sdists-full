@@ -29,8 +29,8 @@ class MailAllowance:
                 grant and the platform abuse ceiling: a plan may lower it, and a generous plan can never raise it.
             source (MailAllowanceSource): Where the allowance came from. `domain` means **the domain itself grants it** — it
                 is registered with us or was transferred in, so its mailboxes are free whatever the organization's hosting plan
-                says (owner ruling 2026-08-16). That value can only appear when the request supplied `fqdn`, because it is a
-                fact about one hostname rather than about the organization.
+                says. That value can only appear when the request supplied `fqdn`, because it is a fact about one hostname
+                rather than about the organization.
 
                 `free` is the **last** answer, reached only when the plan and the domain have both declined: mailboxes on our
                 own relay cost storage rather than a per-seat licence, so they are given rather than sold. It is deliberately
@@ -41,7 +41,7 @@ class MailAllowance:
 
                 `staff_arranged` is a staff grant on a custom plan. `own_server` means the domain's site is on **the customer's
                 own managed server** and its mail runs ON that server: included, no mailbox ceiling (`mailbox_limit` -1) and no
-                per-mailbox cap, never billed (owner ruling 2026-11-22). It is checked first and needs `fqdn`.
+                per-mailbox cap, never billed. It is checked first and needs `fqdn`.
     """
 
     offered_providers: list[MailProvider]

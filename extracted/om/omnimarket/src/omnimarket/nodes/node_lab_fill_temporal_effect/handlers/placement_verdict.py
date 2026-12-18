@@ -29,10 +29,15 @@ LINE_OWN_REFUSALS = (
     "Required host must name",
     "Host-local inputs",
 )
+# The runner's status for a change the landing controller keeps out (OMN-27135): the answer does not change on a retry, so the line ends refused with the runner's words.
+CONTROLLER_KEEPS_OUT = "status=controller-keeps-out"
 HELD_TICKET_DELAY_SECONDS = 1800
 RETRY_DELAY_SECONDS = 300
-REASON_CHARS = 300
+REASON_CHARS = 400
 
+_RUNNER_CAUSE = re.compile(
+    r"REMOTE-LANE-[A-Z-]+|status=[\w-]+ exit=\d+|cannot resolve |cannot read the default branch"
+)
 _ACK = re.compile(r"ticket-state-ack=(OMN-\d+):(\w+)`?(?: after read|`)")
 _ACK_STALE = re.compile(r"ticket-state-ack=(OMN-\d+):\w+ is stale")
 _MERGED = re.compile(r"(OMN-\d+) has a merged implementation")
@@ -64,10 +69,20 @@ class ModelPlacementVerdict(BaseModel):
 
 
 def refusal_text(output: str) -> str:
-    """The runner's own refusal: every REFUSED line, else its last line."""
+    """The runner's own refusal: every REFUSED line, else its cause lines and its last line.
+
+    A ``NOT-PLACED`` last line says only that the runner did not start the lane; the cause (``pr-head-unreadable``,
+    ``repo-unresolved``) is on the runner's lines before it, so those ride in front of it instead of being dropped.
+    """
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     refused = [line for line in lines if "REFUSED" in line]
-    return " ".join(refused or lines[-1:])
+    if refused:
+        return " ".join(refused)
+    last = lines[-1:]
+    if last and last[0].startswith("NOT-PLACED"):
+        causes = [line for line in lines[:-1] if _RUNNER_CAUSE.search(line)]
+        return " ".join([*causes, *last])
+    return " ".join(last)
 
 
 def repaired(brief: str, pr: str, refusal: str) -> tuple[str, str]:
@@ -145,6 +160,8 @@ def judge(
         return verdict("release", NO_HOST, counted=False, stops_run=True)
     if HOST_FAULT in output and not any(m in output for m in LINE_OWN_REFUSALS):
         return verdict("release", reason, counted=False, stops_run=True)
+    if CONTROLLER_KEEPS_OUT in output:
+        return verdict("refuse", reason)
     if attempts + 1 >= max_attempts:
         return verdict("refuse", f"attempts={attempts + 1}: {reason}")
     if "REFUSED" not in refusal:

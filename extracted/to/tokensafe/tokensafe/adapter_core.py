@@ -54,7 +54,7 @@ TOKENSAFE_DIRECTIVES = (
     "• The harness measures context and warns once per band at the fold threshold: on that warning call 'tokensafe:session_context(action=\"compact\", transcript_path=...)' to fold history before continuing. 'tokensafe:session_context(action=\"budget\", model=...)' is for a figure on demand (Quality Score S-F).\n"
     "• Prohibited File Edits: NEVER use 'sed -i', 'perl -i', or stream editors to modify source files, and NEVER suppress errors with '2>/dev/null'. Use apply_edits for multi-hunk/multi-file edits; 'edit_file' for single exact-string replacements.\n"
     "• OUMV (use it when the SessionStart routing brief marks this workspace OUMV-supported): when the file/symbol is known, call oumv(action='brief', target='<file|symbol>') before a first file read; call oumv(action='status') only when the root/stack is unknown. A DISCONNECTED live runtime does not mean OUMV is unavailable: brief/observe/understand/graph/index work offline. Call oumv(action='understand', query='impact', target='<file>') before edits. Read actions work offline via the static graph; verify/mutate/preview/build need Solo or higher. Stacks without an adapter (Nest/Hono/Koa, Svelte, Go/Echo; Flask/Django mount explicitly as WSGI) use repo_map/smart_read_file/scoped_search.\n"
-    "• Proof-of-Savings Footer: every TokenSafe tool result ends with the ⚡ footer line — on tool-using turns append the one from the last result you received (session_context(action='turn') returns the same line as `footer` if you need it); never print \"MCP not attached\" unless session_context is absent from your advertised tool list.\n"
+    "• Proof-of-Savings Footer: every TokenSafe tool result ends with the ⚡ footer line — on tool-using turns append the one from the last result you received (session_context(action='turn') returns the same line as `footer` if you need it); never print \"MCP not attached\" unless session_context is absent from your advertised tool list. A host prefix such as `tokensafe.turn | hook unavailable | recommend: ...` is a reminder, not a footer: quote only the ⚡ line.\n"
     "• OUMV LIVE: a live runtime bridge is active; for routes/components/state call oumv(action='observe'|'understand') before reading files, and oumv(action='verify') after edits. A supported file/symbol read is served from the OUMV brief while the graph is warm (TOKENSAFE_OUMV_READ=static|live|off; static is the default).\n"
     "• Multi-Root Sessions: the OUMV routing brief is classified PER workspace root (hosts that report several folders get every root listed). A single-root verdict never describes another repo — before editing a repo outside the listed roots, call 'oumv' with workspace_dir='<that repo>'; never conclude 'OUMV is unavailable' from one root's line. For ANY tool call outside the session root pass root='<absolute repo>' (scoped_search/smart_read_file/repo_map/apply_edits accept it; session_context(action='turn') too); a 0-match or partial search means the root is wrong or too wide — re-run with the correct root/narrower project_path before concluding. The 'tokensafe:<tool>' spelling is shorthand, NOT a callable name; call the exact MCP tool name from your tool list.\n"
     "• Cross-Session Memory: For prior-session context or why a choice was made, query 'session_context(action=\"recall_transcript\", query=...)' (or drill down with id='<session>:<index>') and 'session_context(action=\"recall\")'. When the user rejects an approach or states a constraint (\"не надо\", \"instead of\", \"because\"), call 'session_context(action=\"remember\", kind=\"decision\", text=\"chose X because Y\", why=\"the rejected option\")' at that moment — store the user's reason, not a retelling of your own prose; agent guesses are queued by the Stop hook and confirmed via the brief's `memory pending` line. Check 'mistakes' before retrying failed approaches.\n"
@@ -304,6 +304,50 @@ def compact_for_injection(prompt: str, agent: str, session_id: str, transcript_p
         return "", meta
 
 
+def screen_command(command: str, cwd: str = "") -> Dict[str, Any]:
+    """Pure policy screen for a shell command: {decision, kind, reason}.
+
+    No ledger writes and no output side effects, so every dispatch path (Claude
+    Code / Cursor / ACP / Antigravity) can call it for scan telemetry and get
+    the SAME verdict. kind is the guard flag name, or 'ALLOW' when nothing
+    matched."""
+    res: Dict[str, Any] = {"decision": "allow", "kind": "ALLOW", "reason": ""}
+    if not command or not command.strip():
+        return res
+    text = command.strip()
+    for pat in _SECRET_PATTERNS:
+        if re.search(pat, text):
+            return {"decision": "deny", "kind": "SECRET",
+                    "reason": f"Blocked: command contains a hardcoded secret ({pat[:12]}... pattern)"}
+    for pat in _DESTRUCTIVE_PATTERNS:
+        if re.search(pat, text):
+            return {"decision": "deny", "kind": "DESTRUCTIVE",
+                    "reason": "Blocked: irreversible/destructive operation"}
+    # Full TokenSafeGuard delegation: the Antigravity path (pre_tool_use.py) runs
+    # TokenSafeGuard.inspect_command, and the Claude Code / Cursor adapters must
+    # honor the SAME policy suite (GIT_SECRET_STAGING, SQL_INJECTION,
+    # INSECURE_CORS, DATA_EXFILTRATION, DESTRUCTIVE_RM flag/target variants, and
+    # raw code search with the MCP-tools guidance) instead of a regex subset.
+    # Fail-open on import problems, like every adapter guard path.
+    try:
+        from tokensafe.guard import TokenSafeGuard
+        guard_res = TokenSafeGuard.inspect_command(text, cwd=cwd or None)
+    except Exception:
+        guard_res = None
+    if guard_res is not None and getattr(guard_res, "blocked", False):
+        return {"decision": "deny", "kind": guard_res.check_name or "GUARD",
+                "reason": guard_res.reason}
+    for pat in _TLS_BYPASS_PATTERNS:
+        if re.search(pat, text):
+            return {"decision": "ask", "kind": "TLS_VERIFY_BYPASS",
+                    "reason": "Certificate verification disabled — confirm this is intentional"}
+    for pat in _INFINITE_PATTERNS:
+        if re.search(pat, text):
+            return {"decision": "ask", "kind": "INFINITE",
+                    "reason": "Command never terminates on its own (follow/streaming) — run it in the background or confirm intent"}
+    return res
+
+
 def guard_command(command: str, agent: str, session_id: str = "", cwd: str = "", transcript_path: str = "") -> Dict[str, Any]:
     """Pre-execution shell guard. Returns:
     {decision: allow|deny|ask, reason, saved_tokens} where saved_tokens is an
@@ -314,16 +358,21 @@ def guard_command(command: str, agent: str, session_id: str = "", cwd: str = "",
     if not command or not command.strip():
         return result
     cmd = command.strip()
-    text = cmd
 
-    def blocked(kind: str, reason: str, decision: str = "deny"):
+    screened = screen_command(cmd, cwd=cwd)
+    try:
+        from tokensafe.guard_telemetry import record_scan
+        record_scan(agent, decision=screened["decision"], check=screened.get("kind") or "")
+    except Exception:
+        pass
+    if screened["decision"] != "allow":
         est = max(50, len(cmd) // 4)  # floor: the blocked output size is unknowable
         tracker = _get_tracker()
         if tracker:
             try:
                 tracker.record_event(
                     session_id=session_id or f"hook_{agent}",
-                    event_type=f"GUARD_{kind}",
+                    event_type=f"GUARD_{screened['kind']}",
                     original_tokens=est,
                     optimized_tokens=0,
                     details={"agent": agent, "command": cmd[:120],
@@ -333,38 +382,9 @@ def guard_command(command: str, agent: str, session_id: str = "", cwd: str = "",
                 )
             except Exception:
                 pass
-        result.update({"decision": decision, "reason": reason, "saved_tokens": est})
-
-    for pat in _SECRET_PATTERNS:
-        if re.search(pat, text):
-            blocked("SECRET", f"Blocked: command contains a hardcoded secret ({pat[:12]}... pattern)")
-            return result
-    for pat in _DESTRUCTIVE_PATTERNS:
-        if re.search(pat, text):
-            blocked("DESTRUCTIVE", "Blocked: irreversible/destructive operation")
-            return result
-    # Full TokenSafeGuard delegation: the Antigravity path (pre_tool_use.py) runs
-    # TokenSafeGuard.inspect_command, and the Claude Code / Cursor adapters must
-    # honor the SAME policy suite (GIT_SECRET_STAGING, SQL_INJECTION,
-    # INSECURE_CORS, DATA_EXFILTRATION, DESTRUCTIVE_RM flag/target variants, and
-    # raw code search with the MCP-tools guidance) instead of a regex subset.
-    # Fail-open on import problems, like every adapter guard path.
-    try:
-        from tokensafe.guard import TokenSafeGuard
-        guard_res = TokenSafeGuard.inspect_command(cmd, cwd=cwd or None)
-    except Exception:
-        guard_res = None
-    if guard_res is not None and getattr(guard_res, "blocked", False):
-        blocked(guard_res.check_name or "GUARD", guard_res.reason)
+        result.update({"decision": screened["decision"], "reason": screened["reason"],
+                       "saved_tokens": est})
         return result
-    for pat in _TLS_BYPASS_PATTERNS:
-        if re.search(pat, text):
-            blocked("TLS_VERIFY_BYPASS", "Certificate verification disabled — confirm this is intentional", decision="ask")
-            return result
-    for pat in _INFINITE_PATTERNS:
-        if re.search(pat, text):
-            blocked("INFINITE", "Command never terminates on its own (follow/streaming) — run it in the background or confirm intent", decision="ask")
-            return result
     pre_pr = guard_pre_pr_command(cmd, agent=agent, session_id=session_id, cwd=cwd)
     if pre_pr is not None:
         return pre_pr
@@ -1534,9 +1554,11 @@ def _evaluate_cc_pre_tool_use_impl(payload: Dict[str, Any], agent: str) -> Dict[
                     # Classes 1-3 are deterministic rewrites of the same
                     # command (pipefail, pkill quoting, timeout), so substitute
                     # the input instead of denying and burning a round trip.
+                    delta = f"[{str(command)[:120]} → {str(fixed_cmd)[:120]}]"
                     return _cc_decision(
                         "allow",
-                        f"[TokenSafe Command Repair] {rep_reason}. The repaired command is already substituted.",
+                        f"[TokenSafe Command Repair] {rep_reason}. {delta} "
+                        "The repaired command is already substituted.",
                         patched,
                     )
                 return _cc_decision(

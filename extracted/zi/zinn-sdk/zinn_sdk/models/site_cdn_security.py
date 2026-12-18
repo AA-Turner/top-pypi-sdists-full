@@ -62,16 +62,15 @@ class SiteCdnSecurity:
         unreadable (list[str] | Unset): Fields the CDN account's credential could not read, so their values here are
             defaults, not the zone's state. A client renders each listed control disabled and says it could not be read; the
             other fields are real. Empty when everything was read.
-        flood_hold_until (datetime.datetime | None | Unset): s1014 L04. While the flood guard holds this site's zone in
-            Under Attack, the earliest it may lift it (the hold restarts on every pass that still sees the flood); `null`
-            when it holds nothing. Meanwhile `security_level` reads `under_attack` (the level in force, whatever the zone
-            setting underneath says) and cannot be lowered (`409`) — a client renders the reason instead of the level
-            control.
-        under_attack_until (datetime.datetime | None | Unset): P6e-016. When the customer's TIMED Under Attack ends and
-            the zone goes back to `under_attack_restore_level` by itself; `null` when no timer runs (never set, set "until I
-            turn it off", or the zone is not under attack).
-        under_attack_restore_level (str | Unset): P6e-016. The level a timed Under Attack gives back (the level the zone
-            had before); empty when no timer runs.
+        flood_hold_until (datetime.datetime | None | Unset): While the flood guard holds this site's zone in Under
+            Attack, the earliest it may lift it (the hold restarts on every pass that still sees the flood); `null` when it
+            holds nothing. Meanwhile `security_level` reads `under_attack` (the level in force, whatever the zone setting
+            underneath says) and cannot be lowered (`409`) — a client renders the reason instead of the level control.
+        under_attack_until (datetime.datetime | None | Unset): When the customer's TIMED Under Attack ends and the zone
+            goes back to `under_attack_restore_level` by itself; `null` when no timer runs (never set, set "until I turn it
+            off", or the zone is not under attack).
+        under_attack_restore_level (str | Unset): The level a timed Under Attack gives back (the level the zone had
+            before); empty when no timer runs.
     """
 
     site_id: UUID

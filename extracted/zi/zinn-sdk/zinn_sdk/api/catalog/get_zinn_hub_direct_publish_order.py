@@ -73,7 +73,7 @@ def sync_detailed(
 ) -> Response[Error | ZinnHubDirectPublishOrder]:
     """The state and live URL of a Zinn Hub® direct-publish order.
 
-     `live_url` is set once the vendor has published and our link check passed (`state=live`). Same
+     `Live_url` is set once the vendor has published and our link check passed (`state=live`). Same
     `X-Partner-Key` as the order post.
 
     Args:
@@ -108,7 +108,7 @@ def sync(
 ) -> Error | ZinnHubDirectPublishOrder | None:
     """The state and live URL of a Zinn Hub® direct-publish order.
 
-     `live_url` is set once the vendor has published and our link check passed (`state=live`). Same
+     `Live_url` is set once the vendor has published and our link check passed (`state=live`). Same
     `X-Partner-Key` as the order post.
 
     Args:
@@ -138,7 +138,7 @@ async def asyncio_detailed(
 ) -> Response[Error | ZinnHubDirectPublishOrder]:
     """The state and live URL of a Zinn Hub® direct-publish order.
 
-     `live_url` is set once the vendor has published and our link check passed (`state=live`). Same
+     `Live_url` is set once the vendor has published and our link check passed (`state=live`). Same
     `X-Partner-Key` as the order post.
 
     Args:
@@ -171,7 +171,7 @@ async def asyncio(
 ) -> Error | ZinnHubDirectPublishOrder | None:
     """The state and live URL of a Zinn Hub® direct-publish order.
 
-     `live_url` is set once the vendor has published and our link check passed (`state=live`). Same
+     `Live_url` is set once the vendor has published and our link check passed (`state=live`). Same
     `X-Partner-Key` as the order post.
 
     Args:

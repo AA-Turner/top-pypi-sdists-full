@@ -96,9 +96,9 @@ def sync_detailed(
     `wp config shuffle-salts`, which signs every user out; pingbacks off via the `default_pingback_flag`
     and `default_ping_status` options), then **confirms it by re-reading the site**, and audit-logs
     `wordpress.hardening.<check>`. The firewall measures (`xmlrpc_blocked`, `author_scans_blocked`,
-    `bot_protection`, `info_files_blocked`) switch a rule set on the site's firewall row instead
-    (P3-070). `force_ssl_admin` is refused while the site address is not HTTPS (it would lock the admin
-    out). The response is the whole checklist as re-read.
+    `bot_protection`, `info_files_blocked`) switch a rule set on the site's firewall row instead.
+    `force_ssl_admin` is refused while the site address is not HTTPS (it would lock the admin out). The
+    response is the whole checklist as re-read.
 
     ⛔ **Fleet only** — refused where `wp_maintenance` is `false`. Requires `sites.view` and
     `sites.panel_access`.
@@ -140,9 +140,9 @@ def sync(
     `wp config shuffle-salts`, which signs every user out; pingbacks off via the `default_pingback_flag`
     and `default_ping_status` options), then **confirms it by re-reading the site**, and audit-logs
     `wordpress.hardening.<check>`. The firewall measures (`xmlrpc_blocked`, `author_scans_blocked`,
-    `bot_protection`, `info_files_blocked`) switch a rule set on the site's firewall row instead
-    (P3-070). `force_ssl_admin` is refused while the site address is not HTTPS (it would lock the admin
-    out). The response is the whole checklist as re-read.
+    `bot_protection`, `info_files_blocked`) switch a rule set on the site's firewall row instead.
+    `force_ssl_admin` is refused while the site address is not HTTPS (it would lock the admin out). The
+    response is the whole checklist as re-read.
 
     ⛔ **Fleet only** — refused where `wp_maintenance` is `false`. Requires `sites.view` and
     `sites.panel_access`.
@@ -179,9 +179,9 @@ async def asyncio_detailed(
     `wp config shuffle-salts`, which signs every user out; pingbacks off via the `default_pingback_flag`
     and `default_ping_status` options), then **confirms it by re-reading the site**, and audit-logs
     `wordpress.hardening.<check>`. The firewall measures (`xmlrpc_blocked`, `author_scans_blocked`,
-    `bot_protection`, `info_files_blocked`) switch a rule set on the site's firewall row instead
-    (P3-070). `force_ssl_admin` is refused while the site address is not HTTPS (it would lock the admin
-    out). The response is the whole checklist as re-read.
+    `bot_protection`, `info_files_blocked`) switch a rule set on the site's firewall row instead.
+    `force_ssl_admin` is refused while the site address is not HTTPS (it would lock the admin out). The
+    response is the whole checklist as re-read.
 
     ⛔ **Fleet only** — refused where `wp_maintenance` is `false`. Requires `sites.view` and
     `sites.panel_access`.
@@ -221,9 +221,9 @@ async def asyncio(
     `wp config shuffle-salts`, which signs every user out; pingbacks off via the `default_pingback_flag`
     and `default_ping_status` options), then **confirms it by re-reading the site**, and audit-logs
     `wordpress.hardening.<check>`. The firewall measures (`xmlrpc_blocked`, `author_scans_blocked`,
-    `bot_protection`, `info_files_blocked`) switch a rule set on the site's firewall row instead
-    (P3-070). `force_ssl_admin` is refused while the site address is not HTTPS (it would lock the admin
-    out). The response is the whole checklist as re-read.
+    `bot_protection`, `info_files_blocked`) switch a rule set on the site's firewall row instead.
+    `force_ssl_admin` is refused while the site address is not HTTPS (it would lock the admin out). The
+    response is the whole checklist as re-read.
 
     ⛔ **Fleet only** — refused where `wp_maintenance` is `false`. Requires `sites.view` and
     `sites.panel_access`.

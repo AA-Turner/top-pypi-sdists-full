@@ -18,7 +18,7 @@ T = TypeVar("T", bound="SeoAutopilotBrandIntakeInput")
 
 @_attrs_define
 class SeoAutopilotBrandIntakeInput:
-    """DAY-1160. Any subset; an empty value clears the field.
+    """Any subset; an empty value clears the field.
 
     Attributes:
         contact_first_name (str | Unset):

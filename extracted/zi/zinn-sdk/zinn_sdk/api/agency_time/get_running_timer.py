@@ -62,8 +62,7 @@ def sync_detailed(
     """Your running timer.
 
      The caller's own running timer, or `timer: null`. A person has at most one running timer per
-    organisation (ANS-120). `elapsed_seconds` is computed by the server so every device shows the same
-    clock.
+    organisation. `elapsed_seconds` is computed by the server so every device shows the same clock.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -89,8 +88,7 @@ def sync(
     """Your running timer.
 
      The caller's own running timer, or `timer: null`. A person has at most one running timer per
-    organisation (ANS-120). `elapsed_seconds` is computed by the server so every device shows the same
-    clock.
+    organisation. `elapsed_seconds` is computed by the server so every device shows the same clock.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -112,8 +110,7 @@ async def asyncio_detailed(
     """Your running timer.
 
      The caller's own running timer, or `timer: null`. A person has at most one running timer per
-    organisation (ANS-120). `elapsed_seconds` is computed by the server so every device shows the same
-    clock.
+    organisation. `elapsed_seconds` is computed by the server so every device shows the same clock.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -137,8 +134,7 @@ async def asyncio(
     """Your running timer.
 
      The caller's own running timer, or `timer: null`. A person has at most one running timer per
-    organisation (ANS-120). `elapsed_seconds` is computed by the server so every device shows the same
-    clock.
+    organisation. `elapsed_seconds` is computed by the server so every device shows the same clock.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

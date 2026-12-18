@@ -1,6 +1,7 @@
 //! Calculation-name import from immutable workbook XML.
 //! Scoped and unscoped scans deliberately preserve distinct reader compatibility.
 //! Import policy is fixed before dependency or grounding caches are populated.
+use crate::backends::defined_names::{EXCEL_MAX_COLS, EXCEL_MAX_ROWS};
 use crate::traits::{DefinedName, DefinedNameDefinition, DefinedNameScope};
 use crate::xlsx::ingest::name_references;
 use crate::xlsx::metadata::names::NameParsing;
@@ -10,13 +11,9 @@ use formualizer_eval::engine::named_range::{NameScope, NamedDefinition};
 use formualizer_eval::engine::{CancelToken, Engine};
 use formualizer_eval::reference::{CellRef, Coord};
 use formualizer_parse::parser::{ASTNode, ReferenceType};
-use quick_xml::{
-    Reader as XmlReader,
-    events::{BytesRef, BytesStart, Event},
-};
+use quick_xml::{Reader as XmlReader, events::Event};
 use std::{
     collections::{HashMap, HashSet},
-    io::BufRead,
     sync::{Arc, OnceLock},
 };
 
@@ -70,6 +67,7 @@ struct CalculationNameCandidates {
 #[derive(Default)]
 struct CalculationNameIndex {
     names: HashMap<(Option<usize>, String), CalculationNameCandidates>,
+    definition_counts: HashMap<(Option<usize>, String), usize>,
     sheets: HashMap<String, usize>,
 }
 
@@ -107,8 +105,6 @@ pub(in crate::xlsx) struct CalculationNames {
     cancel: Option<CancelToken>,
 }
 impl CalculationNames {
-    const EXCEL_MAX_ROWS: u32 = 1_048_576;
-    const EXCEL_MAX_COLS: u32 = 16_384;
     pub(in crate::xlsx) fn new(
         bytes: &[u8],
         sheets: &[package::Sheet],
@@ -172,6 +168,9 @@ impl CalculationNames {
     pub(in crate::xlsx) fn raw_calculation_names(&self) -> &Vec<(String, String, Option<usize>)> {
         &self.raw
     }
+    pub(in crate::xlsx) fn declared_sheet_names(&self) -> &[String] {
+        &self.sheet_names
+    }
     pub(in crate::xlsx) fn has_calculation_name(&self, name: &str, sheet: usize) -> bool {
         self.calculation_name_index(name, Some(sheet)).is_some()
     }
@@ -184,10 +183,10 @@ impl CalculationNames {
             let parsed: Vec<_> = self
                 .raw
                 .iter()
-                .filter_map(|(n, f, s)| Self::convert_defined_name(n, f, *s, sheets))
+                .filter_map(|(n, f, s)| NameParsing::convert_defined_name(n, f, *s, sheets))
                 .collect();
             if parsed.is_empty() {
-                Self::fallback_defined_names(&self.calamine_defined_names, sheets)
+                NameParsing::fallback_defined_names(&self.calamine_defined_names, sheets)
             } else {
                 parsed
             }
@@ -220,10 +219,10 @@ impl CalculationNames {
                 Ok(Event::Start(ref e))
                     if (!scoped || inside) && e.local_name().as_ref() == b"definedName" =>
                 {
-                    let name = Self::decode_attr(&xml, e, b"name");
+                    let name = NameParsing::decode_attr(&xml, e, b"name");
                     let local = scoped
                         .then(|| {
-                            Self::decode_attr(&xml, e, b"localSheetId")
+                            NameParsing::decode_attr(&xml, e, b"localSheetId")
                                 .and_then(|v| v.parse::<usize>().ok())
                         })
                         .flatten();
@@ -236,7 +235,7 @@ impl CalculationNames {
                                 Err(_) => return Vec::new(),
                             },
                             Ok(Event::GeneralRef(e)) => {
-                                if Self::append_xml_entity(&e, &mut value).is_err() {
+                                if NameParsing::append_xml_entity(&e, &mut value).is_err() {
                                     return Vec::new();
                                 }
                             }
@@ -294,13 +293,35 @@ impl CalculationNames {
             .flatten()
     }
 
+    /// Rejects references to inert sheets (such as chartsheets). A reference
+    /// without a sheet uses the scope's sheet if the name has one; for a
+    /// workbook-scoped name it is left to normal grounding.
+    fn avoids_inert_sheet_refs(&self, ast: &ASTNode, scope: Option<usize>) -> bool {
+        use formualizer_parse::parser::RefView;
+        let base = scope.and_then(|id| self.sheet_names.get(id).map(String::as_str));
+        let mut kept = true;
+        ast.visit_refs(|r| match r {
+            RefView::Cell { sheet, .. } | RefView::Range { sheet, .. } => {
+                if let Some(sheet) = sheet.or(base)
+                    && self.is_inert_sheet(sheet)
+                {
+                    kept = false;
+                }
+            }
+            _ => {}
+        });
+        kept
+    }
+
+    fn definition_count(&self, name: &str, scope: Option<usize>) -> usize {
+        self.calculation_name_index_map()
+            .definition_counts
+            .get(&(scope, name.to_lowercase()))
+            .copied()
+            .unwrap_or(0)
+    }
+
     fn grounded_name_ast(&self, name: &str, text: &str, scope: Option<usize>) -> Option<ASTNode> {
-        if self
-            .refused_external_names
-            .contains(&name.to_ascii_lowercase())
-        {
-            return formualizer_parse::parser::parse("=#REF!").ok();
-        }
         use formualizer_parse::parser::ASTNodeType as N;
         if Self::cancellation_checkpoint(self.cancel.as_ref()).is_err() {
             return None;
@@ -309,6 +330,25 @@ impl CalculationNames {
         if scope.is_some_and(|id| id >= sheets.len()) {
             return None;
         }
+        let masked = self
+            .refused_external_names
+            .contains(&name.to_ascii_lowercase());
+        let mask = || formualizer_parse::parser::parse("=#REF!").ok();
+        let parsed = formualizer_parse::parser::parse(format!(
+            "={}",
+            text.trim().strip_prefix('=').unwrap_or(text.trim())
+        ))
+        .ok();
+        if masked
+            && !parsed.as_ref().is_some_and(|ast| {
+                crate::cached_external_links::absolute_local_leaf(text, Some(ast))
+                    && self.avoids_inert_sheet_refs(ast, scope)
+                    && self.definition_count(name, scope) == 1
+            })
+        {
+            return mask();
+        }
+        let mut ast = parsed?;
         let external = |raw: &str| self.external_admitted(raw);
         struct Grounding<'a> {
             base: Option<&'a String>,
@@ -401,9 +441,9 @@ impl CalculationNames {
                             }
                             (self.allow_relative || (*row_abs && *col_abs))
                                 && *row > 0
-                                && *row <= CalculationNames::EXCEL_MAX_ROWS
+                                && *row <= EXCEL_MAX_ROWS
                                 && *col > 0
-                                && *col <= CalculationNames::EXCEL_MAX_COLS
+                                && *col <= EXCEL_MAX_COLS
                                 && sheet
                                     .as_ref()
                                     .map_or(self.allow_relative && (!*row_abs || !*col_abs), |s| {
@@ -430,13 +470,13 @@ impl CalculationNames {
                                 (self.allow_relative || (*start_row_abs && *end_row_abs))
                                     && s > 0
                                     && s <= e
-                                    && e <= CalculationNames::EXCEL_MAX_ROWS
+                                    && e <= EXCEL_MAX_ROWS
                             }) || (start_row.is_none() && end_row.is_none());
                             let cols_ok = cols.is_some_and(|(s, e)| {
                                 (self.allow_relative || (*start_col_abs && *end_col_abs))
                                     && s > 0
                                     && s <= e
-                                    && e <= CalculationNames::EXCEL_MAX_COLS
+                                    && e <= EXCEL_MAX_COLS
                             }) || (start_col.is_none() && end_col.is_none());
                             rows_ok
                                 && cols_ok
@@ -554,11 +594,6 @@ impl CalculationNames {
                 }
             }
         }
-        let mut ast = formualizer_parse::parser::parse(format!(
-            "={}",
-            text.trim().strip_prefix('=').unwrap_or(text.trim())
-        ))
-        .ok()?;
         let mut reads_linked_range = false;
         ast.visit_refs(|r| {
             if let formualizer_parse::parser::RefView::NamedRange { name } = r {
@@ -593,7 +628,12 @@ impl CalculationNames {
             known_lambda: &known_lambda,
             allow_relative: !legacy,
         };
-        (!reads_linked_range && grounding.ground(&mut ast, &[])).then_some(ast)
+        let grounded = (!reads_linked_range && grounding.ground(&mut ast, &[])).then_some(ast);
+        if masked {
+            grounded.or_else(mask)
+        } else {
+            grounded
+        }
     }
 
     pub(in crate::xlsx) fn unimported_document_names(&self) -> Vec<String> {
@@ -701,6 +741,10 @@ impl CalculationNames {
                 if Self::cancellation_checkpoint(self.cancel.as_ref()).is_err() {
                     return index;
                 }
+                *index
+                    .definition_counts
+                    .entry((*scope, name.to_lowercase()))
+                    .or_insert(0) += 1;
                 let ascii = index
                     .names
                     .entry((*scope, name.to_ascii_lowercase()))
@@ -976,37 +1020,6 @@ impl CalculationNames {
         Ok(order)
     }
 
-    fn convert_defined_name(
-        name: &str,
-        raw_formula: &str,
-        local_sheet_id: Option<usize>,
-        sheet_names: &[String],
-    ) -> Option<DefinedName> {
-        NameParsing::convert_defined_name(name, raw_formula, local_sheet_id, sheet_names)
-    }
-
-    fn decode_attr<R: BufRead>(
-        reader: &XmlReader<R>,
-        start: &BytesStart<'_>,
-        key: &[u8],
-    ) -> Option<String> {
-        NameParsing::decode_attr(reader, start, key)
-    }
-
-    fn append_xml_entity(
-        entity: &BytesRef<'_>,
-        buffer: &mut String,
-    ) -> Result<(), quick_xml::Error> {
-        NameParsing::append_xml_entity(entity, buffer)
-    }
-
-    fn fallback_defined_names(
-        calamine_defined_names: &[(String, String)],
-        sheet_names: &[String],
-    ) -> Vec<DefinedName> {
-        NameParsing::fallback_defined_names(calamine_defined_names, sheet_names)
-    }
-
     fn cancellation_checkpoint(
         cancel: Option<&CancelToken>,
     ) -> Result<(), crate::xlsx::types::XlsxReadError> {
@@ -1085,7 +1098,7 @@ impl CalculationNames {
                     .filter(|i| !relative.contains(i))
                     .filter_map(|i| {
                         let (name, text, scope) = &self.raw_calculation_names()[i];
-                        Self::convert_defined_name(name, text, *scope, &scope_names)
+                        NameParsing::convert_defined_name(name, text, *scope, &scope_names)
                     })
                     .collect()
             };
@@ -1194,7 +1207,7 @@ impl CalculationNames {
             let (name, text, local) = &self.raw_calculation_names()[index];
             Self::cancellation_checkpoint(cancel.as_ref())?;
             if !relative.contains(&index)
-                && Self::convert_defined_name(name, text, *local, &scope_names).is_some()
+                && NameParsing::convert_defined_name(name, text, *local, &scope_names).is_some()
             {
                 continue;
             }
@@ -1269,5 +1282,85 @@ impl CalculationNames {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use formualizer_parse::parser::ASTNodeType;
+
+    fn test_sheets() -> Vec<package::Sheet> {
+        vec![package::Sheet {
+            name: "Assumptions".to_owned(),
+            part: "xl/worksheets/sheet1.xml".to_owned(),
+            inert: false,
+            kind: "worksheet",
+            sheet_id: 1,
+            tables: Default::default(),
+        }]
+    }
+
+    fn is_ref_ast(ast: &ASTNode) -> bool {
+        matches!(
+            &ast.node_type,
+            ASTNodeType::Literal(LiteralValue::Error(e)) if e.kind == ExcelErrorKind::Ref
+        )
+    }
+
+    #[test]
+    fn grounded_name_ast_keeps_mask_for_duplicate_local_leaves_and_unmasks_unique_leaf() {
+        let sheets = test_sheets();
+
+        // Duplicate workbook-scoped absolute local leaves stay masked as #REF!.
+        let dup_xml = concat!(
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
+            "<definedNames>",
+            "<definedName name=\"CurrentCase\">Assumptions!$E$1+0</definedName>",
+            "<definedName name=\"currentcase\">Assumptions!$A$1+0</definedName>",
+            "</definedNames>",
+            "</workbook>",
+        );
+        let mut dup = CalculationNames::new(
+            dup_xml.as_bytes(),
+            &sheets,
+            None,
+            NameImportPolicy::COMPATIBLE_REFERENCED,
+        );
+        dup.refused_external_names.insert("currentcase".to_owned());
+        let first = dup
+            .grounded_name_ast("CurrentCase", "Assumptions!$E$1+0", None)
+            .expect("masked duplicate returns #REF!");
+        let second = dup
+            .grounded_name_ast("currentcase", "Assumptions!$A$1+0", None)
+            .expect("masked duplicate returns #REF!");
+        assert!(is_ref_ast(&first), "expected #REF!, got {first:?}");
+        assert!(is_ref_ast(&second), "expected #REF!, got {second:?}");
+
+        // Control: a single workbook-scoped absolute local leaf grounds as itself.
+        let single_xml = concat!(
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
+            "<definedNames>",
+            "<definedName name=\"CurrentCase\">Assumptions!$E$1+0</definedName>",
+            "</definedNames>",
+            "</workbook>",
+        );
+        let mut single = CalculationNames::new(
+            single_xml.as_bytes(),
+            &sheets,
+            None,
+            NameImportPolicy::COMPATIBLE_REFERENCED,
+        );
+        single
+            .refused_external_names
+            .insert("currentcase".to_owned());
+        let grounded = single
+            .grounded_name_ast("CurrentCase", "Assumptions!$E$1+0", None)
+            .expect("unique leaf grounds as itself");
+        assert!(!is_ref_ast(&grounded), "unexpected mask: {grounded:?}");
+        assert_eq!(
+            grounded,
+            formualizer_parse::parser::parse("=Assumptions!$E$1+0").unwrap()
+        );
     }
 }

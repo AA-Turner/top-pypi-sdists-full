@@ -21,13 +21,14 @@ class SmsMarketingCampaignReport:
         recipients (int):
         queued (int):
         sent (int):
-        skipped (int): Opted out
+        skipped (int): Opted out, no SMS consent, no number or a country not open since the list was snapshotted.
         failed (int):
         opted_out (int): Recipients who replied STOP after this campaign started.
         parts (int):
         spent_usd_micros (int):
         delivered (int): Sent messages the carrier confirmed delivered (Telnyx delivery receipt).
-        undelivered (int): Sent messages the carrier or handset refused. The vendor charged for the attempt
+        undelivered (int): Sent messages the carrier or handset refused. The vendor charged for the attempt, so they are
+            not refunded.
         unconfirmed (int): Sent messages the carrier gave no final answer for. `sent` minus these three is still
             awaiting a receipt.
     """

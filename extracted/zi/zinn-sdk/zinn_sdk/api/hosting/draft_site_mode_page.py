@@ -94,12 +94,12 @@ def sync_detailed(
 ) -> Response[DraftSiteModePageResponse200 | Error | SiteModeDraftRefusal]:
     """Build with Zinn® drafts the coming-soon or maintenance page.
 
-     P3-139 (b), owner answer A066. Drafts the headline, the message and a design from the house template
-    set to suit the site's niche, in the asked language. Metered on the Build with Zinn® surface (own
-    key, else allowance and credits), so the run appears in the usage history. Nothing is applied: the
-    customer saves the draft with `PUT /v1/sites/{siteId}/site-mode`. `402` on a trial (convert message,
-    nothing spent); `422` when the meter refuses or the provider fails (authored sentence in `detail`).
-    Requires `sites.view` and `sites.panel_access`.
+     Drafts the headline, the message and a design from the house template set to suit the site's niche,
+    in the asked language. Metered on the Build with Zinn® surface (own key, else allowance and
+    credits), so the run appears in the usage history. Nothing is applied: the customer saves the draft
+    with `PUT /v1/sites/{siteId}/site-mode`. `402` on a trial (convert message, nothing spent); `422`
+    when the meter refuses or the provider fails (authored sentence in `detail`). Requires `sites.view`
+    and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -134,12 +134,12 @@ def sync(
 ) -> DraftSiteModePageResponse200 | Error | SiteModeDraftRefusal | None:
     """Build with Zinn® drafts the coming-soon or maintenance page.
 
-     P3-139 (b), owner answer A066. Drafts the headline, the message and a design from the house template
-    set to suit the site's niche, in the asked language. Metered on the Build with Zinn® surface (own
-    key, else allowance and credits), so the run appears in the usage history. Nothing is applied: the
-    customer saves the draft with `PUT /v1/sites/{siteId}/site-mode`. `402` on a trial (convert message,
-    nothing spent); `422` when the meter refuses or the provider fails (authored sentence in `detail`).
-    Requires `sites.view` and `sites.panel_access`.
+     Drafts the headline, the message and a design from the house template set to suit the site's niche,
+    in the asked language. Metered on the Build with Zinn® surface (own key, else allowance and
+    credits), so the run appears in the usage history. Nothing is applied: the customer saves the draft
+    with `PUT /v1/sites/{siteId}/site-mode`. `402` on a trial (convert message, nothing spent); `422`
+    when the meter refuses or the provider fails (authored sentence in `detail`). Requires `sites.view`
+    and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -169,12 +169,12 @@ async def asyncio_detailed(
 ) -> Response[DraftSiteModePageResponse200 | Error | SiteModeDraftRefusal]:
     """Build with Zinn® drafts the coming-soon or maintenance page.
 
-     P3-139 (b), owner answer A066. Drafts the headline, the message and a design from the house template
-    set to suit the site's niche, in the asked language. Metered on the Build with Zinn® surface (own
-    key, else allowance and credits), so the run appears in the usage history. Nothing is applied: the
-    customer saves the draft with `PUT /v1/sites/{siteId}/site-mode`. `402` on a trial (convert message,
-    nothing spent); `422` when the meter refuses or the provider fails (authored sentence in `detail`).
-    Requires `sites.view` and `sites.panel_access`.
+     Drafts the headline, the message and a design from the house template set to suit the site's niche,
+    in the asked language. Metered on the Build with Zinn® surface (own key, else allowance and
+    credits), so the run appears in the usage history. Nothing is applied: the customer saves the draft
+    with `PUT /v1/sites/{siteId}/site-mode`. `402` on a trial (convert message, nothing spent); `422`
+    when the meter refuses or the provider fails (authored sentence in `detail`). Requires `sites.view`
+    and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -207,12 +207,12 @@ async def asyncio(
 ) -> DraftSiteModePageResponse200 | Error | SiteModeDraftRefusal | None:
     """Build with Zinn® drafts the coming-soon or maintenance page.
 
-     P3-139 (b), owner answer A066. Drafts the headline, the message and a design from the house template
-    set to suit the site's niche, in the asked language. Metered on the Build with Zinn® surface (own
-    key, else allowance and credits), so the run appears in the usage history. Nothing is applied: the
-    customer saves the draft with `PUT /v1/sites/{siteId}/site-mode`. `402` on a trial (convert message,
-    nothing spent); `422` when the meter refuses or the provider fails (authored sentence in `detail`).
-    Requires `sites.view` and `sites.panel_access`.
+     Drafts the headline, the message and a design from the house template set to suit the site's niche,
+    in the asked language. Metered on the Build with Zinn® surface (own key, else allowance and
+    credits), so the run appears in the usage history. Nothing is applied: the customer saves the draft
+    with `PUT /v1/sites/{siteId}/site-mode`. `402` on a trial (convert message, nothing spent); `422`
+    when the meter refuses or the provider fails (authored sentence in `detail`). Requires `sites.view`
+    and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

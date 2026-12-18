@@ -5,6 +5,7 @@
 //! tested in isolation and re-used by other dispatch paths in the
 //! future without dragging the full `run_cargo_front_door` body along.
 
+use crate::core::{CommandTargetEnvExt as _, EnvFamily, TargetEnvKey};
 use crate::core::{SoldrError, SoldrPaths};
 use crate::linker;
 
@@ -44,8 +45,11 @@ pub(super) fn should_inject_windows_target(args: &[String], dylint_requested: bo
     should_inject_windows_target_inner(
         args,
         dylint_requested,
-        std::env::var_os("CARGO_BUILD_TARGET").is_some(),
-        std::env::var("DYLINT_BUILDING_LIBRARIES").as_deref() == Ok("1"),
+        crate::core::EnvKey::CargoBuildTarget.get_os().is_some(),
+        crate::core::EnvKey::DylintBuildingLibraries
+            .var()
+            .as_deref()
+            == Ok("1"),
     )
 }
 
@@ -73,7 +77,8 @@ pub(super) fn known_cargo_build_target(
     args: &[String],
     defaulted_target: Option<&str>,
 ) -> Option<String> {
-    let env_target = std::env::var_os("CARGO_BUILD_TARGET")
+    let env_target = crate::core::EnvKey::CargoBuildTarget
+        .get_os()
         .and_then(|target| target.to_str().map(str::to_string));
     known_cargo_build_target_inner(args, defaulted_target, env_target.as_deref())
 }
@@ -257,8 +262,8 @@ pub(crate) async fn apply_linker_override_reporting(
     }
     let reported = injection.clone();
     let prefix = linker::cargo_target_env_prefix(&target);
-    let linker_key = format!("CARGO_TARGET_{prefix}_LINKER");
-    let rustflags_key = format!("CARGO_TARGET_{prefix}_RUSTFLAGS");
+    let linker_key = EnvFamily::CargoTargetLinker.with_segment(&prefix);
+    let rustflags_key = EnvFamily::CargoTargetRustflags.with_segment(&prefix);
     // A target-scoped linker/rustflags value is more specific than soldr's
     // convenience linker selection. This matters for cross builds: the
     // workflow may already have installed a target-aware Zig wrapper while
@@ -270,7 +275,7 @@ pub(crate) async fn apply_linker_override_reporting(
     }
     if let Some(rustflags) = injection.rustflags {
         if !linker::effective_command_env_is_non_empty(command, &rustflags_key) {
-            command.env(&rustflags_key, rustflags);
+            command.env_target(&rustflags_key, rustflags);
         }
     }
     Ok(LinkerOutcome::Applied(AppliedLinker {
@@ -287,26 +292,26 @@ pub(crate) async fn apply_linker_override_reporting(
 /// it; a linker the user set still wins, with a warning instead of silence.
 fn set_target_linker(
     command: &mut std::process::Command,
-    linker_key: &str,
+    linker_key: &TargetEnvKey,
     linker_path: &str,
     explicit: bool,
     target: &str,
 ) -> Result<(), SoldrError> {
     let current = command
         .get_envs()
-        .find(|(key, _)| *key == std::ffi::OsStr::new(linker_key))
+        .find(|(key, _)| *key == std::ffi::OsStr::new(linker_key.name()))
         .and_then(|(_, value)| value.map(std::ffi::OsStr::to_os_string))
-        .or_else(|| std::env::var_os(linker_key));
+        .or_else(|| linker_key.get_os());
     let blessed_default = current.as_deref() == Some(std::ffi::OsStr::new("lld-link"));
     if !linker::effective_command_env_is_non_empty(command, linker_key)
         || (explicit && blessed_default)
     {
         let value = crate::linker_shim::linker_value_for_command(command, linker_path)?;
-        command.env(linker_key, value);
+        command.env_target(linker_key, value);
     } else if explicit {
         eprintln!(
             "soldr: warning: SOLDR_LINKER={} ignored for {target}: {linker_key} is already {}",
-            std::env::var(crate::LINKER_ENV_VAR).unwrap_or_default(),
+            crate::core::EnvKey::SoldrLinker.var().unwrap_or_default(),
             current.unwrap_or_default().to_string_lossy()
         );
     }
@@ -345,7 +350,8 @@ fn resolve_active_target_triple(
             return Ok(target.to_owned());
         }
     }
-    let env_target = std::env::var_os("CARGO_BUILD_TARGET")
+    let env_target = crate::core::EnvKey::CargoBuildTarget
+        .get_os()
         .and_then(|target| target.to_str().map(str::to_string));
     if let Some(target) =
         known_cargo_build_target_inner(args, explicit_target, env_target.as_deref())

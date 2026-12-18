@@ -97,8 +97,8 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Rewrite a string throughout a site's WordPress database.
 
-     P3-078: on a WordPress multisite network search and replace is refused with `422` and the refusal
-    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+     On a WordPress multisite network search and replace is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
     database, including inside serialised values, and this platform holds no copy of what was there
@@ -158,8 +158,8 @@ def sync(
 ) -> Any | Error | None:
     """Rewrite a string throughout a site's WordPress database.
 
-     P3-078: on a WordPress multisite network search and replace is refused with `422` and the refusal
-    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+     On a WordPress multisite network search and replace is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
     database, including inside serialised values, and this platform holds no copy of what was there
@@ -214,8 +214,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Rewrite a string throughout a site's WordPress database.
 
-     P3-078: on a WordPress multisite network search and replace is refused with `422` and the refusal
-    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+     On a WordPress multisite network search and replace is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
     database, including inside serialised values, and this platform holds no copy of what was there
@@ -273,8 +273,8 @@ async def asyncio(
 ) -> Any | Error | None:
     """Rewrite a string throughout a site's WordPress database.
 
-     P3-078: on a WordPress multisite network search and replace is refused with `422` and the refusal
-    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+     On a WordPress multisite network search and replace is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
     address; nothing is changed.
     ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
     database, including inside serialised values, and this platform holds no copy of what was there

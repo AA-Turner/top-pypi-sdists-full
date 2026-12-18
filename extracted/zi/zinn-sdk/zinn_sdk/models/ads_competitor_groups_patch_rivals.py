@@ -15,8 +15,8 @@ T = TypeVar("T", bound="AdsCompetitorGroupsPatchRivals")
 
 @_attrs_define
 class AdsCompetitorGroupsPatchRivals:
-    """za-73: add or dismiss competitors found on the account, by name (from `found_rivals`). An unknown name or value
-    refuses the whole request (competitorGroupsInvalid, field `rivals`).
+    """Add or dismiss competitors found on the account, by name (from `found_rivals`). An unknown name or value refuses the
+    whole request (competitorGroupsInvalid, field `rivals`).
 
     """
 

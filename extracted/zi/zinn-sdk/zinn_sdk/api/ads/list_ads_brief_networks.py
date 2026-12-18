@@ -76,9 +76,9 @@ def sync_detailed(
 ) -> Response[Error | ListAdsBriefNetworksResponse200]:
     """The ad networks a brief can launch on now.
 
-     Gated on `ads.view` (za-292). `state` is `ready` (live, Zinn® Ads builds there, and the organisation
-    has an active account on it), `connect` (live and buildable; connect an account first) or
-    `coming_soon`. A network that is not `ready` cannot be ticked.
+     Gated on `ads.view`. `state` is `ready` (live, Zinn® Ads builds there, and the organisation has an
+    active account on it), `connect` (live and buildable; connect an account first) or `coming_soon`. A
+    network that is not `ready` cannot be ticked.
 
     Args:
         org_id (UUID | Unset):
@@ -109,9 +109,9 @@ def sync(
 ) -> Error | ListAdsBriefNetworksResponse200 | None:
     """The ad networks a brief can launch on now.
 
-     Gated on `ads.view` (za-292). `state` is `ready` (live, Zinn® Ads builds there, and the organisation
-    has an active account on it), `connect` (live and buildable; connect an account first) or
-    `coming_soon`. A network that is not `ready` cannot be ticked.
+     Gated on `ads.view`. `state` is `ready` (live, Zinn® Ads builds there, and the organisation has an
+    active account on it), `connect` (live and buildable; connect an account first) or `coming_soon`. A
+    network that is not `ready` cannot be ticked.
 
     Args:
         org_id (UUID | Unset):
@@ -137,9 +137,9 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsBriefNetworksResponse200]:
     """The ad networks a brief can launch on now.
 
-     Gated on `ads.view` (za-292). `state` is `ready` (live, Zinn® Ads builds there, and the organisation
-    has an active account on it), `connect` (live and buildable; connect an account first) or
-    `coming_soon`. A network that is not `ready` cannot be ticked.
+     Gated on `ads.view`. `state` is `ready` (live, Zinn® Ads builds there, and the organisation has an
+    active account on it), `connect` (live and buildable; connect an account first) or `coming_soon`. A
+    network that is not `ready` cannot be ticked.
 
     Args:
         org_id (UUID | Unset):
@@ -168,9 +168,9 @@ async def asyncio(
 ) -> Error | ListAdsBriefNetworksResponse200 | None:
     """The ad networks a brief can launch on now.
 
-     Gated on `ads.view` (za-292). `state` is `ready` (live, Zinn® Ads builds there, and the organisation
-    has an active account on it), `connect` (live and buildable; connect an account first) or
-    `coming_soon`. A network that is not `ready` cannot be ticked.
+     Gated on `ads.view`. `state` is `ready` (live, Zinn® Ads builds there, and the organisation has an
+    active account on it), `connect` (live and buildable; connect an account first) or `coming_soon`. A
+    network that is not `ready` cannot be ticked.
 
     Args:
         org_id (UUID | Unset):

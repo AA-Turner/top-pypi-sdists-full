@@ -92,7 +92,7 @@ def sync_detailed(
     the full `domain`; `context` carries the finding, the page, the anchor, a brief and the A/B
     `variant` the site showed. A service a person delivers (the done-for-you SEO-plugin migration)
     carries the site and its context to the staff task, and is refused with
-    `refusal.seoOffers.notInGoodStanding` when the account is suspended or closed (§2.46).
+    `refusal.seoOffers.notInGoodStanding` when the account is suspended or closed.
 
     Args:
         body (SeoOfferOrderInput):
@@ -130,7 +130,7 @@ def sync(
     the full `domain`; `context` carries the finding, the page, the anchor, a brief and the A/B
     `variant` the site showed. A service a person delivers (the done-for-you SEO-plugin migration)
     carries the site and its context to the staff task, and is refused with
-    `refusal.seoOffers.notInGoodStanding` when the account is suspended or closed (§2.46).
+    `refusal.seoOffers.notInGoodStanding` when the account is suspended or closed.
 
     Args:
         body (SeoOfferOrderInput):
@@ -163,7 +163,7 @@ async def asyncio_detailed(
     the full `domain`; `context` carries the finding, the page, the anchor, a brief and the A/B
     `variant` the site showed. A service a person delivers (the done-for-you SEO-plugin migration)
     carries the site and its context to the staff task, and is refused with
-    `refusal.seoOffers.notInGoodStanding` when the account is suspended or closed (§2.46).
+    `refusal.seoOffers.notInGoodStanding` when the account is suspended or closed.
 
     Args:
         body (SeoOfferOrderInput):
@@ -199,7 +199,7 @@ async def asyncio(
     the full `domain`; `context` carries the finding, the page, the anchor, a brief and the A/B
     `variant` the site showed. A service a person delivers (the done-for-you SEO-plugin migration)
     carries the site and its context to the staff task, and is refused with
-    `refusal.seoOffers.notInGoodStanding` when the account is suspended or closed (§2.46).
+    `refusal.seoOffers.notInGoodStanding` when the account is suspended or closed.
 
     Args:
         body (SeoOfferOrderInput):

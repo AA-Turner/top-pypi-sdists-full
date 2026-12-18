@@ -61,10 +61,9 @@ def sync_detailed(
 ) -> Response[Error | SeoAutopilotTrialOffer]:
     """Whether the organisation may start the AI Visibility Essentials free trial.
 
-     TRIALGAPS (owner 2026-12-13): the 7-day card-free trial of AI Visibility Essentials (never SEO
-    services, never a higher tier). `available` is false while the tier is held from sale; `eligible` is
-    false once the organisation had the trial or already has a paid plan, and `refusal` names why. Reads
-    only.
+     The 7-day card-free trial of AI Visibility Essentials (never SEO services, never a higher tier).
+    `available` is false while the tier is held from sale; `eligible` is false once the organisation had
+    the trial or already has a paid plan, and `refusal` names why. Reads only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -89,10 +88,9 @@ def sync(
 ) -> Error | SeoAutopilotTrialOffer | None:
     """Whether the organisation may start the AI Visibility Essentials free trial.
 
-     TRIALGAPS (owner 2026-12-13): the 7-day card-free trial of AI Visibility Essentials (never SEO
-    services, never a higher tier). `available` is false while the tier is held from sale; `eligible` is
-    false once the organisation had the trial or already has a paid plan, and `refusal` names why. Reads
-    only.
+     The 7-day card-free trial of AI Visibility Essentials (never SEO services, never a higher tier).
+    `available` is false while the tier is held from sale; `eligible` is false once the organisation had
+    the trial or already has a paid plan, and `refusal` names why. Reads only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -113,10 +111,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoAutopilotTrialOffer]:
     """Whether the organisation may start the AI Visibility Essentials free trial.
 
-     TRIALGAPS (owner 2026-12-13): the 7-day card-free trial of AI Visibility Essentials (never SEO
-    services, never a higher tier). `available` is false while the tier is held from sale; `eligible` is
-    false once the organisation had the trial or already has a paid plan, and `refusal` names why. Reads
-    only.
+     The 7-day card-free trial of AI Visibility Essentials (never SEO services, never a higher tier).
+    `available` is false while the tier is held from sale; `eligible` is false once the organisation had
+    the trial or already has a paid plan, and `refusal` names why. Reads only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -139,10 +136,9 @@ async def asyncio(
 ) -> Error | SeoAutopilotTrialOffer | None:
     """Whether the organisation may start the AI Visibility Essentials free trial.
 
-     TRIALGAPS (owner 2026-12-13): the 7-day card-free trial of AI Visibility Essentials (never SEO
-    services, never a higher tier). `available` is false while the tier is held from sale; `eligible` is
-    false once the organisation had the trial or already has a paid plan, and `refusal` names why. Reads
-    only.
+     The 7-day card-free trial of AI Visibility Essentials (never SEO services, never a higher tier).
+    `available` is false while the tier is held from sale; `eligible` is false once the organisation had
+    the trial or already has a paid plan, and `refusal` names why. Reads only.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

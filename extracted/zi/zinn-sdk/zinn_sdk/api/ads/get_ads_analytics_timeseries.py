@@ -163,7 +163,7 @@ def sync_detailed(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsTimeseriesResponse200]:
-    """Zinn® Ads analytics trend per day, week or month (za-280).
+    """Zinn® Ads analytics trend per day, week or month.
 
      Every bucket of the period (zero-filled) with all figures, the comparison period bucket by bucket,
     and spend and value per network for the stacked network share. Gated on `ads.view` over the
@@ -172,7 +172,7 @@ def sync_detailed(
     micros of the reporting `currency`: each account's currency is converted at the CURRENT stored rate,
     named in `fx`; a currency with no rate is left out of the blended figures and listed in
     `unconverted`. Conversions are thousandths; ROAS, CTR and conversion rate are basis points; CPA and
-    CPC are micros; a ratio with no denominator is null (za-280).
+    CPC are micros; a ratio with no denominator is null.
 
     Args:
         org_id (UUID | Unset):
@@ -242,7 +242,7 @@ def sync(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsTimeseriesResponse200 | None:
-    """Zinn® Ads analytics trend per day, week or month (za-280).
+    """Zinn® Ads analytics trend per day, week or month.
 
      Every bucket of the period (zero-filled) with all figures, the comparison period bucket by bucket,
     and spend and value per network for the stacked network share. Gated on `ads.view` over the
@@ -251,7 +251,7 @@ def sync(
     micros of the reporting `currency`: each account's currency is converted at the CURRENT stored rate,
     named in `fx`; a currency with no rate is left out of the blended figures and listed in
     `unconverted`. Conversions are thousandths; ROAS, CTR and conversion rate are basis points; CPA and
-    CPC are micros; a ratio with no denominator is null (za-280).
+    CPC are micros; a ratio with no denominator is null.
 
     Args:
         org_id (UUID | Unset):
@@ -316,7 +316,7 @@ async def asyncio_detailed(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsTimeseriesResponse200]:
-    """Zinn® Ads analytics trend per day, week or month (za-280).
+    """Zinn® Ads analytics trend per day, week or month.
 
      Every bucket of the period (zero-filled) with all figures, the comparison period bucket by bucket,
     and spend and value per network for the stacked network share. Gated on `ads.view` over the
@@ -325,7 +325,7 @@ async def asyncio_detailed(
     micros of the reporting `currency`: each account's currency is converted at the CURRENT stored rate,
     named in `fx`; a currency with no rate is left out of the blended figures and listed in
     `unconverted`. Conversions are thousandths; ROAS, CTR and conversion rate are basis points; CPA and
-    CPC are micros; a ratio with no denominator is null (za-280).
+    CPC are micros; a ratio with no denominator is null.
 
     Args:
         org_id (UUID | Unset):
@@ -393,7 +393,7 @@ async def asyncio(
     client_query: str | Unset = UNSET,
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsTimeseriesResponse200 | None:
-    """Zinn® Ads analytics trend per day, week or month (za-280).
+    """Zinn® Ads analytics trend per day, week or month.
 
      Every bucket of the period (zero-filled) with all figures, the comparison period bucket by bucket,
     and spend and value per network for the stacked network share. Gated on `ads.view` over the
@@ -402,7 +402,7 @@ async def asyncio(
     micros of the reporting `currency`: each account's currency is converted at the CURRENT stored rate,
     named in `fx`; a currency with no rate is left out of the blended figures and listed in
     `unconverted`. Conversions are thousandths; ROAS, CTR and conversion rate are basis points; CPA and
-    CPC are micros; a ratio with no denominator is null (za-280).
+    CPC are micros; a ratio with no denominator is null.
 
     Args:
         org_id (UUID | Unset):

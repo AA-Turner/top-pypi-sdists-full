@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[Error | SendConnectorDiagnosticsResponse200 | SendConnectorDiagnosticsResponse413]:
     """A support report a site owner chose to send — called by any Zinn® WordPress plugin.
 
-     ⚖️ Owner ruling 2026-09-08, asked directly: the plugin shows the customer **exactly what will be
-    sent, redacted, before they press send**. Declared secrets are omitted from the payload entirely
-    rather than blanked, and the preview is the same bytes as the request body.
+     The plugin shows the customer **exactly what will be sent, redacted, before they press send**.
+    Declared secrets are omitted from the payload entirely rather than blanked, and the preview is the
+    same bytes as the request body.
 
     ⛔ **Unauthenticated by design.** The customer most in need of sending a report is the one whose
     credential has just been revoked, so requiring the token would refuse exactly the population the
@@ -120,9 +120,9 @@ def sync(
 ) -> Error | SendConnectorDiagnosticsResponse200 | SendConnectorDiagnosticsResponse413 | None:
     """A support report a site owner chose to send — called by any Zinn® WordPress plugin.
 
-     ⚖️ Owner ruling 2026-09-08, asked directly: the plugin shows the customer **exactly what will be
-    sent, redacted, before they press send**. Declared secrets are omitted from the payload entirely
-    rather than blanked, and the preview is the same bytes as the request body.
+     The plugin shows the customer **exactly what will be sent, redacted, before they press send**.
+    Declared secrets are omitted from the payload entirely rather than blanked, and the preview is the
+    same bytes as the request body.
 
     ⛔ **Unauthenticated by design.** The customer most in need of sending a report is the one whose
     credential has just been revoked, so requiring the token would refuse exactly the population the
@@ -157,9 +157,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SendConnectorDiagnosticsResponse200 | SendConnectorDiagnosticsResponse413]:
     """A support report a site owner chose to send — called by any Zinn® WordPress plugin.
 
-     ⚖️ Owner ruling 2026-09-08, asked directly: the plugin shows the customer **exactly what will be
-    sent, redacted, before they press send**. Declared secrets are omitted from the payload entirely
-    rather than blanked, and the preview is the same bytes as the request body.
+     The plugin shows the customer **exactly what will be sent, redacted, before they press send**.
+    Declared secrets are omitted from the payload entirely rather than blanked, and the preview is the
+    same bytes as the request body.
 
     ⛔ **Unauthenticated by design.** The customer most in need of sending a report is the one whose
     credential has just been revoked, so requiring the token would refuse exactly the population the
@@ -197,9 +197,9 @@ async def asyncio(
 ) -> Error | SendConnectorDiagnosticsResponse200 | SendConnectorDiagnosticsResponse413 | None:
     """A support report a site owner chose to send — called by any Zinn® WordPress plugin.
 
-     ⚖️ Owner ruling 2026-09-08, asked directly: the plugin shows the customer **exactly what will be
-    sent, redacted, before they press send**. Declared secrets are omitted from the payload entirely
-    rather than blanked, and the preview is the same bytes as the request body.
+     The plugin shows the customer **exactly what will be sent, redacted, before they press send**.
+    Declared secrets are omitted from the payload entirely rather than blanked, and the preview is the
+    same bytes as the request body.
 
     ⛔ **Unauthenticated by design.** The customer most in need of sending a report is the one whose
     credential has just been revoked, so requiring the token would refuse exactly the population the

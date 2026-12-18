@@ -195,13 +195,14 @@ class MPTTOptions:
             if value is None:
                 # we have to use __isnull instead of __lt or __gt because __lt = Null is invalid
                 # depending on order, we need to find the first node where code is null or not null
-                value = filter_suffix == "__lt"
-                filter_suffix = "__isnull"
+                q = Q(**{field_name + "__isnull": filter_suffix == "__lt"})
+                equal = Q(**{field_name + "__isnull": True})
+            else:
+                q = Q(**{field_name + filter_suffix: value})
+                equal = Q(**{field_name: value})
 
-            q = Q(**{field_name + filter_suffix: value})
-
-            filters__append(reduce(and_, [Q(**{f: v}) for f, v in fields] + [q]))
-            fields__append((field_name, value))
+            filters__append(reduce(and_, [*fields, q]))
+            fields__append(equal)
         return reduce(or_, filters)
 
     def get_ordered_insertion_target(self, node, parent):
@@ -214,11 +215,9 @@ class MPTTOptions:
         Returns ``None`` if no suitable sibling can be found.
         """
         right_sibling = None
-        # Optimisation - if the parent doesn't have descendants,
-        # the node will always be its last child.
-        if self.order_insertion_by and (
-            parent is None or parent.get_descendant_count() > 0
-        ):
+        # The parent instance's left and right values may be stale (children
+        # added through another instance), so always ask the database.
+        if self.order_insertion_by:
             opts = node._mptt_meta
             order_by = opts.order_insertion_by[:]
             filters = self.insertion_target_filters(node, order_by)
@@ -456,6 +455,16 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         super().__init__(*args, **kwargs)
         self._mptt_meta.update_mptt_cached_fields(self)
 
+    @property
+    def _db_tree_manager(self):
+        """
+        The tree manager bound to the database this instance was loaded from
+        or saved to, so that tree queries don't go to the router's default.
+        """
+        if self._state.db:
+            return self._tree_manager.db_manager(self._state.db)
+        return self._tree_manager
+
     def _mpttfield(self, fieldname):
         translated_fieldname = getattr(self._mptt_meta, fieldname + "_attr")
         return getattr(self, translated_fieldname)
@@ -519,7 +528,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             return
 
         if num_inserted < 0:
-            deleted = range(tree_id + num_inserted, -num_inserted)
+            deleted = range(tree_id + num_inserted, tree_id)
             changes.difference_update(deleted)
         new_changes = {(t + num_inserted if t >= tree_id else t) for t in changes}
         cls._threadlocal.mptt_delayed_tree_changes = new_changes
@@ -541,10 +550,10 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         opts = self._mptt_meta
         if self.is_root_node():
             if not include_self:
-                return self._tree_manager.none()
+                return self._db_tree_manager.none()
             else:
                 # Filter on pk for efficiency.
-                qs = self._tree_manager.filter(pk=self.pk)
+                qs = self._db_tree_manager.filter(pk=self.pk)
         else:
             order_by = opts.left_attr
             if ascending:
@@ -557,7 +566,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 left -= 1
                 right += 1
 
-            qs = self._tree_manager._mptt_filter(
+            qs = self._db_tree_manager._mptt_filter(
                 left__lte=left,
                 right__gte=right,
                 tree_id=self._mpttfield("tree_id"),
@@ -565,7 +574,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
             qs = qs.order_by(order_by)
 
-        if hasattr(self, "_mptt_use_cached_ancestors"):
+        if getattr(self, "_mptt_use_cached_ancestors", False):
             # Called during or after a `recursetree` tag.
             # There should be cached parents up to level 0.
             # So we can use them to avoid doing a query at all.
@@ -578,7 +587,8 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 ancestors.append(p)
                 p = getattr(p, opts.parent_attr)
 
-            ancestors.reverse()
+            if not ascending:
+                ancestors.reverse()
             qs._result_cache = ancestors
 
         return qs
@@ -611,6 +621,8 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         )
 
         manager = self._tree_manager._base_manager or self._tree_manager
+        if self._state.db:
+            manager = manager.db_manager(self._state.db)
         return manager.filter(ancestors | descendants)
 
     @raise_if_unsaved
@@ -628,14 +640,14 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         ``cache_tree_children`` filter, no database query is required.
         """
         if hasattr(self, "_cached_children"):
-            qs = self._tree_manager._mptt_filter(parent=self)
+            qs = self._db_tree_manager._mptt_filter(parent=self)
             qs._result_cache = list(self._cached_children)
             return qs
         else:
             if self.is_leaf_node():
-                return self._tree_manager.none()
+                return self._db_tree_manager.none()
 
-            return self._tree_manager._mptt_filter(parent=self)
+            return self._db_tree_manager._mptt_filter(parent=self)
 
     @raise_if_unsaved
     def get_descendants(self, include_self=False):
@@ -648,9 +660,9 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         """
         if self.is_leaf_node():
             if not include_self:
-                return self._tree_manager.none()
+                return self._db_tree_manager.none()
             else:
-                return self._tree_manager.filter(pk=self.pk)
+                return self._db_tree_manager.filter(pk=self.pk)
 
         opts = self._mptt_meta
         left = getattr(self, opts.left_attr)
@@ -660,7 +672,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             left += 1
             right -= 1
 
-        return self._tree_manager._mptt_filter(
+        return self._db_tree_manager._mptt_filter(
             tree_id=self._mpttfield("tree_id"), left__gte=left, left__lte=right
         )
 
@@ -685,7 +697,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         """
         descendants = self.get_descendants(include_self=include_self)
 
-        return self._tree_manager._mptt_filter(
+        return self._db_tree_manager._mptt_filter(
             descendants, left=(models.F(self._mptt_meta.right_attr) - 1)
         )
 
@@ -695,15 +707,15 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         Returns this model instance's next sibling in the tree, or
         ``None`` if it doesn't have a next sibling.
         """
-        qs = self._tree_manager.filter(*filter_args, **filter_kwargs)
+        qs = self._db_tree_manager.filter(*filter_args, **filter_kwargs)
         if self.is_root_node():
-            qs = self._tree_manager._mptt_filter(
+            qs = self._db_tree_manager._mptt_filter(
                 qs,
                 parent=None,
                 tree_id__gt=self._mpttfield("tree_id"),
             )
         else:
-            qs = self._tree_manager._mptt_filter(
+            qs = self._db_tree_manager._mptt_filter(
                 qs,
                 parent__pk=getattr(self, self._mptt_meta.parent_attr + "_id"),
                 left__gt=self._mpttfield("right"),
@@ -719,16 +731,16 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         ``None`` if it doesn't have a previous sibling.
         """
         opts = self._mptt_meta
-        qs = self._tree_manager.filter(*filter_args, **filter_kwargs)
+        qs = self._db_tree_manager.filter(*filter_args, **filter_kwargs)
         if self.is_root_node():
-            qs = self._tree_manager._mptt_filter(
+            qs = self._db_tree_manager._mptt_filter(
                 qs,
                 parent=None,
                 tree_id__lt=self._mpttfield("tree_id"),
             )
             qs = qs.order_by("-" + opts.tree_id_attr)
         else:
-            qs = self._tree_manager._mptt_filter(
+            qs = self._db_tree_manager._mptt_filter(
                 qs,
                 parent__pk=getattr(self, opts.parent_attr + "_id"),
                 right__lt=self._mpttfield("left"),
@@ -746,7 +758,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         if self.is_root_node() and type(self) is self._tree_manager.tree_model:
             return self
 
-        return self._tree_manager._mptt_filter(
+        return self._db_tree_manager._mptt_filter(
             tree_id=self._mpttfield("tree_id"),
             parent=None,
         ).get()
@@ -762,10 +774,10 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         include this model instance.
         """
         if self.is_root_node():
-            queryset = self._tree_manager._mptt_filter(parent=None)
+            queryset = self._db_tree_manager._mptt_filter(parent=None)
         else:
             parent_id = getattr(self, self._mptt_meta.parent_attr + "_id")
-            queryset = self._tree_manager._mptt_filter(parent__pk=parent_id)
+            queryset = self._db_tree_manager._mptt_filter(parent__pk=parent_id)
         if not include_self:
             queryset = queryset.exclude(pk=self.pk)
         return queryset
@@ -788,11 +800,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         Convenience method for calling ``TreeManager.insert_node`` with this
         model instance.
         """
-        _tm = (
-            self._tree_manager.db_manager(self._state.db)
-            if self._state.db
-            else self._tree_manager
-        )
+        _tm = self._db_tree_manager
         _tm.insert_node(
             self,
             target,
@@ -932,11 +940,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         track_updates = self.__class__._mptt_is_tracking
 
         opts = self._mptt_meta
-        _tm = (
-            self._tree_manager.db_manager(self._state.db)
-            if self._state.db
-            else self._tree_manager
-        )
+        _tm = self._db_tree_manager
 
         if not (do_updates or track_updates):
             # inside manager.disable_mptt_updates(), don't do any updates.
@@ -979,10 +983,10 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
             if same_order and len(self._mptt_cached_fields) > 1:
                 for field_name, old_value in self._mptt_cached_fields.items():
-                    if (
-                        old_value is DeferredAttribute
-                        and field_name not in deferred_fields
-                    ):
+                    if old_value is DeferredAttribute:
+                        if self._meta.get_field(field_name).attname in deferred_fields:
+                            # Still deferred, so it hasn't been changed.
+                            continue
                         same_order = False
                         break
                     if old_value != opts.get_raw_field_value(self, field_name):
@@ -1002,6 +1006,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 setattr(self, opts.left_attr, left)
                 setattr(self, opts.right_attr, left + 1)
                 setattr(self, opts.level_attr, parent._mpttfield("level") + 1)
+                _tm._move_descendants_to_tree(self, tree_id)
                 same_order = True
 
             if not same_order:
@@ -1186,11 +1191,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         tree_width = self._mpttfield("right") - self._mpttfield("left") + 1
         target_right = self._mpttfield("right")
         tree_id = self._mpttfield("tree_id")
-        _tm = (
-            self._tree_manager.db_manager(self._state.db)
-            if self._state.db
-            else self._tree_manager
-        )
+        _tm = self._db_tree_manager
         # Close the gap before deleting so that post_delete handlers see a
         # consistent tree, but roll it back if Django refuses the delete
         # (PROTECT, RESTRICT) or anything else fails.
@@ -1199,8 +1200,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             result = super().delete(*args, **kwargs)
         parent = cached_field_value(self, self._mptt_meta.parent_attr)
         if parent:
-            right_shift = -self.get_descendant_count() - 2
-            _tm._post_insert_update_cached_parent_right(parent, right_shift)
+            _tm._post_insert_update_cached_parent_right(parent, -tree_width)
 
         return result
 

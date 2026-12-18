@@ -24,7 +24,7 @@ class ClosurePlan:
             retained_domain_ids (list[UUID]): D-W15-12 — domains that keep renewing and stay the customer's. Reported so
                 nobody discovers on an invoice what closing did not stop paying for.
             forfeited_credit_minor (int): ⚖️ Wallet credit this organization holds and will **LOSE** on closure — *"credit
-                is not returnable ever, even on account closure etc."* (owner ruling, 2026-08-22).
+                is not returnable ever, even on account closure etc."*.
 
                 ⛔ Reported for the same reason `retained_domain_ids` is: the consequence must be visible **before** the button,
                 not discovered after it. ⛔⛔ And unlike `outstanding_minor` it does **not** block: that is money owed to us and
@@ -34,7 +34,7 @@ class ClosurePlan:
                 Zero for almost every organization. Non-zero is exactly the case that needs a sentence on the screen.
             forfeited_credit_currency (str): ISO-4217 code for `forfeited_credit_minor`.
             outstanding_minor (int): Minor units owed (D-W15-13). Mixed currencies report the largest single-currency total,
-                never a sum — adding minor units across currencies is the §2.8 error.
+                never a sum — adding minor units across currencies is the error.
             outstanding_currency (str): ISO 4217 code for `outstanding_minor`; empty when nothing is owed.
             blocked_by_balance (bool): True when the closure would be refused and the org suspended instead.
     """

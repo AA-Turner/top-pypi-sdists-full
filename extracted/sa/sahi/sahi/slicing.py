@@ -4,14 +4,14 @@ import concurrent.futures
 import os
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, overload
 
 import numpy as np
 from PIL import Image
 from shapely.errors import TopologicalError
 from tqdm import tqdm
 
-from sahi.annotation import BoundingBox, Mask
+from sahi.annotation import BoundingBox
 from sahi.logger import logger
 from sahi.utils.coco import Coco, CocoAnnotation, CocoImage, create_coco_dict
 from sahi.utils.cv import IMAGE_EXTENSIONS_LOSSY, read_image_as_pil
@@ -63,10 +63,11 @@ def get_slice_bboxes(
     y_max = y_min = 0
 
     if slice_height and slice_width:
-        if overlap_height_ratio is not None and overlap_height_ratio >= 1.0:
-            raise ValueError("Overlap ratio must be less than 1.0")
-        if overlap_width_ratio is not None and overlap_width_ratio >= 1.0:
-            raise ValueError("Overlap ratio must be less than 1.0")
+        # a negative overlap leaves a gap between neighbouring slices that no slice covers
+        if overlap_height_ratio is not None and not 0.0 <= overlap_height_ratio < 1.0:
+            raise ValueError(f"Overlap ratio must be at least 0.0 and less than 1.0, got {overlap_height_ratio}")
+        if overlap_width_ratio is not None and not 0.0 <= overlap_width_ratio < 1.0:
+            raise ValueError(f"Overlap ratio must be at least 0.0 and less than 1.0, got {overlap_width_ratio}")
         y_overlap = int((overlap_height_ratio if overlap_height_ratio is not None else 0.2) * slice_height)
         x_overlap = int((overlap_width_ratio if overlap_width_ratio is not None else 0.2) * slice_width)
     elif auto_slice_resolution:
@@ -289,7 +290,13 @@ class SliceImageResult:
             filenames.append(sliced_image.coco_image.file_name)
         return filenames
 
-    def __getitem__(self, i: int | slice | list | tuple) -> dict | list:
+    @overload
+    def __getitem__(self, i: int) -> dict: ...
+
+    @overload
+    def __getitem__(self, i: slice | list | tuple | np.ndarray) -> list[dict]: ...
+
+    def __getitem__(self, i: int | slice | list | tuple | np.ndarray) -> dict | list[dict]:
         """Get sliced image(s) by index or slice."""
 
         def _prepare_ith_dict(i: int) -> dict:
@@ -351,6 +358,8 @@ def slice_image(
     out_ext: str | None = None,
     verbose: bool | None = False,
     exif_fix: bool = True,
+    *,
+    ignore_negative_samples: bool = False,
 ) -> SliceImageResult:
     """Slice a large image into smaller windows. If output_file_name and output_dir is given, export sliced images.
 
@@ -377,6 +386,7 @@ def slice_image(
         verbose (bool, optional): Switch to print relevant values to screen.
             Default 'False'.
         exif_fix (bool): Whether to apply an EXIF fix to the image.
+        ignore_negative_samples: Skip tiles with no retained annotations when annotations are provided.
 
     Returns:
         sliced_image_result: SliceImageResult:
@@ -402,7 +412,7 @@ def slice_image(
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
     # read as an array, so no full-size PIL copy is held alongside it
-    image_arr: np.ndarray = read_image_as_pil(image, exif_fix=exif_fix, return_arr=True)  # type: ignore[assignment]
+    image_arr: np.ndarray = read_image_as_pil(image, exif_fix=exif_fix, return_arr=True)
     image_height, image_width = image_arr.shape[:2]
     verboselog("image.shape: " + str((image_width, image_height)))
 
@@ -418,8 +428,6 @@ def slice_image(
         overlap_width_ratio=overlap_width_ratio,
     )
 
-    n_ims = 0
-
     # init images and annotations lists
     sliced_image_result = SliceImageResult(
         original_image_size=[image_height, image_width], image_dir=output_dir, original_image=image_arr
@@ -431,8 +439,6 @@ def slice_image(
 
     # iterate over slices
     for slice_bbox in slice_bboxes:
-        n_ims += 1
-
         # extract image
         tlx = slice_bbox[0]
         tly = slice_bbox[1]
@@ -455,6 +461,8 @@ def slice_image(
                 prepared_annotations, slice_bbox, min_area_ratio_val
             ):
                 coco_image.add_annotation(sliced_coco_annotation)
+            if ignore_negative_samples and not coco_image.annotations:
+                continue
 
         # create sliced image and append to sliced_image_result
         sliced_image = SlicedImage(
@@ -463,7 +471,7 @@ def slice_image(
         sliced_image_result.add_sliced_image(sliced_image)
 
     # export slices if output directory is provided
-    if output_file_name and output_dir:
+    if output_file_name and output_dir and len(sliced_image_result):
         # Use a context-managed ThreadPoolExecutor for clean shutdown and
         # limit workers based on CPU count to avoid oversubscription.
         max_workers = min(MAX_WORKERS, len(sliced_image_result))
@@ -479,9 +487,7 @@ def slice_image(
                 )
             )
 
-    verboselog(
-        "Num slices: " + str(n_ims) + " slice_height: " + str(slice_height) + " slice_width: " + str(slice_width)
-    )
+    verboselog(f"Num slices: {len(sliced_image_result)} slice_height: {slice_height} slice_width: {slice_width}")
 
     return sliced_image_result
 
@@ -535,7 +541,7 @@ def slice_coco(
             Path to the saved coco file
     """
     # read coco file
-    coco_dict: dict = load_json(coco_annotation_file_path)  # type: ignore[assignment]
+    coco_dict: dict = load_json(coco_annotation_file_path)
     # create image_id_to_annotation_list mapping
     coco = Coco.from_coco_dict_or_path(coco_dict)
     # init sliced coco_utils.CocoImage list
@@ -561,6 +567,7 @@ def slice_coco(
                 out_ext=out_ext,
                 verbose=verbose,
                 exif_fix=exif_fix,
+                ignore_negative_samples=bool(ignore_negative_samples),
             )
             # append slice outputs
             sliced_coco_images.extend(slice_image_result.coco_images)
@@ -706,9 +713,9 @@ def get_auto_slice_params(height: int, width: int) -> tuple[int, int, int, int]:
 
     Factor is the power value of 2 closest to the image resolution:
         - factor <= 18: low resolution image such as 300x300, 640x640
-        - 18 < factor <= 21: medium resolution image such as 1024x1024, 1336x960
-        - 21 < factor <= 24: high resolution image such as 2048x2048, 2048x4096, 4096x4096
-        - factor > 24: ultra-high resolution image such as 6380x6380, 4096x8192.
+        - 18 < factor < 21: medium resolution image such as 1024x1024, 1336x960
+        - 21 <= factor < 24: high resolution image such as 2048x2048, 2048x4096, 4096x4096
+        - factor >= 24: ultra-high resolution image such as 6380x6380, 4096x8192.
 
     Args:
         height: image height.
@@ -752,28 +759,30 @@ def shift_bboxes(bboxes: Any, offset: Sequence[int]) -> Any:
     # Assert bboxes is iterable
     assert hasattr(bboxes, "__iter__"), "bboxes must be iterable"
 
-    for bbox in bboxes:  # type: ignore[union-attr]
+    for bbox in bboxes:
         if bboxes_is_torch_tensor or isinstance(bbox, np.ndarray):
             bbox = bbox.tolist()
-        bbox = BoundingBox(bbox, shift_amount=tuple(offset[:2]))  # type: ignore[arg-type]
+        bbox = BoundingBox(bbox, shift_amount=(offset[0], offset[1]))
         bbox = bbox.get_shifted_box()
         shifted_bboxes.append(bbox.to_xyxy())
 
     if isinstance(bboxes, np.ndarray):
         return np.stack(shifted_bboxes, axis=0)
     elif bboxes_is_torch_tensor:
-        return bboxes.new_tensor(shifted_bboxes)  # type: ignore[attr-defined]
+        return bboxes.new_tensor(shifted_bboxes)
     else:
         return shifted_bboxes
 
 
-def shift_masks(masks: np.ndarray, offset: Sequence[int], full_shape: Sequence[int]) -> np.ndarray:
+def shift_masks(
+    masks: np.ndarray | Sequence[np.ndarray], offset: Sequence[int | float], full_shape: Sequence[int | float]
+) -> np.ndarray:
     """Shift masks to the original image.
 
     Args:
-        masks (np.ndarray): Boolean masks of shape (N, height, width) that need to be shifted.
-        offset (Sequence[int]): The offset to translate with shape of (2, ).
-        full_shape (Sequence[int]): A (height, width) tuple of the huge image's shape.
+        masks (np.ndarray | Sequence[np.ndarray]): Boolean masks of shape (N, height, width) that need to be shifted.
+        offset (Sequence[int | float]): The offset to translate with shape of (2, ).
+        full_shape (Sequence[int | float]): A (height, width) tuple of the huge image's shape.
 
     Returns:
         np.ndarray: Shifted masks.
@@ -782,10 +791,15 @@ def shift_masks(masks: np.ndarray, offset: Sequence[int], full_shape: Sequence[i
     if masks is None:
         return masks
 
-    shifted_masks = []
-    for bool_mask in masks:
-        mask = Mask.from_bool_mask(bool_mask, full_shape=list(full_shape[:2]), shift_amount=list(offset[:2]))
-        mask = mask.get_shifted_mask()
-        shifted_masks.append(mask.bool_mask)
+    masks = np.asarray(masks)
+    n, height, width = masks.shape
+    full_height, full_width = int(full_shape[0]), int(full_shape[1])
+    x, y = int(offset[0]), int(offset[1])
+    shifted = np.zeros((n, full_height, full_width), dtype=bool)
 
-    return np.stack(shifted_masks, axis=0)
+    # Copy only the intersection of the translated tile and the full image.
+    left, top = max(0, x), max(0, y)
+    right, bottom = min(full_width, x + width), min(full_height, y + height)
+    if left < right and top < bottom:
+        shifted[:, top:bottom, left:right] = masks[:, top - y : bottom - y, left - x : right - x]
+    return shifted

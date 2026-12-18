@@ -15,6 +15,13 @@
 //!   the physical value and stays per-worktree. The verdict is learned when
 //!   the entry is stored, and a lookup uses the root-relative value only when
 //!   that is exactly what the entry recorded.
+//!
+//! An `OUT_DIR` outside the worktree root (an external `CARGO_TARGET_DIR`) is
+//! not covered by the root remap, so it gets its own
+//! `--remap-path-prefix=<OUT_DIR>=/zccache-out-dir/build/<unit>/out`
+//! (zccache#2359). That keeps `include!`d generated paths out of the outputs,
+//! letting the same output-text proof pass across checkouts; the destination
+//! is keyed instead of the physical path and mapped back in diagnostics.
 
 use super::*;
 use sha2::{Digest, Sha256};
@@ -198,31 +205,131 @@ pub(super) fn root_relative_out_dir_value(
     if !out_dir.is_absolute() {
         return None;
     }
+    // zccache#2269: Cargo names a build-script `OUT_DIR`
+    // `<target>/[<triple>/]<profile>/build/<pkg>-<hash>/out`, where `<hash>`
+    // already covers the profile, target and build-script unit.
+    // soldr#4774: it keys by that target-relative
+    // suffix even inside the root, so in-worktree target dirs
+    // (`target/lint-targets/<lane>`) do not embed the lane into the key and
+    // `rebase_into_current_out_dir` can serve another lane's entry.
+    if let Some(suffix) = target_relative_out_dir_suffix(out_dir) {
+        return Some(format!("{TARGET_RELATIVE_OUT_DIR_PREFIX}{suffix}"));
+    }
     if let Some(relative) = key_root.and_then(|root| out_dir.strip_prefix(root).ok()) {
         let relative = crate::core::path::normalize_for_key(relative);
         return (!relative.is_empty()).then(|| format!("{ROOT_RELATIVE_OUT_DIR_PREFIX}{relative}"));
     }
-    // zccache#2269: a registry/git dependency's root is its own source
-    // directory, while its `OUT_DIR` lives in each checkout's target dir.
-    // Cargo names it `<target>/[<triple>/]<profile>/build/<pkg>-<hash>/out`,
-    // where `<hash>` already covers the profile, target and build-script
-    // unit. The same output-text proof as the root-relative rule applies.
-    target_relative_out_dir_suffix(out_dir)
-        .map(|suffix| format!("{TARGET_RELATIVE_OUT_DIR_PREFIX}{suffix}"))
+    None
 }
 
-/// `build/<pkg>-<hash>/out` for a Cargo build-script `OUT_DIR`.
-fn target_relative_out_dir_suffix(out_dir: &Path) -> Option<String> {
-    let out = out_dir.file_name()?;
-    let unit = out_dir.parent()?;
-    let build = unit.parent()?;
-    if out != "out" || build.file_name()? != "build" {
+/// The target-relative suffix of a Cargo build-script `OUT_DIR`, in either
+/// build-dir layout:
+///
+/// * `build/<pkg>-<hash>/out` (the classic layout);
+/// * `build/<pkg>/<hash>/out` (the new build-dir layout nightly Cargo uses,
+///   soldr#4777). Without this spelling every nightly `OUT_DIR` fell back to
+///   its physical path, so a second target dir (Clippy vs. Dylint, or a
+///   lint lane) missed on every build-script consumer.
+pub(super) fn target_relative_out_dir_suffix(out_dir: &Path) -> Option<String> {
+    let is_unit_hash = |hash: &str| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    if out_dir.file_name()? != "out" {
         return None;
     }
-    let unit = unit.file_name()?.to_str()?;
-    let (_, hash) = unit.rsplit_once('-')?;
-    (hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| format!("build/{unit}/out"))
+    let unit_dir = out_dir.parent()?;
+    let unit = unit_dir.file_name()?.to_str()?;
+    let parent = unit_dir.parent()?;
+    if parent.file_name()? == "build" {
+        let (_, hash) = unit.rsplit_once('-')?;
+        return is_unit_hash(hash).then(|| format!("build/{unit}/out"));
+    }
+    let package = parent.file_name()?.to_str()?;
+    (is_unit_hash(unit) && parent.parent()?.file_name()? == "build")
+        .then(|| format!("build/{package}/{unit}/out"))
+}
+
+/// Remap destination prefix for a build-script `OUT_DIR` outside the
+/// remapped worktree root (zccache#2359). The full destination appends the
+/// target-relative suffix, so it is identical across checkouts and distinct
+/// per build-script unit.
+pub(super) const OUT_DIR_REMAP_TOKEN: &str = "/zccache-out-dir";
+
+/// `(physical OUT_DIR, remap destination)` for a rustc unit whose `OUT_DIR`
+/// lies outside `worktree_root` and has Cargo's shape, when path remapping is
+/// on. The physical path is what rustc sees; the destination is what lands in
+/// outputs and diagnostics instead.
+pub(super) fn external_out_dir_remap<'a>(
+    client_env: Option<&'a [(String, String)]>,
+    worktree_root: &Path,
+) -> Option<(&'a str, String)> {
+    if !path_remap_auto_enabled(client_env) {
+        return None;
+    }
+    let physical = rustc_env_dep_value(client_env, "OUT_DIR")?;
+    let out_dir = Path::new(physical);
+    if !out_dir.is_absolute() || physical.contains('=') || out_dir.starts_with(worktree_root) {
+        return None;
+    }
+    let suffix = target_relative_out_dir_suffix(out_dir)?;
+    Some((physical, format!("{OUT_DIR_REMAP_TOKEN}/{suffix}")))
+}
+
+/// The remap destination for this request's `OUT_DIR`, if the auto remap
+/// could have been injected; used to map diagnostics back on replay.
+pub(super) fn out_dir_remap_destination(
+    client_env: Option<&[(String, String)]>,
+) -> Option<(String, String)> {
+    if !path_remap_auto_enabled(client_env) {
+        return None;
+    }
+    let physical = rustc_env_dep_value(client_env, "OUT_DIR")?;
+    let out_dir = Path::new(physical);
+    if !out_dir.is_absolute() {
+        return None;
+    }
+    let suffix = target_relative_out_dir_suffix(out_dir)?;
+    Some((
+        format!("{OUT_DIR_REMAP_TOKEN}/{suffix}"),
+        physical.to_owned(),
+    ))
+}
+
+/// Key spelling of an injected `OUT_DIR` remap value (`<old>=<new>`): the
+/// physical source is dropped when it is the `OUT_DIR` the destination names,
+/// so two checkouts with different target dirs key the same. `None` for any
+/// other remap.
+pub(super) fn out_dir_remap_key_value(value: &str) -> Option<String> {
+    let (old, new) = value.rsplit_once('=')?;
+    let suffix = new.strip_prefix(OUT_DIR_REMAP_TOKEN)?.strip_prefix('/')?;
+    let old = Path::new(old);
+    (old.is_absolute() && target_relative_out_dir_suffix(old).as_deref() == Some(suffix))
+        .then(|| format!("\0zccache-out-dir-remap={new}"))
+}
+
+/// Replace the `OUT_DIR` remap destination with the physical `OUT_DIR` in
+/// compiler output, line by line. JSON diagnostic lines get a JSON-escaped
+/// replacement so Windows separators stay valid. `None` when nothing matched.
+pub(super) fn unmap_out_dir_destination(
+    bytes: &[u8],
+    destination: &str,
+    physical: &str,
+) -> Option<Vec<u8>> {
+    let finder = memchr::memmem::Finder::new(destination.as_bytes());
+    finder.find(bytes)?;
+    let json_physical = serde_json::to_string(physical).ok()?;
+    let json_physical = &json_physical[1..json_physical.len() - 1];
+    let mut out = Vec::with_capacity(bytes.len() + physical.len());
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let json = line.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{');
+        let replacement = if json { json_physical } else { physical };
+        let mut cursor = 0;
+        for at in finder.find_iter(line) {
+            out.extend_from_slice(&line[cursor..at]);
+            out.extend_from_slice(replacement.as_bytes());
+            cursor = at + destination.len();
+        }
+        out.extend_from_slice(&line[cursor..]);
+    }
+    Some(out)
 }
 
 /// Map a recorded dependency path beneath another checkout's `OUT_DIR` for
@@ -245,25 +352,44 @@ pub(super) fn rebase_into_current_out_dir(
     Some(NormalizedPath::new(current.join(rest)))
 }
 
-/// True when no compiler output other than dep-info contains `text`, in
-/// either slash spelling. Dep-info always names `OUT_DIR` and is rebased on
-/// replay; an unreadable output fails closed.
-pub(super) fn outputs_omit_text(outputs: &[RustcOutputFile], text: &str) -> bool {
-    if text.is_empty() || outputs.is_empty() {
-        return false;
-    }
-    let spellings: Vec<String> = {
+/// A path's text in either slash spelling, searched for in compiler outputs.
+pub(super) struct PathText {
+    finders: Vec<memchr::memmem::Finder<'static>>,
+}
+
+impl PathText {
+    /// `None` for an empty path, which proves nothing.
+    pub(super) fn new(text: &str) -> Option<Self> {
+        if text.is_empty() {
+            return None;
+        }
         let mut spellings = vec![text.to_owned()];
         let forward = text.replace('\\', "/");
         if forward != text {
             spellings.push(forward);
         }
-        spellings
+        let finders = spellings
+            .into_iter()
+            .map(|spelling| memchr::memmem::Finder::new(spelling.as_bytes()).into_owned())
+            .collect();
+        Some(Self { finders })
+    }
+
+    /// Every spelling of the path is absent from `bytes`.
+    pub(super) fn absent_from(&self, bytes: &[u8]) -> bool {
+        self.finders
+            .iter()
+            .all(|finder| finder.find(bytes).is_none())
+    }
+}
+
+/// True when no compiler output other than dep-info contains `text`, in
+/// either slash spelling. Dep-info always names `OUT_DIR` and is rebased on
+/// replay; an unreadable output fails closed.
+pub(super) fn outputs_omit_text(outputs: &[RustcOutputFile], text: &str) -> bool {
+    let Some(text) = PathText::new(text).filter(|_| !outputs.is_empty()) else {
+        return false;
     };
-    let finders: Vec<_> = spellings
-        .iter()
-        .map(|spelling| memchr::memmem::Finder::new(spelling.as_bytes()))
-        .collect();
     outputs
         .iter()
         .filter(|output| {
@@ -274,7 +400,7 @@ pub(super) fn outputs_omit_text(outputs: &[RustcOutputFile], text: &str) -> bool
                 .is_none_or(|ext| ext != "d")
         })
         .all(|output| match std::fs::read(output.path.as_path()) {
-            Ok(bytes) => finders.iter().all(|finder| finder.find(&bytes).is_none()),
+            Ok(bytes) => text.absent_from(&bytes),
             Err(_) => false,
         })
 }
@@ -941,6 +1067,67 @@ mod tests {
         assert_eq!(
             rebase_into_current_out_dir(&current.join("x.rs"), Some(&remap_env(&current))),
             None
+        );
+    }
+
+    /// soldr#4777: nightly Cargo's new build-dir layout
+    /// (`build/<pkg>/<hash>/out`) is target-relative too, so a Clippy target
+    /// dir and a Dylint target dir outside the worktree key one `OUT_DIR`.
+    #[test]
+    fn new_build_dir_layout_out_dir_is_target_relative() {
+        let value = |out_dir: &str| {
+            let env = vec![
+                ("ZCCACHE_PATH_REMAP".to_string(), "auto".to_string()),
+                ("OUT_DIR".to_string(), out_dir.to_string()),
+            ];
+            root_relative_out_dir_value(Some(&env), Some(Path::new("/repo")))
+        };
+        let unit = "debug/build/serde/b6e1bbf8efddbbcb/out";
+        let clippy = value(&format!("/scratch/target/{unit}"));
+        let dylint = value(&format!(
+            "/scratch/target/dylint/target/nightly-x86_64-unknown-linux-gnu/{unit}"
+        ));
+        assert_eq!(
+            clippy.as_deref(),
+            Some("zccache:target-relative-out-dir:v1:build/serde/b6e1bbf8efddbbcb/out")
+        );
+        assert_eq!(clippy, dylint);
+        // A hash that is not a 16-hex unit hash is not a Cargo unit dir.
+        assert_eq!(
+            value("/scratch/target/debug/build/serde/not-a-hash/out"),
+            None
+        );
+        // Recorded generated files rebase onto this request's new-layout OUT_DIR.
+        let current = format!("/b/target/{unit}");
+        let env = vec![("OUT_DIR".to_string(), current.clone())];
+        assert_eq!(
+            rebase_into_current_out_dir(Path::new(&format!("/a/target/{unit}/gen.rs")), Some(&env)),
+            Some(NormalizedPath::new(Path::new(&current).join("gen.rs")))
+        );
+    }
+
+    /// soldr#4774: disjoint lint target dirs inside the worktree
+    /// (`<repo>/target/lint-targets/<lane>`) must key a build-script
+    /// `OUT_DIR` identically, so the lane name cannot split the cache.
+    #[test]
+    fn in_worktree_lane_target_dirs_share_out_dir_key() {
+        let root = Path::new("/repo");
+        let value = |out_dir: &str| {
+            let env = vec![
+                ("ZCCACHE_PATH_REMAP".to_string(), "auto".to_string()),
+                ("OUT_DIR".to_string(), out_dir.to_string()),
+            ];
+            root_relative_out_dir_value(Some(&env), Some(root))
+        };
+        let unit = "debug/build/prost-0123456789abcdef/out";
+        let a = value(&format!("/repo/target/lint-targets/clippy-a/{unit}"));
+        let b = value(&format!("/repo/target/lint-targets/dylint-b/{unit}"));
+        assert!(a.is_some());
+        assert_eq!(a, b);
+        // A non-Cargo OUT_DIR under the root keeps its root-relative identity.
+        assert_eq!(
+            value("/repo/gen/out"),
+            Some(format!("{ROOT_RELATIVE_OUT_DIR_PREFIX}gen/out"))
         );
     }
 }

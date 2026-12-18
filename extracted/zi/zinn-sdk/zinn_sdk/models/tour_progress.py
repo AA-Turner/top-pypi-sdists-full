@@ -15,7 +15,7 @@ T = TypeVar("T", bound="TourProgress")
 
 @_attrs_define
 class TourProgress:
-    """P1-074. Product-tour progress, keyed by tour id.
+    """Product-tour progress, keyed by tour id.
 
     Attributes:
         tours (TourProgressTours):

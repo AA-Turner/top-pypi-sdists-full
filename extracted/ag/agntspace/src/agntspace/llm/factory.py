@@ -67,6 +67,35 @@ def _load_ollama_keep_alive(skills_dir: object | None) -> str | int:
         return "10m"
 
 
+def _load_ollama_context_policy(skills_dir: object | None):
+    """Read ``ollama.context`` from ``models.yaml`` (local context sizing).
+
+    Any failure returns the built-in policy, the same values the shipped
+    YAML carries, so a corrupt config never blocks LLM startup.
+    """
+    from agntspace.llm.ollama_context import DEFAULT_POLICY, load_context_policy
+
+    if skills_dir is None:
+        return DEFAULT_POLICY
+    try:
+        from pathlib import Path
+
+        import yaml
+
+        path = Path(str(skills_dir)) / "_meta" / "model-routing" / "config" / "models.yaml"
+        if not path.exists():
+            return DEFAULT_POLICY
+        with path.open("r", encoding="utf-8") as fh:
+            data = yaml.safe_load(fh)
+        ollama_block = data.get("ollama") if isinstance(data, dict) else None
+        if not isinstance(ollama_block, dict):
+            return DEFAULT_POLICY
+        return load_context_policy(ollama_block.get("context"))
+    except Exception:
+        log.debug("_load_ollama_context_policy failed; using defaults", exc_info=True)
+        return DEFAULT_POLICY
+
+
 def _load_thinking_config(skills_dir: object | None) -> dict | None:
     """Read the ``thinking:`` block from ``models.yaml`` (Fable-era P1).
 
@@ -856,6 +885,9 @@ def get_provider(
     # thinking. None = enabled (per-call opt-in via response_schema; the
     # provider gates per model family).
     structured_outputs_config = _load_structured_outputs_config(skills_dir)
+    # Local context sizing (2026-12-15) — read once, like keep_alive. Applies
+    # to both modes: hybrid routing sends cloud-mode calls to Ollama too.
+    ollama_context = _load_ollama_context_policy(skills_dir)
 
     if settings.llm.mode == "local":
         # Resolve the configured model against what's actually installed in
@@ -887,6 +919,7 @@ def get_provider(
             vision_unavailable_reason=vision_reason,
             thinking_config=thinking_config,
             structured_outputs_config=structured_outputs_config,
+            ollama_context=ollama_context,
         )
 
     # Cloud mode — build model string
@@ -954,4 +987,5 @@ def get_provider(
         vision_model=cloud_vision_model,
         thinking_config=thinking_config,
         structured_outputs_config=structured_outputs_config,
+        ollama_context=ollama_context,
     )

@@ -109,7 +109,8 @@ pub async fn ensure_reld(paths: &SoldrPaths) -> Result<PathBuf, SoldrError> {
         crate::platform::host::facts::arch(),
         crate::platform::host::facts::glibc_version().as_deref(),
     )?;
-    let base_url_override = std::env::var(RELD_BASE_URL_ENV_VAR)
+    let base_url_override = soldr_core::core::EnvKey::SoldrReldBaseUrlOverride
+        .var()
         .ok()
         .filter(|value| !value.trim().is_empty());
     if base_url_override.is_none() {
@@ -125,6 +126,7 @@ pub async fn ensure_reld(paths: &SoldrPaths) -> Result<PathBuf, SoldrError> {
                 return Ok(lower_binary);
             }
         }
+        super::toolchain_lower::record_lower_miss(paths, "reld", asset.cache_name, &binary);
     }
     let base_url = base_url_override
         .unwrap_or_else(|| "https://github.com/zackees/reld/releases/download".to_string());
@@ -187,7 +189,7 @@ pub(crate) async fn ensure_reld_from(
 }
 
 fn reld_bin_from_env() -> Result<Option<PathBuf>, SoldrError> {
-    let Some(value) = std::env::var_os(RELD_BIN_ENV_VAR) else {
+    let Some(value) = soldr_core::core::EnvKey::SoldrReldBin.get_os() else {
         return Ok(None);
     };
     let path = PathBuf::from(value);
@@ -217,6 +219,25 @@ fn managed_binary_path(paths: &SoldrPaths, asset: &ReleaseAsset) -> PathBuf {
         .bin
         .join(format!("{}-{MANAGED_RELD_VERSION}", asset.cache_name))
         .join(format!("reld{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// The install directory name under `bin/`, the pinned URL and the pinned
+/// sha256 for the running host (toolchain asset enumeration).
+pub(super) fn managed_host_install() -> Result<(String, String, &'static str), SoldrError> {
+    let asset = release_asset_for(
+        crate::platform::host::facts::os(),
+        crate::platform::host::facts::arch(),
+        crate::platform::host::facts::glibc_version().as_deref(),
+    )?;
+    let name = format!(
+        "reld-v{MANAGED_RELD_VERSION}-{}.{}",
+        asset.triple, asset.extension
+    );
+    Ok((
+        format!("{}-{MANAGED_RELD_VERSION}", asset.cache_name),
+        format!("https://github.com/zackees/reld/releases/download/v{MANAGED_RELD_VERSION}/{name}"),
+        asset.sha256,
+    ))
 }
 
 fn release_asset_for(
@@ -289,7 +310,6 @@ fn release_asset_for(
 mod tests {
     use super::*;
     use crate::core::SoldrPaths;
-    use crate::fetch::trust;
     use kernal_api::archive::streaming;
     use kernal_api::hash::Sha256Hasher;
     use kernal_api::rt::tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -426,8 +446,8 @@ mod tests {
         let _guard = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let previous_trust_mode = std::env::var_os(trust::TRUST_MODE_ENV_VAR);
-        std::env::set_var(trust::TRUST_MODE_ENV_VAR, "strict");
+        let previous_trust_mode = soldr_core::core::EnvKey::SoldrTrustMode.get_os();
+        soldr_core::core::EnvKey::SoldrTrustMode.set_var("strict");
 
         let body = b"#!/bin/sh\necho fake-reld\n".to_vec();
         let sha256 = Sha256Hasher::digest(build_fixture_archive(&body)).to_hex();
@@ -468,8 +488,8 @@ mod tests {
         );
 
         match previous_trust_mode {
-            Some(value) => std::env::set_var(trust::TRUST_MODE_ENV_VAR, value),
-            None => std::env::remove_var(trust::TRUST_MODE_ENV_VAR),
+            Some(value) => soldr_core::core::EnvKey::SoldrTrustMode.set_var(value),
+            None => soldr_core::core::EnvKey::SoldrTrustMode.remove_var(),
         }
     }
 

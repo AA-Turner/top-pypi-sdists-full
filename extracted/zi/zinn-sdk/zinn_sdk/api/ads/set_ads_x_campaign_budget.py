@@ -90,7 +90,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SetAdsXCampaignBudgetBody,
 ) -> Response[AdsChange | Error]:
-    """Change an X campaign's daily budget — the click is the approval (za-43).
+    """Change an X campaign's daily budget — the click is the approval.
 
      Gated on `ads.manage`; audit action `ads.x_budget_set`. Proposed as a `budgets` change and approved
     in one step, then sent by the apply workflow through the same gate as every write (kill switches,
@@ -134,7 +134,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SetAdsXCampaignBudgetBody,
 ) -> AdsChange | Error | None:
-    """Change an X campaign's daily budget — the click is the approval (za-43).
+    """Change an X campaign's daily budget — the click is the approval.
 
      Gated on `ads.manage`; audit action `ads.x_budget_set`. Proposed as a `budgets` change and approved
     in one step, then sent by the apply workflow through the same gate as every write (kill switches,
@@ -173,7 +173,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SetAdsXCampaignBudgetBody,
 ) -> Response[AdsChange | Error]:
-    """Change an X campaign's daily budget — the click is the approval (za-43).
+    """Change an X campaign's daily budget — the click is the approval.
 
      Gated on `ads.manage`; audit action `ads.x_budget_set`. Proposed as a `budgets` change and approved
     in one step, then sent by the apply workflow through the same gate as every write (kill switches,
@@ -215,7 +215,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SetAdsXCampaignBudgetBody,
 ) -> AdsChange | Error | None:
-    """Change an X campaign's daily budget — the click is the approval (za-43).
+    """Change an X campaign's daily budget — the click is the approval.
 
      Gated on `ads.manage`; audit action `ads.x_budget_set`. Proposed as a `budgets` change and approved
     in one step, then sent by the apply workflow through the same gate as every write (kill switches,

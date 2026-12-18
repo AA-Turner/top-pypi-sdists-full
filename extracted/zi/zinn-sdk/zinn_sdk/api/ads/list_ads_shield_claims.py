@@ -91,7 +91,7 @@ def sync_detailed(
 ) -> Response[Error | ListAdsShieldClaimsResponse200]:
     """Refund evidence packs, one per Google Ads account per month.
 
-     Gated on `ads.view` (za-22, za-N8). A pack exists while its clicks' evidence does (the 60-day claim
+     Gated on `ads.view` (za-N8). A pack exists while its clicks' evidence does (the 60-day claim
     window). Nothing is ever filed automatically: a person sends the pack through Google's invalid-click
     form; the credit Google gives is then read from the account's invoices.
 
@@ -124,7 +124,7 @@ def sync(
 ) -> Error | ListAdsShieldClaimsResponse200 | None:
     """Refund evidence packs, one per Google Ads account per month.
 
-     Gated on `ads.view` (za-22, za-N8). A pack exists while its clicks' evidence does (the 60-day claim
+     Gated on `ads.view` (za-N8). A pack exists while its clicks' evidence does (the 60-day claim
     window). Nothing is ever filed automatically: a person sends the pack through Google's invalid-click
     form; the credit Google gives is then read from the account's invoices.
 
@@ -152,7 +152,7 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsShieldClaimsResponse200]:
     """Refund evidence packs, one per Google Ads account per month.
 
-     Gated on `ads.view` (za-22, za-N8). A pack exists while its clicks' evidence does (the 60-day claim
+     Gated on `ads.view` (za-N8). A pack exists while its clicks' evidence does (the 60-day claim
     window). Nothing is ever filed automatically: a person sends the pack through Google's invalid-click
     form; the credit Google gives is then read from the account's invoices.
 
@@ -183,7 +183,7 @@ async def asyncio(
 ) -> Error | ListAdsShieldClaimsResponse200 | None:
     """Refund evidence packs, one per Google Ads account per month.
 
-     Gated on `ads.view` (za-22, za-N8). A pack exists while its clicks' evidence does (the 60-day claim
+     Gated on `ads.view` (za-N8). A pack exists while its clicks' evidence does (the 60-day claim
     window). Nothing is ever filed automatically: a person sends the pack through Google's invalid-click
     form; the credit Google gives is then read from the account's invoices.
 

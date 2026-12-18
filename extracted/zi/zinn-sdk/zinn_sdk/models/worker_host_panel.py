@@ -18,7 +18,7 @@ class WorkerHostPanel:
     Attributes:
         kind (str):
         status (WorkerHostPanelStatus):
-        vault_pointer (str | Unset): A Vault **path**, never a credential (§2.4).
+        vault_pointer (str | Unset): A Vault **path**, never a credential.
         url (str | Unset):
     """
 

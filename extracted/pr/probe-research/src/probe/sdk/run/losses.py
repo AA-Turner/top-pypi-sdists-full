@@ -17,7 +17,7 @@ class LossKind(StrEnum):
     SAMPLE_FIELDS = "sample_fields"  # a part went without (or with a cut) turns, text, log or tokens
     SAMPLE_FILES = "sample_files"  # a spilled text or bundle not stored or queued (kept on disk, or gone)
     FILES = "files"  # run files not stored yet (held in the outbox: storage full or locked)
-    METRIC_POINTS = "metric_points"  # per-sample metrics and update records
+    METRIC_POINTS = "metric_points"  # per-sample metrics, update records, and log() values a blind resume dropped
     PHASES = "phases"  # compute phase timings
     LIVE_PROGRESS = "live_progress"  # in-flight attempt beats
     TRIALS = "trials"  # Harbor trials not staged or exported
@@ -82,6 +82,10 @@ class RunLosses:
 #: The `writes` line of a write the client dropped before its outbox that no caller counted.
 DROPPED_DETAIL = ("dropped before the outbox (full or unwritable, or logged while the run was still opening; counted "
                   "in this process only)")
+#: The `metric_points` line of a `log()` the resume guard dropped while the run's series catalog was unread: it
+#: floors every key at the resume step, so a key the first execution never logged may be among them (N19).
+BLIND_RESUME_DROP_DETAIL = ("logged at or below the resume step while the run's metric list could not be read; "
+                            "keys the earlier attempt never logged may be among them")
 #: `probe_finish.losses` carries at most this many lines, biggest first; the rest fold into one line per kind.
 MAX_FINISH_LINES = 20
 #: A detail is cut to this many characters on the wire.

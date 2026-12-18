@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyaedt
-Version: 1.11.0
+Version: 1.12.0
 Summary: High-level Python API for Ansys Electronics Desktop Framework
 Author-email: "Synopsys, Inc. and ANSYS, Inc." <pyansys-core@synopsys.com>
 Maintainer-email: "Synopsys, Inc. and ANSYS, Inc." <pyansys-core@synopsys.com>
@@ -198,6 +198,11 @@ PyAEDT has different compatibility requirements based on its version. Below is a
     - Compatible with Python 3.12 and versions up to Python 3.14.
   - AEDT Compatibility:
     - All tests were conducted using AEDT 2026 R1.
+- PyAEDT Version >= 1.12.0:
+  - Python Compatibility:
+    - Compatible with Python 3.12 and versions up to Python 3.15.
+  - AEDT Compatibility:
+    - All tests were conducted using AEDT 2027 R1.
 
 ## About PyAnsys
 

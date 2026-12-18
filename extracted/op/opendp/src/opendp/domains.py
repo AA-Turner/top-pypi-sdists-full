@@ -60,7 +60,7 @@ def _atom_domain_get_bounds_closed(
 ):
     r"""Retrieve bounds from an AtomDomain<T>
 
-    [_atom_domain_get_bounds_closed in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/domains/fn._atom_domain_get_bounds_closed.html)
+    [_atom_domain_get_bounds_closed in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/domains/fn._atom_domain_get_bounds_closed.html)
 
     .. end-markdown
 
@@ -80,16 +80,6 @@ def _atom_domain_get_bounds_closed(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_domain), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_atom_domain_get_bounds_closed',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'domain': domain
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -98,7 +88,7 @@ def _atom_domain_nan(
 ):
     r"""Retrieve whether members of AtomDomain<T> may be NaN.
 
-    [_atom_domain_nan in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/domains/fn._atom_domain_nan.html)
+    [_atom_domain_nan in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/domains/fn._atom_domain_nan.html)
 
     .. end-markdown
 
@@ -118,16 +108,6 @@ def _atom_domain_nan(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_domain), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_atom_domain_nan',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'domain': domain
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -158,16 +138,6 @@ def _domain_equal(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_left, c_right), BoolPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_domain_equal',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'left': left, 'right': right
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -194,16 +164,6 @@ def _domain_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_domain_free',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -230,16 +190,6 @@ def _extrinsic_domain_descriptor(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_domain), ExtrinsicObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_extrinsic_domain_descriptor',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'domain': domain
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -266,16 +216,6 @@ def _lazyframe_domain_get_columns(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_lazyframe_domain), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_lazyframe_domain_get_columns',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'lazyframe_domain': lazyframe_domain
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -305,16 +245,6 @@ def _lazyframe_domain_get_margin(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_lazyframe_domain, c_by), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_lazyframe_domain_get_margin',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'lazyframe_domain': lazyframe_domain, 'by': by
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -365,7 +295,7 @@ def _lazyframe_from_domain(
 
     This is useful for creating a dummy lazyframe used to write a query plan.
 
-    [_lazyframe_from_domain in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/domains/fn._lazyframe_from_domain.html)
+    [_lazyframe_from_domain in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/domains/fn._lazyframe_from_domain.html)
 
     .. end-markdown
 
@@ -385,16 +315,6 @@ def _lazyframe_from_domain(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_domain), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_lazyframe_from_domain',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'domain': domain
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -424,16 +344,6 @@ def _member(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this, c_val), BoolPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_member',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'this': this, 'val': val
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -478,7 +388,7 @@ def _series_domain_get_element_domain(
 ) -> Domain:
     r"""Retrieve the element domain of the series domain.
 
-    [_series_domain_get_element_domain in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/domains/fn._series_domain_get_element_domain.html)
+    [_series_domain_get_element_domain in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/domains/fn._series_domain_get_element_domain.html)
 
     .. end-markdown
 
@@ -534,16 +444,6 @@ def _series_domain_get_name(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_series_domain), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_series_domain_get_name',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'series_domain': series_domain
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -570,16 +470,6 @@ def _series_domain_get_nullable(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_series_domain), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_series_domain_get_nullable',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'series_domain': series_domain
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -642,16 +532,6 @@ def _vector_domain_get_size(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_vector_domain), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_vector_domain_get_size',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'vector_domain': vector_domain
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -706,7 +586,7 @@ def atom_domain(
     The domain defaults to unbounded if `bounds` is `None`,
     If `T` is float, `nan` defaults to `true`.
 
-    [atom_domain in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/domains/struct.AtomDomain.html)
+    [atom_domain in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/domains/struct.AtomDomain.html)
 
     .. end-markdown
 
@@ -722,6 +602,7 @@ def atom_domain(
 
         >>> dp.atom_domain(T=float, nan=False)
         AtomDomain(T=f64)
+
 
     """
     # Standardize type arguments.
@@ -752,13 +633,15 @@ def atom_domain(
 
 
 def bitvector_domain(
-    max_weight = None
+    max_weight = None,
+    size = None
 ) -> Domain:
     r"""Construct an instance of `BitVectorDomain`.
 
     .. end-markdown
 
     :param max_weight: The maximum number of positive bits.
+    :param size: The exact number of bits in the vector.
     :raises TypeError: if an argument's type differs from the expected type
     :raises UnknownTypeException: if a type argument fails to parse
     :raises OpenDPException: packaged error from the core OpenDP library
@@ -766,19 +649,20 @@ def bitvector_domain(
     # No type arguments to standardize.
     # Convert arguments to c types.
     c_max_weight = py_to_c(max_weight, c_type=AnyObjectPtr, type_name=RuntimeType(origin='Option', args=["u32"]))
+    c_size = py_to_c(size, c_type=AnyObjectPtr, type_name=RuntimeType(origin='Option', args=["u32"]))
 
     # Call library function.
     lib_function = lib.opendp_domains__bitvector_domain
-    lib_function.argtypes = [AnyObjectPtr]
+    lib_function.argtypes = [AnyObjectPtr, AnyObjectPtr]
     lib_function.restype = FfiResult
 
-    output = c_to_py(unwrap(lib_function(c_max_weight), Domain))
+    output = c_to_py(unwrap(lib_function(c_max_weight, c_size), Domain))
     try:
         output.__opendp_dict__ = {
             '__function__': 'bitvector_domain',
             '__module__': 'domains',
             '__kwargs__': {
-                'max_weight': max_weight
+                'max_weight': max_weight, 'size': size
             },
         }
     except AttributeError:  # pragma: no cover
@@ -787,34 +671,32 @@ def bitvector_domain(
 
 
 def categorical_domain(
-    categories = None
+
 ) -> Domain:
-    r"""Construct an instance of `CategoricalDomain`.
+    r"""Construct a categorical domain without assuming any fixed encoding.
     Can be used as an argument to a Polars series domain.
 
     .. end-markdown
 
-    :param categories: Optional ordered set of valid string categories
+
     :raises TypeError: if an argument's type differs from the expected type
     :raises UnknownTypeException: if a type argument fails to parse
     :raises OpenDPException: packaged error from the core OpenDP library
     """
     # No type arguments to standardize.
-    # Convert arguments to c types.
-    c_categories = py_to_c(categories, c_type=AnyObjectPtr, type_name=RuntimeType(origin='Option', args=[RuntimeType(origin='Vec', args=["String"])]))
-
+    # No arguments to convert to c types.
     # Call library function.
     lib_function = lib.opendp_domains__categorical_domain
-    lib_function.argtypes = [AnyObjectPtr]
+    lib_function.argtypes = []
     lib_function.restype = FfiResult
 
-    output = c_to_py(unwrap(lib_function(c_categories), Domain))
+    output = c_to_py(unwrap(lib_function(), Domain))
     try:
         output.__opendp_dict__ = {
             '__function__': 'categorical_domain',
             '__module__': 'domains',
             '__kwargs__': {
-                'categories': categories
+                
             },
         }
     except AttributeError:  # pragma: no cover
@@ -830,7 +712,7 @@ def datetime_domain(
 
     Documentation on valid time zones can be found [in the Polars documentation](https://docs.pola.rs/user-guide/transformations/time-series/timezones/).
 
-    [datetime_domain in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/domains/struct.DatetimeDomain.html)
+    [datetime_domain in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/domains/struct.DatetimeDomain.html)
 
     .. end-markdown
 
@@ -889,16 +771,6 @@ def domain_carrier_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'domain_carrier_type',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -925,16 +797,6 @@ def domain_debug(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'domain_debug',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -961,16 +823,6 @@ def domain_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'domain_type',
-            '__module__': 'domains',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1091,7 +943,7 @@ def option_domain(
 ) -> OptionDomain:
     r"""Construct an instance of `OptionDomain`.
 
-    [option_domain in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/domains/struct.OptionDomain.html)
+    [option_domain in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/domains/struct.OptionDomain.html)
 
     .. end-markdown
 
@@ -1135,7 +987,7 @@ def series_domain(
 ) -> SeriesDomain:
     r"""Construct an instance of `SeriesDomain`.
 
-    [series_domain in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/domains/struct.SeriesDomain.html)
+    [series_domain in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/domains/struct.SeriesDomain.html)
 
     .. end-markdown
 

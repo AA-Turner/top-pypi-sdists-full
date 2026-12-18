@@ -21,8 +21,8 @@ class ListAdsConnectChatGptAccountsResponse200:
     """
     Attributes:
         data (list[AdsGrantAccount]):
-        failure (None | Unset | VendorFailure): Why the list is empty when OpenAI REFUSED the key (the §2.57 class,
-            never the raw vendor text). `null` when OpenAI answered.
+        failure (None | Unset | VendorFailure): Why the list is empty when OpenAI REFUSED the key (the class, never the
+            raw vendor text). `null` when OpenAI answered.
     """
 
     data: list[AdsGrantAccount]

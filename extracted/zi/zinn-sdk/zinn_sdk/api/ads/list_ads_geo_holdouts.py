@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsGeoHoldoutsResponse200]:
-    """The account's geo hold-outs — incrementality tests by country (za-202).
+    """The account's geo hold-outs — incrementality tests by country.
 
      Gated on `ads.view`. Every geo hold-out of the connection (newest first, at most 200) and the
     customer's thresholds. Before a budget raise at or over the threshold, one country is held out of
@@ -112,7 +112,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsGeoHoldoutsResponse200 | None:
-    """The account's geo hold-outs — incrementality tests by country (za-202).
+    """The account's geo hold-outs — incrementality tests by country.
 
      Gated on `ads.view`. Every geo hold-out of the connection (newest first, at most 200) and the
     customer's thresholds. Before a budget raise at or over the threshold, one country is held out of
@@ -143,7 +143,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | ListAdsGeoHoldoutsResponse200]:
-    """The account's geo hold-outs — incrementality tests by country (za-202).
+    """The account's geo hold-outs — incrementality tests by country.
 
      Gated on `ads.view`. Every geo hold-out of the connection (newest first, at most 200) and the
     customer's thresholds. Before a budget raise at or over the threshold, one country is held out of
@@ -177,7 +177,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | ListAdsGeoHoldoutsResponse200 | None:
-    """The account's geo hold-outs — incrementality tests by country (za-202).
+    """The account's geo hold-outs — incrementality tests by country.
 
      Gated on `ads.view`. Every geo hold-out of the connection (newest first, at most 200) and the
     customer's thresholds. Before a budget raise at or over the threshold, one country is held out of

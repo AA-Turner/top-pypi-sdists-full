@@ -20,7 +20,7 @@ class AdsAnalyticsImpactHoursSaved:
     """
     Attributes:
         minutes (int):
-        modelled (bool): Always true - an estimate from the stated minutes per change
+        modelled (bool): Always true - an estimate from the stated minutes per change, never a measurement.
         minutes_per_change (AdsAnalyticsImpactHoursSavedMinutesPerChange):
         default_minutes (int):
     """

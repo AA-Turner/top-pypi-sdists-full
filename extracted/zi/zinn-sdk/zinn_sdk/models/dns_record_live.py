@@ -18,7 +18,7 @@ T = TypeVar("T", bound="DnsRecordLive")
 
 @_attrs_define
 class DnsRecordLive:
-    """One record's live state for the public (P4-026).
+    """One record's live state for the public.
 
     Attributes:
         record_id (str):

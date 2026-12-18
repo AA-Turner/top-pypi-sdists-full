@@ -100,6 +100,7 @@ shake.workspace = true
 sqlload-auth.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+socket2.workspace = true
 tokio = { workspace = true, features = ["io-util", "process"] }
 pgwire-replication.workspace = true
 prost.workspace = true
@@ -133,6 +134,7 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 bytes.workspace = true
+rcgen.workspace = true
 arrow-array = { workspace = true, features = ["chrono-tz"] }
 arrow-cast.workspace = true
 serde_json.workspace = true

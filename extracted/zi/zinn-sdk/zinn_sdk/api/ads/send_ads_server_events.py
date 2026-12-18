@@ -105,10 +105,10 @@ def sync_detailed(
 ) -> Response[AdsServerEventsReceived | Error]:
     """The server events API — send a conversion once; it goes to every connected network.
 
-     Gated on `ads.manage`; audit action `ads.server_events_received`. za-129. Your server sends each
-    conversion ONCE with your own `event_id`; it is stored once per organisation (a retry or a double
-    send is a duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to
-    every connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
+     Gated on `ads.manage`; audit action `ads.server_events_received`.. Your server sends each conversion
+    ONCE with your own `event_id`; it is stored once per organisation (a retry or a double send is a
+    duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to every
+    connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
     offline conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction
     / event id every network receives, so no network counts one conversion twice — send the same id from
     your browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped;
@@ -152,10 +152,10 @@ def sync(
 ) -> AdsServerEventsReceived | Error | None:
     """The server events API — send a conversion once; it goes to every connected network.
 
-     Gated on `ads.manage`; audit action `ads.server_events_received`. za-129. Your server sends each
-    conversion ONCE with your own `event_id`; it is stored once per organisation (a retry or a double
-    send is a duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to
-    every connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
+     Gated on `ads.manage`; audit action `ads.server_events_received`.. Your server sends each conversion
+    ONCE with your own `event_id`; it is stored once per organisation (a retry or a double send is a
+    duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to every
+    connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
     offline conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction
     / event id every network receives, so no network counts one conversion twice — send the same id from
     your browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped;
@@ -194,10 +194,10 @@ async def asyncio_detailed(
 ) -> Response[AdsServerEventsReceived | Error]:
     """The server events API — send a conversion once; it goes to every connected network.
 
-     Gated on `ads.manage`; audit action `ads.server_events_received`. za-129. Your server sends each
-    conversion ONCE with your own `event_id`; it is stored once per organisation (a retry or a double
-    send is a duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to
-    every connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
+     Gated on `ads.manage`; audit action `ads.server_events_received`.. Your server sends each conversion
+    ONCE with your own `event_id`; it is stored once per organisation (a retry or a double send is a
+    duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to every
+    connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
     offline conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction
     / event id every network receives, so no network counts one conversion twice — send the same id from
     your browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped;
@@ -239,10 +239,10 @@ async def asyncio(
 ) -> AdsServerEventsReceived | Error | None:
     """The server events API — send a conversion once; it goes to every connected network.
 
-     Gated on `ads.manage`; audit action `ads.server_events_received`. za-129. Your server sends each
-    conversion ONCE with your own `event_id`; it is stored once per organisation (a retry or a double
-    send is a duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to
-    every connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
+     Gated on `ads.manage`; audit action `ads.server_events_received`.. Your server sends each conversion
+    ONCE with your own `event_id`; it is stored once per organisation (a retry or a double send is a
+    duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to every
+    connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
     offline conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction
     / event id every network receives, so no network counts one conversion twice — send the same id from
     your browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped;

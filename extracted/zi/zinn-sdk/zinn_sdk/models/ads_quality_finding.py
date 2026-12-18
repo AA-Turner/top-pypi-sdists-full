@@ -19,23 +19,23 @@ T = TypeVar("T", bound="AdsQualityFinding")
 
 @_attrs_define
 class AdsQualityFinding:
-    """One reason an ad may not be published (za-162..165) — `brandNotPinned`, `brandMissingHeadline`,
-    `brandMissingDescription`, `competitorInText`, `freeSoftware`, `genericOnly`, ADCOPY1's `duplicateHeadlines` /
-    `topicMissing` / `stitched` / `titleJunk`, za-334's `sameMeaning` (two lines make the same offer about the same
-    thing, by meaning in every language the angle table reads), `angleOverused` (more than `want` lines of one part
-    carry one offer `angle`), `pinnedBeyondBrand` (a pin at `position` other than headline 1), `pinnedSameAngle` (two
-    pinned lines with one offer `angle`), `offerPinned` (an offer pinned while an unpinned line already makes it),
-    `meaningJudgeUnavailable` (za-334 r11: the same-offer judge gave no verdict, so the ad is refused — fail closed —
-    with the reason in `failure`), `unsupportedUrgency` (za-334 r22: a line claims a deadline, a weekday deadline or a
-    count of what is left that none of the advertiser's own page sentences backs; refused in every ad, offer or not.
-    r23: only an offer sentence on the page that makes the same claim, the same end date, weekday or count, backs it;
-    the build keeps those sentences for the launch and the change gate. r24: the backing sentence must be a current
-    OFFER sentence, its date today or later, re-checked against today at the gate. R25a: a past or expired offer
-    sentence backs nothing, and a weekday or "today" deadline backs only while the page read still holds it),
-    `mixedScript` (za-334 r24: a word mixes alphabets or hides an invisible character, such as "Last Chance" typed with
-    a Cyrillic Es for the C; R25a: a lookalike of any script, Unicode UTS #39, and only when it folds to a different
-    Latin word, so "10kΩ" or "Ωmega" is no disguise), or on keywords `competitorBareName` / `competitorLandsOnHome`. A
-    `sameMeaning` named by the semantic judge carries `by: judge` and the later line in `drop`.
+    """One reason an ad may not be published (..165) — `brandNotPinned`, `brandMissingHeadline`, `brandMissingDescription`,
+    `competitorInText`, `freeSoftware`, `genericOnly`, ADCOPY1's `duplicateHeadlines` / `topicMissing` / `stitched` /
+    `titleJunk`, `sameMeaning` (two lines make the same offer about the same thing, by meaning in every language the
+    angle table reads), `angleOverused` (more than `want` lines of one part carry one offer `angle`),
+    `pinnedBeyondBrand` (a pin at `position` other than headline 1), `pinnedSameAngle` (two pinned lines with one offer
+    `angle`), `offerPinned` (an offer pinned while an unpinned line already makes it), `meaningJudgeUnavailable` (r11:
+    the same-offer judge gave no verdict, so the ad is refused — fail closed — with the reason in `failure`),
+    `unsupportedUrgency` (r22: a line claims a deadline, a weekday deadline or a count of what is left that none of the
+    advertiser's own page sentences backs, refused in every ad, offer or not. r23: only an offer sentence on the page
+    that makes the same claim, the same end date, weekday or count, backs it, the build keeps those sentences for the
+    launch and the change gate. r24: the backing sentence must be a current OFFER sentence, its date today or later, re-
+    checked against today at the gate. R25a: a past or expired offer sentence backs nothing, and a weekday or "today"
+    deadline backs only while the page read still holds it), `mixedScript` (r24: a word mixes alphabets or hides an
+    invisible character, such as "Last Chance" typed with a Cyrillic Es for the C, R25a: a lookalike of any script,
+    Unicode UTS #39, and only when it folds to a different Latin word, so "10kΩ" or "Ωmega" is no disguise), or on
+    keywords `competitorBareName` / `competitorLandsOnHome`. A `sameMeaning` named by the semantic judge carries `by:
+    judge` and the later line in `drop`.
 
         Attributes:
             code (str):
@@ -43,16 +43,16 @@ class AdsQualityFinding:
             text (str | Unset):
             want (int | Unset):
             have (int | Unset):
-            angle (AdsQualityFindingAngle | Unset): za-334 — the offer the lines repeat.
-            position (str | Unset): za-334 — the pinned position (`pinnedBeyondBrand`).
-            by (str | Unset): za-334 r11 — `judge` when the semantic judge named the pair.
-            drop (str | Unset): za-334 r11 — the later line of a judged pair (dropped by the rewrite).
-            lines (list[str] | Unset): za-334 r16 — every line a multi-line finding (`sameMeaning`, `duplicateHeadlines`,
+            angle (AdsQualityFindingAngle | Unset): The offer the lines repeat.
+            position (str | Unset): The pinned position (`pinnedBeyondBrand`).
+            by (str | Unset): r11 — `judge` when the semantic judge named the pair.
+            drop (str | Unset): r11 — the later line of a judged pair (dropped by the rewrite).
+            lines (list[str] | Unset): r16 — every line a multi-line finding (`sameMeaning`, `duplicateHeadlines`,
                 `pinnedSameAngle`) names, one item per ad line; `text` joins them with " / ", which a single line may itself
                 contain ("Monthly / Annual Plans").
-            failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️, owner ruling
-                2026-09-03: when an AI call fails, tell the customer whether the **provider** is down or whether **their own**
-                account with that provider needs attention, and link that provider's own status board in a new tab.
+            failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️, when an AI call
+                fails, tell the customer whether the **provider** is down or whether **their own** account with that provider
+                needs attention, and link that provider's own status board in a new tab.
 
                 ⛔⛔ The vendor is named only when the CUSTOMER chose it — an AI provider they may hold the key for, their Stripe,
                 their Xero, their own mail server. The suppliers *we* chose (hosting, compute, CDN, network) are never named:

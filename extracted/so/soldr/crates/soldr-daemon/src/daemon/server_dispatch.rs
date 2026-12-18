@@ -11,7 +11,14 @@ where
     let Some(req) = read_control_request(&mut stream, &mut control).await else {
         return Ok(());
     };
-    let _in_flight = if matches!(req, Request::AcquireResidentCapacity { .. } | Request::Status | Request::RecordTargetTouch { .. } | Request::CookTouch { .. }) {
+    let _in_flight = if matches!(
+        req,
+        Request::AcquireResidentCapacity { .. }
+            | Request::Status
+            | Request::DumpDiagnostics
+            | Request::RecordTargetTouch { .. }
+            | Request::CookTouch { .. }
+    ) {
         None
     } else {
         match Arc::clone(&control.in_flight).try_acquire_owned() {
@@ -32,14 +39,30 @@ where
     // arrives during bringup is acknowledged instead of timing out the bound.
     // A client that already closed makes this write fail, which is fine: its
     // frame was received, which is all the ack exists to prove.
-    if matches!(
+    let is_receipt_ack_request = matches!(
         req,
         Request::RecordTargetTouch { .. } | Request::CookTouch { .. }
-    ) {
+    );
+    if is_receipt_ack_request {
         let _ = write_frame_async(&mut stream, &Response::Ack).await;
     }
     if !request_is_cancel_safe(&req) {
-        return dispatch_request(req, &mut control, peer, &mut stream).await;
+        let result = dispatch_request(req, &mut control, peer, &mut stream).await;
+        if is_receipt_ack_request {
+            // soldr#4144: half-close the write side and briefly wait for the
+            // client to close after reading `Response::Ack` so the broker's
+            // `copy_bidirectional` flushes the ack frame cleanly instead of
+            // tearing down the tunnel with ECONNRESET / broken pipe.
+            use kernal_api::rt::tokio::io::AsyncWriteExt;
+            let _ = stream.shutdown().await;
+            let mut eof_probe = [0_u8; 1];
+            let _ = kernal_api::rt::tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                stream.read(&mut eof_probe),
+            )
+            .await;
+        }
+        return result;
     }
     // soldr#3839: a read-only request whose client hangs up is abandoned
     // instead of holding its task and socket until a wedged handler returns.
@@ -146,6 +169,7 @@ fn request_is_cancel_safe(req: &Request) -> bool {
         req,
         Request::ListTargetRegistry
             | Request::Status
+            | Request::DumpDiagnostics
             | Request::CompileStats
             | Request::BuildLogInputs { .. }
             | Request::ListBuilds { .. }
@@ -155,12 +179,53 @@ fn request_is_cancel_safe(req: &Request) -> bool {
 
 /// Does this request restart the idle clock? (soldr#4335)
 ///
-/// Passive health probes (`Status`, `CompileStats`) do not: the broker and
-/// `soldr status` poll them, and when a probe counted as activity, a probed
-/// daemon never went idle at all. Gate and fixture routes, which nothing
-/// will ever build on again, lived on for hours because of this.
+/// Passive health probes (`Status`, `CompileStats`, `DumpDiagnostics`) do not:
+/// the broker and `soldr status` poll them, and when a probe counted as
+/// activity, a probed daemon never went idle at all.
 fn request_counts_as_activity(req: &Request) -> bool {
-    !matches!(req, Request::Status | Request::CompileStats)
+    !matches!(
+        req,
+        Request::Status | Request::CompileStats | Request::DumpDiagnostics
+    )
+}
+
+/// Build an in-process daemon diagnostics snapshot for `Request::DumpDiagnostics`
+/// without blocking on SQLite or compile-service locks (soldr#3813).
+fn build_daemon_diagnostics_dump(state: &State) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = writeln!(out, "soldr-daemon cooperative diagnostics dump (soldr#3813)");
+    let _ = writeln!(
+        out,
+        "pid={} version={} protocol={} uptime_secs={}",
+        std::process::id(),
+        crate::core::version(),
+        crate::daemon::protocol::PROTOCOL_VERSION,
+        state.start_instant.elapsed().as_secs()
+    );
+    let _ = writeln!(
+        out,
+        "requests_served={} shutdown_requested={} maintenance_active={}",
+        state.request_count.load(std::sync::atomic::Ordering::Relaxed),
+        state.shutdown.is_requested(),
+        state.maintenance_activity.is_active()
+    );
+    let inflight = crate::daemon::inflight_compiles::snapshot();
+    let _ = writeln!(out, "inflight_compiles ({}):", inflight.len());
+    for entry in &inflight {
+        let _ = writeln!(
+            out,
+            "  id={} crate={} unit={} elapsed_ms={}",
+            entry.id,
+            entry.crate_name.as_deref().unwrap_or("<unknown>"),
+            entry.unit_key.as_deref().unwrap_or("<unknown>"),
+            entry.elapsed_ms
+        );
+    }
+    let admission =
+        crate::admission_progress::snapshot_with_adaptive(state.compile_service.adaptive_status());
+    let _ = writeln!(out, "admission: {admission:?}");
+    out
 }
 
 // Explicit persistence boundary used by archive export and soldr cache flush.
@@ -206,7 +271,7 @@ where
             // Flush staged target touches so `soldr gc list` immediately sees
             // every acknowledged touch (soldr#4534).
             let _ = state.target_touch_batcher.flush().await;
-            let db_path = state.db_path.clone();
+            let db_path = state.targets_db_path.clone();
             let response = kernal_api::rt::tokio::task::spawn_blocking(move || {
                 TargetRegistry::open(&db_path)
                     .and_then(|registry| registry.list())
@@ -232,7 +297,7 @@ where
             // Flush staged target touches before deleting rows so a buffered
             // touch cannot resurrect a pruned path (soldr#4534).
             let _ = state.target_touch_batcher.flush().await;
-            let db_path = state.db_path.clone();
+            let db_path = state.targets_db_path.clone();
             let response = kernal_api::rt::tokio::task::spawn_blocking(move || {
                 let paths = paths
                     .into_iter()
@@ -330,6 +395,10 @@ where
             let info = kernal_api::rt::tokio::task::spawn_blocking(move || state.status()).await.map_err(std::io::Error::other)?;
             let _ = write_frame_async(&mut stream, &Response::Status(info)).await;
         }
+        Request::DumpDiagnostics => {
+            let report = build_daemon_diagnostics_dump(&state);
+            let _ = write_frame_async(&mut stream, &Response::DiagnosticsDump { report }).await;
+        }
         Request::Shutdown => {
             peer.record_shutdown_requested(&state.paths, state.daemon_identity.started_at_unix_ms);
             let _ = write_frame_async(
@@ -419,6 +488,7 @@ where
         } => {
             let response = match finalize_build_session(
                 &state.db_path,
+                &state.events_db_path,
                 &state.event_batcher,
                 session_id,
                 exit_code,
@@ -426,7 +496,8 @@ where
             )
             .await
             {
-                Ok(()) => Response::Ack,
+                Ok(completed) => state.compile_service.finish_build(session_id, completed)
+                    .map_or(Response::Ack, Response::CompileStats),
                 Err(err) => Response::Error(err),
             };
             // soldr#1536: acknowledge the finalization. When the wrapper
@@ -436,39 +507,36 @@ where
             let _ = write_frame_async(&mut stream, &response).await;
         }
         Request::BuildLogInputs { session_id } => {
-            // soldr#1814 slice 2a: the daemon owns these tables, so it answers
-            // both reads in one round trip. The CLI previously opened
-            // state.sqlite3 twice per build to get them.
-            // soldr#2224: one handle for both reads, on the blocking pool.
-            let inputs = db_async::with_handle(&state.db_path, move |db| {
-                let events = db::list_events_for_session_in(db, session_id)?;
-                // A missing row is normal, not an error — the log renders
-                // without it. Only a genuine read failure is reported.
-                let record = db::get_build_in(db, session_id).ok().flatten();
-                Ok((events, record))
-            })
-            .await;
-            let response = match inputs {
-                Ok((events, record)) => Response::BuildLogInputs {
+            // Read `events.sqlite3` and `builds.sqlite3` concurrently in WAL
+            // mode on the blocking pool (zero exclusive lock contention).
+            let (events_res, record_res) = kernal_api::rt::tokio::join!(
+                db_async::list_events_for_session(&state.events_db_path, session_id),
+                db_async::get_build(&state.db_path, session_id),
+            );
+            let response = match events_res {
+                Ok(events) => Response::BuildLogInputs {
                     events,
-                    record: record.map(Box::new),
+                    // A missing row is normal, not an error — the log renders
+                    // without it. Only a genuine events read failure is reported.
+                    record: record_res.ok().flatten().map(Box::new),
                 },
                 Err(err) => Response::Error(format!("build log inputs: {err}")),
             };
             let _ = write_frame_async(&mut stream, &response).await;
         }
         Request::AttachBuildLogHistory(update) => {
-            // soldr#1814 slice 2d. The whole get/mutate/upsert runs here, under
-            // the daemon's own ownership of the table, so two processes cannot
-            // interleave a read and a write and lose each other's fields.
-            //
-            // The merge deliberately reproduces the semantics the CLI-side code
-            // had: `ended_at_ms` / `exit_code` keep an already-recorded value
-            // rather than being overwritten (first writer wins), and the
-            // crate-count aggregate is only recomputed when the client says
-            // `BuildSessionEnd` did not already finalize it (soldr#1536).
-            let response = db_async::with_handle(&state.db_path, move |db| {
-                Ok(attach_build_log_history(db, &update))
+            let events_path = state.events_db_path.clone();
+            let response = db_async::with_handle(&state.db_path, move |builds_db| {
+                let events_handle = if !update.daemon_finalized {
+                    db::open_events_handle(&events_path).ok()
+                } else {
+                    None
+                };
+                Ok(attach_build_log_history(
+                    builds_db,
+                    events_handle.as_deref(),
+                    &update,
+                ))
             })
             .await
             .unwrap_or_else(|err| Response::Error(format!("read build history: {err}")));
@@ -530,13 +598,17 @@ where
                 channel,
                 rustc_version,
             };
-            // Each lookup uses its own SQLite connection. WAL permits
-            // concurrent readers; the gaps between queries can admit a
-            // writer, so the advisory drift list is not one atomic snapshot.
+            // Open one shared WAL `cook.sqlite3` handle for exact -> fallback
+            // -> drift queries instead of three sequential opens, and never
+            // contend with `telemetry.sqlite3`.
             let lookup_state = state.clone();
             let reply = kernal_api::rt::tokio::task::spawn_blocking(move || {
                 let state = lookup_state;
-                match cook_index::lookup(&state.db_path, &key) {
+                let db = match cook_index::open_handle(&state.cook_db_path) {
+                    Ok(db) => db,
+                    Err(e) => return Response::Error(format!("cook_index open failed: {e}")),
+                };
+                match cook_index::lookup_in(&db, &key) {
                     Ok(Some(entry)) => {
                         state.cook_hits_this_session.fetch_add(1, Ordering::Relaxed);
                         let path = cook_artifact_path(&state.paths, &entry.sha256)
@@ -555,8 +627,8 @@ where
                         }
                     }
                     Ok(None) => {
-                        match cook_index::lookup_origin_fallback(
-                            &state.db_path,
+                        match cook_index::lookup_origin_fallback_in(
+                            &db,
                             &key,
                             origin_url_normalized.as_deref(),
                             &branch_lineage,
@@ -579,8 +651,8 @@ where
                                 }
                             }
                             Ok(None) => {
-                                let previous = cook_index::drift_recipe_hashes(
-                                    &state.db_path,
+                                let previous = cook_index::drift_recipe_hashes_in(
+                                    &db,
                                     &key,
                                     origin_url_normalized.as_deref(),
                                     COOK_DRIFT_LIMIT,
@@ -635,7 +707,7 @@ where
                 compile_duration_ms,
                 save_elapsed_ms,
             };
-            let db_path = state.db_path.clone();
+            let db_path = state.cook_db_path.clone();
             let result =
                 kernal_api::rt::tokio::task::spawn_blocking(move || cook_index::upsert(&db_path, &key, &entry))
                     .await
@@ -661,7 +733,7 @@ where
             // Fire-and-forget bump of last_used_unix_ms, its receipt already
             // acknowledged (soldr#3169). Silent on failure — the caller
             // already moved on.
-            let db_path = state.db_path.clone();
+            let db_path = state.cook_db_path.clone();
             let _ = kernal_api::rt::tokio::task::spawn_blocking(move || {
                 cook_index::touch(&db_path, &sha256, current_unix_ms())
             })

@@ -24,10 +24,10 @@ class ListSiteSupportRecommendationsResponse200:
     Attributes:
         items (list[SupportRecommendation]):
         live (int): How many are still open — the number the panel badges.
-        code_care (ListSiteSupportRecommendationsResponse200CodeCareType1 | None | Unset): P1-127. The Code Care offer
-            the panel shows beside a row whose `code_care_kind` is set, priced by the engine in the org's billing currency.
-            `null` for a reseller's client, a white-label brand, an org not in good standing, or when a read failed (never a
-            guessed price). Every request is estimated first, so the rate is a "from", never a charge.
+        code_care (ListSiteSupportRecommendationsResponse200CodeCareType1 | None | Unset): The Code Care offer the panel
+            shows beside a row whose `code_care_kind` is set, priced by the engine in the org's billing currency. `null` for
+            a reseller's client, a white-label brand, an org not in good standing, or when a read failed (never a guessed
+            price). Every request is estimated first, so the rate is a "from", never a charge.
     """
 
     items: list[SupportRecommendation]

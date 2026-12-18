@@ -96,9 +96,9 @@ def sync_detailed(
     good standing still decide when it is approved. Refused when the account is paused or killed, or its
     currency is not the plan's. Also refused `briefLaunched` once a brief made from this plan has queued
     a network (its budget is shared there: add Google Ads from the brief), and `offeringCeiling` when
-    the whole budget would take the brief's product over its own monthly ceiling (za-290). Refused
-    `planStale` when the budget or currency was edited after the plan was built: rebuild the plan first
-    (its campaign budgets carry the number it was built for).
+    the whole budget would take the brief's product over its own monthly ceiling. Refused `planStale`
+    when the budget or currency was edited after the plan was built: rebuild the plan first (its
+    campaign budgets carry the number it was built for).
 
     Args:
         build_id (UUID):
@@ -139,9 +139,9 @@ def sync(
     good standing still decide when it is approved. Refused when the account is paused or killed, or its
     currency is not the plan's. Also refused `briefLaunched` once a brief made from this plan has queued
     a network (its budget is shared there: add Google Ads from the brief), and `offeringCeiling` when
-    the whole budget would take the brief's product over its own monthly ceiling (za-290). Refused
-    `planStale` when the budget or currency was edited after the plan was built: rebuild the plan first
-    (its campaign budgets carry the number it was built for).
+    the whole budget would take the brief's product over its own monthly ceiling. Refused `planStale`
+    when the budget or currency was edited after the plan was built: rebuild the plan first (its
+    campaign budgets carry the number it was built for).
 
     Args:
         build_id (UUID):
@@ -177,9 +177,9 @@ async def asyncio_detailed(
     good standing still decide when it is approved. Refused when the account is paused or killed, or its
     currency is not the plan's. Also refused `briefLaunched` once a brief made from this plan has queued
     a network (its budget is shared there: add Google Ads from the brief), and `offeringCeiling` when
-    the whole budget would take the brief's product over its own monthly ceiling (za-290). Refused
-    `planStale` when the budget or currency was edited after the plan was built: rebuild the plan first
-    (its campaign budgets carry the number it was built for).
+    the whole budget would take the brief's product over its own monthly ceiling. Refused `planStale`
+    when the budget or currency was edited after the plan was built: rebuild the plan first (its
+    campaign budgets carry the number it was built for).
 
     Args:
         build_id (UUID):
@@ -218,9 +218,9 @@ async def asyncio(
     good standing still decide when it is approved. Refused when the account is paused or killed, or its
     currency is not the plan's. Also refused `briefLaunched` once a brief made from this plan has queued
     a network (its budget is shared there: add Google Ads from the brief), and `offeringCeiling` when
-    the whole budget would take the brief's product over its own monthly ceiling (za-290). Refused
-    `planStale` when the budget or currency was edited after the plan was built: rebuild the plan first
-    (its campaign budgets carry the number it was built for).
+    the whole budget would take the brief's product over its own monthly ceiling. Refused `planStale`
+    when the budget or currency was edited after the plan was built: rebuild the plan first (its
+    campaign budgets carry the number it was built for).
 
     Args:
         build_id (UUID):

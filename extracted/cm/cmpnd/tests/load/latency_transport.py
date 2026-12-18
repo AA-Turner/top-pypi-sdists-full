@@ -159,8 +159,6 @@ def _route_of(path: str) -> str:
         return "trace_start"
     if path.endswith("/finalize"):
         return "trace_finalize"
-    if path.endswith("/batch"):
-        return "traces_batch"
     if path == "/api/v1/traces":
         return "traces"
     return path

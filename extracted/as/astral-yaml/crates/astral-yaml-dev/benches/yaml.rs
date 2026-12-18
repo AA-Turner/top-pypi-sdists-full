@@ -49,6 +49,36 @@ mod astral {
         });
     }
 
+    #[divan::bench(args = [8, 4096])]
+    fn parse_integer_keys(bencher: Bencher, count: usize) {
+        let source = to_string(&integer_keys(count)).unwrap();
+        bencher.bench_local(|| {
+            black_box(astral_yaml::parse(black_box(&source)).unwrap());
+        });
+    }
+
+    #[divan::bench(args = ["ascii", "bom", "unicode"])]
+    fn parse_quoted_sequence(bencher: Bencher, kind: &str) {
+        let prefix = if kind == "bom" { "\u{feff}" } else { "" };
+        let item = if kind == "unicode" { "café" } else { "cafe" };
+        let source = format!("{prefix}[{}]", format!("\"{item}\", ").repeat(4096));
+        bencher.bench_local(|| {
+            black_box(astral_yaml::parse(black_box(&source)).unwrap());
+        });
+    }
+
+    #[divan::bench(args = [8, 4096])]
+    fn serialize_integer_keys(bencher: Bencher, count: usize) {
+        let values = integer_keys(count);
+        bencher.bench_local(|| {
+            black_box(to_string(black_box(&values)).unwrap());
+        });
+    }
+
+    fn integer_keys(count: usize) -> std::collections::BTreeMap<usize, &'static str> {
+        (0..count).map(|n| (n, "value")).collect()
+    }
+
     #[divan::bench(args = [16_384, 65_536])]
     fn parse_documents_after_many_anchors(bencher: Bencher, count: usize) {
         use std::fmt::Write;
@@ -145,7 +175,7 @@ mod editable {
     fn unchanged_output(bencher: Bencher) {
         let document = Editable::<Value>::parse(SOURCE).unwrap();
         bencher.bench_local(|| {
-            black_box(document.to_yaml());
+            black_box(document.source().to_owned());
         });
     }
 

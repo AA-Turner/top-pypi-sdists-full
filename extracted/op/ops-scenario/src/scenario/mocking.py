@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
+    BinaryIO,
     Literal,
     NoReturn,
     TextIO,
@@ -51,6 +52,7 @@ from ops.model import (
 )
 from ops.pebble import Client, ExecError
 
+from . import _juju_unit_settings
 from .errors import ActionMissingFromContextError
 from .logger import logger as scenario_logger
 from .state import (
@@ -58,7 +60,7 @@ from .state import (
     CheckInfo,
     JujuLogLine,
     Mount,
-    Network,
+    Notice,
     PeerRelation,
     Relation,
     RelationBase,
@@ -86,6 +88,7 @@ class _MockExecProcess:
         stdin: TextIO | io.BytesIO | None,
         stdout: TextIO | io.BytesIO | None,
         stderr: TextIO | io.BytesIO | None,
+        io_error: Exception | None,
     ):
         self._change_id = change_id
         self._args = args
@@ -94,6 +97,7 @@ class _MockExecProcess:
         self.stdin = stdin
         self.stdout = stdout
         self.stderr = stderr
+        self._io_error = io_error
 
     def __del__(self):
         if not self._waited:
@@ -108,6 +112,8 @@ class _MockExecProcess:
         """Wait for the (mock) process to finish."""
         self._close_stdin()
         self._waited = True
+        if self._io_error is not None:
+            raise self._io_error
         if self._return_code != 0:
             raise ExecError(list(self._args.command), self._return_code, None, None)
 
@@ -115,6 +121,8 @@ class _MockExecProcess:
         """Wait for the (mock) process to finish and return tuple of (stdout, stderr)."""
         self._close_stdin()
         self._waited = True
+        if self._io_error is not None:
+            raise self._io_error
         stdout = self.stdout.read() if self.stdout is not None else None
         stderr = self.stderr.read() if self.stderr is not None else None
         if self._return_code != 0:
@@ -132,6 +140,20 @@ class _MockExecProcess:
 
 
 _NOT_GIVEN = object()  # non-None default value sentinel
+
+
+def _copy_results(results: Mapping[str, Any]) -> dict[str, Any]:
+    # Juju only receives the structure of the results: nested mappings are
+    # flattened and every other value is formatted into a string. Copying the
+    # nested mappings is enough, and avoids copying ops objects such as
+    # relation data, which cannot be deep-copied.
+    return {
+        key: _copy_results(cast('Mapping[str, Any]', value))
+        if isinstance(value, Mapping)
+        else value
+        for key, value in results.items()
+    }
+
 
 _F = TypeVar('_F', bound=Callable[..., Any])
 
@@ -167,6 +189,14 @@ def _hook_command(cmd: str, *params: str, **renamed: str) -> Callable[[_F], _F]:
         return cast('_F', wrapper)
 
     return decorator
+
+
+_RESERVED_ACTION_RESULT_KEYS = frozenset({
+    'stdout',
+    'stdout-encoding',
+    'stderr',
+    'stderr-encoding',
+})
 
 
 def _insert_defaults(params: dict[str, Any], properties: dict[str, Any]) -> None:
@@ -339,7 +369,23 @@ class _MockModelBackend(_ModelBackend):
         data = self._relation_get(
             relation_id, member_name=member_name, is_app=is_app, relation_name=relation_name
         )
-        return dict(data)
+        if is_app:
+            return dict(data)
+        # Juju writes some keys to each unit databag itself. They aren't in the
+        # state unless the test or the charm put them there, so fill in any
+        # that are missing. Values in the state win.
+        relation = self._get_relation_by_id(relation_id, relation_name)
+        juju_version = JujuVersion(self._context.juju_version)
+        if member_name == self.unit_name:
+            managed = _juju_unit_settings.local_unit_keys(
+                self._state, relation.endpoint, juju_version
+            )
+        else:
+            unit_id = int(member_name.split('/')[-1])
+            managed = _juju_unit_settings.remote_unit_keys(
+                self._state, relation, unit_id, juju_version
+            )
+        return {**managed, **data}
 
     def _relation_get(
         self,
@@ -399,13 +445,34 @@ class _MockModelBackend(_ModelBackend):
             # consistency check to enforce that, but in case something has gone
             # wrong, filter it out to match Juju's behaviour.
             this_unit = int(self.unit_name.split('/')[-1])
-            return tuple(
+            units = tuple(
                 f'{self.app_name}/{unit_id}'
                 for unit_id in relation.peers_data
                 if unit_id != this_unit
             )
-        remote_name = self.relation_remote_app_name(relation_id, relation_name=relation_name)
-        return tuple(f'{remote_name}/{unit_id}' for unit_id in relation._remote_unit_ids)
+        else:
+            remote_name = self.relation_remote_app_name(relation_id, relation_name=relation_name)
+            units = tuple(f'{remote_name}/{unit_id}' for unit_id in relation._remote_unit_ids)
+        return self._without_departed_units(relation, units)
+
+    def _without_departed_units(
+        self, relation: RelationBase, units: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        """Leave out the units that Juju no longer lists during this hook.
+
+        Juju removes the remote unit from the relation's members before it runs
+        relation-departed, and departs every remaining unit before it runs
+        relation-broken. The departing unit's data is still readable.
+        """
+        event = self._event
+        if event._relation is None or event._relation.id != relation.id:
+            return units
+        if event.name.endswith('_relation_broken'):
+            return ()
+        if event.name.endswith('_relation_departed'):
+            departed = self._juju_context.remote_unit_name
+            return tuple(unit for unit in units if unit != departed)
+        return units
 
     def config_get(self) -> dict[str, str | int | float | bool]:
         state_config = dict(self._state.config)  # dedup or we'll mutate the state!
@@ -453,11 +520,8 @@ class _MockModelBackend(_ModelBackend):
             )
             raise RelationNotFoundError()
 
-        # We look in State.networks for an override. If not given, we return a default network.
-        try:
-            network = self._state.get_network(binding_name)
-        except KeyError:
-            network = Network('default')  # The name is not used in the output.
+        # Use the same network as the Juju-managed keys in the relation data, so they agree.
+        network = _juju_unit_settings.local_unit_network(self._state, binding_name)
         return network._hook_tool_output_fmt()
 
     # setter methods: these can mutate the state.
@@ -498,12 +562,6 @@ class _MockModelBackend(_ModelBackend):
         relation_name: str | None = None,
     ) -> None:
         self._check_app_data_access(is_app)
-        # NOTE: The code below currently does not have any effect, because
-        # the dictionary has already had the same set/delete operations
-        # applied to it by RelationDataContent -- unlike in production,
-        # where this method calls out to Juju's relation-set to operate on
-        # the real databag, this method currently operates on the same
-        # dictionary object that RelationDataContent does.
         relation = self._get_relation_by_id(relation_id, relation_name)
         if is_app:
             if not self._state.leader:
@@ -513,7 +571,19 @@ class _MockModelBackend(_ModelBackend):
             tgt = cast('dict[str, str]', relation.local_app_data)
         else:
             tgt = cast('dict[str, str]', relation.local_unit_data)
+        juju_version = JujuVersion(self._context.juju_version)
         for key, value in data.items():
+            if not is_app and not _juju_unit_settings.charm_can_write(key, juju_version):
+                # Juju drops the charm's change to this key when it commits the
+                # hook. The charm still sees its own value for the rest of the
+                # hook, because ops has already updated its cache.
+                logger.warning(
+                    'Juju %s ignores changes to %r in the unit databag, so this '
+                    'change is not recorded in the output state.',
+                    juju_version,
+                    key,
+                )
+                continue
             if value == '':
                 # Match the behavior of Juju, which is that setting the value to an
                 # empty string will remove the key entirely from the relation data.
@@ -644,7 +714,8 @@ class _MockModelBackend(_ModelBackend):
         secret = self._get_secret(id, label)
         self._check_can_manage_secret(secret)
 
-        if content == secret.latest_content:
+        new_revision = content is not None
+        if new_revision and content == secret.latest_content:
             # In Juju 3.6 and higher, this is a no-op, but it's good to warn
             # charmers if they are doing this, because it's not generally good
             # practice.
@@ -652,6 +723,7 @@ class _MockModelBackend(_ModelBackend):
             logger.warning(
                 f'secret {id} contents set to the existing value: new revision not needed',
             )
+            new_revision = JujuVersion(self._context.juju_version) < '3.6'
 
         secret._update_metadata(
             content=content,
@@ -659,35 +731,52 @@ class _MockModelBackend(_ModelBackend):
             description=description,
             expire=expire,
             rotate=rotate,
+            new_revision=new_revision,
         )
 
     @_hook_command('secret-grant', 'id', 'relation_id', 'unit')
     def secret_grant(self, id: str, relation_id: int, *, unit: str | None = None):
         self._check_secrets_available('secret-grant')
+        # Juju checks the relation, and that the unit is in the remote
+        # application, before it looks at the secret.
+        remote_app = self.relation_remote_app_name(relation_id, _raise_on_error=True)
+        assert remote_app is not None  # guaranteed by _raise_on_error=True
+        if unit is not None and unit.split('/')[0] != remote_app:
+            raise ModelError(
+                f'ERROR cannot specify unit "{unit}" in relation to application "{remote_app}"\n'
+            )
         secret = self._get_secret(id)
+        if secret.owner == 'app' and not self.is_leader():
+            # Juju only looks in the secrets that the unit can manage, so to a
+            # follower the application's secrets are not found.
+            raise SecretNotFoundError(
+                f'App-owned secret {secret.id!r} can only be granted by the leader.',
+            )
         self._check_can_manage_secret(secret)
 
-        grantee = unit or self.relation_remote_app_name(
-            relation_id,
-            _raise_on_error=True,
-        )
-        assert grantee is not None  # guaranteed by _raise_on_error=True
+        grantee = unit or remote_app
         grants = cast('dict[int, frozenset[str]]', secret.remote_grants)
         grants[relation_id] = grants.get(relation_id, frozenset()).union({grantee})
 
     @_hook_command('secret-revoke', 'id', 'relation_id', 'unit')
     def secret_revoke(self, id: str, relation_id: int, *, unit: str | None = None):
         self._check_secrets_available('secret-revoke')
+        # Juju checks the relation before it looks at the secret.
+        remote_app = self.relation_remote_app_name(relation_id, _raise_on_error=True)
+        assert remote_app is not None  # guaranteed by _raise_on_error=True
+        # Juju accepts revoking a secret that the unit can't manage, and fails
+        # the hook when it commits the changes. Raising here instead is
+        # deliberate, so that the test fails where the hook would. (For a secret
+        # that doesn't exist, Juju 3.6 also fails the hook, and Juju 4.0 doesn't.)
         secret = self._get_secret(id)
         self._check_can_manage_secret(secret)
 
-        grantee = unit or self.relation_remote_app_name(
-            relation_id,
-            _raise_on_error=True,
-        )
-        assert grantee is not None  # guaranteed by _raise_on_error=True
+        grantee = unit or remote_app
         grants = cast('dict[int, frozenset[str]]', secret.remote_grants)
-        grants[relation_id] = grants[relation_id].difference({grantee})
+        # Juju accepts revoking a grant that was never made.
+        if relation_id not in grants:
+            return
+        grants[relation_id] -= {grantee}
         if not grants[relation_id]:
             del grants[relation_id]
 
@@ -751,13 +840,21 @@ class _MockModelBackend(_ModelBackend):
                 'not in the context of an action event: cannot action-set',
             )
         # let ops validate the results dict
-        _format_action_result_dict(results)
+        flat_results = _format_action_result_dict(results)
+        # Juju's action-set also rejects these names as any part of a key. ops
+        # leaves that to Juju, so the charm gets Juju's error.
+        for key in flat_results:
+            for part in key.split('.'):
+                if part in _RESERVED_ACTION_RESULT_KEYS:
+                    raise ModelError(f'ERROR cannot set reserved action key "{part}"')
         # but then we will store it in its unformatted,
         # original form for testing ease
         if self._context.action_results:
-            self._context.action_results.update(results)
+            self._context.action_results.update(_copy_results(results))
         else:
-            self._context.action_results = results
+            # Store a copy so that later changes to the charm's dict do not
+            # leak into the recorded results.
+            self._context.action_results = _copy_results(results)
 
     def action_fail(self, message: str = ''):
         if not self._event._action:
@@ -935,16 +1032,15 @@ class _MockPebbleClient(_TestingPebbleClient):
             path = Path(mount.location).parts
             mounting_dir = container_root.joinpath(*path[1:])
             mounting_dir.parent.mkdir(parents=True, exist_ok=True)
-            mounting_dir.symlink_to(mount.source)
+            mounting_dir.symlink_to(Path(mount.source).absolute())
 
         self._root = container_root
 
-        self._notices: dict[tuple[str, str], pebble.Notice] = {}
-        self._last_notice_id = 0
         self._changes: dict[str, pebble.Change] = {}
 
         # load any existing notices and check information from the state
         self._notices: dict[tuple[str, str], pebble.Notice] = {}
+        self._last_notice_id = 0
         self._check_infos: dict[str, pebble.CheckInfo] = {}
         try:
             container = state.get_container(self._container_name)
@@ -960,6 +1056,11 @@ class _MockPebbleClient(_TestingPebbleClient):
                 else:
                     notice_type = str(notice.type)
                 self._notices[notice_type, notice.key] = notice._to_ops()
+                # New notices get the next numeric ID, as in Pebble. A test can
+                # give a notice any string ID, but a non-numeric one can't clash
+                # with a generated ID.
+                if notice.id.isdigit():
+                    self._last_notice_id = max(self._last_notice_id, int(notice.id))
             now = datetime.datetime.now()
             for check in container.check_infos:
                 self._check_infos[check.name] = check._to_ops()
@@ -984,6 +1085,38 @@ class _MockPebbleClient(_TestingPebbleClient):
 
     def get_plan(self) -> pebble.Plan:
         return self._container.plan
+
+    def _notify(
+        self,
+        type: pebble.NoticeType,
+        key: str,
+        *,
+        data: dict[str, str] | None = None,
+        repeat_after: datetime.timedelta | None = None,
+    ) -> tuple[str, bool]:
+        result = super()._notify(type, key, data=data, repeat_after=repeat_after)
+        self._update_state_notices()
+        return result
+
+    def _update_state_notices(self):
+        """Copy any new or changed notices into the state."""
+        notices = [
+            Notice(
+                key=notice.key,
+                id=notice.id,
+                user_id=notice.user_id,
+                type=notice.type,
+                first_occurred=notice.first_occurred,
+                last_occurred=notice.last_occurred,
+                last_repeated=notice.last_repeated,
+                occurrences=notice.occurrences,
+                last_data=notice.last_data,
+                repeat_after=notice.repeat_after,
+                expire_after=notice.expire_after,
+            )
+            for notice in self._notices.values()
+        ]
+        object.__setattr__(self._container, 'notices', notices)
 
     def _update_state_check_infos(self):
         """Copy any new or changed check infos into the state."""
@@ -1090,13 +1223,19 @@ class _MockPebbleClient(_TestingPebbleClient):
         user: str | None = None,
         group_id: int | None = None,
         group: str | None = None,
-        stdin: str | bytes | TextIO | None = None,
-        stdout: TextIO | None = None,
-        stderr: TextIO | None = None,
+        stdin: str | bytes | TextIO | BinaryIO | None = None,
+        stdout: TextIO | BinaryIO | None = None,
+        stderr: TextIO | BinaryIO | None = None,
         encoding: str | None = 'utf-8',
         combine_stderr: bool = False,
         **kwargs: Any,
     ):
+        # Real Pebble checks these before it sends anything.
+        if isinstance(stdin, str) and encoding is None:
+            raise ValueError('encoding must be set if stdin is str')
+        if isinstance(stdin, bytes) and encoding is not None:
+            raise ValueError('encoding must be None if stdin is bytes')
+
         handler = self._find_exec_handler(command)
         if not handler:
             raise ExecError(
@@ -1110,21 +1249,49 @@ class _MockPebbleClient(_TestingPebbleClient):
                 f"'Container(..., execs={{scenario.Exec({list(command)}, ...)}})'",
             )
 
+        # Pebble raises an exception from reading stdin or from a writer once the
+        # process has finished, not from exec(), so keep the first one and raise
+        # it from wait().
+        io_error: Exception | None = None
+        # With encoding=None, Pebble sends bytes, so encode the mocked output.
+        handler_stdout = handler.stdout if encoding is not None else handler.stdout.encode()
+        handler_stderr = handler.stderr if encoding is not None else handler.stderr.encode()
         if stdin is None:
-            proc_stdin = self._transform_exec_handler_output('', encoding)
+            proc_stdin = self._transform_exec_handler_output(b'', encoding)
         else:
             proc_stdin = None
-            stdin = stdin.read() if hasattr(stdin, 'read') else stdin  # type: ignore
+            if isinstance(stdin, str) and encoding is not None:
+                # Like the real client, encode str input in exec().
+                stdin.encode(encoding)
+            elif hasattr(stdin, 'read'):
+                try:
+                    stdin = stdin.read()  # type: ignore
+                except Exception as exc:
+                    io_error = exc
+                    stdin = None
+                if isinstance(stdin, str) and encoding is not None:
+                    try:
+                        stdin.encode(encoding)
+                    except UnicodeEncodeError as exc:
+                        io_error = exc
         if stdout is None:
-            proc_stdout = self._transform_exec_handler_output(handler.stdout, encoding)
+            proc_stdout = self._transform_exec_handler_output(handler_stdout, encoding)
         else:
             proc_stdout = None
-            stdout.write(handler.stdout)
+            try:
+                stdout.write(handler_stdout)  # type: ignore
+            except Exception as exc:
+                if io_error is None:
+                    io_error = exc
         if stderr is None:
-            proc_stderr = self._transform_exec_handler_output(handler.stderr, encoding)
+            proc_stderr = self._transform_exec_handler_output(handler_stderr, encoding)
         else:
             proc_stderr = None
-            stderr.write(handler.stderr)
+            try:
+                stderr.write(handler_stderr)  # type: ignore
+            except Exception as exc:
+                if io_error is None:
+                    io_error = exc
 
         args = ExecArgs(
             command=command,
@@ -1154,6 +1321,7 @@ class _MockPebbleClient(_TestingPebbleClient):
                 stdin=proc_stdin,
                 stdout=proc_stdout,
                 stderr=proc_stderr,
+                io_error=io_error,
             ),
         )
 

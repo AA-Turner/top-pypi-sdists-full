@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: igittigitt
-Version: 2.7.8
+Version: 2.8.0
 Summary: A spec-compliant .gitignore parser and path filter, 100% git-compatible, with an include/whitelist mode and a streaming, memory-bounded CLI
 Project-URL: Homepage, https://github.com/bitranox/igittigitt
 Project-URL: Repository, https://github.com/bitranox/igittigitt.git
@@ -129,8 +129,10 @@ probe known differences: excluded parent directories, `***`, a plain directory n
 counts as a directory (git takes a path as a directory when it ends in `/` or is a directory on
 disk, never a symlink to one), bracket expressions (`[...]`) that list a `/`, hold a reversed
 range or a character class, or are never closed, lines ending in `\/`, and lines with an empty path
-segment (`//`). igittigitt matched git on every path. The cases where another
-library differs, with each answer that differs from git in red:
+segment (`//`). igittigitt matched git on every path. The table shows a selection of the cases where
+another library differs, with each answer that differs from git in red;
+[`scripts/compare_git_compat.py`](https://github.com/bitranox/igittigitt/blob/master/scripts/compare_git_compat.py)
+holds all of them and measures them again:
 
 | Rules                           | Path                                 | git         | igittigitt  | pathspec                            | gitignore_parser                    |
 |---------------------------------|--------------------------------------|-------------|-------------|-------------------------------------|-------------------------------------|
@@ -312,6 +314,30 @@ parser = igittigitt.IgnoreParser()
 parser.parse_rule_files(base_dir="src_tree")
 shutil.copytree("src_tree", "dst_tree", ignore=parser.shutil_ignore)
 ```
+
+### Upper and lower case
+
+On Linux case counts: `*.log` does not match `A.LOG`. On macOS and Windows case is ignored, as in
+git, where `git init` sets `core.ignorecase` to true if the file system ignores case: `*.log`
+matches `A.LOG` and `Build/` matches a directory `build`. The directory a rule file lies in is
+compared the same way.
+
+On macOS the result is git's in the details too. Only the letters `A` to `Z` have another case, so a
+rule with an umlaut matches only the case it is written in. A single upper-case letter in a bracket
+(`[A]`) or behind a backslash (`\A`) matches nothing, while a range (`[A-C]`) and `[[:upper:]]` match
+letters of either case.
+
+igittigitt reads no git configuration, so the operating system decides, not the repository. For a
+repository whose `core.ignorecase` differs from that default (on a case-sensitive APFS volume, or
+set by hand), say so with `fold_case`, which both parsers take:
+
+```python
+parser = igittigitt.IgnoreParser(fold_case=False)  # as git with core.ignorecase=false
+parser = igittigitt.IgnoreParser(fold_case=True)  # as git with core.ignorecase=true
+```
+
+On Windows `fold_case=False` changes nothing: case is always ignored there. The command line has no
+such option and always uses the default of the operating system.
 
 ### Spaces, backslashes and comments in rule lines
 

@@ -99,7 +99,7 @@ def sync_detailed(
 
      ⚖️ Both settings are the customer's to choose — *"notificaitons when low they can set"* and *"can
     they set the wallet to auto topup before payments are due so they can be taken from the waller
-    (fallback to card/paypal or whateer they have setup)"* (owner, 2026-08-22).
+    (fallback to card/paypal or whateer they have setup)"*.
 
     The fallback in that sentence is already how checkout works: credit is spent first and the remainder
     goes to the card, so an automatic top-up that has not fired yet never blocks a payment. Switching
@@ -150,7 +150,7 @@ def sync(
 
      ⚖️ Both settings are the customer's to choose — *"notificaitons when low they can set"* and *"can
     they set the wallet to auto topup before payments are due so they can be taken from the waller
-    (fallback to card/paypal or whateer they have setup)"* (owner, 2026-08-22).
+    (fallback to card/paypal or whateer they have setup)"*.
 
     The fallback in that sentence is already how checkout works: credit is spent first and the remainder
     goes to the card, so an automatic top-up that has not fired yet never blocks a payment. Switching
@@ -196,7 +196,7 @@ async def asyncio_detailed(
 
      ⚖️ Both settings are the customer's to choose — *"notificaitons when low they can set"* and *"can
     they set the wallet to auto topup before payments are due so they can be taken from the waller
-    (fallback to card/paypal or whateer they have setup)"* (owner, 2026-08-22).
+    (fallback to card/paypal or whateer they have setup)"*.
 
     The fallback in that sentence is already how checkout works: credit is spent first and the remainder
     goes to the card, so an automatic top-up that has not fired yet never blocks a payment. Switching
@@ -245,7 +245,7 @@ async def asyncio(
 
      ⚖️ Both settings are the customer's to choose — *"notificaitons when low they can set"* and *"can
     they set the wallet to auto topup before payments are due so they can be taken from the waller
-    (fallback to card/paypal or whateer they have setup)"* (owner, 2026-08-22).
+    (fallback to card/paypal or whateer they have setup)"*.
 
     The fallback in that sentence is already how checkout works: credit is spent first and the remainder
     goes to the card, so an automatic top-up that has not fired yet never blocks a payment. Switching

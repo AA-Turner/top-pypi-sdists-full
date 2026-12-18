@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SwitchAdsBidStrategyResponse202]:
-    """The one click that moves a campaign the step its ladder row proposes (za-183).
+    """The one click that moves a campaign the step its ladder row proposes.
 
      Gated on `ads.manage`; audit action `ads.bid_ladder_switch`. Only a row whose `verdict` is `up` or
     `down` (`422 notPending` otherwise, while a switch is already waiting, or before `no_switch_until`
@@ -123,7 +123,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SwitchAdsBidStrategyResponse202 | None:
-    """The one click that moves a campaign the step its ladder row proposes (za-183).
+    """The one click that moves a campaign the step its ladder row proposes.
 
      Gated on `ads.manage`; audit action `ads.bid_ladder_switch`. Only a row whose `verdict` is `up` or
     `down` (`422 notPending` otherwise, while a switch is already waiting, or before `no_switch_until`
@@ -157,7 +157,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SwitchAdsBidStrategyResponse202]:
-    """The one click that moves a campaign the step its ladder row proposes (za-183).
+    """The one click that moves a campaign the step its ladder row proposes.
 
      Gated on `ads.manage`; audit action `ads.bid_ladder_switch`. Only a row whose `verdict` is `up` or
     `down` (`422 notPending` otherwise, while a switch is already waiting, or before `no_switch_until`
@@ -194,7 +194,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SwitchAdsBidStrategyResponse202 | None:
-    """The one click that moves a campaign the step its ladder row proposes (za-183).
+    """The one click that moves a campaign the step its ladder row proposes.
 
      Gated on `ads.manage`; audit action `ads.bid_ladder_switch`. Only a row whose `verdict` is `up` or
     `down` (`422 notPending` otherwise, while a switch is already waiting, or before `no_switch_until`

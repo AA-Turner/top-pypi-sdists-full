@@ -34,19 +34,18 @@ class VisitUsage:
             prorated (bool): Whether `allowance` was scaled down because this period began before metering did. Surfaced so
                 a number that will not match the pricing page can be explained rather than looking like a shrunken plan.
             unlimited (bool): Whether the plan grants unlimited visits.
-            metered (bool): Whether anything meters these page views (P2-114). False when no plan in the organisation's
-                chain grants hosting, or the plan states no visit allowance: page views are still counted and shown, but
-                `allowance` is 0 only because there is no number, so `remaining` and `over_by` are 0 and `over_limit` is false.
-                A client shows "your plan does not limit page views", never an overage. Unlimited plans are metered (they state
-                `-1`).
+            metered (bool): Whether anything meters these page views. False when no plan in the organisation's chain grants
+                hosting, or the plan states no visit allowance: page views are still counted and shown, but `allowance` is 0
+                only because there is no number, so `remaining` and `over_by` are 0 and `over_limit` is false. A client shows
+                "your plan does not limit page views", never an overage. Unlimited plans are metered (they state `-1`).
             remaining (int): Page views left in the allowance. Never negative.
             over_by (int): Page views beyond the allowance. Never negative.
             over_limit (bool): Whether the allowance has been exceeded. The site keeps serving either way.
             overage_blocks (int): Blocks of overage, rounded **up** — one page view over the allowance buys a whole block.
-                Always `0` while page views are not billed in arrears (P1-124).
+                Always `0` while page views are not billed in arrears.
             overage_amount_minor (int | None): The overage charge in minor units of `overage_currency` (integer minor units,
                 never a float). `null` when no overage rate is in force, which is not the same as zero. Always `null` while page
-                views are not billed in arrears (P1-124, owner answers A194 and A288).
+                views are not billed in arrears.
             overage_currency (None | str): ISO 4217 code for `overage_amount_minor`. Null exactly when it is.
     """
 

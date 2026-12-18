@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsPaidGeoResponse200]:
-    """Paid revenue by country and by campaign device, and what it proposes (za-168).
+    """Paid revenue by country and by campaign device, and what it proposes.
 
      Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
     in the request. Only conversion actions on stage 3 of the signal ladder (a sale) count: `sales` and
@@ -117,7 +117,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsPaidGeoResponse200 | None:
-    """Paid revenue by country and by campaign device, and what it proposes (za-168).
+    """Paid revenue by country and by campaign device, and what it proposes.
 
      Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
     in the request. Only conversion actions on stage 3 of the signal ladder (a sale) count: `sales` and
@@ -153,7 +153,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsPaidGeoResponse200]:
-    """Paid revenue by country and by campaign device, and what it proposes (za-168).
+    """Paid revenue by country and by campaign device, and what it proposes.
 
      Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
     in the request. Only conversion actions on stage 3 of the signal ladder (a sale) count: `sales` and
@@ -192,7 +192,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsPaidGeoResponse200 | None:
-    """Paid revenue by country and by campaign device, and what it proposes (za-168).
+    """Paid revenue by country and by campaign device, and what it proposes.
 
      Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
     in the request. Only conversion actions on stage 3 of the signal ladder (a sale) count: `sales` and

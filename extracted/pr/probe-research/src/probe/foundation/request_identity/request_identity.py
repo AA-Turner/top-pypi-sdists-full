@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import contextvars
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 
 CLIENT_KIND_HEADER = "X-Probe-Client"
@@ -98,3 +98,42 @@ def client_headers_scope(headers: Mapping[str, str] | None) -> Iterator[None]:
         yield
     finally:
         _outbound_client_headers.reset(token)
+
+
+# The CALLER's machine id, forwarded by the hosted MCP on every API call made for their request (F1 D21), bound
+# per request as the key limit is (`foundation/key_limit`). None: not serving a caller; `{}`: they sent none.
+_forwarded_device: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "probe_forwarded_device", default=None
+)
+
+
+def forward_device_from(headers: Iterable[tuple[object, object]]) -> dict[str, str]:
+    """The `X-Probe-Device` of an incoming request (ASGI header pairs, bytes or str), validated by `device_headers`.
+    A malformed value, or two that differ, forward nothing: a server never adds its own in its place."""
+    values: set[object] = set()
+    for raw_key, raw_value in headers:
+        key = raw_key.decode("latin-1") if isinstance(raw_key, bytes) else raw_key
+        if not isinstance(key, str) or key.lower() != DEVICE_HEADER.lower():
+            continue
+        try:
+            value = raw_value.decode("ascii") if isinstance(raw_value, bytes) else raw_value
+        except UnicodeDecodeError:
+            return {}
+        values.add(value.strip(" \t") if isinstance(value, str) else value)
+    return device_headers(values.pop()) if len(values) == 1 else {}
+
+
+def get_forwarded_device() -> dict[str, str] | None:
+    """The bound caller's device header (a copy), or None outside a hosted request."""
+    found = _forwarded_device.get()
+    return None if found is None else dict(found)
+
+
+@contextmanager
+def bind_forwarded_device(headers: Mapping[str, str] | None) -> Iterator[None]:
+    """Bind the caller's device header for the block: every API call made in it carries it, and never ours."""
+    token = _forwarded_device.set(None if headers is None else dict(headers))
+    try:
+        yield
+    finally:
+        _forwarded_device.reset(token)

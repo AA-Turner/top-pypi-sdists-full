@@ -18,14 +18,14 @@ _VENDORED_LIB_NAMES: Final = {
 }
 
 
-def _load_libpg_query() -> ctypes.CDLL:
+def _load_libpg_query() -> tuple[ctypes.CDLL, str, bool]:
     """Load the libpg_query shared library.
 
     Checks for a vendored copy bundled alongside this module first, then falls back to ctypes.util.find_library for
     system-installed libraries.
 
     Returns:
-        The loaded CDLL instance.
+        The loaded CDLL instance, the path that ctypes loaded, and whether that path is the vendored copy.
 
     Raises:
         OSError: If libpg_query cannot be found via either method.
@@ -35,12 +35,12 @@ def _load_libpg_query() -> ctypes.CDLL:
     if lib_name is not None:
         vendored = Path(__file__).parent / lib_name
         if vendored.is_file():
-            return ctypes.CDLL(str(vendored))
+            return ctypes.CDLL(str(vendored)), str(vendored), True
 
     # 2. Fall back to system library search.
     path = ctypes.util.find_library("pg_query")
     if path is not None:
-        return ctypes.CDLL(path)
+        return ctypes.CDLL(path), path, False
 
     raise OSError(
         "libpg_query shared library not found. "
@@ -218,7 +218,7 @@ class PgQueryPlpgsqlParseResult(Structure):
 # Load library and declare function signatures
 # ---------------------------------------------------------------------------
 
-lib = _load_libpg_query()
+lib, lib_path, lib_is_bundled = _load_libpg_query()
 
 # -- Core functions --
 
@@ -228,11 +228,20 @@ lib.pg_query_parse.restype = PgQueryParseResult
 lib.pg_query_parse_protobuf.argtypes = [c_char_p]
 lib.pg_query_parse_protobuf.restype = PgQueryProtobufParseResult
 
+lib.pg_query_parse_protobuf_opts.argtypes = [c_char_p, c_int]
+lib.pg_query_parse_protobuf_opts.restype = PgQueryProtobufParseResult
+
 lib.pg_query_normalize.argtypes = [c_char_p]
 lib.pg_query_normalize.restype = PgQueryNormalizeResult
 
+lib.pg_query_normalize_utility.argtypes = [c_char_p]
+lib.pg_query_normalize_utility.restype = PgQueryNormalizeResult
+
 lib.pg_query_fingerprint.argtypes = [c_char_p]
 lib.pg_query_fingerprint.restype = PgQueryFingerprintResult
+
+lib.pg_query_fingerprint_opts.argtypes = [c_char_p, c_int, c_int]
+lib.pg_query_fingerprint_opts.restype = PgQueryFingerprintResult
 
 lib.pg_query_scan.argtypes = [c_char_p]
 lib.pg_query_scan.restype = PgQueryScanResult

@@ -1109,7 +1109,7 @@ tq_decode_unified_splitk_kernel(
     if constexpr (kEarly)
         tq_decode_mma_early_load<Loader>(
             early, q, batch_idx * q_stride_n + kv_head_idx * BDY * q_stride_h, q_stride_h,
-            loader_tensors, ty * BDX + tx, kBlock);
+            loader_tensors, ty * BDX + tx, kBlock, q_prescale);
 
     const bool has_sliding = (sliding_window > 0);
     const int sliding_lo = has_sliding ? max(0, seq_len - sliding_window) : 0;

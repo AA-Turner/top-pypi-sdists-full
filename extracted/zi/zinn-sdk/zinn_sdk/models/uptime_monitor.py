@@ -13,6 +13,7 @@ from ..models.uptime_monitor_state import UptimeMonitorState
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.uptime_alert_routing import UptimeAlertRouting
     from ..models.uptime_escalation import UptimeEscalation
     from ..models.uptime_summary import UptimeSummary
 
@@ -37,16 +38,20 @@ class UptimeMonitor:
         fast_checks (bool | Unset): The 30-second switch (A227). A preference: it applies only while the organisation
             holds a live 50 or 200 pack (`fast_checks_available` on the allowance); otherwise the monitor keeps its 60- or
             300-second cadence.
-        escalation (None | Unset | UptimeEscalation): ANS-123 slice 4: who else is told when an outage lasts this long;
-            null = off.
+        escalation (None | Unset | UptimeEscalation): Who else is told when an outage lasts this long; null = off.
+        alerts (UptimeAlertRouting | Unset): Where this monitor's down and recovery alerts go. An empty `connection_ids`
+            means every notification destination routed for the `sites` topic (the behaviour before the setting existed).
+            Destinations are re-checked when an alert is sent: one deleted, unverified or muted since is not sent to.
+            `email` false skips the member e-mail (never the in-app copy) only while at least one listed destination is
+            healthy; if none is when the alert is sent, the e-mail goes out after all.
         site_id (None | Unset | UUID): Set only when the address happens to be one of this organisation's own sites.
             Navigation only — the monitor works identically without it, and must, because the product exists to watch
             addresses we do not host.
         last_result_at (datetime.datetime | None | Unset):
         last_up_at (datetime.datetime | None | Unset):
         last_down_at (datetime.datetime | None | Unset):
-        cert_expires_at (datetime.datetime | None | Unset): P5-075: when the HTTPS certificate expires, read once a day;
-            null until read.
+        cert_expires_at (datetime.datetime | None | Unset): When the HTTPS certificate expires, read once a day; null
+            until read.
         down_reason (UptimeMonitorDownReason | Unset): The open incident's enumerated cause; null when the monitor has
             no open incident. A code, never a sentence: the screen renders it. `tls` or `connection` on an https:// address
             is how an http-only site typed without a scheme fails, and the dashboard offers to watch the http:// address
@@ -64,6 +69,7 @@ class UptimeMonitor:
     check_from: None | str | Unset = UNSET
     fast_checks: bool | Unset = UNSET
     escalation: None | Unset | UptimeEscalation = UNSET
+    alerts: UptimeAlertRouting | Unset = UNSET
     site_id: None | Unset | UUID = UNSET
     last_result_at: datetime.datetime | None | Unset = UNSET
     last_up_at: datetime.datetime | None | Unset = UNSET
@@ -105,6 +111,10 @@ class UptimeMonitor:
             escalation = self.escalation.to_dict()
         else:
             escalation = self.escalation
+
+        alerts: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.alerts, Unset):
+            alerts = self.alerts.to_dict()
 
         site_id: None | str | Unset
         if isinstance(self.site_id, Unset):
@@ -175,6 +185,8 @@ class UptimeMonitor:
             field_dict["fast_checks"] = fast_checks
         if escalation is not UNSET:
             field_dict["escalation"] = escalation
+        if alerts is not UNSET:
+            field_dict["alerts"] = alerts
         if site_id is not UNSET:
             field_dict["site_id"] = site_id
         if last_result_at is not UNSET:
@@ -194,6 +206,7 @@ class UptimeMonitor:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.uptime_alert_routing import UptimeAlertRouting  # noqa: PLC0415
         from ..models.uptime_escalation import UptimeEscalation  # noqa: PLC0415
         from ..models.uptime_summary import UptimeSummary  # noqa: PLC0415
 
@@ -239,6 +252,13 @@ class UptimeMonitor:
             return cast(None | Unset | UptimeEscalation, data)
 
         escalation = _parse_escalation(d.pop("escalation", UNSET))
+
+        _alerts = d.pop("alerts", UNSET)
+        alerts: UptimeAlertRouting | Unset
+        if isinstance(_alerts, Unset):
+            alerts = UNSET
+        else:
+            alerts = UptimeAlertRouting.from_dict(_alerts)
 
         def _parse_site_id(data: object) -> None | Unset | UUID:
             if data is None:
@@ -350,6 +370,7 @@ class UptimeMonitor:
             check_from=check_from,
             fast_checks=fast_checks,
             escalation=escalation,
+            alerts=alerts,
             site_id=site_id,
             last_result_at=last_result_at,
             last_up_at=last_up_at,

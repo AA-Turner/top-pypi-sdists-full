@@ -54,8 +54,8 @@ pub(crate) async fn freeze(
     let wrapper = wrapper_identity(cache_enabled);
     // Absence is load-bearing: ci-test schedules work, but it does not invent a
     // one-thread Cargo/compiler policy. Explicit values are frozen verbatim.
-    let cargo_build_jobs = inherited_limit("CARGO_BUILD_JOBS");
-    let soldr_jobs = inherited_limit("SOLDR_JOBS");
+    let cargo_build_jobs = inherited_limit(crate::core::EnvKey::CargoBuildJobs);
+    let soldr_jobs = inherited_limit(crate::core::EnvKey::SoldrJobs);
     // soldr#2885: an unset NEXTEST_TEST_THREADS is measured from CPUs and
     // available memory; an explicit value is frozen verbatim, with a warning
     // when the measurement says it cannot fit.
@@ -150,15 +150,20 @@ pub(crate) async fn freeze(
         ));
         DYLINT_COOK_STAGE
     };
+    // Dylint 6.6 discovers packages in a hashed directory. Point it at
+    // the exact library our separate, nightly-keyed build just produced.
+    let library = dylint_libraries.join("release").join(
+        crate::dylint_library_uplift::suffixed_library_filename("soldr_dylints", &dylint_key),
+    );
     let mut dylint = vec![
         "dylint".into(),
         "--no-build".into(),
-        "--lib".into(),
-        "soldr_dylints".into(),
+        "--lib-path".into(),
+        library.display().to_string(),
         "--".into(),
     ];
     dylint.extend(workspace_selection(&invocation.scope));
-    dylint.push("--all-targets".into());
+    dylint.extend(dylint_target_args(&root)?);
     dylint.extend(scope_args.clone());
     stages.push(stage(
         "dylint-workspace",
@@ -216,6 +221,7 @@ pub(crate) async fn freeze(
     if !invocation.no_run {
         let mut nextest = vec!["nextest".into(), "run".into(), "--no-fail-fast".into()];
         nextest.extend(nextest_args);
+        nextest.extend(invocation.scope.nextest_filter_args());
         stages.push(stage(
             "nextest",
             "stable",
@@ -550,6 +556,21 @@ fn fmt_scope(scope: &super::model::Scope) -> Vec<String> {
     args
 }
 
+/// Cargo target selectors for the workspace Dylint stage (soldr#4776): the
+/// `[workspace.metadata.soldr.lint].dylint_targets` that `soldr lint` and
+/// `./push` read, so every Dylint entry point checks the same targets;
+/// `--all-targets` when the key is unset.
+fn dylint_target_args(root: &Path) -> Result<Vec<String>, SoldrError> {
+    let (config, _) = crate::cargo_metadata_soldr::lint_config_from(root)?;
+    Ok(match config.dylint_targets {
+        Some(targets) => targets
+            .iter()
+            .map(|target| target.cargo_flag().to_string())
+            .collect(),
+        None => vec!["--all-targets".into()],
+    })
+}
+
 fn workspace_selection(scope: &super::model::Scope) -> Vec<String> {
     if scope.packages.is_empty() {
         vec!["--workspace".into()]
@@ -577,16 +598,20 @@ fn cargo_config_paths(root: &Path) -> Vec<String> {
 }
 
 fn effective_rustflags() -> Option<String> {
-    ["CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS"]
-        .into_iter()
-        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+    [
+        crate::core::EnvKey::CargoEncodedRustflags,
+        crate::core::EnvKey::Rustflags,
+    ]
+    .into_iter()
+    .find_map(|name| name.var().ok().filter(|value| !value.is_empty()))
 }
 
 fn wrapper_identity(cache_enabled: bool) -> String {
     if !cache_enabled {
         return "disabled (--no-cache)".into();
     }
-    std::env::var("SOLDR_RUSTC_WRAPPER")
+    crate::core::EnvKey::SoldrRustcWrapper
+        .var()
         .ok()
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "soldr-managed-zccache".into())
@@ -623,12 +648,13 @@ async fn resolve_dylint_plan(
     // libraries were not built for. That is a plan-integrity failure, not a
     // preference — so it is refused before the plan is frozen.
     for key in [
-        crate::dylint_toolchain::TOOLCHAIN_ENV_VAR,
-        crate::dylint_toolchain::CONFIGURED_TOOLCHAIN_ENV_VAR,
+        crate::core::EnvKey::SoldrDylintToolchain,
+        crate::core::EnvKey::SoldrDylintConfiguredToolchain,
     ] {
         let Some(override_channel) = non_empty_env(key) else {
             continue;
         };
+        let key = key.name();
         if canonical_channel(&override_channel, host) != canonical_channel(&channel, host) {
             return Err(SoldrError::Other(format!(
                 "soldr ci-test: configured Dylint toolchain {override_channel} ({key}) conflicts with the {library_count} lint libraries resolved to {channel}"
@@ -645,14 +671,14 @@ async fn resolve_dylint_plan(
     Ok(plan)
 }
 
-fn non_empty_env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+fn non_empty_env(name: crate::core::EnvKey) -> Option<String> {
+    name.var().ok().filter(|value| !value.is_empty())
 }
 
-fn inherited_limit(name: &str) -> Option<String> {
+fn inherited_limit(name: crate::core::EnvKey) -> Option<String> {
     // Keep even an empty/invalid explicit value. Cargo/the daemon owns
     // validation; treating it as absent would silently change caller intent.
-    std::env::var(name).ok()
+    name.var().ok()
 }
 
 fn workspace_metadata_fingerprint(root: &Path, config: &[String]) -> Result<String, SoldrError> {
@@ -696,7 +722,10 @@ pub(crate) fn canonical_channel(channel: &str, host: &str) -> String {
 }
 
 fn reject_non_host_target(root: &Path) -> Result<(), SoldrError> {
-    if let Some(value) = std::env::var_os("CARGO_BUILD_TARGET").filter(|value| !value.is_empty()) {
+    if let Some(value) = crate::core::EnvKey::CargoBuildTarget
+        .get_os()
+        .filter(|value| !value.is_empty())
+    {
         return Err(SoldrError::Other(format!(
             "soldr ci-test: CARGO_BUILD_TARGET={} creates a non-host compile domain; unset it or use `soldr cargo ...` explicitly",
             PathBuf::from(value).display()
@@ -752,5 +781,44 @@ mod tests {
             tail_join_dependencies("dylint-test-final"),
             ["nextest", "dylint-test-final"]
         );
+    }
+
+    /// soldr#4776: the ci-test Dylint stage checks the targets the manifest
+    /// declares, the same key `soldr lint` and `./push` read.
+    #[test]
+    fn dylint_stage_targets_follow_the_manifest() {
+        // The nextest wrapper gives each test a private TMPDIR.
+        let dir = std::env::temp_dir().join(format!("dylint-scope-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let manifest = dir.join("Cargo.toml");
+        std::fs::write(&manifest, "[workspace]\nmembers = []\n").expect("write manifest");
+        assert_eq!(
+            dylint_target_args(&dir).expect("default scope"),
+            ["--all-targets"]
+        );
+        std::fs::write(
+            &manifest,
+            "[workspace]\nmembers = []\n\n[workspace.metadata.soldr.lint]\n\
+             dylint_targets = [\"lib\", \"bins\"]\n",
+        )
+        .expect("write manifest");
+        assert_eq!(
+            dylint_target_args(&dir).expect("declared scope"),
+            ["--lib", "--bins"]
+        );
+    }
+
+    #[test]
+    fn this_workspace_dylints_only_libraries_and_binaries() {
+        let dir = std::env::temp_dir().join(format!("dylint-workspace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            include_str!("../../../../Cargo.toml"),
+        )
+        .expect("write workspace manifest");
+        let args = dylint_target_args(&dir).expect("workspace scope");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(args, ["--lib", "--bins"]);
     }
 }

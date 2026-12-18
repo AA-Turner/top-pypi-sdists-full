@@ -34,10 +34,10 @@ fn no_variables(_: &str) -> Option<String> {
 fn project_text(live: &Live, folder: &str, test_case: &ParityCase, tables: (&str, &str)) -> String {
     let connection = |name: &str, stage: &str| {
         format!(
-            "[connections.{name}]\nkind = \"snowflake\"\naccount = \"{}\"\nuser = \"{}\"\nauth = {}\nrole = \"{}\"\nwarehouse = \"{}\"\ndatabase = \"{}\"\nload_method = {stage}\n\n[targets.{name}]\nconnection = \"{name}\"\nloader_schema = \"{}\"\n\n",
+            "[connections.{name}]\nkind = \"snowflake\"\naccount = \"{}\"\nuser = \"{}\"\n{}role = \"{}\"\nwarehouse = \"{}\"\ndatabase = \"{}\"\nload_method = {stage}\n\n[targets.{name}]\nconnection = \"{name}\"\nloader_schema = \"{}\"\n\n",
             live.account,
             live.user,
-            live.auth,
+            live.sign_in,
             live.role,
             live.warehouse,
             live.database,
@@ -98,7 +98,7 @@ async fn load_side(text: &str, select: &str) -> Result<(String, Option<String>),
         host: None,
         options: &options,
     };
-    let failure = load_tables(&run, &plan, None, None)
+    let failure = load_tables(&run, &plan, None, (None, None))
         .await
         .into_iter()
         .find_map(|outcome| outcome.loaded.err());

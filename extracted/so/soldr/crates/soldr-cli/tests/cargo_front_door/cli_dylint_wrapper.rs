@@ -1,4 +1,5 @@
 use crate::common;
+use soldr_cli::core::CommandEnvExt as _;
 
 use crate::common::{fake_script_path, isolated_soldr_command, prepend_to_path, unique_temp_dir};
 use std::fs;
@@ -40,8 +41,12 @@ exec "{cargo_dylint}" "$@"
         format!(
             r#"#!/bin/sh
 echo "cargo-dylint argv=$* wrapper=${{RUSTC_WRAPPER:-}}" >> "{log}"
+if [ "${{1:-}}" = "dylint" ] && [ "${{2:-}}" = "--version" ]; then
+  printf 'cargo-dylint 6.2.0\n'
+  exit 0
+fi
 case "${{1:-}}" in
-  --version) printf 'cargo-dylint 6.2.0\n'; exit 0 ;;
+  --version) printf 'cargo-dylint 6.6.0\n'; exit 0 ;;
   --help) exit 0 ;;
 esac
 echo "cargo-dylint pair wrapper=${{RUSTC_WRAPPER:-<unset>}} mirror=${{SOLDR_EFFECTIVE_RUSTC_WRAPPER:-<unset>}}" >> "{log}"
@@ -133,39 +138,52 @@ fi
         .expect("create prebuilt driver dir");
     write_script(
         &prebuilt_driver,
-        "#!/bin/sh\nprintf 'dylint-driver 6.2.0\\n'\n".to_string(),
+        "#!/bin/sh\nprintf 'dylint-driver 6.6.0\\n'\n".to_string(),
     );
 
     (cargo, rustc, zccache, driver_root)
 }
 
 fn dylint_command(root: &Path) -> std::process::Command {
+    dylint_command_for_channel(root, "nightly-2026-05-26")
+}
+
+fn dylint_command_for_channel(root: &Path, nightly: &str) -> std::process::Command {
     let (cargo, rustc, _zccache, driver_root) = install_dylint_toolchain(root);
-    let channel = format!(
-        "nightly-2026-05-26-{}",
-        soldr_cli::pyo3_detect::host_triple()
-    );
+    let channel = format!("{nightly}-{}", soldr_cli::pyo3_detect::host_triple());
     let identity = format!("{channel}|1.89.0-nightly|0123456789abcdef0123456789abcdef01234567");
     let mut command = isolated_soldr_command();
     command
         .current_dir(root)
-        .env("PATH", prepend_to_path(&root.join("tools")))
-        .env("SOLDR_HOME", root.join("soldr-home"))
-        .env("SOLDR_CACHE_DIR", root.join("cache"))
-        .env("SOLDR_TEST_CARGO_BIN", cargo)
-        .env("SOLDR_TEST_RUSTC_BIN", rustc)
-        .env("DYLINT_DRIVER_PATH", driver_root)
-        .env("SOLDR_DYLINT_CONFIGURED_TOOLCHAIN", channel)
-        .env("SOLDR_DYLINT_CONFIGURED_RUSTC_RELEASE", "1.89.0-nightly")
-        .env(
-            "SOLDR_DYLINT_CONFIGURED_RUSTC_COMMIT_HASH",
+        .env_key(
+            soldr_cli::core::EnvKey::Path,
+            prepend_to_path(&root.join("tools")),
+        )
+        .env_key(soldr_cli::core::EnvKey::SoldrHome, root.join("soldr-home"))
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, rustc)
+        .env_key(soldr_cli::core::EnvKey::DylintDriverPath, driver_root)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintConfiguredToolchain,
+            channel,
+        )
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintConfiguredRustcRelease,
+            "1.89.0-nightly",
+        )
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintConfiguredRustcCommitHash,
             "0123456789abcdef0123456789abcdef01234567",
         )
-        .env("SOLDR_DYLINT_PREPARED_IDENTITY", identity)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintPreparedIdentity,
+            identity,
+        )
         // soldr#2436 phase 1 (D9): every dylint containment test carries
         // the tripwire, so any surviving implicit source-build path fails
         // with a distinctive message instead of silently compiling.
-        .env("SOLDR_TEST_FORBID_SOURCE_BUILD", "1");
+        .env_key(soldr_cli::core::EnvKey::SoldrTestForbidSourceBuild, "1");
     command
 }
 
@@ -337,7 +355,7 @@ fn dylint_front_door_preserves_failing_nested_diagnostics_and_exit() {
     let _broker = crate::common::BrokerHomeGuard::new(&root.join("cache"), &root.join("home"));
     let output = dylint_command(&root)
         .args(["dylint", "--all"])
-        .env("DYLINT_TEST_FAIL", "1")
+        .env_key(soldr_cli::core::EnvKey::DylintTestFail, "1")
         .output()
         .expect("run failing soldr dylint");
 
@@ -380,9 +398,9 @@ fn dylint_component_conflict_preserves_rustup_stderr_and_names_reset() {
     let rustup = install_conflicting_rustup(&root);
     let rustup_home = root.join("rustup-home");
     let output = dylint_command(&root)
-        .env_remove("SOLDR_DYLINT_PREPARED_IDENTITY")
-        .env("SOLDR_TEST_RUSTUP_BIN", rustup)
-        .env("RUSTUP_HOME", &rustup_home)
+        .env_remove_key(soldr_cli::core::EnvKey::SoldrDylintPreparedIdentity)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, rustup)
+        .env_key(soldr_cli::core::EnvKey::RustupHome, &rustup_home)
         .args(["dylint", "--all"])
         .output()
         .expect("run soldr dylint with a conflicting rustup component");
@@ -438,14 +456,17 @@ fn missing_prebuilt_driver_fails_before_cargo_dylint_launch() {
     }
     let root = unique_temp_dir("dylint-missing-prebuilt");
     let _broker = crate::common::BrokerHomeGuard::new(&root.join("cache"), &root.join("home"));
-    let mut command = dylint_command(&root);
+    // Exercise a missing driver for a published channel. An unpublished
+    // nightly triggers the separate clud pin check before this refusal.
+    let mut command =
+        dylint_command_for_channel(&root, soldr_cli::fetch::known_tools::DYLINT_DRIVER_NIGHTLY);
     fs::remove_dir_all(root.join("drivers")).expect("remove prebuilt driver fixture");
     // soldr#3163: with the prebuilt driver gone, soldr asks the toolchain
     // catalogue for one before refusing. Left enabled, this test downloaded
     // the real catalogue, and ran out the full 45 s retry budget against an
     // unreachable one. The behaviour under test is the refusal when no driver
     // is available, so keep the catalogue out of it.
-    command.env("SOLDR_MANIFEST_DISABLE", "1");
+    command.env_key(soldr_cli::core::EnvKey::SoldrManifestDisable, "1");
     // soldr#3163: the same path also runs `rustup component add rustc-dev` and
     // `llvm-tools-preview` for the fixture's nightly. The fixture fakes cargo,
     // rustc and the driver but not rustup, so on any host without that exact
@@ -460,7 +481,7 @@ fn missing_prebuilt_driver_fails_before_cargo_dylint_launch() {
             root.join("tool.log").display()
         ),
     );
-    command.env("SOLDR_TEST_RUSTUP_BIN", &fake_rustup);
+    command.env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &fake_rustup);
 
     let output = command
         .args(["dylint", "--all"])
@@ -483,8 +504,12 @@ fn missing_prebuilt_driver_fails_before_cargo_dylint_launch() {
         "unexpected stderr: {stderr}"
     );
     let log = fs::read_to_string(root.join("tool.log")).unwrap_or_default();
+    let lint_launch = log.lines().any(|line| {
+        line.starts_with("cargo-dylint argv=dylint ")
+            && !line.starts_with("cargo-dylint argv=dylint --version ")
+    });
     assert!(
-        !log.contains("cargo-dylint argv=dylint"),
+        !lint_launch,
         "cargo-dylint lint execution must not launch when its driver is absent: {log}"
     );
 }
@@ -504,7 +529,7 @@ fn hanging_driver_probe_is_killed_and_reaped() {
     let _broker = crate::common::BrokerHomeGuard::new(&root.join("cache"), &root.join("home"));
     let mut command = dylint_command(&root);
     // 1 s, then the 2 s retry, keeps the bounded-failure check fast.
-    command.env("SOLDR_DYLINT_PROBE_TIMEOUT_SECS", "1");
+    command.env_key(soldr_cli::core::EnvKey::SoldrDylintProbeTimeoutSecs, "1");
     let channel = format!(
         "nightly-2026-05-26-{}",
         soldr_cli::pyo3_detect::host_triple()
@@ -582,7 +607,7 @@ fn inherited_dylint_scope_skips_the_driver_preflight() {
     );
 
     let output = command
-        .env("SOLDR_DYLINT_TOOLCHAIN", channel)
+        .env_key(soldr_cli::core::EnvKey::SoldrDylintToolchain, channel)
         .args(["cargo", "dylint", "--all"])
         .output()
         .expect("run recursive soldr cargo dylint with inherited scope");
@@ -671,9 +696,9 @@ fn shim_dispatch_failure_is_not_annotated_as_silent() {
         .arg("/no/such/rustc")
         .arg("--crate-name")
         .arg("probe")
-        .env("SOLDR_CACHE_DIR", root.join("cache"))
-        .env("HOME", root.join("home"))
-        .env("USERPROFILE", root.join("home"));
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
+        .env_key(soldr_cli::core::EnvKey::Home, root.join("home"))
+        .env_key(soldr_cli::core::EnvKey::Userprofile, root.join("home"));
     let output = command.output().expect("run soldr-dylint shim");
 
     assert!(
@@ -724,8 +749,12 @@ exit 0
         format!(
             r#"#!/bin/sh
 echo "cargo-dylint argv=$* cache=${{SOLDR_CACHE_ENABLED:-<unset>}} wrapper=${{RUSTC_WRAPPER:-<unset>}}" >> "{log}"
+if [ "${{1:-}}" = "dylint" ] && [ "${{2:-}}" = "--version" ]; then
+  printf 'cargo-dylint 6.2.0\n'
+  exit 0
+fi
 case "${{1:-}}" in
-  --version) printf 'cargo-dylint 6.2.0\n'; exit 0 ;;
+  --version) printf 'cargo-dylint 6.6.0\n'; exit 0 ;;
   --help) exit 0 ;;
 esac
 cargo check --workspace
@@ -785,32 +814,41 @@ fn nested_dylint_cargo_preserves_explicit_no_cache() {
         .expect("create prebuilt driver dir");
     write_script(
         &prebuilt_driver,
-        "#!/bin/sh\nprintf 'dylint-driver 6.2.0\\n'\n".to_string(),
+        "#!/bin/sh\nprintf 'dylint-driver 6.6.0\\n'\n".to_string(),
     );
 
     let output = isolated_soldr_command()
         .current_dir(&project)
         .args(["--no-cache", "cargo", "dylint", "--all"])
-        .env("HOME", root.join("home"))
-        .env("USERPROFILE", root.join("home"))
-        .env("SOLDR_HOME", root.join("soldr-home"))
-        .env("SOLDR_CACHE_DIR", root.join("cache"))
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
-        .env("SOLDR_TEST_RUSTC_BIN", &rustc)
-        .env("DYLINT_DRIVER_PATH", &driver_root)
-        .env("SOLDR_DYLINT_CONFIGURED_TOOLCHAIN", &channel)
-        .env("SOLDR_DYLINT_CONFIGURED_RUSTC_RELEASE", "1.89.0-nightly")
-        .env(
-            "SOLDR_DYLINT_CONFIGURED_RUSTC_COMMIT_HASH",
+        .env_key(soldr_cli::core::EnvKey::Home, root.join("home"))
+        .env_key(soldr_cli::core::EnvKey::Userprofile, root.join("home"))
+        .env_key(soldr_cli::core::EnvKey::SoldrHome, root.join("soldr-home"))
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, &rustc)
+        .env_key(soldr_cli::core::EnvKey::DylintDriverPath, &driver_root)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintConfiguredToolchain,
+            &channel,
+        )
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintConfiguredRustcRelease,
+            "1.89.0-nightly",
+        )
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintConfiguredRustcCommitHash,
             "0123456789abcdef0123456789abcdef01234567",
         )
-        .env("SOLDR_DYLINT_PREPARED_IDENTITY", &identity)
-        .env("SOLDR_TEST_FORBID_SOURCE_BUILD", "1")
-        .env("SOLDR_ALLOW_UNPINNED", "1")
-        .env("PATH", prepend_to_path(&tools))
-        .env_remove("ZCCACHE_DISABLE")
-        .env_remove("SOLDR_CACHE_ENABLED")
-        .env_remove("RUSTC_WRAPPER")
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDylintPreparedIdentity,
+            &identity,
+        )
+        .env_key(soldr_cli::core::EnvKey::SoldrTestForbidSourceBuild, "1")
+        .env_key(soldr_cli::core::EnvKey::SoldrAllowUnpinned, "1")
+        .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(&tools))
+        .env_remove_key(soldr_cli::core::EnvKey::ZccacheDisable)
+        .env_remove_key(soldr_cli::core::EnvKey::SoldrCacheEnabled)
+        .env_remove_key(soldr_cli::core::EnvKey::RustcWrapper)
         .output()
         .expect("run soldr --no-cache cargo dylint");
 

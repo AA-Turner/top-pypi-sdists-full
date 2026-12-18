@@ -83,11 +83,11 @@ def sync_detailed(
 ) -> Response[DnsHolderRowsRemoved | Error]:
     """Remove the parking-holder rows from a hostname that also points at the site.
 
-     s1014 DNSSTATE. A hostname publishing BOTH the parking holder's addresses and the site's own target
-    sends some visitors to the holder page. This deletes only the holder rows at a name that, re-read
-    from the DNS provider now, still carries a non-holder target; a name holding only holder rows (a
-    parked name) is never touched, and the client sends no list. Answers what was removed (empty when
-    nothing was mixed). Audited as `domain.dns.holder_rows_removed`. Requires `domains.dns.manage`.
+     A hostname publishing BOTH the parking holder's addresses and the site's own target sends some
+    visitors to the holder page. This deletes only the holder rows at a name that, re-read from the DNS
+    provider now, still carries a non-holder target; a name holding only holder rows (a parked name) is
+    never touched, and the client sends no list. Answers what was removed (empty when nothing was
+    mixed). Audited as `domain.dns.holder_rows_removed`. Requires `domains.dns.manage`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -119,11 +119,11 @@ def sync(
 ) -> DnsHolderRowsRemoved | Error | None:
     """Remove the parking-holder rows from a hostname that also points at the site.
 
-     s1014 DNSSTATE. A hostname publishing BOTH the parking holder's addresses and the site's own target
-    sends some visitors to the holder page. This deletes only the holder rows at a name that, re-read
-    from the DNS provider now, still carries a non-holder target; a name holding only holder rows (a
-    parked name) is never touched, and the client sends no list. Answers what was removed (empty when
-    nothing was mixed). Audited as `domain.dns.holder_rows_removed`. Requires `domains.dns.manage`.
+     A hostname publishing BOTH the parking holder's addresses and the site's own target sends some
+    visitors to the holder page. This deletes only the holder rows at a name that, re-read from the DNS
+    provider now, still carries a non-holder target; a name holding only holder rows (a parked name) is
+    never touched, and the client sends no list. Answers what was removed (empty when nothing was
+    mixed). Audited as `domain.dns.holder_rows_removed`. Requires `domains.dns.manage`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -150,11 +150,11 @@ async def asyncio_detailed(
 ) -> Response[DnsHolderRowsRemoved | Error]:
     """Remove the parking-holder rows from a hostname that also points at the site.
 
-     s1014 DNSSTATE. A hostname publishing BOTH the parking holder's addresses and the site's own target
-    sends some visitors to the holder page. This deletes only the holder rows at a name that, re-read
-    from the DNS provider now, still carries a non-holder target; a name holding only holder rows (a
-    parked name) is never touched, and the client sends no list. Answers what was removed (empty when
-    nothing was mixed). Audited as `domain.dns.holder_rows_removed`. Requires `domains.dns.manage`.
+     A hostname publishing BOTH the parking holder's addresses and the site's own target sends some
+    visitors to the holder page. This deletes only the holder rows at a name that, re-read from the DNS
+    provider now, still carries a non-holder target; a name holding only holder rows (a parked name) is
+    never touched, and the client sends no list. Answers what was removed (empty when nothing was
+    mixed). Audited as `domain.dns.holder_rows_removed`. Requires `domains.dns.manage`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -184,11 +184,11 @@ async def asyncio(
 ) -> DnsHolderRowsRemoved | Error | None:
     """Remove the parking-holder rows from a hostname that also points at the site.
 
-     s1014 DNSSTATE. A hostname publishing BOTH the parking holder's addresses and the site's own target
-    sends some visitors to the holder page. This deletes only the holder rows at a name that, re-read
-    from the DNS provider now, still carries a non-holder target; a name holding only holder rows (a
-    parked name) is never touched, and the client sends no list. Answers what was removed (empty when
-    nothing was mixed). Audited as `domain.dns.holder_rows_removed`. Requires `domains.dns.manage`.
+     A hostname publishing BOTH the parking holder's addresses and the site's own target sends some
+    visitors to the holder page. This deletes only the holder rows at a name that, re-read from the DNS
+    provider now, still carries a non-holder target; a name holding only holder rows (a parked name) is
+    never touched, and the client sends no list. Answers what was removed (empty when nothing was
+    mixed). Audited as `domain.dns.holder_rows_removed`. Requires `domains.dns.manage`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

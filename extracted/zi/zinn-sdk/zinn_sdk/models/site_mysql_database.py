@@ -12,7 +12,7 @@ T = TypeVar("T", bound="SiteMysqlDatabase")
 class SiteMysqlDatabase:
     """
     Attributes:
-        id (str): The database's name
+        id (str): The database's name, which is its stable id.
         name (str):  Example: zc1a2b3c_shop.
         username (str): The MySQL user that owns it.
         is_primary (bool): The website's own database. It cannot be deleted here.

@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: QueueAdsMicrosoftImportGoogleBody,
 ) -> Response[Error | QueueAdsMicrosoftImportGoogleResponse201]:
-    """Queue the ready Google Ads Search campaigns as pending Microsoft changes (za-39).
+    """Queue the ready Google Ads Search campaigns as pending Microsoft changes.
 
      Gated on `ads.manage`; audit action `ads.microsoft_import_google`. Each `ready` campaign (or only
     `campaign_ids`) becomes ONE pending `campaigns:mutate` `build` change on the Microsoft connection —
@@ -130,7 +130,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: QueueAdsMicrosoftImportGoogleBody,
 ) -> Error | QueueAdsMicrosoftImportGoogleResponse201 | None:
-    """Queue the ready Google Ads Search campaigns as pending Microsoft changes (za-39).
+    """Queue the ready Google Ads Search campaigns as pending Microsoft changes.
 
      Gated on `ads.manage`; audit action `ads.microsoft_import_google`. Each `ready` campaign (or only
     `campaign_ids`) becomes ONE pending `campaigns:mutate` `build` change on the Microsoft connection —
@@ -164,7 +164,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: QueueAdsMicrosoftImportGoogleBody,
 ) -> Response[Error | QueueAdsMicrosoftImportGoogleResponse201]:
-    """Queue the ready Google Ads Search campaigns as pending Microsoft changes (za-39).
+    """Queue the ready Google Ads Search campaigns as pending Microsoft changes.
 
      Gated on `ads.manage`; audit action `ads.microsoft_import_google`. Each `ready` campaign (or only
     `campaign_ids`) becomes ONE pending `campaigns:mutate` `build` change on the Microsoft connection —
@@ -201,7 +201,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: QueueAdsMicrosoftImportGoogleBody,
 ) -> Error | QueueAdsMicrosoftImportGoogleResponse201 | None:
-    """Queue the ready Google Ads Search campaigns as pending Microsoft changes (za-39).
+    """Queue the ready Google Ads Search campaigns as pending Microsoft changes.
 
      Gated on `ads.manage`; audit action `ads.microsoft_import_google`. Each `ready` campaign (or only
     `campaign_ids`) becomes ONE pending `campaigns:mutate` `build` change on the Microsoft connection —

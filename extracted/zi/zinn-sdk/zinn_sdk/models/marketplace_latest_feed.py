@@ -24,8 +24,7 @@ class MarketplaceLatestFeed:
         locale (str):
         verticals (list[str]): The vertical keys actually served, after unknown and archived ones were dropped.
         categories (list[str] | Unset): The `category` allow-list clauses applied (`<vertical>:<path>`, sorted), so a
-            reader can tell a filtered feed from an engine that ignored the parameter (s1006). Empty when none were asked
-            for.
+            reader can tell a filtered feed from an engine that ignored the parameter. Empty when none were asked for.
     """
 
     data: list[MarketplaceLatestCard]

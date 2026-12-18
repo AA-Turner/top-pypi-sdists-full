@@ -98,10 +98,10 @@ def sync_detailed(
 ) -> Response[Error | PreviewSiteWordPressSearchReplaceResponse200]:
     """Count what a search and replace would change, without changing anything.
 
-     P3-094. A `wp search-replace --dry-run` with the run's own flags (`--all-tables --precise --report-
-    changed-only`, and the same `tables`), so the count a customer confirms is the count the run
-    rewrites. `matches` lists each table column with at least one match; `total` is wp-cli's own figure.
-    Read-only: no backup, no activity row. Runs in the request; a database too large to scan within the
+     A `wp search-replace --dry-run` with the run's own flags (`--all-tables --precise --report-changed-
+    only`, and the same `tables`), so the count a customer confirms is the count the run rewrites.
+    `matches` lists each table column with at least one match; `total` is wp-cli's own figure. Read-
+    only: no backup, no activity row. Runs in the request; a database too large to scan within the
     request budget answers `503`, and the rewrite itself can still be run. The same refusals as the run
     (`wp_search_replace` capability, WordPress installed, non-blank `search`). Requires `sites.view` and
     `sites.panel_access`.
@@ -139,10 +139,10 @@ def sync(
 ) -> Error | PreviewSiteWordPressSearchReplaceResponse200 | None:
     """Count what a search and replace would change, without changing anything.
 
-     P3-094. A `wp search-replace --dry-run` with the run's own flags (`--all-tables --precise --report-
-    changed-only`, and the same `tables`), so the count a customer confirms is the count the run
-    rewrites. `matches` lists each table column with at least one match; `total` is wp-cli's own figure.
-    Read-only: no backup, no activity row. Runs in the request; a database too large to scan within the
+     A `wp search-replace --dry-run` with the run's own flags (`--all-tables --precise --report-changed-
+    only`, and the same `tables`), so the count a customer confirms is the count the run rewrites.
+    `matches` lists each table column with at least one match; `total` is wp-cli's own figure. Read-
+    only: no backup, no activity row. Runs in the request; a database too large to scan within the
     request budget answers `503`, and the rewrite itself can still be run. The same refusals as the run
     (`wp_search_replace` capability, WordPress installed, non-blank `search`). Requires `sites.view` and
     `sites.panel_access`.
@@ -175,10 +175,10 @@ async def asyncio_detailed(
 ) -> Response[Error | PreviewSiteWordPressSearchReplaceResponse200]:
     """Count what a search and replace would change, without changing anything.
 
-     P3-094. A `wp search-replace --dry-run` with the run's own flags (`--all-tables --precise --report-
-    changed-only`, and the same `tables`), so the count a customer confirms is the count the run
-    rewrites. `matches` lists each table column with at least one match; `total` is wp-cli's own figure.
-    Read-only: no backup, no activity row. Runs in the request; a database too large to scan within the
+     A `wp search-replace --dry-run` with the run's own flags (`--all-tables --precise --report-changed-
+    only`, and the same `tables`), so the count a customer confirms is the count the run rewrites.
+    `matches` lists each table column with at least one match; `total` is wp-cli's own figure. Read-
+    only: no backup, no activity row. Runs in the request; a database too large to scan within the
     request budget answers `503`, and the rewrite itself can still be run. The same refusals as the run
     (`wp_search_replace` capability, WordPress installed, non-blank `search`). Requires `sites.view` and
     `sites.panel_access`.
@@ -214,10 +214,10 @@ async def asyncio(
 ) -> Error | PreviewSiteWordPressSearchReplaceResponse200 | None:
     """Count what a search and replace would change, without changing anything.
 
-     P3-094. A `wp search-replace --dry-run` with the run's own flags (`--all-tables --precise --report-
-    changed-only`, and the same `tables`), so the count a customer confirms is the count the run
-    rewrites. `matches` lists each table column with at least one match; `total` is wp-cli's own figure.
-    Read-only: no backup, no activity row. Runs in the request; a database too large to scan within the
+     A `wp search-replace --dry-run` with the run's own flags (`--all-tables --precise --report-changed-
+    only`, and the same `tables`), so the count a customer confirms is the count the run rewrites.
+    `matches` lists each table column with at least one match; `total` is wp-cli's own figure. Read-
+    only: no backup, no activity row. Runs in the request; a database too large to scan within the
     request budget answers `503`, and the rewrite itself can still be run. The same refusals as the run
     (`wp_search_replace` capability, WordPress installed, non-blank `search`). Requires `sites.view` and
     `sites.panel_access`.

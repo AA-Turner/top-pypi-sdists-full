@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.site_vitals_not_measurable_reason import SiteVitalsNotMeasurableReason
 from ..models.site_vitals_source import SiteVitalsSource
 from ..models.vitals_band import VitalsBand
 
@@ -110,6 +111,14 @@ class SiteVitals:
                 carry no pictures: a `field` (CrUX) reading photographs nothing, and a `lab` reading taken while the platform's
                 object storage was unconfigured stored nothing. An empty `frames` list on its own would make "we did not keep
                 the pictures" look identical to "the page rendered nothing".
+            not_measurable_reason (SiteVitalsNotMeasurableReason): Why the newest scheduled run could not measure the
+                homepage at all, or `""`. `not_html`: the homepage is not served as a web page (for example plain text);
+                `not_found`: the homepage answers 404/410; `no_dns`: the site's name does not resolve. This is the SITE's state,
+                which its owner can fix, never a platform error: render it plainly. Such a site is re-tried about once a day.
+                Set alongside an older reading too (`available` stays `true`): that reading is then not being refreshed. Always
+                `""` on an on-demand check's `result`.
+            not_measurable_at (datetime.datetime | None): When the run that found the site not measurable happened; `null`
+                with an empty reason.
     """
 
     available: bool
@@ -133,6 +142,8 @@ class SiteVitals:
     measured_at: datetime.datetime | None
     opportunities: list[SiteVitalsOpportunity]
     screenshots: SiteVitalsScreenshots
+    not_measurable_reason: SiteVitalsNotMeasurableReason
+    not_measurable_at: datetime.datetime | None
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -194,6 +205,14 @@ class SiteVitals:
 
         screenshots = self.screenshots.to_dict()
 
+        not_measurable_reason = self.not_measurable_reason.value
+
+        not_measurable_at: None | str
+        if isinstance(self.not_measurable_at, datetime.datetime):
+            not_measurable_at = self.not_measurable_at.isoformat()
+        else:
+            not_measurable_at = self.not_measurable_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -219,6 +238,8 @@ class SiteVitals:
                 "measured_at": measured_at,
                 "opportunities": opportunities,
                 "screenshots": screenshots,
+                "not_measurable_reason": not_measurable_reason,
+                "not_measurable_at": not_measurable_at,
             }
         )
 
@@ -335,6 +356,23 @@ class SiteVitals:
 
         screenshots = SiteVitalsScreenshots.from_dict(d.pop("screenshots"))
 
+        not_measurable_reason = SiteVitalsNotMeasurableReason(d.pop("not_measurable_reason"))
+
+        def _parse_not_measurable_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                not_measurable_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return not_measurable_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        not_measurable_at = _parse_not_measurable_at(d.pop("not_measurable_at"))
+
         site_vitals = cls(
             available=available,
             url=url,
@@ -357,6 +395,8 @@ class SiteVitals:
             measured_at=measured_at,
             opportunities=opportunities,
             screenshots=screenshots,
+            not_measurable_reason=not_measurable_reason,
+            not_measurable_at=not_measurable_at,
         )
 
         site_vitals.additional_properties = d

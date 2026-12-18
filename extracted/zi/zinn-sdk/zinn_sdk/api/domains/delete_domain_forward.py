@@ -70,7 +70,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Stop forwarding a domain (P4-060).
+    """Stop forwarding a domain.
 
      Removes the forward; the domain shows its holder page again at once. Idempotent. Requires
     `domains.dns.manage`.
@@ -103,7 +103,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Stop forwarding a domain (P4-060).
+    """Stop forwarding a domain.
 
      Removes the forward; the domain shows its holder page again at once. Idempotent. Requires
     `domains.dns.manage`.
@@ -131,7 +131,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Stop forwarding a domain (P4-060).
+    """Stop forwarding a domain.
 
      Removes the forward; the domain shows its holder page again at once. Idempotent. Requires
     `domains.dns.manage`.
@@ -162,7 +162,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Stop forwarding a domain (P4-060).
+    """Stop forwarding a domain.
 
      Removes the forward; the domain shows its holder page again at once. Idempotent. Requires
     `domains.dns.manage`.

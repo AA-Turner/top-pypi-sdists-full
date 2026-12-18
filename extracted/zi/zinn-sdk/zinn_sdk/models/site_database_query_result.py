@@ -27,7 +27,7 @@ class SiteDatabaseQueryResult:
         error (str | Unset): MySQL's own refusal, when `ok` is false.
         affected (int | Unset): Rows a write changed (or would change).
         cache_flushed (bool | Unset): True when a committed write also flushed WordPress's object cache, so the next
-            read sees the new value (P3-069). Absent on reads and previews.
+            read sees the new value. Absent on reads and previews.
         total_rows (int | Unset):
         columns (list[str] | Unset):
         rows (list[SiteDatabaseQueryResultRowsItem] | Unset):

@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsProspectingPreviewEnvelope | Error]:
-    """One Prospecting preview - building, ready with the plan, failed or expired (za-158).
+    """One Prospecting preview - building, ready with the plan, failed or expired.
 
      Gated on `ads.view`. On the caller's own connection. `building` while the workflow runs, `ready`
     with the plan, `failed` with the refusal (`error.code`, as for `buildAdsProspecting`), `expired`
@@ -121,7 +121,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsProspectingPreviewEnvelope | Error | None:
-    """One Prospecting preview - building, ready with the plan, failed or expired (za-158).
+    """One Prospecting preview - building, ready with the plan, failed or expired.
 
      Gated on `ads.view`. On the caller's own connection. `building` while the workflow runs, `ready`
     with the plan, `failed` with the refusal (`error.code`, as for `buildAdsProspecting`), `expired`
@@ -153,7 +153,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsProspectingPreviewEnvelope | Error]:
-    """One Prospecting preview - building, ready with the plan, failed or expired (za-158).
+    """One Prospecting preview - building, ready with the plan, failed or expired.
 
      Gated on `ads.view`. On the caller's own connection. `building` while the workflow runs, `ready`
     with the plan, `failed` with the refusal (`error.code`, as for `buildAdsProspecting`), `expired`
@@ -188,7 +188,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsProspectingPreviewEnvelope | Error | None:
-    """One Prospecting preview - building, ready with the plan, failed or expired (za-158).
+    """One Prospecting preview - building, ready with the plan, failed or expired.
 
      Gated on `ads.view`. On the caller's own connection. `building` while the workflow runs, `ready`
     with the plan, `failed` with the refusal (`error.code`, as for `buildAdsProspecting`), `expired`

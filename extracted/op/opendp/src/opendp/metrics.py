@@ -70,16 +70,6 @@ def _change_one_id_distance_get_identifier(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_metric), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_change_one_id_distance_get_identifier',
-            '__module__': 'metrics',
-            '__kwargs__': {
-                'metric': metric
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -106,16 +96,6 @@ def _extrinsic_metric_descriptor(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_metric), ExtrinsicObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_extrinsic_metric_descriptor',
-            '__module__': 'metrics',
-            '__kwargs__': {
-                'metric': metric
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -180,16 +160,6 @@ def _get_bound(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_bounds, c_by), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_get_bound',
-            '__module__': 'metrics',
-            '__kwargs__': {
-                'bounds': bounds, 'by': by
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -220,16 +190,6 @@ def _metric_equal(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_left, c_right), BoolPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_metric_equal',
-            '__module__': 'metrics',
-            '__kwargs__': {
-                'left': left, 'right': right
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -256,16 +216,6 @@ def _metric_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_metric_free',
-            '__module__': 'metrics',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -292,16 +242,6 @@ def _symmetric_id_distance_get_identifier(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_metric), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_symmetric_id_distance_get_identifier',
-            '__module__': 'metrics',
-            '__kwargs__': {
-                'metric': metric
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -310,7 +250,7 @@ def absolute_distance(
 ) -> Metric:
     r"""Construct an instance of the `AbsoluteDistance` metric.
 
-    [absolute_distance in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/metrics/struct.AbsoluteDistance.html)
+    [absolute_distance in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/metrics/struct.AbsoluteDistance.html)
 
     .. end-markdown
 
@@ -553,7 +493,7 @@ def l01inf_distance(
 ) -> Metric:
     r"""Construct an instance of the `L01InfDistance` metric.
 
-    [l01inf_distance in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/metrics/type.L01InfDistance.html)
+    [l01inf_distance in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/metrics/type.L01InfDistance.html)
 
     .. end-markdown
 
@@ -591,7 +531,7 @@ def l02inf_distance(
 ) -> Metric:
     r"""Construct an instance of the `L02InfDistance` metric.
 
-    [l02inf_distance in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/metrics/type.L02InfDistance.html)
+    [l02inf_distance in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/metrics/type.L02InfDistance.html)
 
     .. end-markdown
 
@@ -629,7 +569,7 @@ def l1_distance(
 ) -> Metric:
     r"""Construct an instance of the `L1Distance` metric.
 
-    [l1_distance in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/metrics/type.L1Distance.html)
+    [l1_distance in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/metrics/type.L1Distance.html)
 
     .. end-markdown
 
@@ -669,7 +609,7 @@ def l2_distance(
 ) -> Metric:
     r"""Construct an instance of the `L2Distance` metric.
 
-    [l2_distance in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/metrics/type.L2Distance.html)
+    [l2_distance in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/metrics/type.L2Distance.html)
 
     .. end-markdown
 
@@ -710,7 +650,7 @@ def linf_distance(
 ) -> Metric:
     r"""Construct an instance of the `LInfDistance` metric.
 
-    [linf_distance in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/metrics/struct.LInfDistance.html)
+    [linf_distance in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/metrics/struct.LInfDistance.html)
 
     .. end-markdown
 
@@ -771,16 +711,6 @@ def metric_debug(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'metric_debug',
-            '__module__': 'metrics',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -807,16 +737,6 @@ def metric_distance_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'metric_distance_type',
-            '__module__': 'metrics',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -843,16 +763,6 @@ def metric_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'metric_type',
-            '__module__': 'metrics',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 

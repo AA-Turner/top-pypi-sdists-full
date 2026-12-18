@@ -12,20 +12,20 @@ Usage::
     from types_boto3_iam_toolbox import (
         Client,
         GetRequestAuthorizationDetailsPaginator,
-        IAMToolboxPreviewClient,
+        IAMToolboxClient,
     )
 
     session = Session()
-    client: IAMToolboxPreviewClient = session.client("iam-toolbox")
+    client: IAMToolboxClient = session.client("iam-toolbox")
 
     get_request_authorization_details_paginator: GetRequestAuthorizationDetailsPaginator = client.get_paginator("get_request_authorization_details")
     ```
 """
 
-from .client import IAMToolboxPreviewClient
+from .client import IAMToolboxClient
 from .paginator import GetRequestAuthorizationDetailsPaginator
 
-Client = IAMToolboxPreviewClient
+Client = IAMToolboxClient
 
 
-__all__ = ("Client", "GetRequestAuthorizationDetailsPaginator", "IAMToolboxPreviewClient")
+__all__ = ("Client", "GetRequestAuthorizationDetailsPaginator", "IAMToolboxClient")

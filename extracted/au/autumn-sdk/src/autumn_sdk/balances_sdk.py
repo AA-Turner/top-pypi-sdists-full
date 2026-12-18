@@ -1224,7 +1224,7 @@ class BalancesSDK(BaseSDK):
         :param customer_id: The ID of the customer.
         :param entity_id: The ID of the entity.
         :param feature_id: The ID of the feature.
-        :param balance_id: The ID of the balance to delete.
+        :param balance_id: The ID of the balance to delete. Pass a rollover's ID (from the balance's rollovers) to delete only that rollover, leaving its balance untouched.
         :param recalculate_balances: If true, deduct the deleted balance's remaining amount from the customer's other balances for the same feature after deletion.
         :param interval: Target a specific balance by its reset interval. Use when the customer has multiple balances for the same feature with different reset intervals.
         :param retries: Override the default retry configuration for this method
@@ -1329,7 +1329,7 @@ class BalancesSDK(BaseSDK):
         :param customer_id: The ID of the customer.
         :param entity_id: The ID of the entity.
         :param feature_id: The ID of the feature.
-        :param balance_id: The ID of the balance to delete.
+        :param balance_id: The ID of the balance to delete. Pass a rollover's ID (from the balance's rollovers) to delete only that rollover, leaving its balance untouched.
         :param recalculate_balances: If true, deduct the deleted balance's remaining amount from the customer's other balances for the same feature after deletion.
         :param interval: Target a specific balance by its reset interval. Use when the customer has multiple balances for the same feature with different reset intervals.
         :param retries: Override the default retry configuration for this method

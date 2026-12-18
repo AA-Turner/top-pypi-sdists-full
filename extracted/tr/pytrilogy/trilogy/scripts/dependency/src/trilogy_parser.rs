@@ -126,6 +126,7 @@ fn rename_rule(name: &str) -> &str {
     match name {
         "attr_access_paren" => "attr_access",
         "_and_conditional" => "conditional",
+        "neg_literal" => "literal",
         other => other,
     }
 }
@@ -518,7 +519,7 @@ fn convert_access_chain<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>, idx: &
         match kind {
             Rule::dot_tail => "attr_access",
             Rule::bracket_tail => match payload.as_rule() {
-                Rule::int_lit => "index_access",
+                Rule::signed_int_lit => "index_access",
                 _ => "map_key_access",
             },
             Rule::dcolon_tail => "fcast",
@@ -617,6 +618,30 @@ fn convert_aggregate_functions<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>,
     b.node(py, intern_static(py, "window_item"), vec![windowed], span)
 }
 
+// power_operator = UNARY_MINUS* ~ access_chain ~ (POWER_OPERATOR ~ power_operator)?
+// is lark's `?unary_chain` and `?power_chain` in one rule: each leading `-`
+// becomes a unary_operator around the rest, and the rest is a power_operator
+// only when it has a `**`, else its operand.
+fn convert_power_operator<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>, idx: &LineIndex, b: &B) -> PyResult<Py<PyAny>> {
+    let end = pair.as_span().end();
+    let mut minuses = visible_children(pair);
+    let signs = minuses.iter().take_while(|c| matches!(c.as_rule(), Rule::UNARY_MINUS)).count();
+    let mut rest = minuses.split_off(signs);
+    let mut node = if rest.len() == 1 {
+        convert_pair(py, rest.pop().unwrap(), idx, b)?
+    } else {
+        let span = span_from_to(rest[0].as_span().start(), end, idx);
+        let items = convert_children(py, rest, idx, b)?;
+        b.node(py, intern_static(py, "power_operator"), items, span)?
+    };
+    for minus in minuses.into_iter().rev() {
+        let span = span_from_to(minus.as_span().start(), end, idx);
+        let sign = convert_pair(py, minus, idx, b)?;
+        node = b.node(py, intern_static(py, "unary_operator"), vec![sign, node], span)?;
+    }
+    Ok(node)
+}
+
 fn convert_pair<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>, idx: &LineIndex, b: &B) -> PyResult<Py<PyAny>> {
     match pair.as_rule() {
         Rule::access_chain => return convert_access_chain(py, pair, idx, b),
@@ -624,6 +649,7 @@ fn convert_pair<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>, idx: &LineInde
         Rule::select_chain => return convert_select_chain(py, pair, idx, b),
         Rule::aggregate_functions => return convert_aggregate_functions(py, pair, idx, b),
         Rule::paren_group => return convert_paren_group(py, pair, idx, b),
+        Rule::power_operator => return convert_power_operator(py, pair, idx, b),
         _ => {}
     }
 

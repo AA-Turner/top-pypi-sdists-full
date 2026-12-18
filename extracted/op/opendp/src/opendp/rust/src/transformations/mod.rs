@@ -14,19 +14,9 @@ mod make_stable_expr;
 pub use make_stable_expr::*;
 
 #[cfg(feature = "contrib")]
-mod covariance;
-#[cfg(feature = "contrib")]
-pub use covariance::*;
-
-#[cfg(feature = "contrib")]
 mod b_ary_tree;
 #[cfg(feature = "contrib")]
 pub use b_ary_tree::*;
-
-#[cfg(feature = "contrib")]
-mod dataframe;
-#[cfg(feature = "contrib")]
-pub use dataframe::*;
 
 #[cfg(feature = "contrib")]
 pub mod quantile_score_candidates;
@@ -43,9 +33,9 @@ mod sum;
 #[cfg(feature = "contrib")]
 pub use sum::*;
 
-#[cfg(feature = "contrib")]
+#[cfg(all(feature = "contrib", feature = "idealized-numerics"))]
 mod sum_of_squared_deviations;
-#[cfg(feature = "contrib")]
+#[cfg(all(feature = "contrib", feature = "idealized-numerics"))]
 pub use sum_of_squared_deviations::*;
 
 #[cfg(feature = "contrib")]
@@ -63,9 +53,9 @@ mod mean;
 #[cfg(feature = "contrib")]
 pub use mean::*;
 
-#[cfg(feature = "contrib")]
+#[cfg(all(feature = "contrib", feature = "idealized-numerics"))]
 mod variance;
-#[cfg(feature = "contrib")]
+#[cfg(all(feature = "contrib", feature = "idealized-numerics"))]
 pub use variance::*;
 
 #[cfg(feature = "contrib")]

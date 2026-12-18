@@ -20,7 +20,7 @@ class AdsProductTrials:
     Attributes:
         connection_id (UUID):
         business_type (str): The account's business type ("" = not chosen); the recommendation follows it.
-        choices (list[int]): The lengths that may be chosen
+        choices (list[int]): The lengths that may be chosen, in days.
         recommended_days (int): Our recommended trial length for this account.
         longest_days (int): The longest trial the account's products run — how long a campaign's sales verdict waits.
         products (list[AdsProductTrial]):

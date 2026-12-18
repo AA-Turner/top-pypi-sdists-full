@@ -33,15 +33,14 @@ class SitePanel:
         admin_bar (list[SitePanelLink]):
         ttl (int): How long the plugin may serve this answer before asking again, in seconds. Sent rather than hard-
             coded in the plugin, so the refresh cadence can change on the estate without a release.
-        zinn_ads (None | SitePanelZinnAdsType1 | Unset): The Zinn® Ads dashboard notice (za-35), or `null` where it must
-            not show. ⛔⛔ Always `null` on a Footprint-Free (PBN) site and on a site with no product line — the plugin shows
-            the notice only when this carries a URL, so the footprint rule is decided here, fail-closed, from the site's own
+        zinn_ads (None | SitePanelZinnAdsType1 | Unset): The Zinn® Ads dashboard notice, or `null` where it must not
+            show. ⛔⛔ Always `null` on a Footprint-Free (PBN) site and on a site with no product line — the plugin shows the
+            notice only when this carries a URL, so the footprint rule is decided here, fail-closed, from the site's own
             product line. `url` is the public Zinn® Ads page in the requested locale (its translated slug once settled).
-        white_label (ConnectorBrand | Unset): Which face the Zinn® Connector plugin wears on a paired site (ANS-209 /
-            P7-229). `white_label` is true only when the site's organisation is a CLIENT of a white-label reseller: the
-            plugin then shows `name` (or neutral wording when it is empty) and never our name, links or adverts. The
-            reseller itself, a client of an unbranded reseller and a direct customer all get `white_label: false` and the
-            plugin's own copy.
+        white_label (ConnectorBrand | Unset): Which face the Zinn® Connector plugin wears on a paired site.
+            `white_label` is true only when the site's organisation is a CLIENT of a white-label reseller: the plugin then
+            shows `name` (or neutral wording when it is empty) and never our name, links or adverts. The reseller itself, a
+            client of an unbranded reseller and a direct customer all get `white_label: false` and the plugin's own copy.
     """
 
     plan: SitePanelPlan

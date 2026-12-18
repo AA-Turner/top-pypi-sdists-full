@@ -55,7 +55,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
 ) -> Response[Error | str]:
     """The saved-view unsubscribe link opened in a browser - a confirm page whose button POSTs; GET itself
-    changes nothing (za-286).
+    changes nothing.
 
      Never unsubscribes: a mail scanner or link previewer fetching the link must not remove anyone.
     Renders a small page in the visitor's language (right to left where it reads so) with one button
@@ -90,7 +90,7 @@ def sync(
     client: AuthenticatedClient | Client,
 ) -> Error | str | None:
     """The saved-view unsubscribe link opened in a browser - a confirm page whose button POSTs; GET itself
-    changes nothing (za-286).
+    changes nothing.
 
      Never unsubscribes: a mail scanner or link previewer fetching the link must not remove anyone.
     Renders a small page in the visitor's language (right to left where it reads so) with one button
@@ -120,7 +120,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
 ) -> Response[Error | str]:
     """The saved-view unsubscribe link opened in a browser - a confirm page whose button POSTs; GET itself
-    changes nothing (za-286).
+    changes nothing.
 
      Never unsubscribes: a mail scanner or link previewer fetching the link must not remove anyone.
     Renders a small page in the visitor's language (right to left where it reads so) with one button
@@ -153,7 +153,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
 ) -> Error | str | None:
     """The saved-view unsubscribe link opened in a browser - a confirm page whose button POSTs; GET itself
-    changes nothing (za-286).
+    changes nothing.
 
      Never unsubscribes: a mail scanner or link previewer fetching the link must not remove anyone.
     Renders a small page in the visitor's language (right to left where it reads so) with one button

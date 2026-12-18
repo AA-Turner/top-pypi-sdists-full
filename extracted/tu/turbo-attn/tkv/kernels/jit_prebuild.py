@@ -157,7 +157,7 @@ def current_header(exported_functions: list[str]) -> str | None:
 
 #: The auxiliary units ``compile_kernel`` builds device-only, run from
 #: ``_devmod.aux_host``.
-_AUX_UNITS = ("_cuda_prefill_split_combine.cu", "_cuda_sparse_topk.cu")
+_AUX_UNITS = ("_cuda_prefill_split_combine.cu", "_cuda_sparse_topk.cu", "_compact_verify.cu")
 
 
 def builds_device_only(recipe: dict) -> bool:

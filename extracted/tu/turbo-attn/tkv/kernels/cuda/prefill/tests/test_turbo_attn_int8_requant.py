@@ -160,11 +160,13 @@ def _codec_cache(k_bw, v_bw, T, H_q, H_kv, head_dim, device, seed=3):
     from tkv.kernels.cuda.prefill.tests.test_turbo_attn_int8_parity import _unpack
     from tkv.runtime.attention import TKVCore
 
-    g = torch.Generator(device=device).manual_seed(seed)
-    k = torch.randn(T, H_kv, head_dim, device=device, generator=g)
+    # Draw on CPU so every GPU architecture (different SM counts -> different
+    # CUDA Philox grids) exercises the exact same deterministic dataset.
+    g = torch.Generator().manual_seed(seed)
+    k = torch.randn(T, H_kv, head_dim, generator=g).to(device)
     k[..., :: head_dim // 8] *= 6.0
-    v = torch.randn(T, H_kv, head_dim, device=device, generator=g)
-    q = torch.randn(T, H_q, head_dim, device=device, generator=g)
+    v = torch.randn(T, H_kv, head_dim, generator=g).to(device)
+    q = torch.randn(T, H_q, head_dim, generator=g).to(device)
     q[..., :: head_dim // 8] *= 3.0
     k, v, q = (x.to(torch.bfloat16) for x in (k, v, q))
     codec = TkvCodec(head_dim=head_dim, k_bit_width=k_bw, v_bit_width=v_bw, device="cuda")
@@ -234,6 +236,8 @@ def test_requant_is_closer_to_the_decoded_cache(k_bw, v_bw, head_dim):
         assert torch.equal(new, old)
         return
     # A collapsed table (>= 7 bits) loses whole cells; at 6 bits the row grid
-    # is only somewhat finer than the table's, so its margin is narrower.
-    bound = 0.85 if max(k_bw, v_bw) >= 7 else 0.95
+    # is only somewhat finer than the table's, and when only one side is 6-bit
+    # (e.g. k6v4) the un-requantized 4-bit side + Q/P/bf16 floor caps the gain.
+    both_requant = requant_side(k_bw, False) and requant_side(v_bw, False)
+    bound = 0.85 if max(k_bw, v_bw) >= 7 else (0.95 if both_requant else 0.98)
     assert rel_new <= bound * rel_old, (rel_new, rel_old)

@@ -930,6 +930,7 @@ class DescribeInstanceResponseTypeDef(TypedDict):
     EncryptionConfigurationDetails: EncryptionConfigurationDetailsTypeDef
     NetworkConfigurationDetails: NetworkConfigurationInfoOutputTypeDef
     PermissionSetsEnabled: bool
+    DelegatedAdministrators: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class InstanceMetadataTypeDef(TypedDict):

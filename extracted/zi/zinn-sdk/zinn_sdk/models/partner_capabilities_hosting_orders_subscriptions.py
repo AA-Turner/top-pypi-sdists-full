@@ -10,11 +10,11 @@ T = TypeVar("T", bound="PartnerCapabilitiesHostingOrdersSubscriptions")
 
 @_attrs_define
 class PartnerCapabilitiesHostingOrdersSubscriptions:
-    """ADR 0036 (owner ruling 2026-09-28). `multiple`: a customer may hold ANY number of plan subscriptions, on any product
-    line, several on the same line included, and a paid hosting order ADDS a plan — it never cancels or supersedes
-    another. `replaces_subscription_id`: an order may name the ONE live plan subscription it replaces (an upgrade or
-    downgrade on the same product line); exactly that one is cancelled when the order is fulfilled and its sites move
-    onto the new plan. `replace_refusal_codes` are the `details[0].code` values that field can be refused with.
+    """ADR 0036. `multiple`: a customer may hold ANY number of plan subscriptions, on any product line, several on the same
+    line included, and a paid hosting order ADDS a plan — it never cancels or supersedes another.
+    `replaces_subscription_id`: an order may name the ONE live plan subscription it replaces (an upgrade or downgrade on
+    the same product line); exactly that one is cancelled when the order is fulfilled and its sites move onto the new
+    plan. `replace_refusal_codes` are the `details[0].code` values that field can be refused with.
 
         Attributes:
             multiple (bool):

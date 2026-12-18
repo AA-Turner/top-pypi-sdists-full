@@ -29,8 +29,8 @@ class TldRequirementField:
             `org_name` is filled — the registry's own rule), optionally suffixed `_local` / `_nonlocal`, or `nonlocal`.
         label_en (str): The registry's English label (a fallback).
         options (list[TldRequirementFieldOptionsItem]):
-        pattern (str): A full-match regular expression
-        help_ (str): A curated help key (`domainRegistry.help.<help>`)
+        pattern (str): A full-match regular expression, or empty.
+        help_ (str): A curated help key (`domainRegistry.help.<help>`), or empty.
     """
 
     key: str

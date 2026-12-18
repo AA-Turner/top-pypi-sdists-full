@@ -6,9 +6,10 @@ import builtins
 from .....generated.models import ArtifactOut, CitationGraphOut, PaperCitationsOut, PaperListOut, PaperOut
 from ....delivery.transport.transport import Page
 from ...resource import Resource
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
+from .... import errors
 from .....foundation.compat.compat import StrEnum
 from .....models import CitationDirection
 from ....values.tags import canonical_tags
@@ -34,6 +35,17 @@ def refuse_part_of(relation: object) -> None:
     """Raise ``ValueError`` with the hint for a ``part_of`` relation, so nothing is sent."""
     if getattr(relation, "value", relation) == "part_of":
         raise ValueError(f"'part_of' between projects was removed: {PART_OF_RETIRED_HINT}")
+
+
+def _verify_source_filter(requested: str, items: list) -> None:
+    """A backend from before `?source_url=` ignores it and returns every paper, which a caller checking
+    "is this source recorded?" would read as yes: refuse rather than mislabel (as `_verify_tags_filter`)."""
+    for item in items:
+        if item.get("source_url") != requested:
+            raise errors.NotFoundError(
+                "this research-os backend predates GET /v1/projects/{id}/papers?source_url=: it ignored "
+                "the filter and returned unfiltered rows. Upgrade the backend to filter by source."
+            )
 
 
 def _citation_direction(value: object) -> str:
@@ -107,9 +119,8 @@ class PapersMixin:
     #
     # The papers a project reads, cites or builds on (any project, D24). Project-anchored and
     # only project-anchored; an experiment-level anchor stays unbuilt until a
-    # surface asks for one. NO DEDUPE: two adds of one ``source_url`` make two
-    # rows, because the server cannot decide what identity means for a paper
-    # with an arXiv URL, a DOI landing page, or a caller-local path.
+    # surface asks for one. No unique source: two adds of one ``source_url`` make two
+    # rows, unless the add asks ``if_source_absent`` (then a 409 names the recorded one).
 
     def add_paper(
         self,
@@ -125,9 +136,14 @@ class PapersMixin:
         lineage: dict | None = None,
         relates_to: dict | None = None,
         relevance: str | None = None,
+        should_refuse_duplicate: bool = False,
         can_queue: bool = False,
     ) -> dict | None:
         """Record one paper against a project.
+
+        ``should_refuse_duplicate`` (wire: ``if_source_absent``): a ``ConflictError`` when this project
+        already records a paper with this exact ``source_url`` (``delivery.ops.classify.get_existing_paper_id``
+        names it); the server checks atomically. A queued add the drain finds recorded counts as delivered.
 
         ``relevance`` is why this paper matters to THIS project, one line of at
         most 15 words. Omitted, the server writes one shortly after.
@@ -205,6 +221,8 @@ class PapersMixin:
         }
         body["title"] = title
         body["source_url"] = source_url
+        if should_refuse_duplicate:
+            body["if_source_absent"] = True
         if can_queue:
             row = self.write("POST", f"/v1/projects/{project_id}/papers", body)
             if row is None:
@@ -224,12 +242,14 @@ class PapersMixin:
         cursor: str | None = None,
         limit: int | None = None,
         tags: list[str] | None = None,
+        source_url: str | None = None,
     ):
         """One project's papers, newest first. Returns a cursor ``Page``.
 
         ``tags`` narrows by CONTAINMENT: a paper must carry every tag named, not
         any of them — the same AND semantics the project, experiment and run
-        listings use, so one mental model covers all four.
+        listings use, so one mental model covers all four. ``source_url`` keeps
+        the papers recorded from exactly that source.
         """
         query: dict = {}
         if cursor is not None:
@@ -239,13 +259,29 @@ class PapersMixin:
         tags = canonical_tags(tags) if tags else None
         if tags:
             query["tags"] = tags
+        if source_url is not None:
+            query["source_url"] = source_url
         page = self.transport.get_page(f"/v1/projects/{project_id}/papers", params=query or None)
         if tags and page.items:
             # A pre-0176 backend IGNORES the filter and returns every paper in
             # the project, which the caller would then read as "these are the
             # retrieval ones". Refuse rather than mislabel.
             self._verify_tags_filter(tags, page.items, "GET /v1/projects/{id}/papers")
+        if source_url is not None:
+            _verify_source_filter(source_url, page.items)
         return page
+
+    def iter_papers(
+        self, project_id: str, *, tags: list[str] | None = None, source_url: str | None = None
+    ) -> Iterator[dict]:
+        """Every paper `list_papers` would list with these filters, page after page (50 a request)."""
+        cursor = None
+        while True:
+            page = self.list_papers(project_id, cursor=cursor, limit=50, tags=tags, source_url=source_url)
+            yield from page.items
+            if not page.next_cursor or page.next_cursor == cursor:
+                return
+            cursor = page.next_cursor
 
     def get_paper(self, paper_id: str) -> dict:
         return self.transport.get(f"/v1/papers/{paper_id}")
@@ -442,12 +478,12 @@ class PapersResource(Resource):
 
     def list(
         self, project_id: str, *, cursor: str | None = None, limit: int | None = None,
-        tags: builtins.list[str] | None = None,
+        tags: builtins.list[str] | None = None, source_url: str | None = None,
     ) -> Page:
         """`Client.list_papers` with its items as `PaperListOut`; `next_cursor` unchanged."""
         return self._to_typed_page(
             PaperListOut,
-            self._client.list_papers(project_id, cursor=cursor, limit=limit, tags=tags),
+            self._client.list_papers(project_id, cursor=cursor, limit=limit, tags=tags, source_url=source_url),
         )
 
     def get_citation_graph(

@@ -89,7 +89,7 @@ def sync_detailed(
      One row per agency-side person (every non-client seat on a live board, and every assignee): open
     cards, cards past their due date, cards due in the next `due_soon_days`, and the minutes they logged
     in the last `logged_days`, plus an `unassigned` total. Heaviest first (most overdue, then most
-    open). ANS-120.
+    open)..
 
     ⛔ ONE org, the acting one, where the caller must hold `agency.board.view`. "Open" is a card that is
     not archived on a board that is not archived. The query count is constant whatever the size of the
@@ -127,7 +127,7 @@ def sync(
      One row per agency-side person (every non-client seat on a live board, and every assignee): open
     cards, cards past their due date, cards due in the next `due_soon_days`, and the minutes they logged
     in the last `logged_days`, plus an `unassigned` total. Heaviest first (most overdue, then most
-    open). ANS-120.
+    open)..
 
     ⛔ ONE org, the acting one, where the caller must hold `agency.board.view`. "Open" is a card that is
     not archived on a board that is not archived. The query count is constant whatever the size of the
@@ -160,7 +160,7 @@ async def asyncio_detailed(
      One row per agency-side person (every non-client seat on a live board, and every assignee): open
     cards, cards past their due date, cards due in the next `due_soon_days`, and the minutes they logged
     in the last `logged_days`, plus an `unassigned` total. Heaviest first (most overdue, then most
-    open). ANS-120.
+    open)..
 
     ⛔ ONE org, the acting one, where the caller must hold `agency.board.view`. "Open" is a card that is
     not archived on a board that is not archived. The query count is constant whatever the size of the
@@ -196,7 +196,7 @@ async def asyncio(
      One row per agency-side person (every non-client seat on a live board, and every assignee): open
     cards, cards past their due date, cards due in the next `due_soon_days`, and the minutes they logged
     in the last `logged_days`, plus an `unassigned` total. Heaviest first (most overdue, then most
-    open). ANS-120.
+    open)..
 
     ⛔ ONE org, the acting one, where the caller must hold `agency.board.view`. "Open" is a card that is
     not archived on a board that is not archived. The query count is constant whatever the size of the

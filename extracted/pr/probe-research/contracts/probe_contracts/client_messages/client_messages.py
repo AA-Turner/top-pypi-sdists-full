@@ -49,6 +49,10 @@ class MessageCode(StrEnum):
     # A 401 for a key that ended for good (revoked, its machine removed, its team or account deleted,
     # expired, its owner left the team): the `message_id` says which. A bare 401 explains nothing.
     CREDENTIAL_ENDED = "credential_ended"
+    # A 401 for a `machine` key sent from a computer that is not its own (or naming none, once the
+    # server requires it). Never "ended": the key is still that computer's live sign-in. The body
+    # also carries `machine_name` and `machine_id_prefix` (8 chars) of the key's own computer.
+    CREDENTIAL_WRONG_MACHINE = "credential_wrong_machine"
     # A staff notice's codes (non-blocking).
     UPDATE_RECOMMENDED = "update_recommended"
     MAINTENANCE = "maintenance"

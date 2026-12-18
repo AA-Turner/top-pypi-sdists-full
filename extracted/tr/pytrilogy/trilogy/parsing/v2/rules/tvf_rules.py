@@ -13,18 +13,15 @@ from trilogy.core.enums import (
     SetOperator,
 )
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.author import (
-    AggregateWrapper,
+from trilogy.core.models.author.concept import Concept, ConceptRef, Metadata
+from trilogy.core.models.author.functions import AggregateWrapper, Function
+from trilogy.core.models.author.lineage import (
     AlignClause,
     AlignItem,
-    Concept,
-    ConceptRef,
-    Function,
-    Metadata,
     RowsetItem,
     RowsetLineage,
 )
-from trilogy.core.models.build import GROUPING_IDENTITY_FUNCTIONS
+from trilogy.core.models.build.concept import GROUPING_IDENTITY_FUNCTIONS
 from trilogy.core.models.core import (
     DataType,
     EnumType,

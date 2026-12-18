@@ -65,8 +65,8 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceVendorLinkGuarantee]:
     """The seller-wide free replacement guarantee term for link listings.
 
-     [ANS-129] The term a link listing promises when the seller did not set one on that listing. `term`
-    is blank until the seller chooses; `effective` is what buyers see (12 months by default).
+     The term a link listing promises when the seller did not set one on that listing. `term` is blank
+    until the seller chooses; `effective` is what buyers see (12 months by default).
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -97,8 +97,8 @@ def sync(
 ) -> Error | MarketplaceVendorLinkGuarantee | None:
     """The seller-wide free replacement guarantee term for link listings.
 
-     [ANS-129] The term a link listing promises when the seller did not set one on that listing. `term`
-    is blank until the seller chooses; `effective` is what buyers see (12 months by default).
+     The term a link listing promises when the seller did not set one on that listing. `term` is blank
+    until the seller chooses; `effective` is what buyers see (12 months by default).
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -124,8 +124,8 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceVendorLinkGuarantee]:
     """The seller-wide free replacement guarantee term for link listings.
 
-     [ANS-129] The term a link listing promises when the seller did not set one on that listing. `term`
-    is blank until the seller chooses; `effective` is what buyers see (12 months by default).
+     The term a link listing promises when the seller did not set one on that listing. `term` is blank
+    until the seller chooses; `effective` is what buyers see (12 months by default).
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -154,8 +154,8 @@ async def asyncio(
 ) -> Error | MarketplaceVendorLinkGuarantee | None:
     """The seller-wide free replacement guarantee term for link listings.
 
-     [ANS-129] The term a link listing promises when the seller did not set one on that listing. `term`
-    is blank until the seller chooses; `effective` is what buyers see (12 months by default).
+     The term a link listing promises when the seller did not set one on that listing. `term` is blank
+    until the seller chooses; `effective` is what buyers see (12 months by default).
 
     Args:
         x_zinn_org (UUID | Unset):

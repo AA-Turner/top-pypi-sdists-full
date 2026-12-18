@@ -89,7 +89,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: OrderAdsCallNumberBody,
 ) -> Response[AdsCallNumber | Error]:
-    """Buy one tracking number that forwards to the customer's own number (za-160).
+    """Buy one tracking number that forwards to the customer's own number.
 
      Gated on `ads.manage`; audit action `ads.call_number_ordered` (no phone number in its metadata). The
     price is the voice vendor's own answer for that number, re-read now, times the platform margin; the
@@ -136,7 +136,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: OrderAdsCallNumberBody,
 ) -> AdsCallNumber | Error | None:
-    """Buy one tracking number that forwards to the customer's own number (za-160).
+    """Buy one tracking number that forwards to the customer's own number.
 
      Gated on `ads.manage`; audit action `ads.call_number_ordered` (no phone number in its metadata). The
     price is the voice vendor's own answer for that number, re-read now, times the platform margin; the
@@ -178,7 +178,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: OrderAdsCallNumberBody,
 ) -> Response[AdsCallNumber | Error]:
-    """Buy one tracking number that forwards to the customer's own number (za-160).
+    """Buy one tracking number that forwards to the customer's own number.
 
      Gated on `ads.manage`; audit action `ads.call_number_ordered` (no phone number in its metadata). The
     price is the voice vendor's own answer for that number, re-read now, times the platform margin; the
@@ -223,7 +223,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: OrderAdsCallNumberBody,
 ) -> AdsCallNumber | Error | None:
-    """Buy one tracking number that forwards to the customer's own number (za-160).
+    """Buy one tracking number that forwards to the customer's own number.
 
      Gated on `ads.manage`; audit action `ads.call_number_ordered` (no phone number in its metadata). The
     price is the voice vendor's own answer for that number, re-read now, times the platform margin; the

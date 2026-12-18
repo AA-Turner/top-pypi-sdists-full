@@ -1,0 +1,498 @@
+name: Package
+
+on:
+  push:
+    tags:
+      - 'latest'
+      - 'v*'
+    branches-ignore:
+      - '**'
+  pull_request:
+    paths:
+      - .github/workflows/Package.yml
+  workflow_dispatch:
+
+concurrency:
+  # PR number is stable across pushes so superseded PR runs get cancelled; tag/release runs never are.
+  group: '${{ github.workflow }}@${{ github.event.pull_request.number || github.ref }}'
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Set minimal permissions for all jobs (read-only)
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package-docker:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - os: ubuntu-22.04-arm
+            dockerfile: Dockerfile-2-28-aarch64
+          - os: ubuntu-latest
+            dockerfile: Dockerfile-2-28-x86_64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Docker Build Image
+        shell: bash
+        working-directory: Utilities/Distribution/manylinux
+        run: |
+          docker build --pull=true --rm=true -t simpleitk_manylinux -f "${{ matrix.dockerfile }}"   .
+      - name: Build ${{ matrix.dockerfile }}
+        shell: bash
+        env:
+          PYTHON_VERSIONS: "cp310-cp310 cp314-cp314t cp315-cp315t"
+          BUILD_CSHARP: ${{ contains(matrix.os, 'arm') && '0' || '1' }}
+          BUILD_JAVA: 1
+          BUILD_PYTHON_LIMITED_API: 1
+          SIMPLEITK_USE_ELASTIX: 1
+        run: |
+          echo "BUILD_CSHARP: ${BUILD_CSHARP}"
+          echo "BUILD_JAVA: ${BUILD_JAVA}"
+          docker run --rm \
+               --user "$(id -u):$(id -g)" \
+               --env PYTHON_VERSIONS \
+               --env BUILD_CSHARP \
+               --env BUILD_JAVA \
+               --env BUILD_PYTHON_LIMITED_API \
+               --env SIMPLEITK_USE_ELASTIX \
+               --env SIMPLEITK_SRC_DIR="/work/src" \
+               -v "${{ github.workspace }}:/work/src" \
+               -v "${{ github.workspace }}/Utilities/Distribution/manylinux:/work/io" \
+               -t simpleitk_manylinux
+      - name: ls
+        shell: bash
+        working-directory: Utilities/Distribution/manylinux
+        run: |
+          ls -lhR .
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-${{ matrix.os }}
+          path: |
+            Utilities/Distribution/manylinux/wheelhouse/*.whl
+            Utilities/Distribution/manylinux/SimpleITK*.zip
+
+  build:
+    if: github.repository == 'SimpleITK/SimpleITK'
+    runs-on: ${{ matrix.os }}
+    env:
+      COREBINARYDIRECTORY:  "${{ github.workspace }}/bld"
+      ExternalData_OBJECT_STORES: "${{ github.workspace }}/.ExternalData"
+      DASHBOARD_BRANCH_DIRECTORY: "${{ github.workspace }}/SimpleITK-dashboard"
+      CTEST_SOURCE_DIRECTORY: "${{ github.workspace }}"
+      CTEST_CONFIGURATION_TYPE: "${{ matrix.cmake-build-type }}"
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - os: macos-15-intel
+            cmake-build-type: "Release"
+            cmake-generator: "Ninja"
+            ctest-cache: |
+              CMAKE_CXX_FLAGS:STRING=-fvisibility=hidden -fvisibility-inlines-hidden
+              CMAKE_C_FLAGS:STRING=-fvisibility=hidden
+              CMAKE_OSX_DEPLOYMENT_TARGET=10.9
+              ITK_C_OPTIMIZATION_FLAGS:STRING=
+              ITK_CXX_OPTIMIZATION_FLAGS:STRING=
+              SimpleITK_BUILD_DISTRIBUTE:BOOL=ON
+              SimpleITK_BUILD_STRIP:BOOL=1
+          - os: macos-15
+            cmake-build-type: "Release"
+            cmake-generator: "Ninja"
+            ctest-cache: |
+              CMAKE_CXX_FLAGS:STRING=-fvisibility=hidden -fvisibility-inlines-hidden
+              CMAKE_C_FLAGS:STRING=-fvisibility=hidden
+              CMAKE_OSX_DEPLOYMENT_TARGET=11.0
+              ITK_C_OPTIMIZATION_FLAGS:STRING=
+              ITK_CXX_OPTIMIZATION_FLAGS:STRING=
+              SimpleITK_BUILD_DISTRIBUTE:BOOL=ON
+              SimpleITK_BUILD_STRIP:BOOL=1
+          - os: windows-2022
+            cmake-build-type: "Release"
+            cmake-generator: "Visual Studio 17 2022"
+            cmake-generator-toolset: v142,host=x64
+            cmake-generator-platform: x64
+            ctest-cache: |
+              BUILD_EXAMPLES:BOOL=ON
+              BUILD_TESTING:BOOL=ON
+              ITK_C_OPTIMIZATION_FLAGS:STRING=
+              ITK_CXX_OPTIMIZATION_FLAGS:STRING=
+              SimpleITK_BUILD_DISTRIBUTE:BOOL=ON
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        with:
+          path: SimpleITK-dashboard
+          ref: dashboard
+      - name: Generate External Data Hash
+        shell: bash
+        run: |
+          mkdir -p ${ExternalData_OBJECT_STORES}
+          ls -la "${{ github.workspace }}/Testing/Data/"
+          git log -n 1 "${{ github.workspace }}/Testing/Data/" | tee "${{ github.workspace }}/external-data.hashable"
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: ${{ env.ExternalData_OBJECT_STORES }}
+          key: external-data-v1-${{ hashFiles( format( '{0}/{1}', github.workspace, 'external-data.hashable') ) }}
+          enableCrossOsArchive: true
+          restore-keys: |
+            external-data-v1-
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        id: cpy
+        with:
+          python-version: 3.11
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ninja cmake~=3.31.0
+
+          if [  ! -z "${{ matrix.xcode-version }}" ]; then
+            sudo xcode-select -s /Applications/Xcode_${{ matrix.xcode-version }}.app/Contents/Developer/
+            xcode-select -p
+          fi
+
+      - name: Build and Test
+        shell: bash
+        env:
+          ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS: 2
+          CTEST_BINARY_DIRECTORY: "${{ env.COREBINARYDIRECTORY }}"
+          CTEST_CMAKE_GENERATOR: "${{ matrix.cmake-generator }}"
+          CTEST_CMAKE_GENERATOR_TOOLSET: "${{ matrix.cmake-generator-toolset }}"
+          CTEST_CMAKE_GENERATOR_PLATFORM: "${{ matrix.cmake-generator-platform }}"
+          CTEST_OUTPUT_ON_FAILURE: 1
+          CTEST_CACHE: |
+            WRAP_DEFAULT:BOOL=OFF
+            BUILD_EXAMPLES:BOOL=ON
+            BUILD_TESTING:BOOL=ON
+            SimpleITK_USE_ELASTIX:BOOL=ON
+            ${{ matrix.ctest-cache }}
+        run: |
+          cmake --version
+          ninja --version
+          ctest -D "dashboard_track:STRING=Package" -S ${CTEST_SOURCE_DIRECTORY}/.github/workflows/github_actions.cmake -VV
+
+      - name: Generate Source and Data Archives
+        shell: bash
+        if: matrix.os == 'macos-15-intel'
+        run: |
+          set -xe
+
+          Utilities/Maintenance/SourceTarball.bash --tgz --zip --verbose "${{ env.COREBINARYDIRECTORY }}/SimpleITK-build" ${{ github.sha }}
+          mkdir -p ${{ github.workspace }}/artifacts
+          ls -la
+          shopt -s extglob
+          mv SimpleITK@(Data|)-*@(zip|gz) ${{ github.workspace }}/artifacts
+
+      - name: Cleanup build
+        shell: bash
+        run: |
+          rm -rf ${COREBINARYDIRECTORY}/ITK ${COREBINARYDIRECTORY}/ITK-build
+          rm -rf ${COREBINARYDIRECTORY}/SimpleITK-build
+
+      - name: Package CSharp
+        if: runner.os != 'macOS'
+        uses: ./.github/actions/package_csharp
+        with:
+          continue-on-error: true
+
+      - name: Package Java
+        uses: ./.github/actions/package_java
+        with:
+          continue-on-error: true
+
+      - name: Package Python 3.11
+        uses: ./.github/actions/package_python
+        with:
+          python-version: 3.11
+          use_limited_api: true
+      - name: Package Python 3.10
+        uses: ./.github/actions/package_python
+        with:
+          python-version: "3.10"
+
+      - name: Package Python 3.14t
+        uses: ./.github/actions/package_python
+        with:
+          python-version: "3.14t"
+          continue-on-error: true
+      - name: Package Python 3.15t
+        uses: ./.github/actions/package_python
+        with:
+          python-version: "3.15t"
+          continue-on-error: true
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-${{ matrix.os }}
+          path: |
+            ${{ github.workspace }}/artifacts/*.whl
+            ${{ github.workspace }}/artifacts/*.zip
+            ${{ github.workspace }}/artifacts/*.gz
+  doxygen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Build Docker Image for Doxygen
+        run: |
+          cd $GITHUB_WORKSPACE/Utilities/Doxygen/docker
+          docker build -f Dockerfile -t simpleitk-doxygen .
+      - name: Docker Doxygen generation
+        run: |
+          docker run \
+                 --env SIMPLEITK_USE_ELASTIX=1 \
+                 --mount type=bind,source=$GITHUB_WORKSPACE,destination=/work/SimpleITK,readonly \
+                 --name sitk-dox simpleitk-doxygen
+          mkdir -p artifacts
+          TAG=$(git describe --tags --match=v\*)
+          docker cp sitk-dox:/SimpleITKDoxygen.tar.gz artifacts/SimpleITKDoxygen-${TAG}.tar.gz
+          docker cp sitk-dox:/SimpleITKDoxygenXML.tar.gz artifacts/SimpleITKDoxygenXML-${TAG}.tar.gz
+      - name: Archive Doxygen Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: doxygen-xml
+          path: |
+            artifacts/SimpleITKDoxygenXML-*.tar.gz
+            artifacts/SimpleITKDoxygen-*.tar.gz
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Build sdist
+        run: |
+          pip install build
+          python -m build --sdist
+      - name: Upload sdist
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-sdist
+          path: dist/simpleitk-*.tar.gz
+
+  # Actions `if:` expressions have no regex support, so a dedicated job computes this for reuse.
+  check-release-tag:
+    runs-on: ubuntu-latest
+    outputs:
+      is_final: ${{ steps.check.outputs.is_final }}
+      is_prerelease: ${{ steps.check.outputs.is_prerelease }}
+    steps:
+      - name: Check release tag type
+        id: check
+        shell: bash
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "${REF_NAME}" == "latest" ||
+              "${REF_NAME}" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?([-.]?[a-zA-Z]+[0-9]*)$ ]]; then
+            is_prerelease=true
+            is_final=false
+          elif [[ "${REF_NAME}" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            is_prerelease=false
+            is_final=true
+          else
+            is_prerelease=false
+            is_final=false
+          fi
+
+          echo "is_prerelease=${is_prerelease}" >> "$GITHUB_OUTPUT"
+          echo "is_final=${is_final}" >> "$GITHUB_OUTPUT"
+
+  publish-github:
+    if: github.event_name != 'pull_request' && (github.ref_name == 'latest' || startsWith(github.ref_name, 'v'))
+    environment:
+      name: release
+    permissions:
+      contents: write  # for creating and uploading GitHub releases
+      id-token: write  # for Sigstore OIDC signing in attest-build-provenance
+      attestations: write  # for publishing the build provenance attestation
+    needs:
+      - build
+      - doxygen
+      - package-docker
+      - sdist
+      - check-release-tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        id: download
+        with:
+          path: ${{ github.workspace }}/artifacts
+      - name: Checksums
+        shell: bash
+        env:
+          DOWNLOAD_PATH: ${{ steps.download.outputs.download-path }}
+        run: |
+          # gh release upload publishes assets by basename, so the manifest
+          # must reference basenames too for "sha256sum -c" to verify them.
+          # The Python sdist (simpleitk-*.tar.gz) is excluded: GitHub asset names are
+          # case-insensitive and it would collide with the SimpleITK-*.tar.gz source archive.
+          : > SHA256SUMS
+          while IFS= read -r -d '' file; do
+            sha256sum "${file}" | sed "s#${file}#$(basename "${file}")#" >> SHA256SUMS
+          done < <(find "${DOWNLOAD_PATH}" -type f \( -name "*.gz" -o -name "*.whl" -o -name "*.zip" \) ! -name "simpleitk-*.tar.gz" -print0)
+          echo "== SHA256SUMS =="
+          cat SHA256SUMS
+      - name: Attest SHA256SUMS provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: SHA256SUMS
+      - name: Set tag name
+        id: tag
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          echo "TAG NAME: ${REF_NAME}" >> $GITHUB_STEP_SUMMARY
+          echo "name=${REF_NAME}" >> $GITHUB_OUTPUT
+      - name: Create Release Notes
+        shell: bash
+        env:
+          TAG_NAME: ${{ steps.tag.outputs.name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DOWNLOAD_PATH: ${{ steps.download.outputs.download-path }}
+        run: |
+          echo "Tag Name: ${TAG_NAME}"
+          if [ "${TAG_NAME}" == "latest" ]; then
+            echo "This is an automatic packaging of SimpleITK based on the ${DEFAULT_BRANCH} branch. It contains the latest features and experimental developments." > notes.txt
+          else
+            echo "This is an automatic packaging of SimpleITK based on the ${TAG_NAME} tag." > notes.txt
+          fi
+          echo "
+
+          To upgrade to this Python binary package run:
+          \`\`\`pip install --upgrade --pre simpleitk --find-links https://github.com/SimpleITK/SimpleITK/releases/tag/${TAG_NAME}\`\`\`
+          " >notes.txt
+
+          ${{ github.workspace }}/Utilities/Maintenance/GeneratePythonDownloadsPage.py \
+            --hash md5 \
+            --format gh \
+            --tag "${TAG_NAME}" \
+            $( find "${DOWNLOAD_PATH}" -type f  -name \*.whl ) \
+          >> notes.txt
+
+          echo "== notes.txt =="
+          cat notes.txt
+
+      - name: Check wheel metadata
+        run: |
+          pip install twine
+          twine check $( find ${{ steps.download.outputs.download-path }} -name "*.whl" -o -name "simpleitk-*.tar.gz" )
+      - name: Verify abi3 wheel compatibility
+        shell: bash
+        env:
+          DOWNLOAD_PATH: ${{ steps.download.outputs.download-path }}
+        run: |
+          python -m pip install abi3audit==0.0.26
+          mapfile -d '' -t wheels < <( find "${DOWNLOAD_PATH}" -type f -name "*-abi3-*.whl" -print0 )
+          if [ ${#wheels[@]} -eq 0 ]; then
+            echo "No abi3 wheels found under ${DOWNLOAD_PATH}, skipping check."
+          else
+            abi3audit --verbose "${wheels[@]}"
+          fi
+      - name: Create Release and Upload Artifacts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.tag.outputs.name }}
+          REF_NAME: ${{ github.ref_name }}
+          GIT_SHA: ${{ github.sha }}
+          DOWNLOAD_PATH: ${{ steps.download.outputs.download-path }}
+          IS_PRERELEASE: ${{ needs.check-release-tag.outputs.is_prerelease }}
+        run: |
+          if [ "${TAG_NAME}" == "latest" ]; then
+            gh release delete "${TAG_NAME}" --yes || true
+          fi
+
+          if [ "${IS_PRERELEASE}" == "true" ]; then
+            create_args="--prerelease"
+          fi
+
+          gh release create "${TAG_NAME}" \
+            --target "${GIT_SHA}" \
+            --verify-tag \
+            --draft \
+            --generate-notes \
+            $create_args \
+            --notes-file notes.txt \
+            --title "Release ${REF_NAME}"
+          # The sdist is published to PyPI; its name differs from the source archive only by case.
+          gh release upload "${TAG_NAME}" SHA256SUMS $( find  "${DOWNLOAD_PATH}" -type f \( -name "*.whl" -o -name "*.zip" -o -name "*.gz" \) ! -name "simpleitk-*.tar.gz" )
+
+          if [ "${TAG_NAME}" == "latest" ]; then
+            gh release edit "${TAG_NAME}" --draft=false
+          fi
+
+  publish-testpypi:
+    if: github.event_name != 'pull_request' && startsWith(github.ref_name, 'v')
+    environment:
+      name: pypi-test
+      url: ${{ vars.ENVIRONMENT_URL }}
+    permissions:
+      id-token: write  # for PyPI publish
+    needs:
+      - publish-github
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        id: download
+        with:
+          path: ${{ github.workspace }}/artifacts
+      - name: Prepare for PyPI upload
+        shell: bash
+        run: |
+          mkdir -p dist
+          mv $( find  ${{ steps.download.outputs.download-path }} -type f \( -name "*.whl" -o -name "simpleitk-*.tar.gz" \) ) dist/
+      - name: PyPI Publish package
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          repository-url: ${{ vars.PYPI_REPOSITORY_URL }}
+          skip-existing: true
+
+  # Gated: requires manual approval via the pypi-release environment's required reviewers.
+  publish-pypi:
+    if: github.event_name != 'pull_request' && needs.check-release-tag.outputs.is_final == 'true'
+    environment:
+      name: pypi-release
+      url: ${{ vars.ENVIRONMENT_URL }}
+    permissions:
+      id-token: write  # for PyPI trusted publishing
+    needs:
+      - publish-github
+      - check-release-tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        id: download
+        with:
+          path: ${{ github.workspace }}/artifacts
+      - name: Prepare for PyPI upload
+        shell: bash
+        run: |
+          mkdir -p dist
+          mv $( find  ${{ steps.download.outputs.download-path }} -type f \( -name "*.whl" -o -name "simpleitk-*.tar.gz" \) ) dist/
+      - name: PyPI Publish package
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          repository-url: ${{ vars.PYPI_REPOSITORY_URL }}
+          skip-existing: true
+          print-hash: true

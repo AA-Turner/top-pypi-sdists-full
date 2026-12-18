@@ -73,7 +73,7 @@ def sync_detailed(
 ) -> Response[Error | GuestPostShortlist]:
     """Start a guest-post shortlist.
 
-     ANS-132 slice 3. A blank name becomes "My shortlist"; names are cut at 80 characters.
+     A blank name becomes "My shortlist"; names are cut at 80 characters.
 
     Args:
         body (CreateGuestPostShortlistBody | Unset):
@@ -104,7 +104,7 @@ def sync(
 ) -> Error | GuestPostShortlist | None:
     """Start a guest-post shortlist.
 
-     ANS-132 slice 3. A blank name becomes "My shortlist"; names are cut at 80 characters.
+     A blank name becomes "My shortlist"; names are cut at 80 characters.
 
     Args:
         body (CreateGuestPostShortlistBody | Unset):
@@ -130,7 +130,7 @@ async def asyncio_detailed(
 ) -> Response[Error | GuestPostShortlist]:
     """Start a guest-post shortlist.
 
-     ANS-132 slice 3. A blank name becomes "My shortlist"; names are cut at 80 characters.
+     A blank name becomes "My shortlist"; names are cut at 80 characters.
 
     Args:
         body (CreateGuestPostShortlistBody | Unset):
@@ -159,7 +159,7 @@ async def asyncio(
 ) -> Error | GuestPostShortlist | None:
     """Start a guest-post shortlist.
 
-     ANS-132 slice 3. A blank name becomes "My shortlist"; names are cut at 80 characters.
+     A blank name becomes "My shortlist"; names are cut at 80 characters.
 
     Args:
         body (CreateGuestPostShortlistBody | Unset):

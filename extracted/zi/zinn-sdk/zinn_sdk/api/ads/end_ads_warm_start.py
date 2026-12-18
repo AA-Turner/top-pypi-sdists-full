@@ -83,10 +83,10 @@ def sync_detailed(
 ) -> Response[AdsAccountConnection | Error]:
     """End a new ad account's learning period early.
 
-     za-264. Gated on `ads.manage`; audit action `ads.warm_start_end`. A new Google connection learns for
-    14 days (`warm_start_until`): its automatic changes are proposed for a person, and no bid-strategy
-    switch is made by itself. Ending it sends the automatic changes by themselves from now on, each with
-    its Undo. Refuses `notInWarmStart` when the account is not learning. Returns the connection.
+     Gated on `ads.manage`; audit action `ads.warm_start_end`. A new Google connection learns for 14 days
+    (`warm_start_until`): its automatic changes are proposed for a person, and no bid-strategy switch is
+    made by itself. Ending it sends the automatic changes by themselves from now on, each with its Undo.
+    Refuses `notInWarmStart` when the account is not learning. Returns the connection.
 
     Args:
         connection_id (UUID):
@@ -117,10 +117,10 @@ def sync(
 ) -> AdsAccountConnection | Error | None:
     """End a new ad account's learning period early.
 
-     za-264. Gated on `ads.manage`; audit action `ads.warm_start_end`. A new Google connection learns for
-    14 days (`warm_start_until`): its automatic changes are proposed for a person, and no bid-strategy
-    switch is made by itself. Ending it sends the automatic changes by themselves from now on, each with
-    its Undo. Refuses `notInWarmStart` when the account is not learning. Returns the connection.
+     Gated on `ads.manage`; audit action `ads.warm_start_end`. A new Google connection learns for 14 days
+    (`warm_start_until`): its automatic changes are proposed for a person, and no bid-strategy switch is
+    made by itself. Ending it sends the automatic changes by themselves from now on, each with its Undo.
+    Refuses `notInWarmStart` when the account is not learning. Returns the connection.
 
     Args:
         connection_id (UUID):
@@ -146,10 +146,10 @@ async def asyncio_detailed(
 ) -> Response[AdsAccountConnection | Error]:
     """End a new ad account's learning period early.
 
-     za-264. Gated on `ads.manage`; audit action `ads.warm_start_end`. A new Google connection learns for
-    14 days (`warm_start_until`): its automatic changes are proposed for a person, and no bid-strategy
-    switch is made by itself. Ending it sends the automatic changes by themselves from now on, each with
-    its Undo. Refuses `notInWarmStart` when the account is not learning. Returns the connection.
+     Gated on `ads.manage`; audit action `ads.warm_start_end`. A new Google connection learns for 14 days
+    (`warm_start_until`): its automatic changes are proposed for a person, and no bid-strategy switch is
+    made by itself. Ending it sends the automatic changes by themselves from now on, each with its Undo.
+    Refuses `notInWarmStart` when the account is not learning. Returns the connection.
 
     Args:
         connection_id (UUID):
@@ -178,10 +178,10 @@ async def asyncio(
 ) -> AdsAccountConnection | Error | None:
     """End a new ad account's learning period early.
 
-     za-264. Gated on `ads.manage`; audit action `ads.warm_start_end`. A new Google connection learns for
-    14 days (`warm_start_until`): its automatic changes are proposed for a person, and no bid-strategy
-    switch is made by itself. Ending it sends the automatic changes by themselves from now on, each with
-    its Undo. Refuses `notInWarmStart` when the account is not learning. Returns the connection.
+     Gated on `ads.manage`; audit action `ads.warm_start_end`. A new Google connection learns for 14 days
+    (`warm_start_until`): its automatic changes are proposed for a person, and no bid-strategy switch is
+    made by itself. Ending it sends the automatic changes by themselves from now on, each with its Undo.
+    Refuses `notInWarmStart` when the account is not learning. Returns the connection.
 
     Args:
         connection_id (UUID):

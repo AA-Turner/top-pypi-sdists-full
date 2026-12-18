@@ -401,7 +401,7 @@ class Text(elements.Span, RadixThemesComponent, MarkdownComponentMap):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -804,7 +804,7 @@ class Span(Text):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1067,7 +1067,7 @@ class Em(elements.Em, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1334,7 +1334,7 @@ class Kbd(elements.Kbd, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1599,7 +1599,7 @@ class Quote(elements.Q, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1862,7 +1862,7 @@ class Strong(elements.Strong, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -2270,7 +2270,7 @@ class TextNamespace(ComponentNamespace):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.

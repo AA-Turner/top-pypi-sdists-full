@@ -16,7 +16,7 @@ T = TypeVar("T", bound="AdsAccountChecksReconcile")
 
 @_attrs_define
 class AdsAccountChecksReconcile:
-    """za-87 — the customer's outcomes of the window against Google's latest count of them. `states` splits the difference:
+    """The customer's outcomes of the window against Google's latest count of them. `states` splits the difference:
     `processing` = uploaded in the last two days (Google reports hours later, so not counted yet — not a loss);
     `queued`, `refused` (by Google), `not_uploadable`; `no_ad_click` = not from an advert click, nothing to attribute.
 

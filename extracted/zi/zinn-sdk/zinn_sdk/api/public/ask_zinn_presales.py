@@ -82,8 +82,7 @@ def sync_detailed(
 
     ⛔ It answers only from that material. `grounded: false` is the assistant saying it could not — a
     **successful** response whose correct rendering is a route to a human, never an error banner. A
-    client that renders it as a failure has inverted the one property this surface exists to give
-    (§2.44, §2.57).
+    client that renders it as a failure has inverted the one property this surface exists to give.
 
     ⛔ It cannot read a site, a ticket, an invoice or an org: no identifier for one is accepted anywhere
     on this path. Anything about an existing account comes back `grounded: false`.
@@ -131,8 +130,7 @@ def sync(
 
     ⛔ It answers only from that material. `grounded: false` is the assistant saying it could not — a
     **successful** response whose correct rendering is a route to a human, never an error banner. A
-    client that renders it as a failure has inverted the one property this surface exists to give
-    (§2.44, §2.57).
+    client that renders it as a failure has inverted the one property this surface exists to give.
 
     ⛔ It cannot read a site, a ticket, an invoice or an org: no identifier for one is accepted anywhere
     on this path. Anything about an existing account comes back `grounded: false`.
@@ -175,8 +173,7 @@ async def asyncio_detailed(
 
     ⛔ It answers only from that material. `grounded: false` is the assistant saying it could not — a
     **successful** response whose correct rendering is a route to a human, never an error banner. A
-    client that renders it as a failure has inverted the one property this surface exists to give
-    (§2.44, §2.57).
+    client that renders it as a failure has inverted the one property this surface exists to give.
 
     ⛔ It cannot read a site, a ticket, an invoice or an org: no identifier for one is accepted anywhere
     on this path. Anything about an existing account comes back `grounded: false`.
@@ -222,8 +219,7 @@ async def asyncio(
 
     ⛔ It answers only from that material. `grounded: false` is the assistant saying it could not — a
     **successful** response whose correct rendering is a route to a human, never an error banner. A
-    client that renders it as a failure has inverted the one property this surface exists to give
-    (§2.44, §2.57).
+    client that renders it as a failure has inverted the one property this surface exists to give.
 
     ⛔ It cannot read a site, a ticket, an invoice or an org: no identifier for one is accepted anywhere
     on this path. Anything about an existing account comes back `grounded: false`.

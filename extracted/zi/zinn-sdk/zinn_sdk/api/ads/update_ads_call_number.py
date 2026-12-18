@@ -92,7 +92,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsCallNumberBody,
 ) -> Response[AdsCallNumber | Error]:
-    """Change where a tracking number forwards, or its name (za-160).
+    """Change where a tracking number forwards, or its name.
 
      Gated on `ads.manage`; audit action `ads.call_number_updated`.
 
@@ -129,7 +129,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UpdateAdsCallNumberBody,
 ) -> AdsCallNumber | Error | None:
-    """Change where a tracking number forwards, or its name (za-160).
+    """Change where a tracking number forwards, or its name.
 
      Gated on `ads.manage`; audit action `ads.call_number_updated`.
 
@@ -161,7 +161,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsCallNumberBody,
 ) -> Response[AdsCallNumber | Error]:
-    """Change where a tracking number forwards, or its name (za-160).
+    """Change where a tracking number forwards, or its name.
 
      Gated on `ads.manage`; audit action `ads.call_number_updated`.
 
@@ -196,7 +196,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UpdateAdsCallNumberBody,
 ) -> AdsCallNumber | Error | None:
-    """Change where a tracking number forwards, or its name (za-160).
+    """Change where a tracking number forwards, or its name.
 
      Gated on `ads.manage`; audit action `ads.call_number_updated`.
 

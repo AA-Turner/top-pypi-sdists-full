@@ -91,13 +91,11 @@ def sync_detailed(
 ) -> Response[Error | MailDomainList]:
     """Every domain the organization could have email on, searchable.
 
-     The mail domain directory behind the `/mail` screen's domain picker (MAILUX, owner 2026-10-27: *"we
-    should have emails tied to domains on here … and no search option at all to find the one you're
-    looking for"*). One row per hostname, the union of: domains registered with us, connected to us or
-    transferring in; every live site's primary domain; and every domain that already has an email
-    service. Each row carries the service on it (or `null`) and whether email can be set up there at
-    all, with the reason when it cannot (a hostname on our own platform domain — a preview or staging
-    address — never takes mail).
+     The mail domain directory behind the `/mail` screen's domain picker (MAILUX,). One row per hostname,
+    the union of: domains registered with us, connected to us or transferring in; every live site's
+    primary domain; and every domain that already has an email service. Each row carries the service on
+    it (or `null`) and whether email can be set up there at all, with the reason when it cannot (a
+    hostname on our own platform domain — a preview or staging address — never takes mail).
 
     **Searched and paged on the server** (`q`, `cursor`, `limit`): an account with thousands of domains
     never loads them all. Ordered by hostname; the cursor is the last hostname returned. A site's extra
@@ -142,13 +140,11 @@ def sync(
 ) -> Error | MailDomainList | None:
     """Every domain the organization could have email on, searchable.
 
-     The mail domain directory behind the `/mail` screen's domain picker (MAILUX, owner 2026-10-27: *"we
-    should have emails tied to domains on here … and no search option at all to find the one you're
-    looking for"*). One row per hostname, the union of: domains registered with us, connected to us or
-    transferring in; every live site's primary domain; and every domain that already has an email
-    service. Each row carries the service on it (or `null`) and whether email can be set up there at
-    all, with the reason when it cannot (a hostname on our own platform domain — a preview or staging
-    address — never takes mail).
+     The mail domain directory behind the `/mail` screen's domain picker (MAILUX,). One row per hostname,
+    the union of: domains registered with us, connected to us or transferring in; every live site's
+    primary domain; and every domain that already has an email service. Each row carries the service on
+    it (or `null`) and whether email can be set up there at all, with the reason when it cannot (a
+    hostname on our own platform domain — a preview or staging address — never takes mail).
 
     **Searched and paged on the server** (`q`, `cursor`, `limit`): an account with thousands of domains
     never loads them all. Ordered by hostname; the cursor is the last hostname returned. A site's extra
@@ -188,13 +184,11 @@ async def asyncio_detailed(
 ) -> Response[Error | MailDomainList]:
     """Every domain the organization could have email on, searchable.
 
-     The mail domain directory behind the `/mail` screen's domain picker (MAILUX, owner 2026-10-27: *"we
-    should have emails tied to domains on here … and no search option at all to find the one you're
-    looking for"*). One row per hostname, the union of: domains registered with us, connected to us or
-    transferring in; every live site's primary domain; and every domain that already has an email
-    service. Each row carries the service on it (or `null`) and whether email can be set up there at
-    all, with the reason when it cannot (a hostname on our own platform domain — a preview or staging
-    address — never takes mail).
+     The mail domain directory behind the `/mail` screen's domain picker (MAILUX,). One row per hostname,
+    the union of: domains registered with us, connected to us or transferring in; every live site's
+    primary domain; and every domain that already has an email service. Each row carries the service on
+    it (or `null`) and whether email can be set up there at all, with the reason when it cannot (a
+    hostname on our own platform domain — a preview or staging address — never takes mail).
 
     **Searched and paged on the server** (`q`, `cursor`, `limit`): an account with thousands of domains
     never loads them all. Ordered by hostname; the cursor is the last hostname returned. A site's extra
@@ -237,13 +231,11 @@ async def asyncio(
 ) -> Error | MailDomainList | None:
     """Every domain the organization could have email on, searchable.
 
-     The mail domain directory behind the `/mail` screen's domain picker (MAILUX, owner 2026-10-27: *"we
-    should have emails tied to domains on here … and no search option at all to find the one you're
-    looking for"*). One row per hostname, the union of: domains registered with us, connected to us or
-    transferring in; every live site's primary domain; and every domain that already has an email
-    service. Each row carries the service on it (or `null`) and whether email can be set up there at
-    all, with the reason when it cannot (a hostname on our own platform domain — a preview or staging
-    address — never takes mail).
+     The mail domain directory behind the `/mail` screen's domain picker (MAILUX,). One row per hostname,
+    the union of: domains registered with us, connected to us or transferring in; every live site's
+    primary domain; and every domain that already has an email service. Each row carries the service on
+    it (or `null`) and whether email can be set up there at all, with the reason when it cannot (a
+    hostname on our own platform domain — a preview or staging address — never takes mail).
 
     **Searched and paged on the server** (`q`, `cursor`, `limit`): an account with thousands of domains
     never loads them all. Ordered by hostname; the cursor is the last hostname returned. A site's extra

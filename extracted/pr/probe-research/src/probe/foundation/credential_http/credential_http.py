@@ -59,3 +59,11 @@ def build_opener(context: ssl.SSLContext | None = None, *handlers,
 def open_request(request: urllib.request.Request, *, timeout: float, context: ssl.SSLContext | None = None):
     """`urllib.request.urlopen(request, timeout=, context=)`, except a 3xx raises its HTTPError."""
     return build_opener(context).open(request, timeout=timeout)
+
+
+def is_gateway_refusal(code: object, body: object) -> bool:
+    """Did Probe's own gateway refuse the key: a 401 with FastAPI's `{"detail": ...}` body? A proxy's 401/403 page,
+    or its JSON that says nothing of ours (`invalid error response`), never is."""
+    detail = body.get("detail") if isinstance(body, dict) else None
+    is_ours = isinstance(detail, list) or (isinstance(detail, str) and detail != "invalid error response")
+    return code == 401 and is_ours

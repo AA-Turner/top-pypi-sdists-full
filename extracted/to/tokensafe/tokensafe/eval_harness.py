@@ -457,6 +457,8 @@ def evaluate_answer(answer_text: str, oracle: List[Dict[str, Any]]) -> Tuple[int
 def _derive(result: Dict[str, Any], task: Dict[str, Any], wall_s: float,
             timings: Dict[str, float], schema_tokens: int, solved: bool,
             oracle_passed: int, verify: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
+    import hashlib
+
     usage = result.get("usage") or {}
     steps = result.get("steps") or []
     total_cost = float(usage.get("usd") or 0.0)
@@ -500,6 +502,12 @@ def _derive(result: Dict[str, Any], task: Dict[str, Any], wall_s: float,
         'verify_reused': int(verify.get('reused') or 0),
         "bytes_returned": bytes_returned,
         "bytes_per_call": round(bytes_returned / max(1, tool_calls), 1),
+        "prompt_sha256": hashlib.sha256(
+            str(task.get("prompt") or "").encode("utf-8", "surrogatepass")
+        ).hexdigest(),
+        "task_sha256": hashlib.sha256(
+            json.dumps(task, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8", "surrogatepass")
+        ).hexdigest(),
     }
 
 
@@ -1051,6 +1059,13 @@ def render_markdown(report: Dict[str, Any]) -> str:
                 dist = "yes" if stat.get("distinguishable_from_one") else "no"
                 lines.append(f"| {label} | {metric_label} | {stat.get('ratio')} | {ci_txt} | {dist} |")
     verdict = report.get("verdict") or {}
+    notes = report.get("notes") or []
+    if notes:
+        lines.append("")
+        lines.append("## Notes")
+        lines.append("")
+        for line in notes:
+            lines.append(f"- {line}")
     if verdict.get("blocking") or verdict.get("warnings"):
         lines.append("")
         lines.append("## Verdict")
@@ -1060,6 +1075,26 @@ def render_markdown(report: Dict[str, Any]) -> str:
         for line in verdict.get("warnings") or []:
             lines.append(f"- review: {line}")
     return "\n".join(lines) + "\n"
+
+
+def stats_protocol() -> Dict[str, Any]:
+    """How the report's numbers are computed, so a reader can audit them."""
+    return {
+        "version": 1,
+        "unit": "per (repo, arm, run, task)",
+        "aggregation": "mean over completed (non-errored) runs; medians for bytes",
+        "exclusions": ["smoke rows", "errored rows"],
+        "ratios": "bootstrap percentile 95% CI (paired when the same task/run keys exist)",
+        "parity_arms": ["plain", "default", "lean", "default+skel", "baseline-parity"],
+        "provenance": ["prompt_sha256", "task_sha256", "arms", "task_set_sha256"],
+        "solved": "task oracle / verify command only; a chat answer never counts as solved",
+        "notes": [
+            "The hook-level native-Read redirect (TOKENSAFE_MCP_ENFORCEMENT=deny, and the",
+            "mcp_enforcement.redirect_native_read gate) is not part of any arm: this harness",
+            "calls the MCP tools directly, so a cheaper arm shows the surface cost, not",
+            "what the redirect saves. Measure the redirect separately before quoting it.",
+        ],
+    }
 
 
 def _in_scratch_data_dir(run: Callable[[], Any]) -> Any:
@@ -1145,6 +1180,25 @@ def run_matrix(tasks: List[Dict[str, Any]], arms: List[str], root: str, client: 
         "runs_per_task": max(1, runs),
         "rows": rows,
     }
+    import hashlib
+
+    report["provenance"] = {
+        "prompt_sha256": {
+            str(task.get("id")): hashlib.sha256(
+                str(task.get("prompt") or "").encode("utf-8", "surrogatepass")
+            ).hexdigest()
+            for task in tasks
+        },
+        "task_sha256": {
+            str(task.get("id")): hashlib.sha256(
+                json.dumps(task, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8", "surrogatepass")
+            ).hexdigest()
+            for task in tasks
+        },
+        "arms": list(arms),
+    }
+    report["stats_protocol"] = stats_protocol()
+    report["notes"] = list(stats_protocol().get("notes") or [])
     report.update(summarize(rows))
     if include_ci:
         report["comparisons"] = compute_study_comparisons(rows, weights=weights)
@@ -1187,3 +1241,60 @@ def publish(report: Dict[str, Any], target_dir: str = "") -> Dict[str, str]:
     with open(md_path, 'w', encoding='utf-8') as handle:
         handle.write(render_markdown(report))
     return {'json': json_path, 'markdown': md_path}
+
+
+# Metrics compared against `plain`: (field, label, higher_is_better).
+_DELTA_METRICS = (
+    ("calls_per_solved", "model calls / solved", False),
+    ("cache_hit_pct", "cache hit %", True),
+    ("cost_per_solved", "USD / solved", False),
+    ("turns_per_solved", "turns / solved", False),
+    ("mean_schema_share_of_input", "schema share of input", False),
+)
+
+
+def _baseline_key(key: str) -> str:
+    """`plain` counterpart of an arm column (`default` or `repo:default`)."""
+    if ":" in key:
+        return key.rsplit(":", 1)[0] + ":plain"
+    return "plain"
+
+
+def render_delta_table(report: Dict[str, Any]) -> str:
+    """Each arm's delta against `plain` in the same repo.
+
+    `better` compares the direction of the metric, so a lower cost and a
+    higher cache-hit rate both read as an improvement. Missing values stay
+    n/a rather than becoming zero.
+    """
+    arms = report.get("arms") or {}
+    if not arms:
+        return ""
+    lines = [
+        "## Delta vs plain",
+        "",
+        "| arm | metric | value | plain | delta | better |",
+        "| --- | --- | ---: | ---: | ---: | --- |",
+    ]
+    rows = 0
+    for key, item in arms.items():
+        if not isinstance(item, dict) or str(item.get("arm") or "") == "plain":
+            continue
+        base = arms.get(_baseline_key(key)) or {}
+        if not isinstance(base, dict) or not base:
+            continue
+        for metric, label, higher_better in _DELTA_METRICS:
+            value = item.get(metric)
+            base_value = base.get(metric)
+            if value is None or base_value is None:
+                continue
+            delta = round(float(value) - float(base_value), 4)
+            better = delta >= 0 if higher_better else delta <= 0
+            lines.append(
+                f"| {key} | {label} | {value} | {base_value} | {delta:+} | "
+                f"{'yes' if better else 'no'} |"
+            )
+            rows += 1
+    if not rows:
+        return ""
+    return "\n".join(lines)

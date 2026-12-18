@@ -1,9 +1,9 @@
-//! The soldr library crate — the single compilation of the whole
+//! The soldr CLI facade — a single declaration for each module in the
 //! module tree (#1490 Phase 1).
 //!
 //! Before Phase 1 the bin tree (`main.rs`) and this lib tree each
 //! declared the same ~40K LOC of modules, so every build compiled
-//! them twice. Now every module is declared exactly once, here;
+//! them twice. The facade re-exports modules from the internal libraries;
 //! `src/main.rs` is a thin shim that calls [`run`], and the CLI entry
 //! logic itself lives in [`soldr_main`], glob-re-exported at the crate
 //! root so historical `crate::<item>` paths keep resolving.
@@ -76,46 +76,8 @@ pub(crate) use soldr_platform as platform;
 #[cfg(test)]
 pub(crate) use soldr_core::test_util::TEST_PROCESS_ENV_LOCK;
 
-/// RAII guard that sets or removes an environment variable for the duration
-/// of a test and restores the previous value on drop.
-///
-/// soldr#1663 wants restoration to be panic-safe: a test that snapshots a
-/// variable, mutates it, and restores inline leaves the process environment
-/// rewritten for every later test in the binary if it panics in between.
-/// `Drop` runs during unwinding, so this cannot leak that way.
-///
-/// Take [`TEST_PROCESS_ENV_LOCK`] for the guard's whole lifetime — this type
-/// makes restoration safe, not the mutation atomic.
 #[cfg(test)]
-pub(crate) struct EnvVarGuard {
-    key: &'static str,
-    previous: Option<std::ffi::OsString>,
-}
-
-#[cfg(test)]
-impl EnvVarGuard {
-    pub(crate) fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
-        let previous = std::env::var_os(key);
-        std::env::set_var(key, value);
-        Self { key, previous }
-    }
-
-    pub(crate) fn remove(key: &'static str) -> Self {
-        let previous = std::env::var_os(key);
-        std::env::remove_var(key);
-        Self { key, previous }
-    }
-}
-
-#[cfg(test)]
-impl Drop for EnvVarGuard {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(value) => std::env::set_var(self.key, value),
-            None => std::env::remove_var(self.key),
-        }
-    }
-}
+pub(crate) type EnvVarGuard = soldr_core::test_util::ScopedEnv;
 
 /// RAII guard that changes the process working directory for the duration of
 /// a test and restores it on drop.
@@ -249,15 +211,15 @@ pub mod build_from_source_cmd;
 /// soldr#1790 — always-on hierarchical per-build XML log
 /// (`<soldr root>/logs/builds/<timestamp>-<cwd-slug>.xml`). See the
 /// module doc for the schema and the derived-link / cpu_ms caveats.
-pub mod build_log;
+pub use soldr_cli_diagnostics::build_log;
 pub mod builtin_verbs;
 pub mod cache;
-pub(crate) mod cache_bypass;
-pub(crate) mod cache_health;
+pub(crate) use soldr_cli_diagnostics::cache_bypass;
+pub(crate) use soldr_cli_diagnostics::cache_health;
 pub mod cargo_diagnostics;
 pub mod cargo_front_door;
-mod cargo_metadata_canonical;
-pub mod cargo_metadata_soldr;
+use soldr_cli_build::cargo_metadata_canonical;
+pub use soldr_cli_build::cargo_metadata_soldr;
 pub(crate) mod cargo_toolchain_shim;
 mod cc_clang_cross;
 pub mod cc_cmd;
@@ -268,7 +230,7 @@ pub mod cli_dispatch;
 /// The canonical stderr/stdout color rule (soldr#3437): one predicate and one
 /// `paint`/ANSI helper for every surface that colorizes output.
 pub(crate) mod color_choice;
-pub mod compile_diagnostics;
+pub use soldr_cli_diagnostics::compile_diagnostics;
 pub mod compile_dispatch;
 pub mod compile_fallback_rollup;
 /// No-progress watchdog for `soldr cook`'s cargo-chef phases (CI silence
@@ -294,7 +256,7 @@ pub mod daemon_entry;
 /// line ceiling) into its own module.
 /// soldr#2023 — `soldr daemon status` rendering, split out of
 /// `soldr_main.rs` so that file could stop growing.
-pub(crate) mod daemon_exit_attribution;
+pub(crate) use soldr_cli_diagnostics::daemon_exit_attribution;
 pub(crate) mod daemon_status_render;
 mod darwin_lld_config;
 pub mod docker_cross;
@@ -331,9 +293,10 @@ pub(crate) mod dylint_toolchain_readiness;
 pub mod env_cmd;
 /// soldr#1059 — `soldr exec <cmd>` PATH-prepend wrapper.
 pub mod exec_cmd;
+pub(crate) mod foreign_generation_owner;
 /// soldr#2024 — guarantee one line when soldr exits non-zero having
 /// neither reported anything nor run a child that could have.
-pub(crate) mod exit_guard;
+pub(crate) use soldr_cli_diagnostics::exit_guard;
 /// soldr#1817 — COW-detach zccache-delivered outputs before a direct
 /// compiler runs after the daemon becomes unavailable mid-build.
 pub(crate) mod fallback_detach;
@@ -343,9 +306,9 @@ pub mod fetch_overlap;
 pub mod gc;
 /// Project policy that can hand a local checkout invocation to a newer
 /// globally-installed soldr binary.
-pub mod global_upgrade;
+pub use soldr_cli_build::global_upgrade;
 pub mod host_agent_cmd;
-pub(crate) mod host_pressure;
+pub(crate) use soldr_cli_diagnostics::host_pressure;
 pub(crate) mod host_tool_link;
 /// soldr#2310 — `soldr install <github-url|path>` prebuilt-first tool install.
 pub mod install;
@@ -355,31 +318,37 @@ pub mod linker;
 pub mod linker_project;
 pub mod linker_shim;
 mod lint_attest;
+/// soldr#4564 - declarable named `soldr lint` checks, filtering, and skip caching.
+pub(crate) mod lint_checks;
 /// soldr#2038 - extensible CI/build-surface policy engine (`soldr lint ci`).
 pub mod lint_ci;
 /// soldr#820 — `soldr logs` discoverable runtime-log surface.
 /// soldr#1721 - cache-aware unified validation command.
 pub mod lint_cmd;
+mod lint_extra;
 pub mod lint_gate;
 /// soldr#3958 - declared `soldr lint` extras and the porcelain runner.
 mod lint_python;
+mod lint_shell;
 pub(crate) mod lint_steps;
 pub(crate) mod lint_steps_parallel;
 pub(crate) mod llvm_fetch_wait;
 pub mod logs_cmd;
 /// soldr#3698 — `soldr logs view` / `soldr logs prune`.
 pub mod logs_retention;
+/// soldr#4638 — `soldr logs timings` per-unit timeline and estimated critical path.
+pub mod logs_timings;
 /// soldr#1079 — Windows MSVC host-toolchain auto-discovery. Probes
 /// vswhere + the Windows SDK and synthesizes LIB/INCLUDE/PATH/LIBPATH
 /// onto the current process so `soldr cargo build` / `soldr cargo test`
 /// succeed from a plain PowerShell without the downstream `$env:LIB`
 /// workaround. Detect-host now; managed-catalogue fallback is a
 /// follow-up in the same issue.
-pub mod msvc_host;
+pub use soldr_cli_build::msvc_host;
 pub mod multicall;
 /// soldr#2614 — musl-host prerequisite probes (libgcc unwinder + cc linker).
 pub(crate) mod musl_host;
-pub mod native_cc;
+pub use soldr_cli_build::native_cc;
 pub mod optimize;
 pub mod optimize_detect;
 pub mod optimize_windows;
@@ -392,6 +361,8 @@ mod prepare_github_env;
 /// Save/restore state tests split from `prepare_cmd` to keep the LOC ratchet green.
 #[cfg(test)]
 mod prepare_state_tests;
+/// soldr#4639 — disk-backed memoization of read-only rustc metadata probes.
+pub(crate) mod probe_cache;
 /// soldr#939 — PyO3 auto-detection via cargo metadata.
 pub mod pyo3_detect;
 pub mod reentrancy_guard;
@@ -406,7 +377,7 @@ pub(crate) mod rustfmt_admission;
 pub mod save_load;
 pub mod session_transport;
 pub mod shim_dir;
-pub(crate) mod shim_hygiene;
+pub(crate) use soldr_cli_build::shim_hygiene;
 pub mod shim_materialize;
 /// soldr#2571 — opt-in per-phase startup breadcrumbs for the front door,
 /// so a client that wedges before its first byte still names the phase.
@@ -420,14 +391,18 @@ pub mod target_alias;
 pub mod target_lifecycle;
 pub(crate) mod timeout_registry;
 pub mod toolchain;
+pub(crate) mod toolchain_assets_cmd;
 pub(crate) mod toolchain_dir_name;
 pub mod toolchain_doctor;
 pub mod toolchain_ensure;
+mod toolchain_funnel;
+mod toolchain_homes_cmd;
 pub mod toolchain_link;
 pub(crate) mod toolchain_lower;
 mod toolchain_lower_cache;
 pub(crate) mod toolchain_plugins;
 pub(crate) mod toolchain_prepare;
+mod toolchain_preseed;
 pub mod toolchain_readiness;
 mod toolchain_run;
 pub(crate) mod toolchain_std_libs;
@@ -465,9 +440,11 @@ pub use soldr_core::{
 pub use soldr_daemon::{daemon, zccache_embedded};
 pub use soldr_fetch::fetch;
 
-mod attestation_stats;
+/// soldr#4777 -- workspace-scoped `-Zallow-features=` for primary member units.
+mod allow_features;
+use soldr_cli_remote::attestation_stats;
 mod forge_sign_in;
-mod http_server;
+use soldr_cli_remote::http_server;
 mod pair_cmd;
 mod proxy_cmd;
 mod remote_build;
@@ -482,3 +459,5 @@ mod soldr_main;
 pub(crate) use soldr_main::*;
 /// The full soldr CLI entry point, called by the `src/main.rs` shim.
 pub use soldr_main::{is_fast_wrapper_entry, run};
+
+mod codegen;

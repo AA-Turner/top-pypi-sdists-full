@@ -1,9 +1,27 @@
 import importlib.util
 import pkgutil
 import traceback
+from dataclasses import dataclass
 from functools import cache
+from typing import Any
 
-from temporalio.worker.workflow_sandbox import RestrictedWorkflowAccessError, SandboxRestrictions
+import temporalio.bridge.proto.workflow_activation
+import temporalio.bridge.proto.workflow_completion
+import temporalio.workflow
+from temporalio.converter import (
+    CompositePayloadConverter,
+    DataConverter,
+    SerializationContext,
+    StorageDriverStoreContext,
+    StorageDriverWorkflowInfo,
+    WithSerializationContext,
+)
+from temporalio.worker import WorkflowInstance, WorkflowInstanceDetails
+from temporalio.worker.workflow_sandbox import (
+    RestrictedWorkflowAccessError,
+    SandboxedWorkflowRunner,
+    SandboxRestrictions,
+)
 
 import mistralai.workflows as _workflows_pkg
 from mistralai.workflows.core._logger import get_logger
@@ -80,6 +98,78 @@ def _discover_workflow_modules() -> tuple[str, ...]:
 def get_sandbox_restrictions() -> SandboxRestrictions:
     sandbox_passthrough_modules = _discover_workflow_modules()
     return SandboxRestrictions.default.with_passthrough_modules(*sandbox_passthrough_modules)
+
+
+def _inherits(obj: object, base: type, *method_names: str) -> bool:
+    return all(getattr(type(obj), name) is getattr(base, name) for name in method_names)
+
+
+def _ignores_serialization_context(data_converter: DataConverter) -> bool:
+    if data_converter.external_storage is not None:
+        return False
+    if not _inherits(
+        data_converter, DataConverter, "with_context", "_with_store_context", "__post_init__", "_new_payload_converter"
+    ):
+        return False
+    payload_converter = data_converter.payload_converter_class()
+    if isinstance(payload_converter, CompositePayloadConverter):
+        if not _inherits(payload_converter, CompositePayloadConverter, "with_context", "get_converters_with_context"):
+            return False
+        payload_converters: list[object] = list(payload_converter.converters.values())
+    else:
+        payload_converters = [payload_converter]
+    components = [*payload_converters, data_converter.payload_codec, data_converter.failure_converter]
+    return not any(isinstance(component, WithSerializationContext) for component in components)
+
+
+class _ContextFreeWorkflowInstance(WorkflowInstance):
+    """Answers Temporal's per-payload context lookups without entering the sandbox.
+
+    The sandboxed instance answers them by running code inside the sandbox, once per payload.
+    When the data converter ignores the context and has no external storage, Temporal picks
+    the same converter whatever the answer, so the lookups only cost CPU.
+    """
+
+    def __init__(self, inner: WorkflowInstance) -> None:
+        self._inner = inner
+
+    def activate(
+        self, act: temporalio.bridge.proto.workflow_activation.WorkflowActivation
+    ) -> temporalio.bridge.proto.workflow_completion.WorkflowActivationCompletion:
+        return self._inner.activate(act)
+
+    def get_serialization_context(self, command_info: Any) -> SerializationContext | None:
+        return None
+
+    def get_external_store_context(self, command_info: Any) -> StorageDriverStoreContext:
+        info = self._inner.get_info()
+        return StorageDriverStoreContext(
+            target=StorageDriverWorkflowInfo(
+                id=info.workflow_id,
+                run_id=info.run_id,
+                type=info.workflow_type,
+                namespace=info.namespace,
+            )
+        )
+
+    def get_info(self) -> temporalio.workflow.Info:
+        return self._inner.get_info()
+
+    def get_thread_id(self) -> int | None:
+        return self._inner.get_thread_id()
+
+
+@dataclass(frozen=True)
+class _ContextFreeSandboxedWorkflowRunner(SandboxedWorkflowRunner):
+    def create_instance(self, det: WorkflowInstanceDetails) -> WorkflowInstance:
+        return _ContextFreeWorkflowInstance(super().create_instance(det))
+
+
+def get_workflow_runner(data_converter: DataConverter) -> SandboxedWorkflowRunner:
+    restrictions = get_sandbox_restrictions()
+    if _ignores_serialization_context(data_converter):
+        return _ContextFreeSandboxedWorkflowRunner(restrictions=restrictions)
+    return SandboxedWorkflowRunner(restrictions=restrictions)
 
 
 _SANDBOX_INTERNAL_MARKERS = (

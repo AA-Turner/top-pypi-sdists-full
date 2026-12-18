@@ -74,9 +74,9 @@ def sync_detailed(
 ) -> Response[Error | SiteSecrets]:
     """Where the site's last database password change is.
 
-     `sites.view` on the site's org (P3-069). The rotation state of the site's database password; never
-    the password itself. `last_error` is always empty here (the cause goes to staff and the log). `404`
-    for a site that is not on one of our servers.
+     `sites.view` on the site's org. The rotation state of the site's database password; never the
+    password itself. `last_error` is always empty here (the cause goes to staff and the log). `404` for
+    a site that is not on one of our servers.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -108,9 +108,9 @@ def sync(
 ) -> Error | SiteSecrets | None:
     """Where the site's last database password change is.
 
-     `sites.view` on the site's org (P3-069). The rotation state of the site's database password; never
-    the password itself. `last_error` is always empty here (the cause goes to staff and the log). `404`
-    for a site that is not on one of our servers.
+     `sites.view` on the site's org. The rotation state of the site's database password; never the
+    password itself. `last_error` is always empty here (the cause goes to staff and the log). `404` for
+    a site that is not on one of our servers.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -137,9 +137,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteSecrets]:
     """Where the site's last database password change is.
 
-     `sites.view` on the site's org (P3-069). The rotation state of the site's database password; never
-    the password itself. `last_error` is always empty here (the cause goes to staff and the log). `404`
-    for a site that is not on one of our servers.
+     `sites.view` on the site's org. The rotation state of the site's database password; never the
+    password itself. `last_error` is always empty here (the cause goes to staff and the log). `404` for
+    a site that is not on one of our servers.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -169,9 +169,9 @@ async def asyncio(
 ) -> Error | SiteSecrets | None:
     """Where the site's last database password change is.
 
-     `sites.view` on the site's org (P3-069). The rotation state of the site's database password; never
-    the password itself. `last_error` is always empty here (the cause goes to staff and the log). `404`
-    for a site that is not on one of our servers.
+     `sites.view` on the site's org. The rotation state of the site's database password; never the
+    password itself. `last_error` is always empty here (the cause goes to staff and the log). `404` for
+    a site that is not on one of our servers.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

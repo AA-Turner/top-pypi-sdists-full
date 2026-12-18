@@ -17,7 +17,7 @@ T = TypeVar("T", bound="SiteEventMode")
 
 @_attrs_define
 class SiteEventMode:
-    """Event mode for one website (P7-261).
+    """Event mode for one website.
 
     Attributes:
         site_id (UUID):

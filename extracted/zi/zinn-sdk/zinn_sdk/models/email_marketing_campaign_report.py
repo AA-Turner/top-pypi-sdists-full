@@ -42,12 +42,12 @@ class EmailMarketingCampaignReport:
         click_rate_bps (int):
         ab (EmailMarketingAbResult | None | Unset): The A/B subject test, or null when the campaign is not a test.
         verification (EmailMarketingZeroBounceVerification | Unset):
-        links (list[EmailMarketingCampaignReportLinksItem] | Unset): P5-014: every clicked link with the distinct
-            recipients who clicked it, busiest first (frozen with the totals when the events are rolled up).
-        timeline (EmailMarketingCampaignReportTimeline | Unset): P5-014: distinct people who opened / clicked in each
-            hour (each day once the events span more than 72 hours), from the first event to the last, quiet buckets as
-            zeros. Frozen with the totals when the events are rolled up; a campaign rolled up before the timeline existed
-            returns no points.
+        links (list[EmailMarketingCampaignReportLinksItem] | Unset): Every clicked link with the distinct recipients who
+            clicked it, busiest first (frozen with the totals when the events are rolled up).
+        timeline (EmailMarketingCampaignReportTimeline | Unset): Distinct people who opened / clicked in each hour (each
+            day once the events span more than 72 hours), from the first event to the last, quiet buckets as zeros. Frozen
+            with the totals when the events are rolled up; a campaign rolled up before the timeline existed returns no
+            points.
     """
 
     campaign_id: UUID

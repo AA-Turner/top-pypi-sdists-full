@@ -13,7 +13,7 @@ T = TypeVar("T", bound="TrialWinbackOffer")
 
 @_attrs_define
 class TrialWinbackOffer:
-    """The one-time 7-day extension an ended free trial may take (s1014 L55).
+    """The one-time 7-day extension an ended free trial may take.
 
     Attributes:
         trial_id (UUID):

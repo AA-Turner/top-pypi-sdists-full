@@ -37,28 +37,28 @@ class CdnTarget:
             vendor (str):
             available (bool): Whether a move to this target could be attempted right now.
             reason (str): Why not, as a machine key — `already_current`, `credential_unusable`, `account_disabled`,
-                `no_own_account`, `line_is_platform_managed` (retired by P6e-097, no longer returned), `dns_not_proxied` (the
-                pool row of a site whose domain's DNS is on our nameservers: no edge is in front of it yet, so it is neither
-                current nor choosable; a support ticket moves it), or `edge_certificate_unsupported` (a pool network that cannot
-                be given the certificate covering a platform preview address, so visitors would get a certificate error there).
-                A pool network whose every account is full (our ceiling or the vendor's own resource quota) is not listed at
-                all, and is listed again once it has room. Empty when `available`. ⛔ A key rather than a sentence, because the
-                sentence is rendered in your language by the client.
+                `no_own_account`, `line_is_platform_managed` (retired, no longer returned), `dns_not_proxied` (the pool row of a
+                site whose domain's DNS is on our nameservers: no edge is in front of it yet, so it is neither current nor
+                choosable; a support ticket moves it), or `edge_certificate_unsupported` (a pool network that cannot be given
+                the certificate covering a platform preview address, so visitors would get a certificate error there). A pool
+                network whose every account is full (our ceiling or the vendor's own resource quota) is not listed at all, and
+                is listed again once it has room. Empty when `available`. ⛔ A key rather than a sentence, because the sentence
+                is rendered in your language by the client.
             is_current (bool):
             changes_nameservers (bool): Whether moving here changes the domain's **nameservers**, so your registrar must be
                 updated (or we update it, when the domain is registered with us). ⭐ True for a zone-owning CDN even when the
                 vendor is unchanged: Cloudflare assigns a nameserver pair per **account**.
             needs_footprint_ack (bool): Whether `footprint_acknowledged` is required to move here — every site on one
-                account can be linked to every other on it (owner ruling G-3).
+                account can be linked to every other on it.
             credential_status (str): The account's last probe verdict, for a row that says it cannot be used. Empty for the
                 pool and for passthrough — our pool's credential health is not something you can act on.
-            pins_vendor (bool | Unset): DAY-0891. `true` on a `platform` row that names ONE pool network (`vendor`):
-                choosing it sends `to_vendor` on `CdnSwapRequest`. `false` everywhere else.
-            vendor_label (str | Unset): P6e-057. The network's customer-facing name from the platform's one name map (the
-                same names the create wizard and the CDN tab print; DNS networks by their real name). Empty when the row names
-                no vendor. A brand name, so not translated.
-            settings_carry (CdnSettingsCarryPlan | None | Unset): P6e-033. Which of the current network's settings move to
-                this target and which cannot, shown before the move is confirmed. `null` when either network is not known
+            pins_vendor (bool | Unset): `True` on a `platform` row that names ONE pool network (`vendor`): choosing it sends
+                `to_vendor` on `CdnSwapRequest`. `false` everywhere else.
+            vendor_label (str | Unset): The network's customer-facing name from the platform's one name map (the same names
+                the create wizard and the CDN tab print; DNS networks by their real name). Empty when the row names no vendor. A
+                brand name, so not translated.
+            settings_carry (CdnSettingsCarryPlan | None | Unset): Which of the current network's settings move to this
+                target and which cannot, shown before the move is confirmed. `null` when either network is not known
                 (passthrough, a pool row that leaves the network to the balancer, the row that serves the site now).
     """
 

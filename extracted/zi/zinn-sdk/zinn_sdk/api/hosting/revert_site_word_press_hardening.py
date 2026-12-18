@@ -85,7 +85,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SiteWordPressHardening]:
-    """Revert one hardening measure applied from this panel (P3-070).
+    """Revert one hardening measure applied from this panel.
 
      Writes back exactly what the measure overwrote when it was applied (recorded at apply time), and
     audit-logs `wordpress.hardening.<check>.revert`. A measure not applied from this panel, and the
@@ -122,7 +122,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SiteWordPressHardening | None:
-    """Revert one hardening measure applied from this panel (P3-070).
+    """Revert one hardening measure applied from this panel.
 
      Writes back exactly what the measure overwrote when it was applied (recorded at apply time), and
     audit-logs `wordpress.hardening.<check>.revert`. A measure not applied from this panel, and the
@@ -154,7 +154,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | SiteWordPressHardening]:
-    """Revert one hardening measure applied from this panel (P3-070).
+    """Revert one hardening measure applied from this panel.
 
      Writes back exactly what the measure overwrote when it was applied (recorded at apply time), and
     audit-logs `wordpress.hardening.<check>.revert`. A measure not applied from this panel, and the
@@ -189,7 +189,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | SiteWordPressHardening | None:
-    """Revert one hardening measure applied from this panel (P3-070).
+    """Revert one hardening measure applied from this panel.
 
      Writes back exactly what the measure overwrote when it was applied (recorded at apply time), and
     audit-logs `wordpress.hardening.<check>.revert`. A measure not applied from this panel, and the

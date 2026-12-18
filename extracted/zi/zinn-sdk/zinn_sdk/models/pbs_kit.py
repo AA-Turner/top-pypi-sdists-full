@@ -19,7 +19,7 @@ T = TypeVar("T", bound="PbsKit")
 
 @_attrs_define
 class PbsKit:
-    """A `pbs-kit/1` document (docs/plugins-overhaul/pbs-cloud-library.md §3).
+    """A `pbs-kit/1` document.
 
     Attributes:
         format_ (PbsKitFormat):

@@ -72,7 +72,7 @@ def sync_detailed(
 ) -> Response[Error | GuestPostShortlist]:
     """Stop sharing a shortlist (the old link dies at once).
 
-     ANS-132 slice 3. Sharing again mints a new token.
+     Sharing again mints a new token.
 
     Args:
         shortlist_id (str):
@@ -103,7 +103,7 @@ def sync(
 ) -> Error | GuestPostShortlist | None:
     """Stop sharing a shortlist (the old link dies at once).
 
-     ANS-132 slice 3. Sharing again mints a new token.
+     Sharing again mints a new token.
 
     Args:
         shortlist_id (str):
@@ -129,7 +129,7 @@ async def asyncio_detailed(
 ) -> Response[Error | GuestPostShortlist]:
     """Stop sharing a shortlist (the old link dies at once).
 
-     ANS-132 slice 3. Sharing again mints a new token.
+     Sharing again mints a new token.
 
     Args:
         shortlist_id (str):
@@ -158,7 +158,7 @@ async def asyncio(
 ) -> Error | GuestPostShortlist | None:
     """Stop sharing a shortlist (the old link dies at once).
 
-     ANS-132 slice 3. Sharing again mints a new token.
+     Sharing again mints a new token.
 
     Args:
         shortlist_id (str):

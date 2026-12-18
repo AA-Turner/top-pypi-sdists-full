@@ -72,15 +72,15 @@ def sync_detailed(
 ) -> Response[Error | PublicSupportAnswer]:
     """The AI answer in front of a public support form (plugin support, chat, public).
 
-     **Anonymous** (s1014 L39). The same grounded answer as the dashboard's "Ask for help" (published KB
-    + live catalogue), for a visitor with no account, recorded in the admin support stats in the
-    platform organization. Returns a `deflection_id` the ticket then carries (`POST /v1/plugin-
-    support/tickets`, the chat's ticket form), or that `POST
-    /v1/public/support/deflect/{deflectionId}/solved` marks as solved.
+     **Anonymous**. The same grounded answer as the dashboard's "Ask for help" (published KB + live
+    catalogue), for a visitor with no account, recorded in the admin support stats in the platform
+    organization. Returns a `deflection_id` the ticket then carries (`POST /v1/plugin-support/tickets`,
+    the chat's ticket form), or that `POST /v1/public/support/deflect/{deflectionId}/solved` marks as
+    solved.
 
-    ⛔ Never blocks the ticket: a failed answer comes back with `answer.failure` set (the §2.57 classes)
-    and the form keeps its submit button. Spends the presales budget per client and globally before the
-    body is read (`429`).
+    ⛔ Never blocks the ticket: a failed answer comes back with `answer.failure` set (the classes) and
+    the form keeps its submit button. Spends the presales budget per client and globally before the body
+    is read (`429`).
 
     Args:
         body (PublicSupportDeflectRequest):
@@ -111,15 +111,15 @@ def sync(
 ) -> Error | PublicSupportAnswer | None:
     """The AI answer in front of a public support form (plugin support, chat, public).
 
-     **Anonymous** (s1014 L39). The same grounded answer as the dashboard's "Ask for help" (published KB
-    + live catalogue), for a visitor with no account, recorded in the admin support stats in the
-    platform organization. Returns a `deflection_id` the ticket then carries (`POST /v1/plugin-
-    support/tickets`, the chat's ticket form), or that `POST
-    /v1/public/support/deflect/{deflectionId}/solved` marks as solved.
+     **Anonymous**. The same grounded answer as the dashboard's "Ask for help" (published KB + live
+    catalogue), for a visitor with no account, recorded in the admin support stats in the platform
+    organization. Returns a `deflection_id` the ticket then carries (`POST /v1/plugin-support/tickets`,
+    the chat's ticket form), or that `POST /v1/public/support/deflect/{deflectionId}/solved` marks as
+    solved.
 
-    ⛔ Never blocks the ticket: a failed answer comes back with `answer.failure` set (the §2.57 classes)
-    and the form keeps its submit button. Spends the presales budget per client and globally before the
-    body is read (`429`).
+    ⛔ Never blocks the ticket: a failed answer comes back with `answer.failure` set (the classes) and
+    the form keeps its submit button. Spends the presales budget per client and globally before the body
+    is read (`429`).
 
     Args:
         body (PublicSupportDeflectRequest):
@@ -145,15 +145,15 @@ async def asyncio_detailed(
 ) -> Response[Error | PublicSupportAnswer]:
     """The AI answer in front of a public support form (plugin support, chat, public).
 
-     **Anonymous** (s1014 L39). The same grounded answer as the dashboard's "Ask for help" (published KB
-    + live catalogue), for a visitor with no account, recorded in the admin support stats in the
-    platform organization. Returns a `deflection_id` the ticket then carries (`POST /v1/plugin-
-    support/tickets`, the chat's ticket form), or that `POST
-    /v1/public/support/deflect/{deflectionId}/solved` marks as solved.
+     **Anonymous**. The same grounded answer as the dashboard's "Ask for help" (published KB + live
+    catalogue), for a visitor with no account, recorded in the admin support stats in the platform
+    organization. Returns a `deflection_id` the ticket then carries (`POST /v1/plugin-support/tickets`,
+    the chat's ticket form), or that `POST /v1/public/support/deflect/{deflectionId}/solved` marks as
+    solved.
 
-    ⛔ Never blocks the ticket: a failed answer comes back with `answer.failure` set (the §2.57 classes)
-    and the form keeps its submit button. Spends the presales budget per client and globally before the
-    body is read (`429`).
+    ⛔ Never blocks the ticket: a failed answer comes back with `answer.failure` set (the classes) and
+    the form keeps its submit button. Spends the presales budget per client and globally before the body
+    is read (`429`).
 
     Args:
         body (PublicSupportDeflectRequest):
@@ -182,15 +182,15 @@ async def asyncio(
 ) -> Error | PublicSupportAnswer | None:
     """The AI answer in front of a public support form (plugin support, chat, public).
 
-     **Anonymous** (s1014 L39). The same grounded answer as the dashboard's "Ask for help" (published KB
-    + live catalogue), for a visitor with no account, recorded in the admin support stats in the
-    platform organization. Returns a `deflection_id` the ticket then carries (`POST /v1/plugin-
-    support/tickets`, the chat's ticket form), or that `POST
-    /v1/public/support/deflect/{deflectionId}/solved` marks as solved.
+     **Anonymous**. The same grounded answer as the dashboard's "Ask for help" (published KB + live
+    catalogue), for a visitor with no account, recorded in the admin support stats in the platform
+    organization. Returns a `deflection_id` the ticket then carries (`POST /v1/plugin-support/tickets`,
+    the chat's ticket form), or that `POST /v1/public/support/deflect/{deflectionId}/solved` marks as
+    solved.
 
-    ⛔ Never blocks the ticket: a failed answer comes back with `answer.failure` set (the §2.57 classes)
-    and the form keeps its submit button. Spends the presales budget per client and globally before the
-    body is read (`429`).
+    ⛔ Never blocks the ticket: a failed answer comes back with `answer.failure` set (the classes) and
+    the form keeps its submit button. Spends the presales budget per client and globally before the body
+    is read (`429`).
 
     Args:
         body (PublicSupportDeflectRequest):

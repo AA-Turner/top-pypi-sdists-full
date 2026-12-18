@@ -107,7 +107,15 @@ class AgentUpdateParams(TypedDict, total=False):
     """
 
     ambient_sound: Optional[
-        Literal["coffee-shop", "convention-hall", "summer-outdoor", "mountain-outdoor", "static-noise", "call-center"]
+        Literal[
+            "coffee-shop",
+            "convention-hall",
+            "summer-outdoor",
+            "mountain-outdoor",
+            "static-noise",
+            "call-center",
+            "custom",
+        ]
     ]
     """
     If set, will add ambient environment sound to the call to make experience more
@@ -126,7 +134,8 @@ class AgentUpdateParams(TypedDict, total=False):
       [Listen to Ambience](https://retell-utils-public.s3.us-west-2.amazonaws.com/static-noise.wav)
     - `call-center`: Call center work noise.
       [Listen to Ambience](https://retell-utils-public.s3.us-west-2.amazonaws.com/call-center.wav)
-      Set to `null` to remove ambient sound from this agent.
+    - `custom`: Uploaded audio selected by `custom_ambient_sound_asset_id`, looped
+      for the call. Set to `null` to remove ambient sound from this agent.
     """
 
     ambient_sound_volume: float
@@ -185,6 +194,15 @@ class AgentUpdateParams(TypedDict, total=False):
     empty object has no effect. Set a flag to false to disable it. The configuration
     cannot be cleared. Existing agents without this configuration have both
     disabled.
+    """
+
+    custom_ambient_sound_asset_id: Optional[str]
+    """Asset ID of the uploaded background audio.
+
+    Required when `ambient_sound` is `custom`. Must reference an audio asset owned
+    by the organization, uploaded through create-asset. Omitted fields preserve the
+    existing selection. Switching to a preset or setting `ambient_sound` to null
+    clears this reference.
     """
 
     custom_stt_config: Optional[CustomSttConfig]
@@ -677,7 +695,6 @@ class AgentUpdateParams(TypedDict, total=False):
             "gpt-4o-mini-tts",
             "speech-02-turbo",
             "speech-2.8-turbo",
-            "s1",
             "s2-pro",
             "s2.1-pro",
             "drama-3",

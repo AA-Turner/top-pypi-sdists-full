@@ -17,7 +17,7 @@ T = TypeVar("T", bound="WordPressHealthFinding")
 @_attrs_define
 class WordPressHealthFinding:
     """One thing the health assessment found. ⛔ A `code` and its parameters, never a sentence: this is rendered on customer
-    screens in 58 languages, and a sentence composed in the engine is English in all of them for ever (§2.19).
+    screens in 58 languages, and a sentence composed in the engine is English in all of them for ever.
 
         Attributes:
             code (str): `unreachable` · `server_error` · `client_error` · `tls_invalid` · `wordpress_not_installed` ·

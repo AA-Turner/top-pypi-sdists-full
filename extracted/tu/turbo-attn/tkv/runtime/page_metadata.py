@@ -127,6 +127,13 @@ def run_page_metadata_once(
     plan_splits: int = 0,
 ) -> None:
     "Compute paged-KV CSR metadata at most once per step, reusing stamped buffers when available."
+    sparse = getattr(attn_metadata, "_tq_sparse_step", None)
+    if sparse is not None:
+        # These tensors belong to score_select. Never overwrite them,
+        # including when the optional dense CSR hoist is disabled.
+        if sparse[1] != num_seqs or sparse[2] != page_size:
+            raise ValueError("sparse CSR geometry does not match decode")
+        return
     if not _pgmeta_hoist_enabled():
         _pgmeta_call(pgmeta_fn, attn_metadata, num_seqs, page_size, plan_splits)
         return

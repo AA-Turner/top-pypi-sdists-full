@@ -4,6 +4,7 @@
 # Copyright (c) 2005-2020, Ilya Etingof <etingof@gmail.com>
 # License: https://www.pysnmp.com/pysnmp/license.html
 #
+from pyasn1.error import PyAsn1Error
 from pysnmp import debug
 from pysnmp.proto import error, rfc1905, rfc3411
 from pysnmp.proto.api import v1, v2c
@@ -98,7 +99,18 @@ zeroInt = v1.Integer(0)  # noqa: N816
 
 
 def v1_to_v2(v1Pdu, origV2Pdu=None, snmpTrapCommunity=""):
-    """Return SNMPv2 PDU given SNMPv1 PDU."""
+    """Return SNMPv2 PDU given SNMPv1 PDU.
+
+    Raises:
+        MalformedPduError: If the PDU has no SNMPv2 equivalent.
+    """
+    try:
+        return _v1_to_v2(v1Pdu, origV2Pdu, snmpTrapCommunity)
+    except (KeyError, PyAsn1Error) as exc:
+        raise error.MalformedPduError(f"Malformed SNMPv1 PDU: {exc}") from exc
+
+
+def _v1_to_v2(v1Pdu, origV2Pdu, snmpTrapCommunity):
     pduType = v1Pdu.tagSet
     v2Pdu = V1_TO_V2_PDU_MAP[pduType].clone()
 
@@ -128,15 +140,18 @@ def v1_to_v2(v1Pdu, origV2Pdu=None, snmpTrapCommunity=""):
         # 3.1.4
         v2VarBinds.append((v2c.apiTrapPDU.sysUpTime, sysUpTime))
         v2VarBinds.append((v2c.apiTrapPDU.snmpTrapOID, snmpTrapOIDParam))
-        v2VarBinds.append(
-            (v2c.apiTrapPDU.snmpTrapAddress, v1.apiTrapPDU.get_agent_address(v1Pdu))
-        )
-        v2VarBinds.append(
-            (v2c.apiTrapPDU.snmpTrapCommunity, v2c.OctetString(snmpTrapCommunity))
-        )
-        v2VarBinds.append(
-            (v2c.apiTrapPDU.snmpTrapEnterprise, v1.apiTrapPDU.get_enterprise(v1Pdu))
-        )
+        v2VarBinds.append((
+            v2c.apiTrapPDU.snmpTrapAddress,
+            v1.apiTrapPDU.get_agent_address(v1Pdu),
+        ))
+        v2VarBinds.append((
+            v2c.apiTrapPDU.snmpTrapCommunity,
+            v2c.OctetString(snmpTrapCommunity),
+        ))
+        v2VarBinds.append((
+            v2c.apiTrapPDU.snmpTrapEnterprise,
+            v1.apiTrapPDU.get_enterprise(v1Pdu),
+        ))
 
         varBinds = v1.apiTrapPDU.get_varbinds(v1Pdu)
 
@@ -158,7 +173,10 @@ def v1_to_v2(v1Pdu, origV2Pdu=None, snmpTrapCommunity=""):
         if pduType in rfc3411.RESPONSE_CLASS_PDUS:
             # 4.1.2.2.1&2
             if errorStatus == 2:  # noSuchName
-                if origV2Pdu.tagSet == v2c.GetNextRequestPDU.tagSet:
+                if (
+                    origV2Pdu is not None
+                    and origV2Pdu.tagSet == v2c.GetNextRequestPDU.tagSet
+                ):
                     v2VarBinds = [(o, rfc1905.endOfMibView) for o, v in v2VarBinds]
                 else:
                     v2VarBinds = [(o, rfc1905.noSuchObject) for o, v in v2VarBinds]

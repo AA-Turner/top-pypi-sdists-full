@@ -179,14 +179,17 @@ class TestTrackedGEPAConfig:
         shutdown_exporter()
 
     def test_build_config_with_auto_preset(self):
-        """Test config building captures auto preset."""
+        """Test config building captures auto preset, read from the real dspy.GEPA it built."""
+        import dspy
+
         from cmpnd.optimizers.gepa import TrackedGEPA
 
-        mock_gepa_class = mock.MagicMock()
-
-        with mock.patch("cmpnd.optimizers.gepa._get_gepa_classes") as mock_get:
-            mock_get.return_value = mock_gepa_class
-            gepa = TrackedGEPA(auto="heavy", seed=123)
+        gepa = TrackedGEPA(
+            metric=lambda gold, pred, trace=None, pred_name=None, pred_trace=None: 1.0,
+            auto="heavy",
+            seed=123,
+            reflection_lm=dspy.LM(model="openai/gpt-4o", api_key="unused"),
+        )
 
         sig = MockSignature(["question"], ["answer"])
         pred = MockPredictor(sig)

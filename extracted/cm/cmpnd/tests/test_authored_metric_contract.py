@@ -12,6 +12,23 @@ from cmpnd import authored, configuration, optimization
 from tests._deployment_signature_helpers import available_signature, known_metadata
 
 
+@pytest.mark.parametrize("optimizer", ["reanchor", "side_questions"])
+def test_authored_decision_metric_without_validation_set(optimizer):
+    source = (
+        "import dspy\n"
+        "trainset = [dspy.Example(question='q').with_inputs('question')]\n"
+        "def metric(gold, pred): return 1.0\n"
+    )
+    if optimizer == "side_questions":
+        source += "def proposer(original, current, weights, examples, max_questions, *, task_context): return []\n"
+    prepared = authored.prepare_optimize_stdin(source, optimizer=optimizer, program_allowed=False)
+    assert prepared.facts.proposer_entrypoint == ("proposer" if optimizer == "side_questions" else None)
+    assert prepared.facts.trainset_rows == 1
+    assert prepared.facts.valset_rows == 0
+    with pytest.raises(authored.SourceCheckError, match="checkset"):
+        authored.prepare_optimize_stdin(source + "checkset = trainset\n", optimizer=optimizer, program_allowed=False)
+
+
 @pytest.mark.parametrize(
     "parameters",
     [

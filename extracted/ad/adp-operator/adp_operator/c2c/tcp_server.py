@@ -120,6 +120,7 @@ OPERATOR_NAME_ROUTED_TYPES = {
     "business_start",
     "business_stop",
     "business_terminate",
+    "business_watchdog",
     "generation_environment_create",
     "generation_environment_install",
     "generation_environment_check",
@@ -290,6 +291,8 @@ def handle_tcp_client(
                     **snapshot,
                 })
                 session = True
+                if liveness_monitor.resolve_duplicate_observer(observed_instance_id):
+                    return
                 continue
             if message.get("type") == "observe_end":
                 if (
@@ -1192,6 +1195,7 @@ def _handle_tcp_message(
         "business_start",
         "business_stop",
         "business_terminate",
+        "business_watchdog",
         "generation_environment_create",
         "generation_environment_install",
         "generation_environment_check",
@@ -1294,6 +1298,8 @@ def _handle_tcp_message(
                 result = business_executor.terminate_business(
                     expected_generation
                 )
+            elif message_type == "business_watchdog":
+                result = business_executor.set_watchdog(message.get("enabled"))
         except Exception as error:
             send_json(connection, {
                 "type": f"{message_type}_ack",

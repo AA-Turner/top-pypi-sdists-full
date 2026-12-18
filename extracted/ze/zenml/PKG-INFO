@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: zenml
-Version: 0.99.0
+Version: 0.100.0
 Summary: ZenML: MLOps for Reliable AI: from Classical AI to Agents.
 Keywords: machine learning,production,pipeline,mlops,devops,ai,agents,agentic workflows
 Author: ZenML GmbH
@@ -28,8 +28,9 @@ Requires-Dist: distro>=1.6.0,<2.0.0
 Requires-Dist: docker~=7.1.0
 Requires-Dist: gitpython>=3.1.18,<4.0.0
 Requires-Dist: jsonref
-Requires-Dist: opentelemetry-instrumentation-logging==0.66b1
-Requires-Dist: opentelemetry-sdk==1.45.1
+Requires-Dist: opentelemetry-api>=1.45.2
+Requires-Dist: opentelemetry-instrumentation-logging>=0.66b2,<0.67b0
+Requires-Dist: opentelemetry-sdk>=1.45.2,<1.46.0
 Requires-Dist: packaging>=24.1
 Requires-Dist: psutil>=5.0.0
 Requires-Dist: pydantic>=2.0,<=2.12.5
@@ -59,6 +60,7 @@ Requires-Dist: google-cloud-storage>=2.9.0 ; extra == 'connectors-gcp'
 Requires-Dist: google-cloud-artifact-registry>=1.11.3 ; extra == 'connectors-gcp'
 Requires-Dist: kubernetes>=18.20.0 ; extra == 'connectors-gcp'
 Requires-Dist: kubernetes>=18.20.0 ; extra == 'connectors-kubernetes'
+Requires-Dist: zenml[mcp] ; extra == 'dev'
 Requires-Dist: bandit>=1.7.5,<2.0.0 ; extra == 'dev'
 Requires-Dist: ruff>=0.1.7 ; extra == 'dev'
 Requires-Dist: yamlfix>=1.16.0 ; extra == 'dev'
@@ -121,10 +123,12 @@ Requires-Dist: sqlalchemy>=2.0.0,<3.0.0 ; extra == 'local'
 Requires-Dist: sqlalchemy-utils ; extra == 'local'
 Requires-Dist: sqlmodel==0.0.38 ; extra == 'local'
 Requires-Dist: jsonschema>=4.0.0 ; extra == 'local'
-Requires-Dist: opentelemetry-exporter-otlp-proto-http>=1.45.1,<1.46.0 ; extra == 'otel'
-Requires-Dist: opentelemetry-instrumentation-fastapi>=0.66b1,<0.67b0 ; extra == 'otel'
-Requires-Dist: opentelemetry-instrumentation-requests>=0.66b1,<0.67b0 ; extra == 'otel'
-Requires-Dist: opentelemetry-instrumentation-sqlalchemy>=0.66b1,<0.67b0 ; extra == 'otel'
+Requires-Dist: mcp>=2.3.0,<2.4.0 ; extra == 'mcp'
+Requires-Dist: httpx>=0.28.0,<1.0.0 ; extra == 'mcp'
+Requires-Dist: opentelemetry-exporter-otlp-proto-http>=1.45.2,<1.46.0 ; extra == 'otel'
+Requires-Dist: opentelemetry-instrumentation-fastapi>=0.66b2,<0.67b0 ; extra == 'otel'
+Requires-Dist: opentelemetry-instrumentation-requests>=0.66b2,<0.67b0 ; extra == 'otel'
+Requires-Dist: opentelemetry-instrumentation-sqlalchemy>=0.66b2,<0.67b0 ; extra == 'otel'
 Requires-Dist: s3fs>=2022.11.0,!=2025.3.1 ; extra == 's3fs'
 Requires-Dist: sagemaker>=2.237.3,<3.0.0 ; extra == 'sagemaker'
 Requires-Dist: boto3>=1.16.0 ; extra == 'secrets-aws'
@@ -143,7 +147,7 @@ Requires-Dist: secure~=1.0.1 ; extra == 'server'
 Requires-Dist: tldextract~=5.1.0 ; extra == 'server'
 Requires-Dist: itsdangerous~=2.2.0 ; extra == 'server'
 Requires-Dist: croniter>=6.0.0 ; extra == 'server'
-Requires-Dist: cachetools>=5.3.0,<8.0.0 ; extra == 'server'
+Requires-Dist: cachetools>=5.3.0,<9.0.0 ; extra == 'server'
 Requires-Dist: redis>=7.1.0,<8.0.0 ; extra == 'server-streaming'
 Requires-Dist: copier>=8.1.0 ; extra == 'templates'
 Requires-Dist: jinja2-time>=0.2.0,<0.3.0 ; extra == 'templates'
@@ -170,6 +174,7 @@ Provides-Extra: dev
 Provides-Extra: gcsfs
 Provides-Extra: jupyter
 Provides-Extra: local
+Provides-Extra: mcp
 Provides-Extra: otel
 Provides-Extra: s3fs
 Provides-Extra: sagemaker

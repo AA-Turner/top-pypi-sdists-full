@@ -55,16 +55,16 @@ class EmailMarketingCampaign:
         recipients_total (int):
         started_at (datetime.datetime | None):
         finished_at (datetime.datetime | None):
-        archived_at (datetime.datetime | None): P5-012: when the campaign was archived (hidden from the list, kept in
-            full); null = in the list.
+        archived_at (datetime.datetime | None): When the campaign was archived (hidden from the list, kept in full);
+            null = in the list.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
         blocks (list[EmailMarketingCampaignBlock] | None | Unset): F32 block designer layout (cleaned); null when the
             campaign was never designed in blocks.
-        sent (int | Unset): List rows only (P5-004): recipients the campaign was sent to (sent + bounced), the
-            denominator of the two rates. Same maths as the campaign's report.
-        open_rate_bps (int | Unset): List rows only (P5-004). Distinct openers per sent, in basis points.
-        click_rate_bps (int | Unset): List rows only (P5-004). Distinct clickers per sent, in basis points.
+        sent (int | Unset): List rows only: recipients the campaign was sent to (sent + bounced), the denominator of the
+            two rates. Same maths as the campaign's report.
+        open_rate_bps (int | Unset): List rows only. Distinct openers per sent, in basis points.
+        click_rate_bps (int | Unset): List rows only. Distinct clickers per sent, in basis points.
     """
 
     id: UUID

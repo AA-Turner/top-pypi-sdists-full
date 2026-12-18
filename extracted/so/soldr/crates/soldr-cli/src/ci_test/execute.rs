@@ -1,9 +1,12 @@
 use super::dylint_library_marker;
 use super::execute_report::{
-    summarize_compiler_report, write_compiler_run_report, CompilerEvent, CompilerIdentity,
+    format_duplicate_warning, summarize_compiler_report, write_compiler_run_report, CompilerEvent,
+    CompilerIdentity,
 };
 use super::model::{CiTestPlan, Stage};
 use super::nextest_resident_lease;
+use crate::core::CommandEnvExt as _;
+use crate::core::CommandTargetEnvExt as _;
 use crate::core::SoldrError;
 
 #[path = "execute_branches.rs"]
@@ -137,6 +140,22 @@ pub(crate) async fn run(
             "cargo-machete",
         ],
     )
+}
+
+// Filtered `soldr test` subset execution (soldr#4811): run only the stages
+// relevant to a narrowed test filter (`nextest-compile` -> `nextest`).
+pub(crate) fn run_filtered_subset(
+    plan: &CiTestPlan,
+    cache_enabled: bool,
+    trust_inherited_soldr_env: bool,
+) -> Result<i32, SoldrError> {
+    validate_executor_contract(plan)?;
+    let factory = StageCommandFactory::new(plan, cache_enabled, trust_inherited_soldr_env)?;
+    let compile = run_group(&factory, plan, &["nextest-compile"])?;
+    if let Some(failure) = failure_code(compile) {
+        return Ok(failure);
+    }
+    run_group(&factory, plan, &["nextest"])
 }
 
 // CI sets this mode only after verifying the static receipt for the exact
@@ -590,12 +609,15 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
+fn tree_populated(path: &std::path::Path) -> bool {
+    std::fs::read_dir(path)
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(false)
+}
+
 fn verify_target_tree(label: &str, directory: &str) -> Result<(), SoldrError> {
     let path = std::path::Path::new(directory);
-    let populated = std::fs::read_dir(path)
-        .map(|mut entries| entries.next().is_some())
-        .unwrap_or(false);
-    if populated {
+    if tree_populated(path) {
         return Ok(());
     }
     Err(SoldrError::Other(format!(
@@ -606,7 +628,14 @@ fn verify_target_tree(label: &str, directory: &str) -> Result<(), SoldrError> {
 
 fn verify_dylint_test_targets(plan: &CiTestPlan) -> Result<(), SoldrError> {
     let shared = std::path::Path::new(&plan.dylint_target_trees.tests);
-    let deps = shared.join("debug").join("deps");
+    // Legacy Cargo layout keeps dependency artifacts in `debug/deps`; the
+    // build-dir layout the pinned nightly uses keeps them under `debug/build`.
+    let debug = shared.join("debug");
+    let deps = ["deps", "build"]
+        .into_iter()
+        .map(|leaf| debug.join(leaf))
+        .find(|dir| tree_populated(dir))
+        .unwrap_or_else(|| debug.join("deps"));
     verify_target_tree("Dylint UI-test dependencies", &deps.display().to_string())?;
 
     let dylints = std::path::Path::new(&plan.workspace_root).join("dylints");
@@ -739,7 +768,8 @@ impl StageCommandFactory {
             cargo_build_jobs,
             soldr_jobs,
             host_triple: plan.host_triple.clone(),
-            nextest_test_cargo_runner: std::env::var_os(CI_TEST_CARGO_RUNNER_ENV)
+            nextest_test_cargo_runner: crate::core::EnvKey::SoldrCiTestCargoRunner
+                .get_os()
                 .map(PathBuf::from),
             // Reconstructed from the frozen plan document rather than
             // re-derived, so it carries no precedence tier (soldr#2945).
@@ -779,11 +809,11 @@ impl StageCommandFactory {
             self.cargo_build_jobs.as_deref(),
             self.soldr_jobs.as_deref(),
         );
-        command.env(
-            crate::core::CI_TEST_REPORT_PATH_ENV_VAR,
+        command.env_key(
+            crate::core::EnvKey::SoldrCiTestReportPath,
             &self.ci_test_report_path,
         );
-        command.env(crate::core::CI_TEST_STAGE_ENV_VAR, &stage.name);
+        command.env_key(crate::core::EnvKey::SoldrCiTestStage, &stage.name);
         configure_stage_cache_lifecycle(&mut command);
         configure_nextest_test_cargo_runner(
             &mut command,
@@ -794,29 +824,33 @@ impl StageCommandFactory {
         configure_nextest_admission(&mut command, stage, &self.nextest_admission);
         if stage.domain.starts_with("dylint-") {
             for (key, value) in &self.dylint_env {
-                command.env(key, value);
+                crate::core::EnvName::from_plan(key)?.set_on(&mut command, value);
             }
             self.dylint.apply_to_command(&mut command);
             prepend_command_path(&mut command, &self.dylint_bin_dirs)?;
-            command.env("SOLDR_NO_GC_TARGET", "1");
-            command.env("SOLDR_LINKER", "default");
+            command.env_key(crate::core::EnvKey::SoldrNoGcTarget, "1");
+            command.env_key(crate::core::EnvKey::SoldrLinker, "default");
+            if stage.name.starts_with("dylint-library-") {
+                // Publish the stamped copy even on a cache hit with no link step.
+                command.env_key(crate::core::EnvKey::DylintBuildingLibraries, "1");
+            }
             // UI tests spawn nested Cargo work (trybuild/UI harnesses). Give
             // that child the same nightly-keyed target root, not Cargo's
             // ambient workspace target directory.
             if stage.name.starts_with("dylint-test-") {
-                command.env("CARGO_TARGET_DIR", &self.dylint_test_target_dir(stage)?);
+                command.env_key(
+                    crate::core::EnvKey::CargoTargetDir,
+                    &self.dylint_test_target_dir(stage)?,
+                );
             }
             // soldr#3460: the tests-tree cook names its tree with
             // `--target-root`; an inherited CARGO_TARGET_DIR would fight it.
             if stage.name.starts_with("dylint-cook-") {
-                command.env_remove("CARGO_TARGET_DIR");
+                command.env_remove_key(crate::core::EnvKey::CargoTargetDir);
             }
         }
         crate::cargo_front_door::configure_cargo_child_for_timeout(&mut command);
-        command.env(
-            crate::cargo_front_door::INHERIT_PARENT_PROCESS_GROUP_ENV,
-            "1",
-        );
+        command.env_key(crate::core::EnvKey::SoldrInternalInheritProcessGroup, "1");
         crate::exit_guard::mark_spoke();
         let _spawn = crate::core::spawn_exclusion::spawn_shared(); // soldr#3098
         command.spawn().map_err(|error| {
@@ -864,8 +898,10 @@ fn configure_nextest_test_cargo_runner(
             runner.display()
         )));
     }
-    let target = host_triple.to_ascii_uppercase().replace('-', "_");
-    command.env(format!("CARGO_TARGET_{target}_RUNNER"), runner);
+    command.env_target(
+        &crate::core::EnvFamily::CargoTargetRunner.target(host_triple),
+        runner,
+    );
     Ok(())
 }
 
@@ -880,7 +916,7 @@ fn configure_nextest_admission(
         return;
     }
     for (key, value) in admission.stage_env() {
-        command.env(key, value);
+        command.env_key(key, value);
     }
 }
 
@@ -890,10 +926,10 @@ fn apply_stage_resource_limits(
     soldr_jobs: Option<&str>,
 ) {
     if let Some(value) = cargo_build_jobs {
-        command.env("CARGO_BUILD_JOBS", value);
+        command.env_key(crate::core::EnvKey::CargoBuildJobs, value);
     }
     if let Some(value) = soldr_jobs {
-        command.env("SOLDR_JOBS", value);
+        command.env_key(crate::core::EnvKey::SoldrJobs, value);
     }
 }
 
@@ -921,13 +957,8 @@ impl Drop for StageCommandFactory {
             summary_path.display()
         );
         if report.duplicate_executions != 0 {
-            for duplicate in report.duplicates {
-                eprintln!(
-                    "warning: soldr ci-test: duplicate compiler identity {} executed {} times: {}",
-                    duplicate.identity.digest,
-                    duplicate.executions,
-                    serde_json::to_string(&duplicate.identity).unwrap_or_default()
-                );
+            for duplicate in &report.duplicates {
+                eprintln!("{}", format_duplicate_warning(duplicate));
             }
         }
     }
@@ -940,8 +971,8 @@ impl Drop for StageCommandFactory {
 /// flight. Keep stage children in job-lifetime mode; the workflow-level
 /// shutdown remains the single durability boundary after the DAG joins.
 fn configure_stage_cache_lifecycle(command: &mut Command) {
-    command.env(crate::zccache::SOLDR_CACHE_LIFECYCLE_ENV_VAR, "job");
-    command.env_remove(crate::zccache::SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS_ENV_VAR);
+    command.env_key(crate::core::EnvKey::SoldrCacheLifecycle, "job");
+    command.env_remove_key(crate::core::EnvKey::SoldrCacheShutdownTimeoutSecs);
 }
 
 fn prepend_command_path(command: &mut Command, prefixes: &[PathBuf]) -> Result<(), SoldrError> {
@@ -953,13 +984,13 @@ fn prepend_command_path(command: &mut Command, prefixes: &[PathBuf]) -> Result<(
         .get_envs()
         .find(|(key, _)| *key == std::ffi::OsStr::new("PATH"))
         .and_then(|(_, value)| value.map(std::ffi::OsString::from));
-    if let Some(path) = configured.or_else(|| std::env::var_os("PATH")) {
+    if let Some(path) = configured.or_else(|| crate::core::EnvKey::Path.get_os()) {
         entries.extend(std::env::split_paths(&path));
     }
     let joined = std::env::join_paths(entries).map_err(|error| {
         SoldrError::Other(format!("soldr ci-test: invalid Dylint PATH: {error}"))
     })?;
-    command.env("PATH", joined);
+    command.env_key(crate::core::EnvKey::Path, joined);
     Ok(())
 }
 

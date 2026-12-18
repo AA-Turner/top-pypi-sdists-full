@@ -45,6 +45,7 @@ class RawSpeechToTextRealtimeStreamingClient:
         encoding: typing.Optional[SpeechToTextRealtimeStreamingEncoding] = None,
         sample_rate: typing.Optional[str] = None,
         return_timestamps: typing.Optional[SpeechToTextRealtimeStreamingReturnTimestamps] = None,
+        timestamp_granularity: typing.Optional[typing.Literal["word"]] = None,
         threshold: typing.Optional[str] = None,
         prefix_padding_ms: typing.Optional[str] = None,
         silence_duration_ms: typing.Optional[str] = None,
@@ -148,8 +149,27 @@ class RawSpeechToTextRealtimeStreamingClient:
             Any other value closes the connection with code `4000`.
 
         return_timestamps : typing.Optional[SpeechToTextRealtimeStreamingReturnTimestamps]
-            When `true`, adds segment-level `start_s` / `end_s` audio-time offsets
-            to `transcript.final`.
+            When `true`, adds one `start_s` / `end_s` pair per utterance to
+            `transcript.final`. For per-word times, use `timestamp_granularity=word`;
+            you can send both.
+
+        timestamp_granularity : typing.Optional[typing.Literal["word"]]
+            Set to `word` to add a `words` list to every `transcript.final`: one
+            `{text, start, end}` entry per word, in seconds from the start of the
+            stream. Same format as the REST and Batch APIs.
+
+            **Only supported with `model="saaras:v4"`** in `transcribe`, `codemix`,
+            `verbatim`, and `translit` mode. `word` is the only accepted value;
+            for segment-level times, use `return_timestamps=true`.
+
+            Any other model, `mode=translate`, or any other value (including
+            `segment`) is rejected when you connect: the server sends a fatal
+            `invalid_request` error (`status_code` 400) instead of
+            `session.begin`, then closes with code `4000`.
+
+            Set at connect only. In a `config.update` it is ignored, and switching
+            to `mode=translate` mid-call is refused with a non-fatal
+            `invalid_config` error.
 
         threshold : typing.Optional[str]
             Speech-detection sensitivity (0.0–1.0; higher = needs louder/clearer
@@ -192,6 +212,7 @@ class RawSpeechToTextRealtimeStreamingClient:
                         "encoding": encoding,
                         "sample_rate": sample_rate,
                         "return_timestamps": return_timestamps,
+                        "timestamp_granularity": timestamp_granularity,
                         "threshold": threshold,
                         "prefix_padding_ms": prefix_padding_ms,
                         "silence_duration_ms": silence_duration_ms,
@@ -248,6 +269,7 @@ class AsyncRawSpeechToTextRealtimeStreamingClient:
         encoding: typing.Optional[SpeechToTextRealtimeStreamingEncoding] = None,
         sample_rate: typing.Optional[str] = None,
         return_timestamps: typing.Optional[SpeechToTextRealtimeStreamingReturnTimestamps] = None,
+        timestamp_granularity: typing.Optional[typing.Literal["word"]] = None,
         threshold: typing.Optional[str] = None,
         prefix_padding_ms: typing.Optional[str] = None,
         silence_duration_ms: typing.Optional[str] = None,
@@ -351,8 +373,27 @@ class AsyncRawSpeechToTextRealtimeStreamingClient:
             Any other value closes the connection with code `4000`.
 
         return_timestamps : typing.Optional[SpeechToTextRealtimeStreamingReturnTimestamps]
-            When `true`, adds segment-level `start_s` / `end_s` audio-time offsets
-            to `transcript.final`.
+            When `true`, adds one `start_s` / `end_s` pair per utterance to
+            `transcript.final`. For per-word times, use `timestamp_granularity=word`;
+            you can send both.
+
+        timestamp_granularity : typing.Optional[typing.Literal["word"]]
+            Set to `word` to add a `words` list to every `transcript.final`: one
+            `{text, start, end}` entry per word, in seconds from the start of the
+            stream. Same format as the REST and Batch APIs.
+
+            **Only supported with `model="saaras:v4"`** in `transcribe`, `codemix`,
+            `verbatim`, and `translit` mode. `word` is the only accepted value;
+            for segment-level times, use `return_timestamps=true`.
+
+            Any other model, `mode=translate`, or any other value (including
+            `segment`) is rejected when you connect: the server sends a fatal
+            `invalid_request` error (`status_code` 400) instead of
+            `session.begin`, then closes with code `4000`.
+
+            Set at connect only. In a `config.update` it is ignored, and switching
+            to `mode=translate` mid-call is refused with a non-fatal
+            `invalid_config` error.
 
         threshold : typing.Optional[str]
             Speech-detection sensitivity (0.0–1.0; higher = needs louder/clearer
@@ -395,6 +436,7 @@ class AsyncRawSpeechToTextRealtimeStreamingClient:
                         "encoding": encoding,
                         "sample_rate": sample_rate,
                         "return_timestamps": return_timestamps,
+                        "timestamp_granularity": timestamp_granularity,
                         "threshold": threshold,
                         "prefix_padding_ms": prefix_padding_ms,
                         "silence_duration_ms": silence_duration_ms,

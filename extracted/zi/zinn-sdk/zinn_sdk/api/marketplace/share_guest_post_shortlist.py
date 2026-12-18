@@ -72,8 +72,8 @@ def sync_detailed(
 ) -> Response[Error | GuestPostShortlist]:
     """Start (or keep) the share link of a shortlist.
 
-     ANS-132 slice 3. Returns `share_token`; the link is `<dashboard>/guest-post-
-    sites/shortlist/<token>`. Idempotent: the same token until the share is stopped.
+     Returns `share_token`; the link is `<dashboard>/guest-post-sites/shortlist/<token>`. Idempotent: the
+    same token until the share is stopped.
 
     Args:
         shortlist_id (str):
@@ -104,8 +104,8 @@ def sync(
 ) -> Error | GuestPostShortlist | None:
     """Start (or keep) the share link of a shortlist.
 
-     ANS-132 slice 3. Returns `share_token`; the link is `<dashboard>/guest-post-
-    sites/shortlist/<token>`. Idempotent: the same token until the share is stopped.
+     Returns `share_token`; the link is `<dashboard>/guest-post-sites/shortlist/<token>`. Idempotent: the
+    same token until the share is stopped.
 
     Args:
         shortlist_id (str):
@@ -131,8 +131,8 @@ async def asyncio_detailed(
 ) -> Response[Error | GuestPostShortlist]:
     """Start (or keep) the share link of a shortlist.
 
-     ANS-132 slice 3. Returns `share_token`; the link is `<dashboard>/guest-post-
-    sites/shortlist/<token>`. Idempotent: the same token until the share is stopped.
+     Returns `share_token`; the link is `<dashboard>/guest-post-sites/shortlist/<token>`. Idempotent: the
+    same token until the share is stopped.
 
     Args:
         shortlist_id (str):
@@ -161,8 +161,8 @@ async def asyncio(
 ) -> Error | GuestPostShortlist | None:
     """Start (or keep) the share link of a shortlist.
 
-     ANS-132 slice 3. Returns `share_token`; the link is `<dashboard>/guest-post-
-    sites/shortlist/<token>`. Idempotent: the same token until the share is stopped.
+     Returns `share_token`; the link is `<dashboard>/guest-post-sites/shortlist/<token>`. Idempotent: the
+    same token until the share is stopped.
 
     Args:
         shortlist_id (str):

@@ -33,9 +33,9 @@ class SiteTranslation:
             word_count (int): Translatable words measured at the last read.
             document_count (int):
             locales (list[SiteTranslationLocale]):
-            tryout (SiteTranslationTryout): The free 2,000-word try-out (owner answer A229), one per account. `available` is
-                the cheap reading (no plan on this site, not used by this account); the multi-account guard and good standing
-                are asked by `startSiteTranslationTryout`.
+            tryout (SiteTranslationTryout): The free 2,000-word try-out, one per account. `available` is the cheap reading
+                (no plan on this site, not used by this account); the multi-account guard and good standing are asked by
+                `startSiteTranslationTryout`.
             last_extracted_at (datetime.datetime | None | Unset): When we last successfully read the site. ⛔ Distinct from
                 the attempt cursor the sweep keeps: a failed pass advances that and must not move this, or the screen would
                 report a site as freshly read when nothing was read.

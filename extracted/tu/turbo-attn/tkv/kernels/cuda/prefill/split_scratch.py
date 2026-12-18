@@ -203,6 +203,17 @@ def split_scratch_unfitted(device) -> bool:
     return _BOOT_FLOOR.get(str(torch.device(device))) == (0, 0)
 
 
+def split_scratch_fits(
+    *, num_splits: int, num_tokens: int, num_heads: int, head_dim: int, device
+) -> bool:
+    """Check both existing buffers without growing them, even before first capture."""
+    arena = _ARENAS.get(str(torch.device(device)))
+    if arena is None:
+        return False
+    o, lse = _elems(num_splits, num_tokens, num_heads, head_dim)
+    return arena.o.numel() >= o and arena.lse.numel() >= lse
+
+
 def split_scratch_capacity(device) -> int:
     "Return the output buffer's capacity in fp32 elements."
     arena = _ARENAS.get(str(torch.device(device)))

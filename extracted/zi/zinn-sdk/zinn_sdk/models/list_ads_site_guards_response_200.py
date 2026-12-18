@@ -21,7 +21,7 @@ class ListAdsSiteGuardsResponse200:
     Attributes:
         data (list[AdsSiteGuard]):
         monitors (list[AdsSiteGuardMonitor]):
-        settings (AdsSiteGuardSettings): hosting-aware ads for one account. Every number is the customer's own;
+        settings (AdsSiteGuardSettings): Hosting-aware ads for one account. Every number is the customer's own;
             `recommended` holds our defaults (for "Reset to recommended") and `bounds` the accepted range. The guard reads
             the stored values.
     """

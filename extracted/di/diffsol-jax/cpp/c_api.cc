@@ -27,9 +27,10 @@ int Init(const char *plugin_path, char *err, size_t err_len) {
   return 1;
 }
 
-int64_t ModelNew(size_t nstates, size_t nparams, size_t nout, int32_t dtype,
-                 int32_t matrix_type, int32_t linear_solver, int32_t ode_solver,
-                 size_t max_checkpoints, char *err, size_t err_len) {
+int64_t ModelNew(size_t nstates, size_t nparams, size_t nout, size_t nroots,
+                 int32_t dtype, int32_t matrix_type, int32_t linear_solver,
+                 int32_t ode_solver, size_t max_checkpoints, char *err,
+                 size_t err_len) {
   if (!diffsol_jax::IsDtype(dtype)) {
     Fail("unknown dtype " + std::to_string(dtype), err, err_len);
     return 0;
@@ -38,6 +39,7 @@ int64_t ModelNew(size_t nstates, size_t nparams, size_t nout, int32_t dtype,
   config.nstates = nstates;
   config.nparams = nparams;
   config.nout = nout;
+  config.nroots = nroots;
   config.dtype = static_cast<diffsol_jax::Dtype>(dtype);
   config.matrix_type = matrix_type;
   config.linear_solver = linear_solver;
@@ -98,6 +100,10 @@ int ModelStats(int64_t model_id, size_t nbatch, uint64_t *ncalls,
 } // namespace
 
 extern "C" {
+
+// Bump on any change to `DiffsolJaxApi` or the signatures it points to, together with
+// ABI_VERSION in `_native.py`.
+uint32_t diffsol_jax_c_abi_version(void) { return 2; }
 
 struct DiffsolJaxApi {
   decltype(&Init) init;

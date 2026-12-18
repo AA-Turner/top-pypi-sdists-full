@@ -81,14 +81,14 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsMetaCampaignsResponse200]:
-    """A Meta account's campaigns and spend over the last 30 days (za-40).
+    """A Meta account's campaigns and spend over the last 30 days.
 
      Gated on `ads.view`. The stored reading (never a call to Meta in the request): `reading` is `null`
     until the first read finishes. `figures` carries `currency`, `since`, `until`, `spend_micros`
     (integer micros of the account currency) and `campaigns[]` (`campaign_id`, `name`, `status`,
     `objective`, `spend_micros`, `impressions`, `clicks`), biggest spend first; a campaign with no
-    delivery is listed with zeros. A failed read replaces the figures with `failure` (the §2.57 class).
-    A connection that is not Meta is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13).
+    delivery is listed with zeros. A failed read replaces the figures with `failure` (the class). A
+    connection that is not Meta is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13).
 
     Args:
         connection_id (UUID):
@@ -117,14 +117,14 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsMetaCampaignsResponse200 | None:
-    """A Meta account's campaigns and spend over the last 30 days (za-40).
+    """A Meta account's campaigns and spend over the last 30 days.
 
      Gated on `ads.view`. The stored reading (never a call to Meta in the request): `reading` is `null`
     until the first read finishes. `figures` carries `currency`, `since`, `until`, `spend_micros`
     (integer micros of the account currency) and `campaigns[]` (`campaign_id`, `name`, `status`,
     `objective`, `spend_micros`, `impressions`, `clicks`), biggest spend first; a campaign with no
-    delivery is listed with zeros. A failed read replaces the figures with `failure` (the §2.57 class).
-    A connection that is not Meta is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13).
+    delivery is listed with zeros. A failed read replaces the figures with `failure` (the class). A
+    connection that is not Meta is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13).
 
     Args:
         connection_id (UUID):
@@ -148,14 +148,14 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsMetaCampaignsResponse200]:
-    """A Meta account's campaigns and spend over the last 30 days (za-40).
+    """A Meta account's campaigns and spend over the last 30 days.
 
      Gated on `ads.view`. The stored reading (never a call to Meta in the request): `reading` is `null`
     until the first read finishes. `figures` carries `currency`, `since`, `until`, `spend_micros`
     (integer micros of the account currency) and `campaigns[]` (`campaign_id`, `name`, `status`,
     `objective`, `spend_micros`, `impressions`, `clicks`), biggest spend first; a campaign with no
-    delivery is listed with zeros. A failed read replaces the figures with `failure` (the §2.57 class).
-    A connection that is not Meta is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13).
+    delivery is listed with zeros. A failed read replaces the figures with `failure` (the class). A
+    connection that is not Meta is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13).
 
     Args:
         connection_id (UUID):
@@ -182,14 +182,14 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsMetaCampaignsResponse200 | None:
-    """A Meta account's campaigns and spend over the last 30 days (za-40).
+    """A Meta account's campaigns and spend over the last 30 days.
 
      Gated on `ads.view`. The stored reading (never a call to Meta in the request): `reading` is `null`
     until the first read finishes. `figures` carries `currency`, `since`, `until`, `spend_micros`
     (integer micros of the account currency) and `campaigns[]` (`campaign_id`, `name`, `status`,
     `objective`, `spend_micros`, `impressions`, `clicks`), biggest spend first; a campaign with no
-    delivery is listed with zeros. A failed read replaces the figures with `failure` (the §2.57 class).
-    A connection that is not Meta is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13).
+    delivery is listed with zeros. A failed read replaces the figures with `failure` (the class). A
+    connection that is not Meta is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13).
 
     Args:
         connection_id (UUID):

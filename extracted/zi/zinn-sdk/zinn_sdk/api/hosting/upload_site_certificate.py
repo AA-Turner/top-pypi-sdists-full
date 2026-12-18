@@ -93,27 +93,25 @@ def sync_detailed(
 ) -> Response[Error | SiteCertificateStatus]:
     """Use your own certificate for this site.
 
-     P4-021, every plan. Validates the certificate (covers every name the site answers to, in date,
-    matches the key, chain links), stores the key in the secrets vault, records it as the site's
-    certificate and starts the one-site certificate run that installs it on the site's server. The
-    previous certificate keeps serving until the new one is installed, so there is no downtime. A
-    refusal is 422 with one `details[]` entry, `field: certificate`, whose `code` names what to fix:
-    `not_a_certificate`, `not_a_key`, `key_mismatch`, `expired`, `not_yet_valid`, `names_missing`
-    (`message` lists the names it does not cover), `chain_incomplete`, `not_served_here` (the site is
-    not served from our servers), or `preview_only` (the site answers only on its free preview address,
-    which our own certificate already covers; add a domain first). Needs `sites.panel_access`. Audit-
-    logged (never the key).
+     every plan. Validates the certificate (covers every name the site answers to, in date, matches the
+    key, chain links), stores the key in the secrets vault, records it as the site's certificate and
+    starts the one-site certificate run that installs it on the site's server. The previous certificate
+    keeps serving until the new one is installed, so there is no downtime. A refusal is 422 with one
+    `details[]` entry, `field: certificate`, whose `code` names what to fix: `not_a_certificate`,
+    `not_a_key`, `key_mismatch`, `expired`, `not_yet_valid`, `names_missing` (`message` lists the names
+    it does not cover), `chain_incomplete`, `not_served_here` (the site is not served from our servers),
+    or `preview_only` (the site answers only on its free preview address, which our own certificate
+    already covers; add a domain first). Needs `sites.panel_access`. Audit-logged (never the key).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (SiteCertificateUpload): P4-021. The customer's own certificate, in PEM. The
-            certificate must cover every name the site answers to (its domain, the www/apex partner
-            and every alias; not our preview address), be inside its validity window, and match the
-            private key. `chain` holds the intermediates; a full chain pasted into `certificate` is
-            accepted too (the first block is the site's certificate). ⛔ `private_key` (unencrypted
-            PEM) is write-only: it is stored in the secrets vault and nowhere else, never returned or
-            logged.
+        body (SiteCertificateUpload): The customer's own certificate, in PEM. The certificate must
+            cover every name the site answers to (its domain, the www/apex partner and every alias;
+            not our preview address), be inside its validity window, and match the private key.
+            `chain` holds the intermediates; a full chain pasted into `certificate` is accepted too
+            (the first block is the site's certificate). ⛔ `private_key` (unencrypted PEM) is write-
+            only: it is stored in the secrets vault and nowhere else, never returned or logged.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -143,27 +141,25 @@ def sync(
 ) -> Error | SiteCertificateStatus | None:
     """Use your own certificate for this site.
 
-     P4-021, every plan. Validates the certificate (covers every name the site answers to, in date,
-    matches the key, chain links), stores the key in the secrets vault, records it as the site's
-    certificate and starts the one-site certificate run that installs it on the site's server. The
-    previous certificate keeps serving until the new one is installed, so there is no downtime. A
-    refusal is 422 with one `details[]` entry, `field: certificate`, whose `code` names what to fix:
-    `not_a_certificate`, `not_a_key`, `key_mismatch`, `expired`, `not_yet_valid`, `names_missing`
-    (`message` lists the names it does not cover), `chain_incomplete`, `not_served_here` (the site is
-    not served from our servers), or `preview_only` (the site answers only on its free preview address,
-    which our own certificate already covers; add a domain first). Needs `sites.panel_access`. Audit-
-    logged (never the key).
+     every plan. Validates the certificate (covers every name the site answers to, in date, matches the
+    key, chain links), stores the key in the secrets vault, records it as the site's certificate and
+    starts the one-site certificate run that installs it on the site's server. The previous certificate
+    keeps serving until the new one is installed, so there is no downtime. A refusal is 422 with one
+    `details[]` entry, `field: certificate`, whose `code` names what to fix: `not_a_certificate`,
+    `not_a_key`, `key_mismatch`, `expired`, `not_yet_valid`, `names_missing` (`message` lists the names
+    it does not cover), `chain_incomplete`, `not_served_here` (the site is not served from our servers),
+    or `preview_only` (the site answers only on its free preview address, which our own certificate
+    already covers; add a domain first). Needs `sites.panel_access`. Audit-logged (never the key).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (SiteCertificateUpload): P4-021. The customer's own certificate, in PEM. The
-            certificate must cover every name the site answers to (its domain, the www/apex partner
-            and every alias; not our preview address), be inside its validity window, and match the
-            private key. `chain` holds the intermediates; a full chain pasted into `certificate` is
-            accepted too (the first block is the site's certificate). ⛔ `private_key` (unencrypted
-            PEM) is write-only: it is stored in the secrets vault and nowhere else, never returned or
-            logged.
+        body (SiteCertificateUpload): The customer's own certificate, in PEM. The certificate must
+            cover every name the site answers to (its domain, the www/apex partner and every alias;
+            not our preview address), be inside its validity window, and match the private key.
+            `chain` holds the intermediates; a full chain pasted into `certificate` is accepted too
+            (the first block is the site's certificate). ⛔ `private_key` (unencrypted PEM) is write-
+            only: it is stored in the secrets vault and nowhere else, never returned or logged.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,27 +184,25 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteCertificateStatus]:
     """Use your own certificate for this site.
 
-     P4-021, every plan. Validates the certificate (covers every name the site answers to, in date,
-    matches the key, chain links), stores the key in the secrets vault, records it as the site's
-    certificate and starts the one-site certificate run that installs it on the site's server. The
-    previous certificate keeps serving until the new one is installed, so there is no downtime. A
-    refusal is 422 with one `details[]` entry, `field: certificate`, whose `code` names what to fix:
-    `not_a_certificate`, `not_a_key`, `key_mismatch`, `expired`, `not_yet_valid`, `names_missing`
-    (`message` lists the names it does not cover), `chain_incomplete`, `not_served_here` (the site is
-    not served from our servers), or `preview_only` (the site answers only on its free preview address,
-    which our own certificate already covers; add a domain first). Needs `sites.panel_access`. Audit-
-    logged (never the key).
+     every plan. Validates the certificate (covers every name the site answers to, in date, matches the
+    key, chain links), stores the key in the secrets vault, records it as the site's certificate and
+    starts the one-site certificate run that installs it on the site's server. The previous certificate
+    keeps serving until the new one is installed, so there is no downtime. A refusal is 422 with one
+    `details[]` entry, `field: certificate`, whose `code` names what to fix: `not_a_certificate`,
+    `not_a_key`, `key_mismatch`, `expired`, `not_yet_valid`, `names_missing` (`message` lists the names
+    it does not cover), `chain_incomplete`, `not_served_here` (the site is not served from our servers),
+    or `preview_only` (the site answers only on its free preview address, which our own certificate
+    already covers; add a domain first). Needs `sites.panel_access`. Audit-logged (never the key).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (SiteCertificateUpload): P4-021. The customer's own certificate, in PEM. The
-            certificate must cover every name the site answers to (its domain, the www/apex partner
-            and every alias; not our preview address), be inside its validity window, and match the
-            private key. `chain` holds the intermediates; a full chain pasted into `certificate` is
-            accepted too (the first block is the site's certificate). ⛔ `private_key` (unencrypted
-            PEM) is write-only: it is stored in the secrets vault and nowhere else, never returned or
-            logged.
+        body (SiteCertificateUpload): The customer's own certificate, in PEM. The certificate must
+            cover every name the site answers to (its domain, the www/apex partner and every alias;
+            not our preview address), be inside its validity window, and match the private key.
+            `chain` holds the intermediates; a full chain pasted into `certificate` is accepted too
+            (the first block is the site's certificate). ⛔ `private_key` (unencrypted PEM) is write-
+            only: it is stored in the secrets vault and nowhere else, never returned or logged.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -236,27 +230,25 @@ async def asyncio(
 ) -> Error | SiteCertificateStatus | None:
     """Use your own certificate for this site.
 
-     P4-021, every plan. Validates the certificate (covers every name the site answers to, in date,
-    matches the key, chain links), stores the key in the secrets vault, records it as the site's
-    certificate and starts the one-site certificate run that installs it on the site's server. The
-    previous certificate keeps serving until the new one is installed, so there is no downtime. A
-    refusal is 422 with one `details[]` entry, `field: certificate`, whose `code` names what to fix:
-    `not_a_certificate`, `not_a_key`, `key_mismatch`, `expired`, `not_yet_valid`, `names_missing`
-    (`message` lists the names it does not cover), `chain_incomplete`, `not_served_here` (the site is
-    not served from our servers), or `preview_only` (the site answers only on its free preview address,
-    which our own certificate already covers; add a domain first). Needs `sites.panel_access`. Audit-
-    logged (never the key).
+     every plan. Validates the certificate (covers every name the site answers to, in date, matches the
+    key, chain links), stores the key in the secrets vault, records it as the site's certificate and
+    starts the one-site certificate run that installs it on the site's server. The previous certificate
+    keeps serving until the new one is installed, so there is no downtime. A refusal is 422 with one
+    `details[]` entry, `field: certificate`, whose `code` names what to fix: `not_a_certificate`,
+    `not_a_key`, `key_mismatch`, `expired`, `not_yet_valid`, `names_missing` (`message` lists the names
+    it does not cover), `chain_incomplete`, `not_served_here` (the site is not served from our servers),
+    or `preview_only` (the site answers only on its free preview address, which our own certificate
+    already covers; add a domain first). Needs `sites.panel_access`. Audit-logged (never the key).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (SiteCertificateUpload): P4-021. The customer's own certificate, in PEM. The
-            certificate must cover every name the site answers to (its domain, the www/apex partner
-            and every alias; not our preview address), be inside its validity window, and match the
-            private key. `chain` holds the intermediates; a full chain pasted into `certificate` is
-            accepted too (the first block is the site's certificate). ⛔ `private_key` (unencrypted
-            PEM) is write-only: it is stored in the secrets vault and nowhere else, never returned or
-            logged.
+        body (SiteCertificateUpload): The customer's own certificate, in PEM. The certificate must
+            cover every name the site answers to (its domain, the www/apex partner and every alias;
+            not our preview address), be inside its validity window, and match the private key.
+            `chain` holds the intermediates; a full chain pasted into `certificate` is accepted too
+            (the first block is the site's certificate). ⛔ `private_key` (unencrypted PEM) is write-
+            only: it is stored in the secrets vault and nowhere else, never returned or logged.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

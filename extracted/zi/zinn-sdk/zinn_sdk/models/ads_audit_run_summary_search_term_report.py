@@ -11,8 +11,8 @@ T = TypeVar("T", bound="AdsAuditRunSummarySearchTermReport")
 
 @_attrs_define
 class AdsAuditRunSummarySearchTermReport:
-    """za-331: Amazon's search-term report handle while Amazon builds it; the next audit polls that same report (never a
-    second request).
+    """Amazon's search-term report handle while Amazon builds it; the next audit polls that same report (never a second
+    request).
 
     """
 

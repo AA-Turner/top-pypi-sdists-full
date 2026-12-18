@@ -31,7 +31,7 @@ class ClientReportClient:
         notes (str):
         cadence (ClientReportCadence):
         send_email (bool):
-        narrative (bool): zs-541: reports open with a summary in plain words.
+        narrative (bool): Reports open with a summary in plain words.
         active (bool):
         next_run_at (datetime.datetime | None):
         last_run_at (datetime.datetime | None):

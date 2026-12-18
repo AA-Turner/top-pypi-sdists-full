@@ -96,19 +96,18 @@ class ComputeTier:
         product_line (str | Unset): The `ProductLine.code` this tier's plan belongs to. A machine paid for by a
             subscription resizes only within its plan's product line; a move across lines is a new purchase and is refused,
             so a resize picker offers only this line's plans.
-        panel_zone_prices (list[ComputeZonePrice] | Unset): ⚖️ BUILD-CLOUD r299 (owner 2026-12-15): what this size costs
-            WITH the Zinn® panel in each data centre where that is not the `zone_prices` figure. A panel box there is built
-            on a faster machine with the same cores and memory, sold at its own price (about $4 a month more). An order with
-            the panel in one of these data centres is charged this figure; a bare order, and every data centre absent here,
-            is charged `zone_prices`. Empty on every other size.
+        panel_zone_prices (list[ComputeZonePrice] | Unset): ⚖️ BUILD-CLOUD r299: what this size costs WITH the Zinn®
+            panel in each data centre where that is not the `zone_prices` figure. A panel box there is built on a faster
+            machine with the same cores and memory, sold at its own price (about $4 a month more). An order with the panel
+            in one of these data centres is charged this figure; a bare order, and every data centre absent here, is charged
+            `zone_prices`. Empty on every other size.
         cart_prices (list[ComputeTierCartPricesItem] | Unset): What a term cart in the requested `?currency=` charges
             for this size, per cadence, from the same price source the cart reads. Empty when no currency was requested, on
             a size priced per data centre (the cart holds those in USD and refuses another currency), or when the cart has
             no price in that currency.
-        setup_fee_by_zone (list[ComputeTierSetupFeeByZoneItem] | Unset): s1014 SUPPLIERS-SETUPFEE: the one-off setup fee
-            this size carries in each data centre, passed on at cost and added to the basket as its own `setup_fee` line, so
-            the order review can state the real first payment. Listed only where there is a fee; empty on a range priced
-            without one.
+        setup_fee_by_zone (list[ComputeTierSetupFeeByZoneItem] | Unset): The one-off setup fee this size carries in each
+            data centre, passed on at cost and added to the basket as its own `setup_fee` line, so the order review can
+            state the real first payment. Listed only where there is a fee; empty on a range priced without one.
     """
 
     plan_code: str

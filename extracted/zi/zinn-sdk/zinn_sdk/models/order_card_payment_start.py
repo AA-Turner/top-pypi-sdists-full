@@ -16,9 +16,8 @@ T = TypeVar("T", bound="OrderCardPaymentStart")
 
 @_attrs_define
 class OrderCardPaymentStart:
-    """A card payment the customer's browser confirms (CARDAUTH, DAY-0434), so a 3-D Secure challenge opens in the page.
-    `covered_by_credit`: account credit pays the whole order, no card payment was opened, and the client settles with
-    `payOrder`.
+    """A card payment the customer's browser confirms, so a 3-D Secure challenge opens in the page. `covered_by_credit`:
+    account credit pays the whole order, no card payment was opened, and the client settles with `payOrder`.
 
         Attributes:
             status (OrderCardPaymentStartStatus):

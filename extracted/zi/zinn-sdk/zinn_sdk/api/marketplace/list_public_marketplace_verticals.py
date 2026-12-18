@@ -70,8 +70,8 @@ def sync_detailed(
     omitted here while their URLs keep resolving: hidden from the hub, never a broken link.
 
     `locale` returns each vertical's name and tagline in that language (per field, falling back to the
-    source text), as `/v1/marketplace/overview` does — s1014 L32: the app's browse screen showed
-    "Shopify stores for sale" in English to an Arabic buyer.
+    source text), as `/v1/marketplace/overview` does —: the app's browse screen showed "Shopify stores
+    for sale" in English to an Arabic buyer.
 
     Args:
         locale (str | Unset):
@@ -111,8 +111,8 @@ def sync(
     omitted here while their URLs keep resolving: hidden from the hub, never a broken link.
 
     `locale` returns each vertical's name and tagline in that language (per field, falling back to the
-    source text), as `/v1/marketplace/overview` does — s1014 L32: the app's browse screen showed
-    "Shopify stores for sale" in English to an Arabic buyer.
+    source text), as `/v1/marketplace/overview` does —: the app's browse screen showed "Shopify stores
+    for sale" in English to an Arabic buyer.
 
     Args:
         locale (str | Unset):
@@ -147,8 +147,8 @@ async def asyncio_detailed(
     omitted here while their URLs keep resolving: hidden from the hub, never a broken link.
 
     `locale` returns each vertical's name and tagline in that language (per field, falling back to the
-    source text), as `/v1/marketplace/overview` does — s1014 L32: the app's browse screen showed
-    "Shopify stores for sale" in English to an Arabic buyer.
+    source text), as `/v1/marketplace/overview` does —: the app's browse screen showed "Shopify stores
+    for sale" in English to an Arabic buyer.
 
     Args:
         locale (str | Unset):
@@ -186,8 +186,8 @@ async def asyncio(
     omitted here while their URLs keep resolving: hidden from the hub, never a broken link.
 
     `locale` returns each vertical's name and tagline in that language (per field, falling back to the
-    source text), as `/v1/marketplace/overview` does — s1014 L32: the app's browse screen showed
-    "Shopify stores for sale" in English to an Arabic buyer.
+    source text), as `/v1/marketplace/overview` does —: the app's browse screen showed "Shopify stores
+    for sale" in English to an Arabic buyer.
 
     Args:
         locale (str | Unset):

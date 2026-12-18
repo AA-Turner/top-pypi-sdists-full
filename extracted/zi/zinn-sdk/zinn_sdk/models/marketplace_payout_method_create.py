@@ -16,8 +16,8 @@ T = TypeVar("T", bound="MarketplacePayoutMethodCreate")
 class MarketplacePayoutMethodCreate:
     """
     Attributes:
-        rail (MarketplacePayoutMethodCreateRail): ⚖️ Owner, 2026-10-25: sellers are paid by PayPal, bank (Stripe) or
-            crypto (NOWPayments) only. PayPal and crypto are added here with the account's e-mail; bank is set up with
+        rail (MarketplacePayoutMethodCreateRail): Sellers are paid by PayPal, bank (Stripe) or crypto (NOWPayments)
+            only. PayPal and crypto are added here with the account's e-mail; bank is set up with
             `startMarketplaceVendorBankOnboarding`. Anything else — Payoneer included — is refused
             (`PAYOUT_METHOD_NOT_OFFERED`).
         destination (str | Unset): The e-mail address of the PayPal account, or the e-mail the crypto payout is sent to

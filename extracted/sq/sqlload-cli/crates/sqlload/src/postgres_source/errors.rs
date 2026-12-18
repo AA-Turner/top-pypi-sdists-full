@@ -8,6 +8,16 @@ pub enum PostgresError {
         address: String,
         source: tokio_postgres::Error,
     },
+    #[error("cannot connect to Postgres at {address}: {reason}")]
+    Open { address: String, reason: String },
+    /// None of a connection's servers took a session of the kind it asks for, or neither of `allow`'s tries (plain text, then TLS) did: each try's error, and whether some servers answered but were the wrong kind, as during a failover.
+    #[error("cannot connect to Postgres at {address}: {reason}")]
+    NoServer {
+        address: String,
+        reason: String,
+        failures: Vec<PostgresError>,
+        mismatched: bool,
+    },
     #[error(transparent)]
     Ssh(#[from] crate::ssh_tunnel::errors::SshError),
     #[error("cannot set up TLS for Postgres at {address}: {reason}")]

@@ -30,6 +30,7 @@
 //! [`select_rustup_toolchain_candidates`]) so the rails are unit-testable
 //! without invoking rustup or touching a real home.
 
+use crate::core::CommandEnvExt as _;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -94,7 +95,9 @@ pub(super) fn homes_for_enumeration(paths: Option<&SoldrPaths>) -> Vec<Enumerate
 }
 
 /// The rustup homes the central toolchain store links (soldr#4027): the
-/// same caller + managed pair the purge enumerates.
+/// same caller + managed pair the purge enumerates. The daemon's unattended
+/// backfill uses its own `rustup_homes_for_backfill`, which additionally
+/// leaves the caller's home out for scoped and synthetic roots.
 pub(crate) fn rustup_homes_for_store(paths: Option<&SoldrPaths>) -> Vec<PathBuf> {
     homes_for_enumeration(paths)
         .into_iter()
@@ -127,7 +130,8 @@ fn shared_protected_channels() -> Result<Vec<String>, SoldrError> {
         ))
     };
     let mut channels = Vec::new();
-    if let Some(value) = std::env::var_os(crate::toolchain::RUSTUP_TOOLCHAIN_ENV_VAR) {
+    if let Some(value) = crate::core::toolchain_homes::ToolchainEnv::from_process().rustup_toolchain
+    {
         let trimmed = value.to_string_lossy().trim().to_string();
         if !trimmed.is_empty() {
             channels.push(trimmed);
@@ -415,6 +419,9 @@ struct HomePlanReport {
     /// parsed; every toolchain in it was protected (fail closed).
     settings_unreadable: bool,
     protected: Vec<String>,
+    /// Toolchains kept because a soldr sharing this home used them within
+    /// [`MIN_IDLE`] (soldr#4849), each with the reason.
+    in_use: Vec<FailureReport>,
     /// Every eligible toolchain, whether or not it was chosen.
     candidates: Vec<CandidateReport>,
     /// The candidates chosen for uninstall. In `--dry-run` this is every
@@ -527,6 +534,35 @@ pub(crate) fn run_gc_purge_rustup_toolchain_command(
 }
 
 /// Enumerate + plan every home, sizing the candidates as it goes.
+/// A toolchain used this recently by any soldr sharing the home is never
+/// purged (soldr#4849): another root, worktree or soldr version may pin it.
+const MIN_IDLE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Split `candidates` into those idle long enough to purge and those a soldr
+/// sharing `home` used within [`MIN_IDLE`], the latter with the reason.
+fn split_recently_used(
+    home: &Path,
+    candidates: &[String],
+    now: std::time::SystemTime,
+) -> (Vec<String>, Vec<FailureReport>) {
+    let mut idle = Vec::new();
+    let mut in_use = Vec::new();
+    for name in candidates {
+        if crate::toolchain_store::home_used_within(home, name, MIN_IDLE, now) {
+            in_use.push(FailureReport {
+                toolchain: name.clone(),
+                error: format!(
+                    "used within the last {} days by a soldr sharing this rustup home",
+                    MIN_IDLE.as_secs() / 86_400
+                ),
+            });
+        } else {
+            idle.push(name.clone());
+        }
+    }
+    (idle, in_use)
+}
+
 fn plan_all_homes(
     soldr_paths: Option<&SoldrPaths>,
     shared_protected: &[String],
@@ -542,8 +578,8 @@ fn plan_all_homes(
             let plan = plan_home(&installed, &settings, shared_protected);
             // `--unused-days N` (soldr#4027): only toolchains no pin has
             // used within N days stay eligible.
-            let candidates = plan
-                .candidates
+            let (idle, in_use) = split_recently_used(&home.path, &plan.candidates, now);
+            let candidates = idle
                 .iter()
                 .filter(|name| {
                     unused_days.is_none_or(|days| {
@@ -572,6 +608,7 @@ fn plan_all_homes(
                 default_toolchain: settings.default.clone(),
                 settings_unreadable: settings.unreadable,
                 protected: plan.protected,
+                in_use,
                 candidates,
                 selected: Vec::new(),
                 uninstalled: Vec::new(),
@@ -603,6 +640,12 @@ fn print_home_scan(home: &HomePlanReport) {
         protected,
         home.candidates.len()
     );
+    for kept in &home.in_use {
+        eprintln!(
+            "soldr gc purge --kind rustup_toolchain: keeping {} in {}: {}",
+            kept.toolchain, home.rustup_home, kept.error
+        );
+    }
 }
 
 /// Prompt (unless `--all`) and record the accepted candidates in
@@ -698,12 +741,24 @@ fn uninstall_toolchain(
 ) -> Result<(), String> {
     let mut command = std::process::Command::new(rustup);
     command.args(["toolchain", "uninstall", toolchain]);
-    command.env(crate::core::RUSTUP_HOME_ENV_VAR, rustup_home);
+    command.env_key(crate::core::EnvKey::RustupHome, rustup_home);
     crate::core::suppress_windows_console_window(&mut command);
-    let output = crate::platform::wait::output_for(&mut command, crate::platform::wait::LONG_CHILD)
-        .map_err(|err| {
-            format!("failed to spawn `rustup toolchain uninstall {toolchain}`: {err}")
-        })?;
+    // soldr#4836: never remove a toolchain while another process is
+    // installing into this home, and never queue behind it. A busy home is
+    // reported by name and left untouched.
+    let output = crate::core::rustup_home_lock::try_with_rustup_home_lock(
+        Path::new(rustup_home),
+        &format!("uninstall toolchain {toolchain}"),
+        |_guard| {
+            crate::platform::wait::output_for(&mut command, crate::platform::wait::LONG_CHILD)
+                .map_err(|err| {
+                    crate::core::SoldrError::Other(format!(
+                        "failed to spawn `rustup toolchain uninstall {toolchain}`: {err}"
+                    ))
+                })
+        },
+    )
+    .map_err(|error| error.to_string())?;
     // Always surface the child's streams — never swallow them. In JSON
     // mode rustup's stdout would land in the payload's stream, so it is
     // forwarded to stderr there instead.

@@ -5,13 +5,13 @@ from typing import Any
 from trilogy.constants import NULL_VALUE, MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType
 from trilogy.core.functions import LITERAL_CONSTANT_TYPES
-from trilogy.core.models.author import (
+from trilogy.core.models.author.conditions import (
     Between,
     Comparison,
-    Function,
     Parenthetical,
     SubselectComparison,
 )
+from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import (
     ListWrapper,
     MapWrapper,
@@ -32,8 +32,6 @@ from trilogy.parsing.v2.rules_context import (
 from trilogy.parsing.v2.syntax import (
     SyntaxNode,
     SyntaxNodeKind,
-    SyntaxToken,
-    SyntaxTokenKind,
 )
 
 _ARRAY_VALUE_TYPES = LITERAL_CONSTANT_TYPES + (
@@ -65,6 +63,24 @@ def float_lit(
     hydrate: HydrateFunction,
 ) -> float:
     return float(hydrate(node.children[0]))
+
+
+def signed_int_lit(
+    node: SyntaxNode,
+    context: RuleContext,
+    hydrate: HydrateFunction,
+) -> int:
+    value = hydrate(node.children[-1])
+    return -value if len(node.children) == 2 else value
+
+
+def signed_float_lit(
+    node: SyntaxNode,
+    context: RuleContext,
+    hydrate: HydrateFunction,
+) -> float:
+    value = hydrate(node.children[-1])
+    return -value if len(node.children) == 2 else value
 
 
 def bool_lit(
@@ -139,6 +155,9 @@ def literal(
     context: RuleContext,
     hydrate: HydrateFunction,
 ) -> Any:
+    # `neg_literal`: a signed number where only a constant is allowed
+    if len(node.children) == 2:
+        return -hydrate(node.children[1])
     return hydrate(node.children[0])
 
 
@@ -156,7 +175,6 @@ def product_operator(
         right = values[i + 1]
         operator = {
             "*": FunctionType.MULTIPLY,
-            "**": FunctionType.POWER,
             "/": FunctionType.DIVIDE,
             "%": FunctionType.MOD,
         }.get(op)
@@ -168,31 +186,43 @@ def product_operator(
     return result
 
 
+def power_operator(
+    node: SyntaxNode,
+    context: RuleContext,
+    hydrate: HydrateFunction,
+) -> Any:
+    values = hydrated_children(node, hydrate)
+    if len(values) == 1:
+        return values[0]
+    base, _, exponent = values
+    return context.function_factory.create_function(
+        [base, exponent], operator=FunctionType.POWER
+    )
+
+
+def unary_operator(
+    node: SyntaxNode,
+    context: RuleContext,
+    hydrate: HydrateFunction,
+) -> Any:
+    operand = hydrate(node.children[-1])
+    # a negated number is the negative constant, as if it had been written so
+    if isinstance(operand, (int, float)) and not isinstance(operand, bool):
+        return -operand
+    return context.function_factory.create_function(
+        [operand, -1], operator=FunctionType.MULTIPLY, meta=core_meta(node.meta)
+    )
+
+
 def sum_operator(
     node: SyntaxNode,
     context: RuleContext,
     hydrate: HydrateFunction,
 ) -> Any:
-    children = node.children
-    # A leading UNARY_MINUS is prefix negation on the first product_chain
-    # (`-sum(x)`, `-col`). It binds only the first operand so precedence stays
-    # `(-a) + b`. A negative numeric literal (`-1`) never reaches here — its
-    # sign is part of the literal token.
-    negate_leading = bool(
-        children
-        and isinstance(children[0], SyntaxToken)
-        and children[0].kind == SyntaxTokenKind.UNARY_MINUS
-    )
-    if negate_leading:
-        children = children[1:]
-    values = [hydrate(child) for child in children]
-    if len(values) == 1 and not negate_leading:
+    values = hydrated_children(node, hydrate)
+    if len(values) == 1:
         return values[0]
     result = values[0]
-    if negate_leading:
-        result = context.function_factory.create_function(
-            [result, -1], operator=FunctionType.MULTIPLY, meta=core_meta(node.meta)
-        )
     for i in range(1, len(values), 2):
         op = " ".join(str(values[i]).lower().split())
         right = values[i + 1]
@@ -238,7 +268,7 @@ def comparison(
         right = hydrate(children[2])
     if membership:
         from trilogy.core.exceptions import InvalidSyntaxException
-        from trilogy.core.models.author import SubqueryItem
+        from trilogy.core.models.author.lineage import SubqueryItem
         from trilogy.parsing.common import (
             resolve_subquery_membership,
             rewrite_composite_membership,
@@ -276,6 +306,8 @@ def parenthetical(
 EXPRESSION_NODE_HYDRATORS: dict[SyntaxNodeKind, NodeHydrator] = {
     SyntaxNodeKind.INT_LITERAL: int_lit,
     SyntaxNodeKind.FLOAT_LITERAL: float_lit,
+    SyntaxNodeKind.SIGNED_INT_LITERAL: signed_int_lit,
+    SyntaxNodeKind.SIGNED_FLOAT_LITERAL: signed_float_lit,
     SyntaxNodeKind.BOOL_LITERAL: bool_lit,
     SyntaxNodeKind.NULL_LITERAL: null_lit,
     SyntaxNodeKind.STRING_LITERAL: string_lit,
@@ -285,6 +317,8 @@ EXPRESSION_NODE_HYDRATORS: dict[SyntaxNodeKind, NodeHydrator] = {
     SyntaxNodeKind.STRUCT_LITERAL: struct_lit,
     SyntaxNodeKind.LITERAL: literal,
     SyntaxNodeKind.PRODUCT_OPERATOR: product_operator,
+    SyntaxNodeKind.POWER_OPERATOR: power_operator,
+    SyntaxNodeKind.UNARY_OPERATOR: unary_operator,
     SyntaxNodeKind.SUM_OPERATOR: sum_operator,
     SyntaxNodeKind.COMPARISON: comparison,
     SyntaxNodeKind.BETWEEN_COMPARISON: between_comparison,

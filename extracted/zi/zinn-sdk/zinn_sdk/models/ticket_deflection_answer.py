@@ -11,8 +11,8 @@ T = TypeVar("T", bound="TicketDeflectionAnswer")
 
 @_attrs_define
 class TicketDeflectionAnswer:
-    """The AI answer in front of the ticket form (s1014 L39). ⛔ Never blocks the ticket: the form always offers "Still need
-    help? Send it to the team" beside it.
+    """The AI answer in front of the ticket form. ⛔ Never blocks the ticket: the form always offers "Still need help? Send
+    it to the team" beside it.
 
         Attributes:
             text (str): In the customer's language. Empty when it failed.

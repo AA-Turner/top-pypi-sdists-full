@@ -77,8 +77,8 @@ def sync_detailed(
 ) -> Response[Error | str]:
     """The agency link report as a CSV download.
 
-     ANS-132 slice 4. The same rows and `since`/`until` filters as `getGuestPostLinkReport`, every row
-    (no page cap), formula-guarded cells. Requires `billing.payment.manage`.
+     The same rows and `since`/`until` filters as `getGuestPostLinkReport`, every row (no page cap),
+    formula-guarded cells. Requires `billing.payment.manage`.
 
     Args:
         since (datetime.date | Unset):
@@ -112,8 +112,8 @@ def sync(
 ) -> Error | str | None:
     """The agency link report as a CSV download.
 
-     ANS-132 slice 4. The same rows and `since`/`until` filters as `getGuestPostLinkReport`, every row
-    (no page cap), formula-guarded cells. Requires `billing.payment.manage`.
+     The same rows and `since`/`until` filters as `getGuestPostLinkReport`, every row (no page cap),
+    formula-guarded cells. Requires `billing.payment.manage`.
 
     Args:
         since (datetime.date | Unset):
@@ -142,8 +142,8 @@ async def asyncio_detailed(
 ) -> Response[Error | str]:
     """The agency link report as a CSV download.
 
-     ANS-132 slice 4. The same rows and `since`/`until` filters as `getGuestPostLinkReport`, every row
-    (no page cap), formula-guarded cells. Requires `billing.payment.manage`.
+     The same rows and `since`/`until` filters as `getGuestPostLinkReport`, every row (no page cap),
+    formula-guarded cells. Requires `billing.payment.manage`.
 
     Args:
         since (datetime.date | Unset):
@@ -175,8 +175,8 @@ async def asyncio(
 ) -> Error | str | None:
     """The agency link report as a CSV download.
 
-     ANS-132 slice 4. The same rows and `since`/`until` filters as `getGuestPostLinkReport`, every row
-    (no page cap), formula-guarded cells. Requires `billing.payment.manage`.
+     The same rows and `since`/`until` filters as `getGuestPostLinkReport`, every row (no page cap),
+    formula-guarded cells. Requires `billing.payment.manage`.
 
     Args:
         since (datetime.date | Unset):

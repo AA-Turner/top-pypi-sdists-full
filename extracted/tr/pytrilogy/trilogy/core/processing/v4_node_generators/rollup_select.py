@@ -11,20 +11,16 @@ runs it.
 """
 
 from trilogy.core.enums import Purpose
-from trilogy.core.models.author import (
-    AggregateWrapper,
-    FunctionCallWrapper,
-    SelectLineage,
-)
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildGrain,
+from trilogy.core.models.author.functions import AggregateWrapper, FunctionCallWrapper
+from trilogy.core.models.author.lineage import SelectLineage
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper
+from trilogy.core.models.build.lineage import (
     BuildGroupingSets,
     BuildRollupSelectLineage,
     BuildSelectLineage,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
 from trilogy.core.processing.v4_helper.history import V4History

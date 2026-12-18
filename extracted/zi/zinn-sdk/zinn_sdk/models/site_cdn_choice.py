@@ -23,20 +23,19 @@ class SiteCdnChoice:
         managed (bool): The platform chooses the **vendor**, and does not disclose which; `vendors` is then empty and a
             client renders no picker rather than a disabled one.
 
-            ⛔ It is `false` on every line today, including Footprint-Free (owner ruling, 2026-09-09). A Footprint-Free
-            customer chooses the CDN vendor exactly as V1 let them; what stays ours and undisclosed is **which account** of
-            that vendor their site lands on, which is where the footprint actually comes from. Naming the vendor costs none
-            of it — a `dig` reveals it in a second — while naming the account would defeat the rotation the line is sold on.
-            The field remains because a future line may genuinely not offer the choice. Example: False.
+            ⛔ It is `false` on every line today, including Footprint-Free. A Footprint-Free customer chooses the CDN vendor
+            exactly as V1 let them; what stays ours and undisclosed is **which account** of that vendor their site lands on,
+            which is where the footprint actually comes from. Naming the vendor costs none of it — a `dig` reveals it in a
+            second — while naming the account would defeat the rotation the line is sold on. The field remains because a
+            future line may genuinely not offer the choice. Example: False.
         vendors (list[str]): Vendor keys with a usable account serving this organization. Example: ['bunnycdn',
             'cdn77'].
         default (str): The CDN vendor the platform will use when the customer names none — empty when the choice is left
-            to the footprint balancer. On the Footprint-Free line this is `cloudflare` (owner decision, 2026-08-06): with
-            Cloudflare the CDN *is* the DNS, and the Cloudflare account pool is the footprint moat the line is sold on. It
-            is reported even though `vendors` is empty on that line, because it is what makes the `dns` answer below correct
-            before the customer has touched a control — and it is **empty** when the organization's pool holds no Cloudflare
-            account, since a default the pool cannot satisfy would fail at provisioning rather than here. Example:
-            cloudflare.
+            to the footprint balancer. On the Footprint-Free line this is `cloudflare`: with Cloudflare the CDN *is* the
+            DNS, and the Cloudflare account pool is the footprint moat the line is sold on. It is reported even though
+            `vendors` is empty on that line, because it is what makes the `dns` answer below correct before the customer has
+            touched a control — and it is **empty** when the organization's pool holds no Cloudflare account, since a
+            default the pool cannot satisfy would fail at provisioning rather than here. Example: cloudflare.
         separates_sites (SiteCdnChoiceSeparatesSites | Unset): Per vendor in `vendors`: can two of **your** sites be
             placed on different accounts of it? This is the Footprint-Free promise stated as a fact about the pool, and it
             is arithmetic rather than a badge — measured 2026-09-09, three zones inside one Cloudflare account answer on one

@@ -17,8 +17,8 @@ T = TypeVar("T", bound="ActOnAdsFindingResponse202")
 class ActOnAdsFindingResponse202:
     """
     Attributes:
-        data (AdsFinding): FINDALL1 (za-211) — one thing the daily audit found on the account, in figures. Money is in
-            micros of `figures.currency` (the ad account's).
+        data (AdsFinding): One thing the daily audit found on the account, in figures. Money is in micros of
+            `figures.currency` (the ad account's).
     """
 
     data: AdsFinding

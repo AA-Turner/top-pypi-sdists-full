@@ -39,13 +39,13 @@ class ConnectedServer:
         currency (str): ISO 4217 code of price_minor. Empty string until the agent enrols (state awaiting_install, or
             refused/expired before enrolling); a client must not format money while it is empty.
         management_paused (bool): Paused for non-payment; no charge accrues and the machine is never touched.
-        reason (str | Unset): Machine code when refused (unsupported_os
+        reason (str | Unset): Machine code when refused (unsupported_os, os_mismatch).
         hostname (str | Unset):
         os_name (str | Unset):
         kernel (str | Unset):
         checks (ConnectedServerChecks | Unset):
-        usage (ConnectedServerUsage | Unset): The newest usage reading a connected server's reporter sent (DAY-0780).
-            Only the keys it sent, each a non-negative number; empty for a reporter installed before usage existed.
+        usage (ConnectedServerUsage | Unset): The newest usage reading a connected server's reporter sent. Only the keys
+            it sent, each a non-negative number; empty for a reporter installed before usage existed.
         connected_at (datetime.datetime | None | Unset):
         last_report_at (datetime.datetime | None | Unset):
         panel_state (str | Unset): One of "", awaiting_line, provisioning, failed, revoking (not an enum: the Python
@@ -55,10 +55,8 @@ class ConnectedServer:
             access is being removed by the machine's own agent on its next report.
         created_at (datetime.datetime | Unset):
         line_expires_at (datetime.datetime | None | Unset):
-        discovered_sites (int | Unset): ANS-049. How many web sites the agent found already on this machine (0 until it
-            reports).
-        discovered_panels (list[str] | Unset): ANS-049. Control panels the agent found already installed on this
-            machine.
+        discovered_sites (int | Unset): How many web sites the agent found already on this machine (0 until it reports).
+        discovered_panels (list[str] | Unset): Control panels the agent found already installed on this machine.
     """
 
     id: UUID

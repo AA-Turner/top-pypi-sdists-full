@@ -89,8 +89,12 @@ fn closure_fingerprint(workspace_root: &Path, libraries: &[PathBuf]) -> Option<S
         }
     }
     for root in [
-        std::env::var_os("CARGO_HOME").map(PathBuf::from),
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")),
+        crate::core::toolchain_homes::ToolchainEnv::from_process()
+            .cargo_home
+            .map(PathBuf::from),
+        crate::core::EnvKey::Home
+            .get_os()
+            .map(|home| PathBuf::from(home).join(".cargo")),
     ]
     .into_iter()
     .flatten()
@@ -99,7 +103,7 @@ fn closure_fingerprint(workspace_root: &Path, libraries: &[PathBuf]) -> Option<S
             hash_cargo_config(&mut hasher, &root.join(name))?;
         }
     }
-    let mut variables: Vec<_> = std::env::vars_os()
+    let mut variables: Vec<_> = crate::core::snapshot_vars_os()
         .filter(|(name, _)| {
             let name = name.to_string_lossy();
             if name.starts_with("CARGO_TARGET_")
@@ -290,9 +294,9 @@ impl StoreInputs {
     }
 }
 
-/// Link `<target_dir>/dylint/libraries` to `store`. A pre-existing real
-/// directory is moved into an empty store (keeping its warm build) or, when
-/// the store is already populated, discarded as a redundant copy.
+/// Link `<target_dir>/dylint/libraries` to `store`. Any pre-existing real
+/// directory is discarded rather than adopted so foreign libraries never
+/// pollute a keyed shared store (soldr#4938).
 pub(crate) fn link_libraries_dir(target_dir: &Path, store: &Path) -> std::io::Result<()> {
     let link = target_dir.join("dylint").join("libraries");
     // soldr#4308: the link target is relative, so compare what it resolves to.
@@ -313,9 +317,10 @@ pub(crate) fn link_libraries_dir(target_dir: &Path, store: &Path) -> std::io::Re
         // removed first, so a concurrent reader never sees it missing.
         Ok(metadata) if crate::platform::fs::links::is_link_or_reparse(&metadata) => {}
         Ok(metadata) if metadata.is_dir() => {
-            if store.exists() || std::fs::rename(&link, store).is_err() {
-                std::fs::remove_dir_all(&link)?;
-            }
+            // soldr#4938: never rename an unverified local directory into the
+            // keyed shared store; drop it so the store builds cleanly from its
+            // declared workspace library set.
+            std::fs::remove_dir_all(&link)?;
         }
         Ok(_) => std::fs::remove_file(&link)?,
         Err(_) => {}
@@ -462,7 +467,7 @@ fn invocation_targets(
     if !explicit.is_empty() {
         return Ok(explicit);
     }
-    if let Ok(target) = std::env::var("CARGO_BUILD_TARGET") {
+    if let Ok(target) = crate::core::EnvKey::CargoBuildTarget.var() {
         if !target.is_empty() {
             return Ok(vec![target]);
         }

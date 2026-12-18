@@ -318,7 +318,7 @@ class _TraceDelivery:
         self.server_trace_id: str | None = None
 
 
-def _server_error_reason(response: requests.Response | None) -> str | None:
+def server_error_reason(response: requests.Response | None) -> str | None:
     if response is None:
         return None
     try:
@@ -335,7 +335,7 @@ def _raise_for_status(response: requests.Response) -> None:
     try:
         response.raise_for_status()
     except requests.exceptions.HTTPError as error:
-        reason = _server_error_reason(error.response)
+        reason = server_error_reason(error.response)
         if reason is None:
             raise
         raise requests.exceptions.HTTPError(
@@ -1319,6 +1319,7 @@ class HttpClient:
             "/api/sdk/replay/start",
             payload,
             timeout=timeout,
+            log_errors=False,
         )
 
     def resume_replay(
@@ -1484,6 +1485,22 @@ class HttpClient:
 
     def seed_scenario(self, body: dict[str, Any]) -> dict[str, Any]:
         return self.request("/api/sdk/scenarios", body, timeout=30)
+
+    def seed_scenarios_from_traces(
+        self, trace_function_key: str, trace_ids: list[str]
+    ) -> dict[str, Any]:
+        return self.request(
+            "/api/sdk/scenarios/fromTraces",
+            {"traceFunctionKey": trace_function_key, "traceIds": trace_ids},
+            timeout=30,
+        )
+
+    def save_function_signatures(
+        self, functions: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        return self.request(
+            "/api/sdk/functions/signatures", {"functions": functions}, timeout=30
+        )
 
     def get_replay_status(
         self,

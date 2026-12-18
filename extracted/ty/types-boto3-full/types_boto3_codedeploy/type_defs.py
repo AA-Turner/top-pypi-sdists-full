@@ -30,6 +30,8 @@ from .literals import (
     DeploymentCreatorType,
     DeploymentModeType,
     DeploymentOptionType,
+    DeploymentPriorityType,
+    DeploymentQueueStatusType,
     DeploymentReadyActionType,
     DeploymentStatusType,
     DeploymentTargetTypeType,
@@ -61,9 +63,9 @@ from .literals import (
 )
 
 if sys.version_info >= (3, 12):
-    from typing import NotRequired, TypedDict
+    from typing import Literal, NotRequired, TypedDict
 else:
-    from typing_extensions import NotRequired, TypedDict
+    from typing_extensions import Literal, NotRequired, TypedDict
 
 
 __all__ = (
@@ -115,9 +117,11 @@ __all__ = (
     "DeploymentGroupInfoTypeDef",
     "DeploymentInfoTypeDef",
     "DeploymentOverviewTypeDef",
+    "DeploymentQueueTypeDef",
     "DeploymentReadyOptionTypeDef",
     "DeploymentStyleTypeDef",
     "DeploymentTargetTypeDef",
+    "DeploymentWaitInfoTypeDef",
     "DeregisterOnPremisesInstanceInputTypeDef",
     "DiagnosticsTypeDef",
     "EC2DeploymentOptionsOutputTypeDef",
@@ -343,6 +347,10 @@ MinimumHealthyHostsTypeDef = TypedDict(
 )
 
 
+class DeploymentQueueTypeDef(TypedDict):
+    status: NotRequired[DeploymentQueueStatusType]
+
+
 class DeploymentStyleTypeDef(TypedDict):
     deploymentType: NotRequired[DeploymentTypeType]
     deploymentOption: NotRequired[DeploymentOptionType]
@@ -418,6 +426,11 @@ class DeploymentOverviewTypeDef(TypedDict):
     Failed: NotRequired[int]
     Skipped: NotRequired[int]
     Ready: NotRequired[int]
+
+
+class DeploymentWaitInfoTypeDef(TypedDict):
+    reason: Literal["TARGET_BUSY"]
+    waitingBehindDeploymentId: NotRequired[str]
 
 
 class ErrorInformationTypeDef(TypedDict):
@@ -1172,6 +1185,7 @@ class DeploymentGroupInfoTypeDef(TypedDict):
     computePlatform: NotRequired[ComputePlatformType]
     ecsServices: NotRequired[list[ECSServiceTypeDef]]
     ec2DeploymentOptions: NotRequired[EC2DeploymentOptionsOutputTypeDef]
+    deploymentQueue: NotRequired[DeploymentQueueTypeDef]
     terminationHookEnabled: NotRequired[bool]
 
 
@@ -1208,6 +1222,8 @@ class DeploymentInfoTypeDef(TypedDict):
     relatedDeployments: NotRequired[RelatedDeploymentsTypeDef]
     overrideAlarmConfiguration: NotRequired[AlarmConfigurationOutputTypeDef]
     ec2DeploymentOptions: NotRequired[EC2DeploymentOptionsOutputTypeDef]
+    waitInfo: NotRequired[DeploymentWaitInfoTypeDef]
+    priority: NotRequired[DeploymentPriorityType]
 
 
 LoadBalancerInfoUnionTypeDef = Union[LoadBalancerInfoTypeDef, LoadBalancerInfoOutputTypeDef]
@@ -1232,6 +1248,7 @@ class CreateDeploymentInputTypeDef(TypedDict):
     deploymentMode: NotRequired[DeploymentModeType]
     overrideAlarmConfiguration: NotRequired[AlarmConfigurationUnionTypeDef]
     ec2DeploymentOptions: NotRequired[EC2DeploymentOptionsUnionTypeDef]
+    priority: NotRequired[DeploymentPriorityType]
 
 
 class BatchGetDeploymentTargetsOutputTypeDef(TypedDict):
@@ -1285,6 +1302,7 @@ class CreateDeploymentGroupInputTypeDef(TypedDict):
     onPremisesTagSet: NotRequired[OnPremisesTagSetUnionTypeDef]
     tags: NotRequired[Sequence[TagTypeDef]]
     ec2DeploymentOptions: NotRequired[EC2DeploymentOptionsUnionTypeDef]
+    deploymentQueue: NotRequired[DeploymentQueueTypeDef]
     terminationHookEnabled: NotRequired[bool]
 
 
@@ -1308,4 +1326,5 @@ class UpdateDeploymentGroupInputTypeDef(TypedDict):
     ecsServices: NotRequired[Sequence[ECSServiceTypeDef]]
     onPremisesTagSet: NotRequired[OnPremisesTagSetUnionTypeDef]
     ec2DeploymentOptions: NotRequired[EC2DeploymentOptionsUnionTypeDef]
+    deploymentQueue: NotRequired[DeploymentQueueTypeDef]
     terminationHookEnabled: NotRequired[bool]

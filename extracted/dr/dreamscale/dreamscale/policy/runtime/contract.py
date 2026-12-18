@@ -153,8 +153,12 @@ class RuntimeContract:
             raise ValueError("a contiguous observation window takes no other history")
         if self.history_start and not ticks:
             raise ValueError("history_start needs a tick history")
-        if type(self.measured_state_steps) is not int or not 0 <= self.measured_state_steps <= 31:
-            raise ValueError("measured_state_steps must be 0-31")
+        # A window the SDK keeps sends its states and the current one (at most 32 before
+        # transport 0.1.1a178); an episode the server keeps sends at most 64 (EpisodeTicks).
+        measured_cap = 64 if self.episode_tick_steps else 31
+        if type(self.measured_state_steps) is not int or not (
+                0 <= self.measured_state_steps <= measured_cap):
+            raise ValueError(f"measured_state_steps must be 0-{measured_cap}")
         if type(self.episode_tick_steps) is not int or not 0 <= self.episode_tick_steps <= 64:
             raise ValueError("episode_tick_steps must be 0-64")
         if type(self.min_replan_steps) is not int or not (

@@ -26,14 +26,13 @@ class MarketplaceHubCard:
         price_minor (int):
         currency (str):
         published_at (datetime.datetime):
-        images (list[MarketplaceImage] | Unset): The listing's cover picture (s1014 J39), as a one-item list, or `[]`
-            when it has none. Cover only: a card shows one image.
+        images (list[MarketplaceImage] | Unset): The listing's cover picture, as a one-item list, or `[]` when it has
+            none. Cover only: a card shows one image.
         summary (str | Unset):
         vendor_display_name (str | Unset): Always "Zinn Digital®" (merchant of record). The vendor's own name is never
-            sent on a public or buyer-facing marketplace payload (owner, s1014 MKTPLACE-r1, 2026-10-31).
+            sent on a public or buyer-facing marketplace payload.
         first_party (bool | Unset): Always true: Zinn Digital® is merchant of record on every marketplace sale, so a
-            storefront shows no "by …" byline on any listing (owner, s1014 MKTPLACE-r1, 2026-10-31; supersedes the
-            2026-10-29 third-party carve-out).
+            storefront shows no "by …" byline on any listing (supersedes the 2026-10-29 third-party carve-out).
         domain_masked (str | Unset): `site****.com`. The real value is not in the table this reads.
         price_max_minor (int | Unset):
         rating_score (int | Unset):

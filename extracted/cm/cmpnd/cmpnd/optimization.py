@@ -83,10 +83,7 @@ _HTTP_TIMEOUT_SECONDS = 30.0
 _CONNECT_TIMEOUT_SECONDS = 5.0
 
 
-# The optimizers this platform runs. GEPA is the only one, so every run this module
-# drives is a GEPA search, and its metric passes ``dspy.GEPA``'s own check
-# (`_check_metric_arity`).
-_OPTIMIZERS: frozenset[str] = frozenset({"gepa"})
+_OPTIMIZERS: frozenset[str] = frozenset({"gepa", "reanchor", "side_questions"})
 
 # The optimizer names this platform used to accept and has retired. Their own set so
 # that a caller naming one gets an answer rather than a correction: the message says
@@ -222,14 +219,102 @@ def check_optimizer(optimizer: str) -> None:
     """
     if optimizer in _RETIRED_OPTIMIZERS:
         raise ValueError(
-            f"{optimizer!r} is retired; gepa is the only optimizer this platform runs. "
+            f"{optimizer!r} is retired. Choose one of {sorted(_OPTIMIZERS)}. "
             "Note that gepa needs a 5-arg feedback metric and a reflection_lm."
         )
     if optimizer not in _OPTIMIZERS:
         raise ValueError(f"unknown optimizer {optimizer!r}; choose one of {sorted(_OPTIMIZERS)}")
 
 
-# The budget forms the hosted optimizer accepts, and the only ones
+def _search_settings(
+    optimizer: str,
+    config: dict[str, Any],
+    *,
+    has_proposer: bool,
+    max_metric_calls: int | None,
+    auto: str | None,
+    max_proposals: int | None,
+    may_author_code: bool | None,
+    seed: int,
+) -> None:
+    if optimizer == "gepa":
+        _apply_budget(config, max_metric_calls=max_metric_calls, auto=auto, max_proposals=max_proposals)
+        _check_gepa_settings(config)
+        return
+
+    for key, value in (("max_metric_calls", max_metric_calls), ("auto", auto), ("may_author_code", may_author_code)):
+        if value is not None:
+            raise ValueError(f"{optimizer} does not support {key}")
+    if max_proposals is not None:
+        if "max_proposals" in config:
+            raise ValueError("max_proposals given both as an argument and in config")
+        config["max_proposals"] = max_proposals
+    allowed = {"lms"}
+    if optimizer == "side_questions":
+        allowed.update(
+            {
+                "max_proposals",
+                "reflection_minibatch_size",
+                "check_fraction",
+                "n_folds",
+                "max_questions",
+                "C",
+                "class_weight",
+                "reflection_model",
+                "reflection_sampling",
+                "reflection_credential",
+                "seed",
+            }
+        )
+    for key in config:
+        if key not in allowed:
+            raise ValueError(f"{optimizer} does not support {key}")
+    if optimizer == "reanchor":
+        if has_proposer or seed:
+            raise ValueError("reanchor does not use a proposer or a seed")
+        return
+
+    model = config.get("reflection_model")
+    if not isinstance(model, str) or not model.strip():
+        if not has_proposer:
+            raise ValueError("side_questions needs a proposer or reflection_lm")
+        if any(k in config for k in ("reflection_model", "reflection_sampling", "reflection_credential")):
+            raise ValueError("Give a reflection_model to use reflection settings")
+    config.setdefault("max_proposals", 3)
+    config.setdefault("reflection_minibatch_size", 60)
+    config.setdefault("n_folds", 5)
+    fraction = config.setdefault("check_fraction", 0.5)
+    if type(fraction) not in (int, float) or not 0 <= fraction < 1:
+        raise ValueError("check_fraction must be at least 0 and less than 1")
+    for key in ("max_proposals", "reflection_minibatch_size", "n_folds", "max_questions"):
+        if key == "max_questions" and config.get(key) is None:
+            continue
+        if type(config[key]) is not int or config[key] <= 0:
+            raise ValueError(f"{key} must be a positive integer")
+    penalty = config.get("C")
+    if penalty is not None and (type(penalty) not in (int, float) or not math.isfinite(penalty) or penalty <= 0):
+        raise ValueError("C must be a positive number")
+    weights = config.get("class_weight")
+    if weights is not None and weights != "balanced" and not isinstance(weights, dict):
+        raise ValueError("class_weight must be 'balanced' or a map from class indices to weights")
+    if isinstance(weights, dict):
+        for index, weight in weights.items():
+            if (
+                type(index) not in (int, str)
+                or not str(index).isascii()
+                or not str(index).isdecimal()
+                or type(weight) not in (int, float)
+                or not math.isfinite(weight)
+                or weight < 0
+            ):
+                raise ValueError("class_weight needs nonnegative class indices and weights")
+    if "seed" in config and seed:
+        raise ValueError("seed given both as an argument and in config")
+    if type(config.get("seed", seed)) is not int:
+        raise ValueError("seed must be an integer")
+
+
+# The budget forms the hosted GEPA optimizer accepts, and the only ones
 # (``optimizer/gepa/config.go``'s ``Config.Budget``). ``auto``'s values are GEPA's own.
 # ``max_proposals`` counts reflections that return a candidate, accepted or rejected.
 _BUDGET_KEYS = ("auto", "max_full_evals", "max_metric_calls", "max_proposals")
@@ -466,14 +551,17 @@ def _refuse_credential_on(lm: Any, model: str, subject: str) -> None:
 
 
 def _reflection_config(config: dict[str, Any], reflection_lm: Any) -> None:
-    """Merge a caller's reflection LM into ``config``, as the two keys the wire carries.
+    """Merge a caller's reflection LM into ``config``, as the keys the wire carries.
 
-    Two keys, because two layers want two different facts. ``reflection_model`` is the
-    target model name, which is all serve ever wanted from it — it establishes the run's
-    reflection credential from that string and mints a role-scoped grant against it.
-    Sampling goes beside it under ``reflection_sampling``, read only by the reflecting
-    tier, because serve has no business knowing what a reflection turn asks a provider
-    for.
+    Separate keys, because the layers want different facts. ``reflection_model`` is the
+    target model name — serve establishes the run's reflection credential from that
+    string and mints a role-scoped grant against it. Sampling goes beside it under
+    ``reflection_sampling``, read only by the optimizer, because serve has no
+    business knowing what a reflection turn asks a provider for. ``reflection_model_type``
+    is a ``model_type`` the LM states other than its DSPy's default
+    (:func:`cmpnd.lm_configuration.reflection_model_type`): the kernel builds the
+    reflection model's ``dspy.LM`` with it, and serve checks a ``chat`` one's credential
+    for Chat Completions.
 
     A bare string is still a model name with no sampling of its own, so the cheap path
     stays cheap — and it is the one way left to set sampling through ``config``, which is
@@ -492,7 +580,7 @@ def _reflection_config(config: dict[str, Any], reflection_lm: Any) -> None:
     """
     if reflection_lm is None:
         return
-    from .lm_configuration import CHAT_COMPLETIONS, HostedLM, lm_binding, refuse_stated_model_type
+    from .lm_configuration import CHAT_COMPLETIONS, HostedLM, lm_binding, reflection_model_type
 
     if isinstance(reflection_lm, HostedLM) and "reflection_credential" in config:
         if reflection_lm.credential_name is not None:
@@ -501,15 +589,16 @@ def _reflection_config(config: dict[str, Any], reflection_lm: Any) -> None:
                 "two answers to which credential reflection spends. Keep the one on the HostedLM."
             )
     inner = reflection_lm.lm if isinstance(reflection_lm, HostedLM) else reflection_lm
-    if not isinstance(inner, str) and "reflection_sampling" in config:
-        raise ValueError(
-            "reflection_sampling given in config alongside an LM for reflection_lm: the "
-            "LM carries its own sampling, so these are two answers to one question. Set "
-            "the sampling on the LM, or pass the model name as a string and keep the "
-            "config entry."
-        )
+    for key, what in (("reflection_sampling", "sampling"), ("reflection_model_type", "model_type")):
+        if not isinstance(inner, str) and key in config:
+            raise ValueError(
+                f"{key} given in config alongside an LM for reflection_lm: the "
+                f"LM carries its own {what}, so these are two answers to one question. Set "
+                f"the {what} on the LM, or pass the model name as a string and keep the "
+                "config entry."
+            )
     entry = lm_binding(reflection_lm, "reflection_lm", sampling_keys=SAMPLING_KEYS)
-    refuse_stated_model_type(reflection_lm, "reflection_lm")
+    model_type = reflection_model_type(reflection_lm)
     if entry["protocol"] != CHAT_COMPLETIONS:
         raise ValueError(
             f"reflection_lm is the chat model that proposes instructions, and {entry['model']!r} is a System One "
@@ -524,6 +613,8 @@ def _reflection_config(config: dict[str, Any], reflection_lm: Any) -> None:
         config["reflection_credential"] = entry["credential"]
     if "sampling" in entry:
         config["reflection_sampling"] = entry["sampling"]
+    if model_type is not None:
+        config["reflection_model_type"] = model_type
 
 
 # The one binding name the platform reserves: the program's own model, which every
@@ -686,7 +777,7 @@ def _lm_credentials_config(config: dict[str, Any], lm_credentials: Any) -> None:
         }
 
 
-def _check_metric_call(metric: Callable[..., Any], *, root: Path | None = None) -> None:
+def _check_metric_call(metric: Callable[..., Any], *, root: Path | None = None, optimizer: str = "gepa") -> None:
     """Check a gepa metric against the kernel's call, before any network call.
 
     The kernel calls a metric as ``dspy.GEPA`` does, with (gold, pred, trace, pred_name,
@@ -699,6 +790,15 @@ def _check_metric_call(metric: Callable[..., Any], *, root: Path | None = None) 
     is the directory the metric's file was staged under, and its path is shown relative
     to it.
     """
+    if optimizer != "gepa":
+        signature = inspect.signature(metric)
+        named = {"lms": None} if "lms" in signature.parameters else {}
+        try:
+            signature.bind(None, None, **named)
+        except TypeError:
+            pass  # The runtime also accepts GEPA feedback metrics.
+        else:
+            return
     try:
         _check_metric_arity(metric)
     except TypeError as refused:
@@ -830,7 +930,7 @@ def instruction_proposer_settings(proposer: object) -> dict[str, Any] | None:
     return settings
 
 
-def _check_proposer(proposer: object) -> None:
+def _check_proposer(proposer: object, *, optimizer: str = "gepa") -> None:
     """Refuse a proposer the sandbox could not call, plus one the package cannot name.
 
     A DSPy ``InstructionProposer`` instance travels as its settings, so its only check is
@@ -842,6 +942,8 @@ def _check_proposer(proposer: object) -> None:
     and a lambda bound to `proposer` is a proposer like any other.
     """
     if instruction_proposer_settings(proposer) is not None:
+        if optimizer != "gepa":
+            raise ValueError(f"{optimizer} does not support GEPA's InstructionProposer")
         return
     if not callable(proposer):
         raise ValueError(f"proposer must be a callable, and this one is a {type(proposer).__name__}")
@@ -856,10 +958,10 @@ def _check_proposer(proposer: object) -> None:
             f"its entrypoint by name and {name or type(proposer).__name__!r} is not one, so a "
             "lambda cannot be run in the sandbox even though its text can be recovered"
         )
-    _check_proposer_call(proposer)
+    _check_proposer_call(proposer, optimizer=optimizer)
 
 
-def _check_proposer_call(proposer: object) -> None:
+def _check_proposer_call(proposer: object, *, optimizer: str = "gepa") -> None:
     """Refuse, before any network call, a proposer the sandbox could not call.
 
     A proposer runs in a fresh kernel from its own recovered source, and it is called with
@@ -887,6 +989,16 @@ def _check_proposer_call(proposer: object) -> None:
             "proposer must be an introspectable callable; could not read the signature of "
             f"{getattr(proposer, '__name__', proposer)!r}"
         ) from None
+    if optimizer == "side_questions":
+        named = {"lms": None} if "lms" in signature.parameters else {}
+        try:
+            signature.bind(None, None, None, None, None, task_context="", **named)
+        except TypeError as exc:
+            raise ValueError(
+                "side_questions calls proposer(original, current, weights, examples, max_questions, "
+                f"task_context=...) and passes lms by name if declared. Check the signature. {exc}"
+            ) from exc
+        return
     parameters = list(signature.parameters.values())
     absorbs_positionally = any(p.kind == p.VAR_POSITIONAL for p in parameters)
     positional = [p for p in parameters if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
@@ -1077,7 +1189,7 @@ def optimize_deployment(
     cfg: configuration.Config,
     optimizer: str,
     trainset: list[Any],
-    valset: list[Any],
+    valset: list[Any] | None = None,
     metric: Callable[..., Any],
     input_fields: list[str] | None = None,
     proposer: Callable[..., Any] | None = None,
@@ -1107,16 +1219,28 @@ def optimize_deployment(
     check_optimizer(optimizer)
     run_labels = _run_labels(labels)
     credential_name = credentials.name_of(credential, "cmpnd.Client.optimize_deployment(provider=)")
-    _check_metric_call(metric)
+    _check_metric_call(metric, optimizer=optimizer)
+    if optimizer == "gepa" and valset is None:
+        raise ValueError("gepa needs a valset")
+    if optimizer != "gepa" and not trainset:
+        raise ValueError(f"{optimizer} needs a non-empty trainset")
     if proposer is not None:
-        _check_proposer(proposer)
+        _check_proposer(proposer, optimizer=optimizer)
     config = dict(config or {})
     _reflection_config(config, reflection_lm)
     _lms_config(config, lms)
-    _apply_budget(config, max_metric_calls=max_metric_calls, auto=auto, max_proposals=max_proposals)
-    _check_gepa_settings(config)
+    _search_settings(
+        optimizer,
+        config,
+        has_proposer=proposer is not None,
+        max_metric_calls=max_metric_calls,
+        auto=auto,
+        max_proposals=max_proposals,
+        may_author_code=may_author_code,
+        seed=seed,
+    )
     train_rows = _split_rows(trainset, "trainset", input_fields)
-    val_rows = _split_rows(valset, "valset", input_fields)
+    val_rows = _split_rows(valset or [], "valset", input_fields)
 
     program_id = deployment.declared_program_id(None, cfg)
 
@@ -1188,7 +1312,10 @@ def _run_optimization(
     """
     headers = {"X-API-Key": cfg.api_key, "Content-Type": "application/json"}
     run_config = dict(config)
-    run_config["seed"] = seed
+    if optimizer == "gepa":
+        run_config["seed"] = seed
+    elif optimizer == "side_questions":
+        run_config.setdefault("seed", seed)
 
     with _http.new_client(timeout=_HTTP_TIMEOUT_SECONDS) as client:
         initiated = _initiate_step(
@@ -1640,8 +1767,16 @@ def optimize_authored(
     _reflection_config(config, reflection_lm)
     _lms_config(config, lms)
     _lm_credentials_config(config, lm_credentials)
-    _apply_budget(config, max_metric_calls=max_metric_calls, auto=auto, max_proposals=max_proposals)
-    _check_gepa_settings(config)
+    _search_settings(
+        optimizer,
+        config,
+        has_proposer=prepared.facts.proposer_entrypoint is not None,
+        max_metric_calls=max_metric_calls,
+        auto=auto,
+        max_proposals=max_proposals,
+        may_author_code=may_author_code,
+        seed=seed,
+    )
 
     if prepared.program_bundle is None and deployment_id is not None and program_name is not None:
         raise ValueError(

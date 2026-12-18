@@ -38,7 +38,10 @@ class TestCreateModelLinkTaskJobSpec(unittest.TestCase):
                 job_type = 'link_model_task',
                 task_id = '',
                 connector_id = '',
-                onboarding_identifier = ''
+                onboarding_identifier = '',
+                trace_source = arthur_client.api_bindings.models.trace_source.TraceSource(
+                    connector_id = '', 
+                    provider_project = '', )
             )
         else:
             return CreateModelLinkTaskJobSpec(

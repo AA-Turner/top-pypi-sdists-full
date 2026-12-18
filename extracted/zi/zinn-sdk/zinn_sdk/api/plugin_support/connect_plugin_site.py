@@ -81,11 +81,10 @@ def sync_detailed(
      Called server-side by a Zinn® WordPress plugin (Tranzly, Page Builder Sandwich) after the site owner
     agreed on the plugin's consent screen (WordPress.org Guideline 7). Creates — or reuses — a **support
     contact** for the e-mail address and returns a scoped, revocable connection token **once**. ADR
-    0035; contract `docs/plugins-overhaul/x1-x7-contract.md` §2.1.
+    0035; contract
 
     ⛔ **A contact is never an organization.** Nothing here creates an org, a user or a membership; a
-    contact whose address matches a platform user is linked for staff to see and nothing more (owner,
-    D33).
+    contact whose address matches a platform user is linked for staff to see and nothing more.
 
     ⛔ The engine stores only `sha256(token)`. The token's scopes are `support.tickets` and
     `support.diagnostics` and nothing else — no scope administers or logs into the site.
@@ -126,11 +125,10 @@ def sync(
      Called server-side by a Zinn® WordPress plugin (Tranzly, Page Builder Sandwich) after the site owner
     agreed on the plugin's consent screen (WordPress.org Guideline 7). Creates — or reuses — a **support
     contact** for the e-mail address and returns a scoped, revocable connection token **once**. ADR
-    0035; contract `docs/plugins-overhaul/x1-x7-contract.md` §2.1.
+    0035; contract
 
     ⛔ **A contact is never an organization.** Nothing here creates an org, a user or a membership; a
-    contact whose address matches a platform user is linked for staff to see and nothing more (owner,
-    D33).
+    contact whose address matches a platform user is linked for staff to see and nothing more.
 
     ⛔ The engine stores only `sha256(token)`. The token's scopes are `support.tickets` and
     `support.diagnostics` and nothing else — no scope administers or logs into the site.
@@ -166,11 +164,10 @@ async def asyncio_detailed(
      Called server-side by a Zinn® WordPress plugin (Tranzly, Page Builder Sandwich) after the site owner
     agreed on the plugin's consent screen (WordPress.org Guideline 7). Creates — or reuses — a **support
     contact** for the e-mail address and returns a scoped, revocable connection token **once**. ADR
-    0035; contract `docs/plugins-overhaul/x1-x7-contract.md` §2.1.
+    0035; contract
 
     ⛔ **A contact is never an organization.** Nothing here creates an org, a user or a membership; a
-    contact whose address matches a platform user is linked for staff to see and nothing more (owner,
-    D33).
+    contact whose address matches a platform user is linked for staff to see and nothing more.
 
     ⛔ The engine stores only `sha256(token)`. The token's scopes are `support.tickets` and
     `support.diagnostics` and nothing else — no scope administers or logs into the site.
@@ -209,11 +206,10 @@ async def asyncio(
      Called server-side by a Zinn® WordPress plugin (Tranzly, Page Builder Sandwich) after the site owner
     agreed on the plugin's consent screen (WordPress.org Guideline 7). Creates — or reuses — a **support
     contact** for the e-mail address and returns a scoped, revocable connection token **once**. ADR
-    0035; contract `docs/plugins-overhaul/x1-x7-contract.md` §2.1.
+    0035; contract
 
     ⛔ **A contact is never an organization.** Nothing here creates an org, a user or a membership; a
-    contact whose address matches a platform user is linked for staff to see and nothing more (owner,
-    D33).
+    contact whose address matches a platform user is linked for staff to see and nothing more.
 
     ⛔ The engine stores only `sha256(token)`. The token's scopes are `support.tickets` and
     `support.diagnostics` and nothing else — no scope administers or logs into the site.

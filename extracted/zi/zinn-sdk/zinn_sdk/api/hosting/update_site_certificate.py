@@ -88,19 +88,19 @@ def sync_detailed(
 ) -> Response[Error | SiteCertificateStatus]:
     """Change the site's "Always use HTTPS" (HSTS) switch.
 
-     P4-018, owner answer A074. Saves the switch and starts the write to the site's server; the header is
-    only sent while the site's own certificate is in date, so turning it on for a site whose HTTPS is
-    not working yet sends nothing until it is. Needs `sites.panel_access`. Audit-logged. P6e-014: also
-    takes the policy the header sends (`max-age`, `includeSubDomains`, `preload`), and the same write
-    carries the switch and policy to a CDN edge that writes its own header, on a zone the site owns.
+     Saves the switch and starts the write to the site's server; the header is only sent while the site's
+    own certificate is in date, so turning it on for a site whose HTTPS is not working yet sends nothing
+    until it is. Needs `sites.panel_access`. Audit-logged.: also takes the policy the header sends
+    (`max-age`, `includeSubDomains`, `preload`), and the same write carries the switch and policy to a
+    CDN edge that writes its own header, on a zone the site owns.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCertificateUpdate): The settings a customer may change on the certificate card:
-            the HSTS switch (P4-018) and the policy it sends (P6e-014). An omitted policy field keeps
-            the current value. A `max-age` outside the offered choices, or `preload` without
-            `includeSubDomains` and a year, is refused with 422.
+            the HSTS switch and the policy it sends. An omitted policy field keeps the current value.
+            A `max-age` outside the offered choices, or `preload` without `includeSubDomains` and a
+            year, is refused with 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -130,19 +130,19 @@ def sync(
 ) -> Error | SiteCertificateStatus | None:
     """Change the site's "Always use HTTPS" (HSTS) switch.
 
-     P4-018, owner answer A074. Saves the switch and starts the write to the site's server; the header is
-    only sent while the site's own certificate is in date, so turning it on for a site whose HTTPS is
-    not working yet sends nothing until it is. Needs `sites.panel_access`. Audit-logged. P6e-014: also
-    takes the policy the header sends (`max-age`, `includeSubDomains`, `preload`), and the same write
-    carries the switch and policy to a CDN edge that writes its own header, on a zone the site owns.
+     Saves the switch and starts the write to the site's server; the header is only sent while the site's
+    own certificate is in date, so turning it on for a site whose HTTPS is not working yet sends nothing
+    until it is. Needs `sites.panel_access`. Audit-logged.: also takes the policy the header sends
+    (`max-age`, `includeSubDomains`, `preload`), and the same write carries the switch and policy to a
+    CDN edge that writes its own header, on a zone the site owns.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCertificateUpdate): The settings a customer may change on the certificate card:
-            the HSTS switch (P4-018) and the policy it sends (P6e-014). An omitted policy field keeps
-            the current value. A `max-age` outside the offered choices, or `preload` without
-            `includeSubDomains` and a year, is refused with 422.
+            the HSTS switch and the policy it sends. An omitted policy field keeps the current value.
+            A `max-age` outside the offered choices, or `preload` without `includeSubDomains` and a
+            year, is refused with 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -167,19 +167,19 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteCertificateStatus]:
     """Change the site's "Always use HTTPS" (HSTS) switch.
 
-     P4-018, owner answer A074. Saves the switch and starts the write to the site's server; the header is
-    only sent while the site's own certificate is in date, so turning it on for a site whose HTTPS is
-    not working yet sends nothing until it is. Needs `sites.panel_access`. Audit-logged. P6e-014: also
-    takes the policy the header sends (`max-age`, `includeSubDomains`, `preload`), and the same write
-    carries the switch and policy to a CDN edge that writes its own header, on a zone the site owns.
+     Saves the switch and starts the write to the site's server; the header is only sent while the site's
+    own certificate is in date, so turning it on for a site whose HTTPS is not working yet sends nothing
+    until it is. Needs `sites.panel_access`. Audit-logged.: also takes the policy the header sends
+    (`max-age`, `includeSubDomains`, `preload`), and the same write carries the switch and policy to a
+    CDN edge that writes its own header, on a zone the site owns.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCertificateUpdate): The settings a customer may change on the certificate card:
-            the HSTS switch (P4-018) and the policy it sends (P6e-014). An omitted policy field keeps
-            the current value. A `max-age` outside the offered choices, or `preload` without
-            `includeSubDomains` and a year, is refused with 422.
+            the HSTS switch and the policy it sends. An omitted policy field keeps the current value.
+            A `max-age` outside the offered choices, or `preload` without `includeSubDomains` and a
+            year, is refused with 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -207,19 +207,19 @@ async def asyncio(
 ) -> Error | SiteCertificateStatus | None:
     """Change the site's "Always use HTTPS" (HSTS) switch.
 
-     P4-018, owner answer A074. Saves the switch and starts the write to the site's server; the header is
-    only sent while the site's own certificate is in date, so turning it on for a site whose HTTPS is
-    not working yet sends nothing until it is. Needs `sites.panel_access`. Audit-logged. P6e-014: also
-    takes the policy the header sends (`max-age`, `includeSubDomains`, `preload`), and the same write
-    carries the switch and policy to a CDN edge that writes its own header, on a zone the site owns.
+     Saves the switch and starts the write to the site's server; the header is only sent while the site's
+    own certificate is in date, so turning it on for a site whose HTTPS is not working yet sends nothing
+    until it is. Needs `sites.panel_access`. Audit-logged.: also takes the policy the header sends
+    (`max-age`, `includeSubDomains`, `preload`), and the same write carries the switch and policy to a
+    CDN edge that writes its own header, on a zone the site owns.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCertificateUpdate): The settings a customer may change on the certificate card:
-            the HSTS switch (P4-018) and the policy it sends (P6e-014). An omitted policy field keeps
-            the current value. A `max-age` outside the offered choices, or `preload` without
-            `includeSubDomains` and a year, is refused with 422.
+            the HSTS switch and the policy it sends. An omitted policy field keeps the current value.
+            A `max-age` outside the offered choices, or `preload` without `includeSubDomains` and a
+            year, is refused with 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

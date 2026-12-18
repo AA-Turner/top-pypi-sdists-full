@@ -21,6 +21,7 @@ from .continuous_conversation import ContinuousConversation
 from .scheduled_messages import ScheduledMessages
 from .seguimiento import Seguimiento
 from .motivo_en_chat import MotivoEnChat
+from .prueba_del_flujo import PruebaDelFlujo
 from .seguimiento_estado import EstadoDelSeguimiento
 from ..company.assets.ai_agents_v2.chatty_ai_agent_in_chat import ChattyAiAgentInChatStatus
 from ..messages.chatty_messages.base.message_draft import MessageDraft
@@ -101,6 +102,7 @@ class Chat(CompanyAssetModel):
     ultimo_seguimiento_at: Optional[datetime] = Field(default=None, frozen=True, description="FROZEN A PROPOSITO. `at` del ultimo seguimiento no anulado, o None. Es una FECHA y no un booleano para que «sin seguimiento hace N dias» lo evalue el reloj en la query.")
     motivo: Optional[MotivoEnChat] = Field(default=None, frozen=True, description="FROZEN A PROPOSITO, por lo mismo que proximo_recordatorio_at: lo escribe SOLO el $set de api-chatty (camino de atencion de la entrada), nunca un save del chat. El motivo de consulta aplicado en la ultima entrada del chat (chat nuevo, vuelta despues de dias_para_reclasificar, o un mensaje que entro por una fuente), cuando y como se decidio. None = el chat nunca paso por el flujo de atencion. Ver models/chat/motivo_en_chat.py.")
     seguimiento_estado: Optional[EstadoDelSeguimiento] = Field(default=None, frozen=True, description="FROZEN A PROPOSITO, por lo mismo que motivo: lo escribe SOLO el $set de api-chatty (al arrancar los seguimientos, al terminar sin respuesta y al entrar un mensaje del cliente), nunca un save del chat. activa / en_seguimiento / sin_respuesta, desde cuando, y al caer la etapa del funnel. None = nunca paso por los seguimientos del flujo: se lee como activa. Ver models/chat/seguimiento_estado.py.")
+    prueba_del_flujo: Optional[PruebaDelFlujo] = Field(default=None, frozen=True, description="FROZEN A PROPOSITO, por lo mismo que motivo: lo escribe SOLO api-chatty (al crear el chat de prueba o al conectar un celular con un código), nunca un save del chat. Con la marca, el chat corre el borrador del flujo de esa cuenta. None = chat de un cliente. Ver models/chat/prueba_del_flujo.py.")
 
     _messages: Optional[List[ChattyMessage]] = PrivateAttr(default=None)
     _pending_messages: List[ChattyMessage] = PrivateAttr(default_factory=list)
@@ -123,7 +125,7 @@ class Chat(CompanyAssetModel):
     WRITER_OWNED_FIELDS: ClassVar[Tuple[str, ...]] = SUMMARY_FIELDS + (
         "client", "client_id", "flow_ids",
         "proximo_recordatorio_at", "seguimientos_total", "seguimientos_consecutivos", "ultimo_seguimiento_at", "motivo",
-        "seguimiento_estado",
+        "seguimiento_estado", "prueba_del_flujo",
     )
 
     _ASSIGNED_ARRAYS: ClassVar[Tuple[str, ...]] = ("products", "tags", "sales", "contact_points")
@@ -532,6 +534,9 @@ class Chat(CompanyAssetModel):
                 dump.pop("seguimiento_estado", None)
             else:
                 dump["seguimiento_estado"] = self.seguimiento_estado.model_dump()
+            # La marca de prueba: un None no se escribe.
+            if self.prueba_del_flujo is None:
+                dump.pop("prueba_del_flujo", None)
             dump["client"] = self.client.to_document()
             # Never write a null account: a full save must not erase what the migration set.
             for name in ("account_id", "bsuid", "legacy_duplicate_key"):

@@ -9,12 +9,16 @@ under async writes (a failure means the journal is broken) and posts directly un
 
 from __future__ import annotations
 
+import collections
+import errno
 import logging
 import os
 import socket
+import stat
 import tempfile
 import threading
 import time
+import weakref
 
 from probe.sdk.hardware.grid import HwPoint, WindowAggregator
 
@@ -54,6 +58,194 @@ def elect_leader(run_id: str, env=None, lock_dir: str | None = None) -> bool:
     return True
 
 
+class CollectorLock:
+    """This process's hold on its machine's one collector for a run; `release` lets another process take it."""
+
+    def __init__(self, fd: int | None = None) -> None:
+        self._fd = fd
+        self._held = threading.Lock()
+        if fd is not None:
+            _HELD_LOCKS.add(self)
+
+    def release(self) -> None:
+        with self._held:
+            fd, self._fd = self._fd, None
+        if fd is None:
+            return
+        _HELD_LOCKS.discard(self)
+        try:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_UN)  # unlocks every copy of the fd too (a forked worker's)
+        except (ImportError, OSError):
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+    def __del__(self) -> None:
+        try:
+            self.release()  # dropped unreleased: no fd leaks into later forks
+        except Exception:  # noqa: BLE001 — interpreter shutdown may have torn down os/fcntl
+            pass
+
+    def _drop_in_child(self) -> None:
+        """In a forked child: close its copy of the fd; the parent keeps the lock."""
+        fd, self._fd = self._fd, None
+        self._held = threading.Lock()  # the parent's may have been held at fork
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+#: The locks this process holds, so a fork (DataLoader workers, multiprocessing) leaves none in the child.
+_HELD_LOCKS: "weakref.WeakSet[CollectorLock]" = weakref.WeakSet()
+
+
+#: Lock file paths being opened, not yet registered (a count each: two threads may open one): a fork in that gap
+#: closes the child's copy by path. Linux only (/proc); elsewhere that microsecond gap stays open.
+_OPENING: collections.Counter[str] = collections.Counter()
+
+
+def _drop_locks_in_child() -> None:
+    for lock in list(_HELD_LOCKS):
+        lock._drop_in_child()
+    _HELD_LOCKS.clear()
+    if _OPENING:
+        _close_fds_on(set(_OPENING))
+        _OPENING.clear()
+
+
+def _close_fds_on(paths: set[str]) -> None:
+    """Close this process's fds on these files (resolved paths), via /proc."""
+    try:
+        fds = os.listdir("/proc/self/fd")
+    except OSError:
+        return
+    for fd in fds:
+        try:
+            if os.readlink(f"/proc/self/fd/{fd}") in paths:
+                os.close(int(fd))
+        except (OSError, ValueError):
+            pass
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_drop_locks_in_child)
+
+
+def take_collector_lock(run_id: str, env=None, lock_dir: str | None = None) -> CollectorLock | None:
+    """One collector per run per machine, held while it collects. A non-zero local rank never collects; local
+    rank 0 and rank-less processes race for an flock on the per-(run, host) file, so a launcher already collecting
+    on this host keeps it and many joining ranks start one. The kernel drops the flock when its holder exits: a
+    gone leader (a hand-off launcher, a crashed attempt) never leaves the machine dark. None: another process
+    collects. No flock (Windows): `elect_leader`, whose file outlives its holder."""
+    env = os.environ if env is None else env
+    for var in _RANK_VARS:  # the first one set is the innermost launcher's (torchrun under Slurm), as elect_leader
+        if var in env:
+            if str(env[var]).strip() != "0":
+                return None
+            break
+    try:
+        import fcntl
+    except ImportError:
+        return CollectorLock() if elect_leader(run_id, env={}, lock_dir=lock_dir) else None
+    lock_dir = lock_dir or tempfile.gettempdir()
+    path = os.path.join(lock_dir, f"probe-hw-{run_id}-{socket.gethostname()}.lock")
+    pending = os.path.realpath(path)
+    _OPENING[pending] += 1  # never a lock held across I/O: a hung mount must not stall the job's forks
+    try:
+        fd = _open_lock_file(path)
+        if fd is None:
+            return None  # a lock file this user cannot open: another user's collector holds this machine
+        if fd < 0:
+            return CollectorLock()  # unwritable lock dir: better one collector than none
+        lock = CollectorLock(fd)  # registered: from here a fork drops it in the child
+    finally:
+        _OPENING[pending] -= 1
+        if _OPENING[pending] <= 0:
+            del _OPENING[pending]
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.release()
+        return None
+    except OSError as error:
+        lock.release()
+        if error.errno == errno.EBADF:
+            return None  # another user's file, opened read-only, on an NFS that needs write to lock it
+        return CollectorLock()  # no flock on this filesystem (NFS without lockd, Lustre noflock): one, not none
+    except BaseException:
+        lock.release()
+        raise
+    if _is_held_by_older_sdk(fd):
+        lock.release()
+        return None
+    return lock
+
+
+def _open_lock_file(path: str) -> int | None:
+    """The lock file's fd; -1: collect without a lock (unwritable dir); None: something else is in the way (another
+    user's file, a planted link or FIFO). Never follows a link, never blocks, never writes. Read-write, as NFS's
+    emulated flock needs; read-only when another user's launcher made the file."""
+    flags = os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | flags, 0o644)
+    except PermissionError:
+        try:
+            fd = os.open(path, os.O_RDONLY | flags)
+        except FileNotFoundError:
+            return -1  # an unwritable lock dir with no lock in it
+        except OSError:
+            return None
+    except OSError as error:
+        # A link (O_NOFOLLOW), a directory or a socket at the path is in the way; anything else, no lock to take.
+        return None if error.errno in (errno.ELOOP, errno.EISDIR, errno.ENXIO) else -1
+    try:
+        is_file = stat.S_ISREG(os.fstat(fd).st_mode)
+    except OSError:
+        is_file = False
+    if not is_file:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _is_held_by_older_sdk(fd: int) -> bool:
+    """`elect_leader`'s file (an SDK before the flock) holds its leader's pid: a live one still collects. A pid
+    that started after the file was written is another process reusing it, not that leader."""
+    try:
+        text = os.read(fd, 32).decode().strip()
+        pid = int(text) if text.isdigit() and len(text) <= 10 else 0
+        if pid <= 0 or pid == os.getpid():
+            return False
+        if _has_started_after(pid, os.fstat(fd).st_mtime):
+            return False
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # alive, another user's
+    except (OSError, ValueError, OverflowError):
+        return False
+    return True
+
+
+def _has_started_after(pid: int, when: float) -> bool:
+    """Whether `pid` started after `when` (epoch seconds), from /proc; False when it cannot tell (not Linux)."""
+    try:
+        with open(f"/proc/{pid}/stat") as handle:
+            ticks = int(handle.read().rsplit(")", 1)[1].split()[19])  # field 22: start time since boot
+        with open("/proc/stat") as handle:
+            boot = next(int(line.split()[1]) for line in handle if line.startswith("btime "))
+        return boot + ticks / os.sysconf("SC_CLK_TCK") > when + 1.0
+    except (OSError, ValueError, IndexError, StopIteration):
+        return False
+
+
 class HwMonitor:
     def __init__(
         self,
@@ -68,6 +260,7 @@ class HwMonitor:
         buffer_max_points: int = 10_000,
         on_start=None,
         on_start_wait: float = 0.5,
+        on_stop=None,
     ) -> None:
         self._sources = list(sources)
         self._emit = emit
@@ -76,6 +269,8 @@ class HwMonitor:
         # drains and a slow API never holds it.
         self._on_start = on_start
         self._on_start_wait = on_start_wait
+        #: Called once the collector thread ends (its machine's lock goes with it).
+        self._on_stop = on_stop
         self._hook_thread: threading.Thread | None = None
         self._identity = dict(identity or {})  # captured ONCE: contextvars never reach this daemon thread.
         self._clock = clock
@@ -204,16 +399,23 @@ class HwMonitor:
             logger.debug("hw: start hook failed", exc_info=True)
 
     def _loop(self) -> None:
-        while not self._stop.wait(self._interval):
-            try:
-                self.tick()
-            except Exception:  # noqa: BLE001 — the loop must survive anything
-                logger.debug("hw: tick failed", exc_info=True)
-        if self._final:
-            try:
-                self._last_pass()
-            except Exception:  # noqa: BLE001
-                logger.debug("hw: last pass failed", exc_info=True)
+        try:
+            while not self._stop.wait(self._interval):
+                try:
+                    self.tick()
+                except Exception:  # noqa: BLE001 — the loop must survive anything
+                    logger.debug("hw: tick failed", exc_info=True)
+            if self._final:
+                try:
+                    self._last_pass()
+                except Exception:  # noqa: BLE001
+                    logger.debug("hw: last pass failed", exc_info=True)
+        finally:
+            if self._on_stop is not None:  # even when the thread dies (a bad interval): the machine's lock goes
+                try:
+                    self._on_stop()
+                except Exception:  # noqa: BLE001
+                    logger.debug("hw: stop hook failed", exc_info=True)
 
     def _last_pass(self) -> None:
         """At run close, on the collector thread: one more sample, then every window, the open one

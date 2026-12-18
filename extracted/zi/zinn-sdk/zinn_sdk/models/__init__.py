@@ -1172,6 +1172,8 @@ from .agency_board_card_detail import AgencyBoardCardDetail
 from .agency_board_card_labels import AgencyBoardCardLabels
 from .agency_board_card_move import AgencyBoardCardMove
 from .agency_board_card_page import AgencyBoardCardPage
+from .agency_board_card_search_hit import AgencyBoardCardSearchHit
+from .agency_board_card_search_page import AgencyBoardCardSearchPage
 from .agency_board_card_update import AgencyBoardCardUpdate
 from .agency_board_card_update_cover_colour import AgencyBoardCardUpdateCoverColour
 from .agency_board_checklist_item import AgencyBoardChecklistItem
@@ -1543,6 +1545,9 @@ from .backlink_link_page import BacklinkLinkPage
 from .backup_download_grant import BackupDownloadGrant
 from .backup_download_preparing import BackupDownloadPreparing
 from .backup_download_preparing_status import BackupDownloadPreparingStatus
+from .backup_fleet_page import BackupFleetPage
+from .backup_fleet_row import BackupFleetRow
+from .backup_fleet_row_state import BackupFleetRowState
 from .backup_status import BackupStatus
 from .backup_trigger import BackupTrigger
 from .begin_email_marketing_cold_mailbox_o_auth_mode import BeginEmailMarketingColdMailboxOAuthMode
@@ -1950,6 +1955,8 @@ from .chat_conversation import ChatConversation
 from .chat_conversation_detail import ChatConversationDetail
 from .chat_conversation_state import ChatConversationState
 from .chat_conversation_with_messages import ChatConversationWithMessages
+from .chat_file import ChatFile
+from .chat_file_state import ChatFileState
 from .chat_inbox import ChatInbox
 from .chat_message import ChatMessage
 from .chat_message_author import ChatMessageAuthor
@@ -2695,6 +2702,7 @@ from .delete_ads_account_paused_ads_response_202 import DeleteAdsAccountPausedAd
 from .delete_ads_crm_source_vendor import DeleteAdsCrmSourceVendor
 from .delete_ads_site_tag_first_party_response_200 import DeleteAdsSiteTagFirstPartyResponse200
 from .delete_ads_tracking_hub_key_kind import DeleteAdsTrackingHubKeyKind
+from .delete_agency_board_body import DeleteAgencyBoardBody
 from .delete_brand_logo_purpose import DeleteBrandLogoPurpose
 from .delete_campaign_response_200 import DeleteCampaignResponse200
 from .delete_domain_glue_response_200 import DeleteDomainGlueResponse200
@@ -3596,6 +3604,8 @@ from .get_site_word_press_search_replace_response_200_last_type_0 import (
 from .get_site_word_press_search_replace_response_200_last_type_0_outcome import (
     GetSiteWordPressSearchReplaceResponse200LastType0Outcome,
 )
+from .get_social_advocacy_leaderboard_response_200 import GetSocialAdvocacyLeaderboardResponse200
+from .get_social_advocacy_leaderboard_response_200_items_item import GetSocialAdvocacyLeaderboardResponse200ItemsItem
 from .get_store_campaigns_plan_response_200 import GetStoreCampaignsPlanResponse200
 from .get_store_campaigns_plan_response_200_pro import GetStoreCampaignsPlanResponse200Pro
 from .get_store_campaigns_plan_response_200_trial_days import GetStoreCampaignsPlanResponse200TrialDays
@@ -3990,6 +4000,7 @@ from .list_ai_image_models_provider import ListAiImageModelsProvider
 from .list_ai_models_modality import ListAiModelsModality
 from .list_ai_models_status import ListAiModelsStatus
 from .list_ai_moves_response_200 import ListAiMovesResponse200
+from .list_backup_fleet_state import ListBackupFleetState
 from .list_bulk_jobs_response_200 import ListBulkJobsResponse200
 from .list_cache_fleet_response_200 import ListCacheFleetResponse200
 from .list_campaign_segments_response_200 import ListCampaignSegmentsResponse200
@@ -4129,6 +4140,7 @@ from .list_reseller_support_tickets_status import ListResellerSupportTicketsStat
 from .list_seo_autopilot_access_response_200 import ListSeoAutopilotAccessResponse200
 from .list_seo_checklist_response_200 import ListSeoChecklistResponse200
 from .list_seo_connections_status import ListSeoConnectionsStatus
+from .list_seo_directory_packs_response_200 import ListSeoDirectoryPacksResponse200
 from .list_seo_loyalty_bonus_response_200 import ListSeoLoyaltyBonusResponse200
 from .list_seo_sitemaps_response_200 import ListSeoSitemapsResponse200
 from .list_server_collaborators_response_200 import ListServerCollaboratorsResponse200
@@ -4166,11 +4178,14 @@ from .list_site_word_press_network_sites_response_200 import ListSiteWordPressNe
 from .list_site_word_press_network_sites_response_200_data_item import ListSiteWordPressNetworkSitesResponse200DataItem
 from .list_sites_ordering import ListSitesOrdering
 from .list_sms_marketing_campaigns_channel import ListSmsMarketingCampaignsChannel
+from .list_social_advocacy_posts_response_200 import ListSocialAdvocacyPostsResponse200
 from .list_social_approval_links_response_200 import ListSocialApprovalLinksResponse200
 from .list_social_approvals_response_200 import ListSocialApprovalsResponse200
 from .list_social_competitors_response_200 import ListSocialCompetitorsResponse200
 from .list_social_inbox_rules_response_200 import ListSocialInboxRulesResponse200
 from .list_social_inbox_status import ListSocialInboxStatus
+from .list_social_listening_hits_response_200 import ListSocialListeningHitsResponse200
+from .list_social_listening_queries_response_200 import ListSocialListeningQueriesResponse200
 from .list_social_reports_response_200 import ListSocialReportsResponse200
 from .list_social_saved_replies_response_200 import ListSocialSavedRepliesResponse200
 from .list_storage_buckets_response_200 import ListStorageBucketsResponse200
@@ -4839,6 +4854,9 @@ from .order_status import OrderStatus
 from .order_term import OrderTerm
 from .order_term_interval import OrderTermInterval
 from .order_top_up_offer_type_0 import OrderTopUpOfferType0
+from .org_company_sign_on import OrgCompanySignOn
+from .org_company_sign_on_offer_type_0 import OrgCompanySignOnOfferType0
+from .org_company_sign_on_source import OrgCompanySignOnSource
 from .org_domain_claim import OrgDomainClaim
 from .org_domain_claim_check import OrgDomainClaimCheck
 from .org_domain_claim_check_result import OrgDomainClaimCheckResult
@@ -5638,6 +5656,16 @@ from .read_batch_response_200 import ReadBatchResponse200
 from .read_batch_response_200_results_item import ReadBatchResponse200ResultsItem
 from .read_batch_response_200_results_item_headers import ReadBatchResponse200ResultsItemHeaders
 from .read_email_marketing_brand_kit_body import ReadEmailMarketingBrandKitBody
+from .read_social_listening_sentiment_response_200 import ReadSocialListeningSentimentResponse200
+from .read_social_listening_sentiment_response_200_sentiment_type_1 import (
+    ReadSocialListeningSentimentResponse200SentimentType1,
+)
+from .read_social_listening_sentiment_response_200_sentiment_type_2_type_1 import (
+    ReadSocialListeningSentimentResponse200SentimentType2Type1,
+)
+from .read_social_listening_sentiment_response_200_sentiment_type_3_type_1 import (
+    ReadSocialListeningSentimentResponse200SentimentType3Type1,
+)
 from .read_visibility_serp_history_body import ReadVisibilitySerpHistoryBody
 from .readiness import Readiness
 from .readiness_database import ReadinessDatabase
@@ -5780,6 +5808,7 @@ from .reply_seo_business_review_body import ReplySeoBusinessReviewBody
 from .reply_seo_business_review_response_200 import ReplySeoBusinessReviewResponse200
 from .reply_social_inbox_item_body import ReplySocialInboxItemBody
 from .reply_store_support_ticket_body import ReplyStoreSupportTicketBody
+from .reply_to_chat_conversation_files_body import ReplyToChatConversationFilesBody
 from .repo_branch import RepoBranch
 from .report_connected_server_body import ReportConnectedServerBody
 from .report_connected_server_response_200 import ReportConnectedServerResponse200
@@ -6086,6 +6115,7 @@ from .send_connector_diagnostics_response_200 import SendConnectorDiagnosticsRes
 from .send_connector_diagnostics_response_413 import SendConnectorDiagnosticsResponse413
 from .send_email_marketing_message_body import SendEmailMarketingMessageBody
 from .send_email_marketing_message_body_channel import SendEmailMarketingMessageBodyChannel
+from .send_public_chat_attachment_body import SendPublicChatAttachmentBody
 from .send_social_report_response_202 import SendSocialReportResponse202
 from .seo_account import SeoAccount
 from .seo_account_currency import SeoAccountCurrency
@@ -6161,6 +6191,11 @@ from .seo_autopilot_report_links_built_this_month_item import SeoAutopilotReport
 from .seo_autopilot_report_listings import SeoAutopilotReportListings
 from .seo_autopilot_report_listings_by_state import SeoAutopilotReportListingsByState
 from .seo_autopilot_report_listings_live_item import SeoAutopilotReportListingsLiveItem
+from .seo_autopilot_report_premium_directories import SeoAutopilotReportPremiumDirectories
+from .seo_autopilot_report_premium_directories_bought_item import SeoAutopilotReportPremiumDirectoriesBoughtItem
+from .seo_autopilot_report_premium_directories_bought_item_status import (
+    SeoAutopilotReportPremiumDirectoriesBoughtItemStatus,
+)
 from .seo_autopilot_report_search_item import SeoAutopilotReportSearchItem
 from .seo_autopilot_report_search_item_domain_score_type_0 import SeoAutopilotReportSearchItemDomainScoreType0
 from .seo_autopilot_report_search_item_rank_type_0 import SeoAutopilotReportSearchItemRankType0
@@ -6316,6 +6351,9 @@ from .seo_desk_client_list import SeoDeskClientList
 from .seo_desk_period_input import SeoDeskPeriodInput
 from .seo_desk_price import SeoDeskPrice
 from .seo_desk_settings import SeoDeskSettings
+from .seo_directory_pack import SeoDirectoryPack
+from .seo_directory_pack_directories_item import SeoDirectoryPackDirectoriesItem
+from .seo_directory_pack_state import SeoDirectoryPackState
 from .seo_edge import SeoEdge
 from .seo_edge_ai_bots_type_0 import SeoEdgeAiBotsType0
 from .seo_edge_ai_bots_type_0_mode_type_1 import SeoEdgeAiBotsType0ModeType1
@@ -6368,6 +6406,9 @@ from .seo_lookup_quota_packs_item import SeoLookupQuotaPacksItem
 from .seo_loyalty_bonus_row import SeoLoyaltyBonusRow
 from .seo_loyalty_bonus_row_plan import SeoLoyaltyBonusRowPlan
 from .seo_loyalty_bonus_row_state import SeoLoyaltyBonusRowState
+from .seo_loyalty_premium import SeoLoyaltyPremium
+from .seo_loyalty_premium_items_item import SeoLoyaltyPremiumItemsItem
+from .seo_loyalty_premium_items_item_why import SeoLoyaltyPremiumItemsItemWhy
 from .seo_metrics_history import SeoMetricsHistory
 from .seo_metrics_history_points_item import SeoMetricsHistoryPointsItem
 from .seo_notice import SeoNotice
@@ -6607,6 +6648,8 @@ from .setup_email_marketing_whatsapp_templates_body import SetupEmailMarketingWh
 from .setup_email_marketing_whatsapp_templates_response_202 import SetupEmailMarketingWhatsappTemplatesResponse202
 from .sftp_allowlist import SftpAllowlist
 from .share_public_proposal_file_body import SharePublicProposalFileBody
+from .share_social_advocacy_post_body import ShareSocialAdvocacyPostBody
+from .share_social_advocacy_post_body_network import ShareSocialAdvocacyPostBodyNetwork
 from .shared_agency_board_activity import SharedAgencyBoardActivity
 from .shared_agency_board_activity_list import SharedAgencyBoardActivityList
 from .shared_agency_board_activity_payload import SharedAgencyBoardActivityPayload
@@ -7501,6 +7544,7 @@ from .site_vitals_audit_item import SiteVitalsAuditItem
 from .site_vitals_history import SiteVitalsHistory
 from .site_vitals_history_point import SiteVitalsHistoryPoint
 from .site_vitals_history_point_source import SiteVitalsHistoryPointSource
+from .site_vitals_not_measurable_reason import SiteVitalsNotMeasurableReason
 from .site_vitals_opportunity import SiteVitalsOpportunity
 from .site_vitals_opportunity_group import SiteVitalsOpportunityGroup
 from .site_vitals_opportunity_owner import SiteVitalsOpportunityOwner
@@ -7606,6 +7650,9 @@ from .social_addons_limits_item_key import SocialAddonsLimitsItemKey
 from .social_addons_offers_item import SocialAddonsOffersItem
 from .social_addons_offers_item_interval import SocialAddonsOffersItemInterval
 from .social_addons_owned_item import SocialAddonsOwnedItem
+from .social_advocacy_post import SocialAdvocacyPost
+from .social_advocacy_post_in import SocialAdvocacyPostIn
+from .social_advocacy_shared import SocialAdvocacyShared
 from .social_ai_model_choice_write import SocialAiModelChoiceWrite
 from .social_ai_model_job import SocialAiModelJob
 from .social_ai_model_job_job import SocialAiModelJobJob
@@ -7648,6 +7695,7 @@ from .social_bulk_result import SocialBulkResult
 from .social_bulk_row import SocialBulkRow
 from .social_calendar_item import SocialCalendarItem
 from .social_calendar_item_cover_type_0 import SocialCalendarItemCoverType0
+from .social_calendar_item_delete_status import SocialCalendarItemDeleteStatus
 from .social_calendar_item_first_comment_status import SocialCalendarItemFirstCommentStatus
 from .social_calendar_item_source import SocialCalendarItemSource
 from .social_calendar_item_thread_posted_item import SocialCalendarItemThreadPostedItem
@@ -7705,6 +7753,11 @@ from .social_inbox_suggestions import SocialInboxSuggestions
 from .social_inbox_suggestions_sentiment import SocialInboxSuggestionsSentiment
 from .social_link_list import SocialLinkList
 from .social_link_list_by_channel_item import SocialLinkListByChannelItem
+from .social_listening_hit import SocialListeningHit
+from .social_listening_query import SocialListeningQuery
+from .social_listening_query_in import SocialListeningQueryIn
+from .social_listening_query_patch import SocialListeningQueryPatch
+from .social_listening_source import SocialListeningSource
 from .social_media_asset import SocialMediaAsset
 from .social_media_page import SocialMediaPage
 from .social_mention_check import SocialMentionCheck
@@ -7744,6 +7797,7 @@ from .social_stock_item import SocialStockItem
 from .social_stock_page import SocialStockPage
 from .social_stock_page_sources_item import SocialStockPageSourcesItem
 from .social_variant_create import SocialVariantCreate
+from .social_variant_create_delete_after_hours import SocialVariantCreateDeleteAfterHours
 from .social_variant_update import SocialVariantUpdate
 from .social_video import SocialVideo
 from .social_video_status import SocialVideoStatus
@@ -7804,6 +7858,7 @@ from .start_public_email_fix_response_202 import StartPublicEmailFixResponse202
 from .start_seo_autopilot_access_platform import StartSeoAutopilotAccessPlatform
 from .start_seo_autopilot_access_response_201 import StartSeoAutopilotAccessResponse201
 from .start_seo_autopilot_trial_response_201 import StartSeoAutopilotTrialResponse201
+from .start_seo_directory_pack_body import StartSeoDirectoryPackBody
 from .start_seo_google_body import StartSeoGoogleBody
 from .start_seo_google_body_features_item import StartSeoGoogleBodyFeaturesItem
 from .start_seo_google_response_201 import StartSeoGoogleResponse201
@@ -8298,6 +8353,8 @@ from .update_current_principal_body import UpdateCurrentPrincipalBody
 from .update_current_principal_body_date_format import UpdateCurrentPrincipalBodyDateFormat
 from .update_domain_alert_search_body import UpdateDomainAlertSearchBody
 from .update_domain_alert_search_response_200 import UpdateDomainAlertSearchResponse200
+from .update_fee_quote import UpdateFeeQuote
+from .update_fee_quote_line_kind import UpdateFeeQuoteLineKind
 from .update_inbox_thread_body import UpdateInboxThreadBody
 from .update_inbox_thread_body_action import UpdateInboxThreadBodyAction
 from .update_mail_catch_all_body import UpdateMailCatchAllBody
@@ -8355,6 +8412,7 @@ from .upsert_synced_listing_body_price import UpsertSyncedListingBodyPrice
 from .upsert_synced_listing_body_site import UpsertSyncedListingBodySite
 from .upsert_synced_listing_body_status import UpsertSyncedListingBodyStatus
 from .upsert_synced_listing_project import UpsertSyncedListingProject
+from .uptime_alert_routing import UptimeAlertRouting
 from .uptime_allowance import UptimeAllowance
 from .uptime_escalation import UptimeEscalation
 from .uptime_history_point import UptimeHistoryPoint
@@ -8436,6 +8494,7 @@ from .visibility_plan_rank_check_cadence_type_0_reason import VisibilityPlanRank
 from .visibility_rank_history import VisibilityRankHistory
 from .visibility_rank_history_phrases_item import VisibilityRankHistoryPhrasesItem
 from .visibility_rank_history_point import VisibilityRankHistoryPoint
+from .visibility_rank_history_point_position_basis import VisibilityRankHistoryPointPositionBasis
 from .visibility_rank_history_point_positions import VisibilityRankHistoryPointPositions
 from .visibility_run_price import VisibilityRunPrice
 from .visibility_run_price_currency import VisibilityRunPriceCurrency
@@ -9756,6 +9815,8 @@ __all__ = (
     "AgencyBoardCardLabels",
     "AgencyBoardCardMove",
     "AgencyBoardCardPage",
+    "AgencyBoardCardSearchHit",
+    "AgencyBoardCardSearchPage",
     "AgencyBoardCardUpdate",
     "AgencyBoardCardUpdateCoverColour",
     "AgencyBoardChecklistItem",
@@ -10127,6 +10188,9 @@ __all__ = (
     "BackupDownloadGrant",
     "BackupDownloadPreparing",
     "BackupDownloadPreparingStatus",
+    "BackupFleetPage",
+    "BackupFleetRow",
+    "BackupFleetRowState",
     "BackupStatus",
     "BackupTrigger",
     "BeginEmailMarketingColdMailboxOAuthMode",
@@ -10534,6 +10598,8 @@ __all__ = (
     "ChatConversationDetail",
     "ChatConversationState",
     "ChatConversationWithMessages",
+    "ChatFile",
+    "ChatFileState",
     "ChatInbox",
     "ChatMessage",
     "ChatMessageAuthor",
@@ -11267,6 +11333,7 @@ __all__ = (
     "DeleteAdsCrmSourceVendor",
     "DeleteAdsSiteTagFirstPartyResponse200",
     "DeleteAdsTrackingHubKeyKind",
+    "DeleteAgencyBoardBody",
     "DeleteBrandLogoPurpose",
     "DeleteCampaignResponse200",
     "DeleteDomainGlueResponse200",
@@ -12096,6 +12163,8 @@ __all__ = (
     "GetSiteWordPressSearchReplaceResponse200",
     "GetSiteWordPressSearchReplaceResponse200LastType0",
     "GetSiteWordPressSearchReplaceResponse200LastType0Outcome",
+    "GetSocialAdvocacyLeaderboardResponse200",
+    "GetSocialAdvocacyLeaderboardResponse200ItemsItem",
     "GetStoreCampaignsPlanResponse200",
     "GetStoreCampaignsPlanResponse200Pro",
     "GetStoreCampaignsPlanResponse200TrialDays",
@@ -12488,6 +12557,7 @@ __all__ = (
     "ListAiModelsModality",
     "ListAiModelsStatus",
     "ListAiMovesResponse200",
+    "ListBackupFleetState",
     "ListBulkJobsResponse200",
     "ListCacheFleetResponse200",
     "ListCampaignSegmentsResponse200",
@@ -12615,6 +12685,7 @@ __all__ = (
     "ListSeoAutopilotAccessResponse200",
     "ListSeoChecklistResponse200",
     "ListSeoConnectionsStatus",
+    "ListSeoDirectoryPacksResponse200",
     "ListSeoLoyaltyBonusResponse200",
     "ListSeoSitemapsResponse200",
     "ListServerCollaboratorsResponse200",
@@ -12644,11 +12715,14 @@ __all__ = (
     "ListSiteWordPressNetworkSitesResponse200",
     "ListSiteWordPressNetworkSitesResponse200DataItem",
     "ListSmsMarketingCampaignsChannel",
+    "ListSocialAdvocacyPostsResponse200",
     "ListSocialApprovalLinksResponse200",
     "ListSocialApprovalsResponse200",
     "ListSocialCompetitorsResponse200",
     "ListSocialInboxRulesResponse200",
     "ListSocialInboxStatus",
+    "ListSocialListeningHitsResponse200",
+    "ListSocialListeningQueriesResponse200",
     "ListSocialReportsResponse200",
     "ListSocialSavedRepliesResponse200",
     "ListStorageBucketsResponse200",
@@ -13286,6 +13360,9 @@ __all__ = (
     "OrganizationPage",
     "OrganizationRename",
     "OrganizationStatus",
+    "OrgCompanySignOn",
+    "OrgCompanySignOnOfferType0",
+    "OrgCompanySignOnSource",
     "OrgDomainClaim",
     "OrgDomainClaimCheck",
     "OrgDomainClaimCheckResult",
@@ -14046,6 +14123,10 @@ __all__ = (
     "ReadinessDatabase",
     "ReadinessReason",
     "ReadinessStatus",
+    "ReadSocialListeningSentimentResponse200",
+    "ReadSocialListeningSentimentResponse200SentimentType1",
+    "ReadSocialListeningSentimentResponse200SentimentType2Type1",
+    "ReadSocialListeningSentimentResponse200SentimentType3Type1",
     "ReadVisibilitySerpHistoryBody",
     "ReceiveAdsCheckoutWebhookBody",
     "ReceiveAdsCheckoutWebhookResponse200",
@@ -14180,6 +14261,7 @@ __all__ = (
     "ReplySeoBusinessReviewResponse200",
     "ReplySocialInboxItemBody",
     "ReplyStoreSupportTicketBody",
+    "ReplyToChatConversationFilesBody",
     "RepoBranch",
     "ReportConnectedServerBody",
     "ReportConnectedServerResponse200",
@@ -14478,6 +14560,7 @@ __all__ = (
     "SendConnectorDiagnosticsResponse413",
     "SendEmailMarketingMessageBody",
     "SendEmailMarketingMessageBodyChannel",
+    "SendPublicChatAttachmentBody",
     "SendSocialReportResponse202",
     "SeoAccount",
     "SeoAccountCurrency",
@@ -14553,6 +14636,9 @@ __all__ = (
     "SeoAutopilotReportListings",
     "SeoAutopilotReportListingsByState",
     "SeoAutopilotReportListingsLiveItem",
+    "SeoAutopilotReportPremiumDirectories",
+    "SeoAutopilotReportPremiumDirectoriesBoughtItem",
+    "SeoAutopilotReportPremiumDirectoriesBoughtItemStatus",
     "SeoAutopilotReportSearchItem",
     "SeoAutopilotReportSearchItemDomainScoreType0",
     "SeoAutopilotReportSearchItemRankType0",
@@ -14704,6 +14790,9 @@ __all__ = (
     "SeoDeskPeriodInput",
     "SeoDeskPrice",
     "SeoDeskSettings",
+    "SeoDirectoryPack",
+    "SeoDirectoryPackDirectoriesItem",
+    "SeoDirectoryPackState",
     "SeoEdge",
     "SeoEdgeAiBotsType0",
     "SeoEdgeAiBotsType0ModeType1",
@@ -14756,6 +14845,9 @@ __all__ = (
     "SeoLoyaltyBonusRow",
     "SeoLoyaltyBonusRowPlan",
     "SeoLoyaltyBonusRowState",
+    "SeoLoyaltyPremium",
+    "SeoLoyaltyPremiumItemsItem",
+    "SeoLoyaltyPremiumItemsItemWhy",
     "SeoMetricsHistory",
     "SeoMetricsHistoryPointsItem",
     "SeoNotice",
@@ -15008,6 +15100,8 @@ __all__ = (
     "SharedBoardSignInIsWhiteLabel",
     "SharedBoardStatus",
     "SharePublicProposalFileBody",
+    "ShareSocialAdvocacyPostBody",
+    "ShareSocialAdvocacyPostBodyNetwork",
     "ShowcaseEntryPublic",
     "ShowcaseEntryPublicList",
     "ShowcaseRequestCreated",
@@ -15859,6 +15953,7 @@ __all__ = (
     "SiteVitalsHistory",
     "SiteVitalsHistoryPoint",
     "SiteVitalsHistoryPointSource",
+    "SiteVitalsNotMeasurableReason",
     "SiteVitalsOpportunity",
     "SiteVitalsOpportunityGroup",
     "SiteVitalsOpportunityOwner",
@@ -15964,6 +16059,9 @@ __all__ = (
     "SocialAddonsOffersItem",
     "SocialAddonsOffersItemInterval",
     "SocialAddonsOwnedItem",
+    "SocialAdvocacyPost",
+    "SocialAdvocacyPostIn",
+    "SocialAdvocacyShared",
     "SocialAiModelChoiceWrite",
     "SocialAiModelJob",
     "SocialAiModelJobJob",
@@ -16006,6 +16104,7 @@ __all__ = (
     "SocialBulkRow",
     "SocialCalendarItem",
     "SocialCalendarItemCoverType0",
+    "SocialCalendarItemDeleteStatus",
     "SocialCalendarItemFirstCommentStatus",
     "SocialCalendarItemSource",
     "SocialCalendarItemThreadPostedItem",
@@ -16063,6 +16162,11 @@ __all__ = (
     "SocialInboxSuggestionsSentiment",
     "SocialLinkList",
     "SocialLinkListByChannelItem",
+    "SocialListeningHit",
+    "SocialListeningQuery",
+    "SocialListeningQueryIn",
+    "SocialListeningQueryPatch",
+    "SocialListeningSource",
     "SocialMediaAsset",
     "SocialMediaPage",
     "SocialMentionCheck",
@@ -16102,6 +16206,7 @@ __all__ = (
     "SocialStockPage",
     "SocialStockPageSourcesItem",
     "SocialVariantCreate",
+    "SocialVariantCreateDeleteAfterHours",
     "SocialVariantUpdate",
     "SocialVideo",
     "SocialVideos",
@@ -16160,6 +16265,7 @@ __all__ = (
     "StartSeoAutopilotAccessPlatform",
     "StartSeoAutopilotAccessResponse201",
     "StartSeoAutopilotTrialResponse201",
+    "StartSeoDirectoryPackBody",
     "StartSeoGoogleBody",
     "StartSeoGoogleBodyFeaturesItem",
     "StartSeoGoogleResponse201",
@@ -16650,6 +16756,8 @@ __all__ = (
     "UpdateCurrentPrincipalBodyDateFormat",
     "UpdateDomainAlertSearchBody",
     "UpdateDomainAlertSearchResponse200",
+    "UpdateFeeQuote",
+    "UpdateFeeQuoteLineKind",
     "UpdateInboxThreadBody",
     "UpdateInboxThreadBodyAction",
     "UpdateMailCatchAllBody",
@@ -16703,6 +16811,7 @@ __all__ = (
     "UpsertSyncedListingBodySite",
     "UpsertSyncedListingBodyStatus",
     "UpsertSyncedListingProject",
+    "UptimeAlertRouting",
     "UptimeAllowance",
     "UptimeEscalation",
     "UptimeHistoryPoint",
@@ -16782,6 +16891,7 @@ __all__ = (
     "VisibilityRankHistory",
     "VisibilityRankHistoryPhrasesItem",
     "VisibilityRankHistoryPoint",
+    "VisibilityRankHistoryPointPositionBasis",
     "VisibilityRankHistoryPointPositions",
     "VisibilityRunPrice",
     "VisibilityRunPriceCurrency",

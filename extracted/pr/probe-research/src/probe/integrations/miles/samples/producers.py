@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sys
 import threading
 from typing import Any
 
@@ -14,6 +15,11 @@ logger = logging.getLogger(__name__)
 
 #: The rollout executor's producer name: one per run (`RolloutExecutor`, `ray/rollout/rollout_executor.py`).
 ROLLOUT = "rollout"
+#: Miles' per-sample agent call (`--custom-agent-function-mode subproc`, the default): a fresh child python per call,
+#: its stderr (and stdout, `os.dup2(2, 1)`) the rollout process's, so its output is already in that process's log.
+#: Such a child is `python -c <the module's _CHILD_BOOTSTRAP> <parent pid>` in every Miles with `subproc`; newer ones
+#: also set `_result_pipe` there only (`miles/rollout/agentic/agent_function.py:38,70,186` @ bb18e6ab7811).
+AGENT_CALL_MODULE = "miles.rollout.agentic.agent_function"
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.:\-]+")
 
 
@@ -99,8 +105,20 @@ class ProcessRun:
             self._handle, self._has_failed = None, False
 
 
+def is_agent_call_process() -> bool:
+    """This process is one of Miles' per-sample agent calls (`AGENT_CALL_MODULE`): started by its bootstrap command,
+    or holding its result pipe. A Miles that has neither joins with a log, as before (fail open)."""
+    module = sys.modules.get(AGENT_CALL_MODULE)
+    if module is None:
+        return False
+    bootstrap = getattr(module, "_CHILD_BOOTSTRAP", None)
+    is_bootstrapped = isinstance(bootstrap, str) and bootstrap in getattr(sys, "orig_argv", ())
+    return is_bootstrapped or getattr(module, "_result_pipe", None) is not None
+
+
 def _open_handle(args: Any, producer: str) -> Any:
-    """The driver's bound run when this is the driver; else attach as a producer."""
+    """The driver's bound run when this is the driver; else attach as a producer. A per-sample agent call joins
+    quietly: a log of its own took one of the run's 64 live-log slots and left one file per sample (report 5)."""
     from probe.sdk.fluent.fluent import active_run
 
     found = active_run()
@@ -108,6 +126,9 @@ def _open_handle(args: Any, producer: str) -> Any:
         return found
     from probe.sdk.run.samples import attach_producer
 
+    if is_agent_call_process():
+        return attach_producer(producer, run_id=get_run_id(args), should_sample_hardware=False,
+                               should_capture_logs=False)
     return attach_producer(producer, run_id=get_run_id(args))
 
 

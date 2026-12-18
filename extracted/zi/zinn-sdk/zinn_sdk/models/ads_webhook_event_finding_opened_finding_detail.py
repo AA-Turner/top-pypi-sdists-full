@@ -11,7 +11,7 @@ T = TypeVar("T", bound="AdsWebhookEventFindingOpenedFindingDetail")
 
 @_attrs_define
 class AdsWebhookEventFindingOpenedFindingDetail:
-    """The figures (campaign"""
+    """The figures (campaign, cost in micros, clicks …), never sentences."""
 
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

@@ -65,16 +65,6 @@ def _binary_search(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_predicate, c_lower, c_upper, c_return_sign, c_T), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_binary_search',
-            '__module__': 'internal',
-            '__kwargs__': {
-                'predicate': predicate, 'lower': lower, 'upper': upper, 'return_sign': return_sign, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -108,16 +98,6 @@ def _exponential_bounds_search(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_predicate, c_T), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_exponential_bounds_search',
-            '__module__': 'internal',
-            '__kwargs__': {
-                'predicate': predicate, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -391,7 +371,7 @@ def _new_pure_function(
 
     Required features: `contrib`
 
-    [_new_pure_function in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/internal/fn._new_pure_function.html)
+    [_new_pure_function in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/internal/fn._new_pure_function.html)
 
     .. end-markdown
 

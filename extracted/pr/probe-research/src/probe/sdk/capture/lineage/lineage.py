@@ -49,7 +49,15 @@ fingerprint, a snapshot, upload staging): those reads are Probe's, not the
 run's.
 
 IDENTITY. A read is (path, the file's device/inode/size/mtime/ctime when
-opened); a file rewritten at the same path is a second read. The hasher
+opened); a file rewritten at the same path is a second read. A RACY read --
+the file's mtime or ctime within 2 s of the read, either side (git's
+racily-clean rule) -- is keyed by its instant too: a same-size rewrite in the
+same timestamp tick, often on the freed inode, has the very same identity, so
+each racy read (up to RACY_REPEATS per identity) is a version of its own, and
+the first read past the window is recorded once more; never hashed to decide.
+Its bytes are what the hasher finds when it reaches it, as for every read: a
+version rewritten in its tick before the hasher got there is hashed as the
+newer one (the identity check cannot see it). The hasher
 re-checks that identity before and after hashing; if it moved, the bytes
 actually read are unknown and the read is sent as ``stable: false`` -- the
 server keeps it and never matches it. Files over 1 GiB, or past the run's 10 GB
@@ -188,7 +196,10 @@ from probe.sdk.capture.lineage.spool.spool import (
     _mark_live,
     _now_iso,
     _pid_alive,
+    RACY_REPEATS,
+    _is_racy,
     _spool_owner,
+    _get_read_key,
     _stat_is_file,
     _write_owner,
     internal,
@@ -272,6 +283,15 @@ _hash_queue: "queue.Queue[tuple[str, str, tuple] | None]" = queue.Queue()
 #: identity -> (sha256, fingerprint); (None, None) means the file moved or
 #: could not be read. Absent means not hashed (yet).
 _hash_results: dict[tuple, tuple[str | None, str | None]] = {}
+#: identity -> (when its last racy read's hash began, ns; the answer): a racy
+#: read takes a hash begun at or after it was read (`_hash_key`), so a file
+#: opened 100 times in its racy window is not hashed 100 times.
+_racy_hashes: dict[tuple, tuple[int, tuple]] = {}
+#: The last racy read's instant (`_read_instant`), and its lock.
+_last_read_ns = 0
+_read_lock = threading.Lock()
+#: How far back the wall clock may read and still be one tick (`_read_instant`).
+_CLOCK_TICK_NS = 1_000_000
 _hasher: threading.Thread | None = None
 _hasher_pid: int | None = None
 #: The queue the running hasher takes its items from (`_hash_loop`).
@@ -468,10 +488,11 @@ class _RunReads:
         #: (`object_store`). Bounded by the read and write caps.
         self.objects: set[tuple] = set()
         self.object_writes = 0
-        #: path -> the identity last recorded for it. Bounded by MAX_PATHS:
-        #: past the cap nothing is added, so a run over millions of files
-        #: holds 10,000 entries, not millions.
-        self.seen: dict[str, tuple] = {}
+        #: path -> (the identity last recorded for it, whether that read was
+        #: racy, how many racy repeats of that identity were recorded).
+        #: Bounded by MAX_PATHS: past the cap nothing is added, so a run over
+        #: millions of files holds 10,000 entries, not millions.
+        self.seen: dict[str, tuple[tuple, bool, int]] = {}
         self.count = 0
         self.truncated = False
         self.ambiguous = 0
@@ -530,7 +551,9 @@ class _RunReads:
                 self.spool().write(json.dumps({"truncated": True}) + "\n")
 
     def record(self, path: str) -> None:
-        if self.count >= MAX_PATHS:
+        # Past the cap only a path already held is looked at (a racy read's
+        # repeat, its first settled read): nothing new is added.
+        if self.count >= MAX_PATHS and path not in self.seen:
             self.mark_truncated()
             return
         # Stat BEFORE remembering the path: an open that failed (a job polling
@@ -543,10 +566,32 @@ class _RunReads:
         if not _stat_is_file(st):
             return
         ident = _ident(st)
-        if self.seen.get(path) == ident:
+        # A RACY read (`_is_racy`: the file changed within a timestamp tick
+        # of now) is never taken as the read before it: a same-size rewrite in
+        # that tick has the very same identity. It is a version of its own,
+        # keyed by when it was read. The first read past the racy window is
+        # recorded once more (what was rewritten after the racy one is known
+        # by nothing else); from then on the identity stands. The server keeps
+        # one row per path and hash, so an unchanged file costs one more hash.
+        # Repeats of one identity are capped (RACY_REPEATS) and not counted
+        # against MAX_PATHS: a file read on every step must not crowd out the
+        # run's other inputs.
+        now = _read_instant()
+        racy = _is_racy(ident, now)
+        prior = self.seen.get(path)
+        repeats = 0
+        if prior is not None and prior[0] == ident:
+            if not prior[1]:
+                return
+            repeats = prior[2] + 1
+            if racy and repeats > RACY_REPEATS:
+                return
+        elif self.count >= MAX_PATHS:
+            self.mark_truncated()
             return
-        self.seen[path] = ident
-        self.count += 1
+        self.seen[path] = (ident, racy, repeats)
+        if not repeats:
+            self.count += 1
         line = {
             "p": path,
             "d": st.st_dev,
@@ -556,12 +601,15 @@ class _RunReads:
             "c": st.st_ctime_ns,
             "t": _now_iso(),
         }
+        if racy:
+            line["r"] = now
+        key = (*ident, now) if racy else ident
         try:
             self.spool().write(json.dumps(line) + "\n")
         except OSError:
             return
         if os.getpid() == _hasher_pid:
-            _hash_queue.put((self.run_id, path, ident))
+            _hash_queue.put((self.run_id, path, key))
 
     def mark_writes_truncated(self) -> None:
         """Say the write list was cut, once -- in the spool too (`mark_truncated`)."""
@@ -864,10 +912,12 @@ def _after_fork_in_child() -> None:
     # parent's threads held at the fork is gone with them: a lock another
     # thread had taken would never be released here, and the hasher does not
     # exist -- the closing process hashes every spool at the end.
-    global _hasher, _hasher_pid, _hasher_queue, _lock, _hash_queue, _budget_lock, _bound, _follow, _owner_guard
+    global _hasher, _hasher_pid, _hasher_queue, _hash_queue, _budget_lock, _bound, _follow, _owner_guard
+    global _read_lock
     _owner_guard = threading.Lock()  # the fork took it: this copy is the child's, and free
-    _lock = threading.RLock()
+    _reset_rebinds_in_child()  # also run by its own at-fork hook; here for a direct call (tests)
     _budget_lock = threading.Lock()
+    _read_lock = threading.Lock()  # a parent thread mid-`_read_instant` would hang the child's first read
     _hash_queue = queue.Queue()
     _hasher = None
     _hasher_pid = None
@@ -1006,16 +1056,67 @@ def _owner_alive(lock_path: str, pid: int | None = None) -> bool:
         os.close(fd)
 
 
+#: How long a run's open or close waits for its rebind: the rebind waits for `_lock`, whose holder may wait on a home
+#: that stopped answering (a close's collect, cluster smoke S6), and writes the binding file in the home itself.
+REBIND_WAIT_S = 0.5
+
+#: The rebinds asked and done (counts), and the one thread doing them (`_run_rebinds`): any number of opens and closes
+#: while it waits cost one thread.
+_rebinds = threading.Condition()
+_rebinds_asked = 0
+_rebinds_done = 0
+_rebinder: threading.Thread | None = None
+
+
 def _open_runs_changed() -> None:
-    """A run opened or closed in this process (`_open_runs`): bind or unbind."""
+    """A run opened or closed in this process (`_open_runs`): bind or unbind, on the rebind thread, waited for
+    REBIND_WAIT_S at most (a `finish()` waited the whole freeze on `_lock`; `_bind` writes in the home)."""
+    global _rebinds_asked, _rebinder
     try:
-        with _lock:
-            _rebind()
-    except Exception:  # noqa: BLE001
+        with _rebinds:
+            _rebinds_asked += 1
+            asked = _rebinds_asked
+            if _rebinder is None or not _rebinder.is_alive():
+                thread = threading.Thread(target=_run_rebinds, name="probe-lineage-rebind", daemon=True)
+                thread.start()
+                _rebinder = thread
+            _rebinds.wait_for(lambda: _rebinds_done >= asked, timeout=REBIND_WAIT_S)
+    except Exception:  # noqa: BLE001 -- no thread: the next open or close asks again
         pass
 
 
+def _run_rebinds() -> None:
+    """The rebind thread: rebinds until every rebind asked is done (one pass covers all asked before it)."""
+    global _rebinds_done, _rebinder
+    while True:
+        with _rebinds:
+            if _rebinds_done >= _rebinds_asked:
+                _rebinder = None
+                return
+            target = _rebinds_asked
+        try:
+            with _lock:
+                _rebind()
+        except Exception:  # noqa: BLE001
+            pass
+        with _rebinds:
+            _rebinds_done = target
+            _rebinds.notify_all()
+
+
+def _reset_rebinds_in_child() -> None:
+    """A forked child's recorder lock and rebind state: the parent's threads held them, and are gone. Without it a child
+    forked while the rebind thread ran keeps a dead `_rebinder` (every open or close waits REBIND_WAIT_S and nothing
+    rebinds), or a `_rebinds` or `_lock` that thread held (every open or close, or its rebind, hangs for good)."""
+    global _lock, _rebinds, _rebinds_asked, _rebinds_done, _rebinder
+    _lock = threading.RLock()
+    _rebinds, _rebinds_asked, _rebinds_done, _rebinder = threading.Condition(), 0, 0, None
+
+
 _open_runs.listen(_open_runs_changed)
+# At import, not in `_install`: opens and closes rebind whether or not reads are captured.
+with contextlib.suppress(AttributeError):
+    os.register_at_fork(after_in_child=_reset_rebinds_in_child)
 
 
 def bind_workers(run_id: str) -> bool:
@@ -1263,6 +1364,44 @@ def _ensure_hasher() -> None:
         _hasher.start()
 
 
+def _read_instant() -> int:
+    """Now (``time.time_ns()``), moved on to be never the same twice in this
+    process: a racy read's key (`_RunReads.record`) must tell two reads in one
+    clock tick apart, on any thread."""
+    global _last_read_ns
+    with _read_lock:
+        now = time.time_ns()
+        # Moved on only within a tick: after the wall clock steps back (NTP,
+        # a VM resumed), now is the clock's again -- held ahead, every file
+        # changed meanwhile would read as settled (`_is_racy`).
+        if _last_read_ns - _CLOCK_TICK_NS < now <= _last_read_ns:
+            now = _last_read_ns + 1
+        _last_read_ns = now
+    return now
+
+
+def _hash_key(
+    path: str, key: tuple, *, cache: _HashCache | None, budget: list[int], deadline: float | None = None
+) -> tuple[str | None, str | None, int | None] | None:
+    """`hash_file` for a read's or write's key. A racy read's key (the
+    identity and the instant it was read, `_RunReads.record`) is never
+    answered by the machine cache nor cached: the identity does not name one
+    version. It takes a hash of the file begun at or after its read, as the
+    background hasher reaching it then would have; else it hashes afresh."""
+    if len(key) == 5:
+        return hash_file(path, key, cache=cache, budget=budget, deadline=deadline)
+    ident, read_at = key[:5], key[5]
+    recent = _racy_hashes.get(ident)
+    if recent is not None and recent[0] > read_at:  # begun AFTER the read: an equal instant may be before it
+        return recent[1]
+    began = time.time_ns()
+    result = hash_file(path, ident, cache=None, budget=budget, deadline=deadline)
+    # Only the FILE's answer is shared, never a fingerprint taken for budget (`_keep`).
+    if result is not None and (result[0] is not None or ident[2] > FULL_HASH_MAX_BYTES):
+        _racy_hashes[ident] = (began, result)
+    return result
+
+
 def _keep(result: tuple[str | None, str | None, int | None], ident: tuple, own: dict) -> None:
     """File the answer where it belongs: a full hash, a fingerprint of a file
     too big to hash, or "moved/unreadable" is the FILE's answer and shared; a
@@ -1331,7 +1470,7 @@ def _tail_workers() -> None:
                     continue
                 try:
                     row = json.loads(raw)
-                    path, ident = row["p"], (row["d"], row["i"], row["s"], row["m"], row["c"])
+                    path, ident = row["p"], _get_read_key(row)
                 except (ValueError, KeyError, TypeError):
                     continue
                 if excluded(path) or _ignored(state.ignore, path):
@@ -1384,7 +1523,7 @@ def _hash_loop(work: "queue.Queue | None" = None) -> None:
                 continue
             budget = [max(RUN_HASH_BUDGET_BYTES - reads.hashed_bytes, 0)]
             before = budget[0]
-            result = hash_file(path, ident, cache=cache, budget=budget)
+            result = _hash_key(path, ident, cache=cache, budget=budget)
             reads.hashed_bytes += before - budget[0]
             if result is not None:  # None: the budget is spent; the close retries
                 _keep(result, ident, reads.budget_results)
@@ -1579,7 +1718,7 @@ def _hash_within(
                 if ident in _hash_results or ident in own:
                     continue
                 try:
-                    result = hash_file(path, ident, cache=cache, budget=budget, deadline=deadline)
+                    result = _hash_key(path, ident, cache=cache, budget=budget, deadline=deadline)
                 except Exception:  # noqa: BLE001
                     continue
                 if result is None:
@@ -1813,6 +1952,18 @@ def collect_all(
         late: list[dict] = []
         unhashed = unsendable = malformed = 0
         read_cut = {CUT_BUDGET: 0, CUT_DEADLINE: 0}
+        # A path read while racy (`_RunReads.record`) has a row per read; the
+        # ones that found the same bytes are one input, sent once (a
+        # fingerprint has no content hash for the server to merge on).
+        racy_paths = {path for path, ident in observed if len(ident) == 6}
+        racy_sent: set[tuple] = set()
+        # The spool reader caps identities (MAX_PATHS); a racy read's repeats
+        # ride along. Each identity's first row is sent; a repeat only while
+        # room is left for every identity not yet sent, so repeats never push
+        # out another input. What is cut is said so (``truncated``).
+        unsent = len({(path, ident[:5]) for path, ident in observed})
+        sent_ids: set[tuple] = set()
+        is_rows_cut = False
         for key in sorted(observed, key=lambda k: (str(observed[k].get("t", "")), k[0])):
             path, ident = key
             if excluded(path):
@@ -1828,27 +1979,45 @@ def collect_all(
                 malformed += 1  # see `_typed_row`: dropped, never re-dated
                 continue
             result = own.get(ident) or _hash_results.get(ident)
-            observation = _read_observation(run_id, host, path, ident)
-            why = None
-            rows_n: int | None = None
             if result is not None:
                 sha, fp, rows_n = result
                 stable = sha is not None or fp is not None
-            else:
+                if stable and path in racy_paths and (path, sha, fp) in racy_sent:
+                    continue
+            is_first = (path, ident[:5]) not in sent_ids
+            if len(rows) + (0 if is_first else unsent) >= MAX_PATHS:
+                is_rows_cut = True
+                if is_first:
+                    break
+                continue
+            observation = _read_observation(run_id, host, path, ident)
+            why = None
+            if result is None:
                 sha = fp = None
+                rows_n = None
                 stable = True
-                unhashed += 1
                 why = cut.get(ident, CUT_DEADLINE)
-                read_cut[why] += 1
             row = _typed_row(path, sha, fp, obs.get("s"), host, stable, obs.get("t"), observation, rows=rows_n)
             if row is None:
                 malformed += 1
                 continue
             rows.append(row)
-            if why == CUT_DEADLINE and "observation_id" in row:
-                late.append({"p": path, "i": list(ident), "t": obs.get("t"), "o": observation})
-            if len(rows) >= MAX_PATHS:
-                break
+            if is_first:
+                sent_ids.add((path, ident[:5]))
+                unsent -= 1
+            if stable and result is not None and path in racy_paths:
+                racy_sent.add((path, sha, fp))
+            if why is not None:
+                unhashed += 1
+                read_cut[why] += 1
+                if why == CUT_DEADLINE and "observation_id" in row:
+                    # "i" stays the identity (five numbers) and "r" the racy
+                    # read's instant: an older SDK's `_resend_late` takes the
+                    # entry as a read of that identity, under the same "o".
+                    entry = {"p": path, "i": list(ident[:5]), "t": obs.get("t"), "o": observation}
+                    if len(ident) == 6:
+                        entry["r"] = ident[5]
+                    late.append(entry)
         out_rows: list[dict] = []
         counts = {"gone": 0, "unchanged": 0, "unchecked": 0, "unverified": 0}
         w_unhashed = w_unstable = w_malformed = 0
@@ -1910,11 +2079,12 @@ def collect_all(
             _collecting -= 1
             if not _active and not _collecting:
                 _hash_results.clear()
+                _racy_hashes.clear()
     coverage = {
         "recorder": RECORDER,
         "unseen": list(UNSEEN_READERS),
         "count": len(rows),
-        "truncated": bool(state.truncated if state else False) or spool_truncated or objects_cut[0],
+        "truncated": bool(state.truncated if state else False) or spool_truncated or is_rows_cut or objects_cut[0],
         "ambiguous_opens": state.ambiguous if state else 0,
         "unhashed": unhashed,
         "unsendable_paths": unsendable,
@@ -1989,9 +2159,13 @@ def _resend_late(run_id: str, target: Any, *, reads: bool, writes: bool) -> int:
                 try:
                     path = entry.get("p", entry.get("w"))
                     ident = tuple(int(v) for v in entry["i"])
-                except (AttributeError, KeyError, TypeError, ValueError):
+                    if "p" in entry and "r" in entry:  # a racy read's key (`collect_all`)
+                        if type(entry["r"]) is not int:
+                            continue
+                        ident = (*ident, entry["r"])
+                except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
                     continue
-                if not isinstance(path, str) or len(ident) != 5:
+                if not isinstance(path, str) or len(ident) != (6 if "r" in entry and "p" in entry else 5):
                     continue
                 if ("p" in entry and not reads) or ("w" in entry and not writes):
                     continue
@@ -2043,6 +2217,7 @@ def _resend_late(run_id: str, target: Any, *, reads: bool, writes: bool) -> int:
                 _collecting -= 1
                 if not _active and not _collecting:
                     _hash_results.clear()
+                    _racy_hashes.clear()
     return sent
 
 
@@ -2061,6 +2236,7 @@ def _named_hash(paths: list[tuple[str, tuple]], wait_s: float) -> dict[tuple, tu
             _collecting -= 1
             if not _active and not _collecting:
                 _hash_results.clear()
+                _racy_hashes.clear()
 
 
 #: How many runs' reference budgets this process keeps (the oldest go first).

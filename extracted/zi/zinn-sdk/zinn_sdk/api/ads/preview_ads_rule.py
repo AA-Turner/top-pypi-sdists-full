@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: PreviewAdsRuleBody,
 ) -> Response[Error | PreviewAdsRuleResponse200]:
-    """What a rule WOULD have done on the account's last N days of real figures (za-196).
+    """What a rule WOULD have done on the account's last N days of real figures.
 
      Gated on `ads.view`; writes nothing anywhere. The rule (saved or not) is replayed day by day over
     the last `days` (1-90, default 30) of the figures the daily audit stored for the account: on each
@@ -131,7 +131,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: PreviewAdsRuleBody,
 ) -> Error | PreviewAdsRuleResponse200 | None:
-    """What a rule WOULD have done on the account's last N days of real figures (za-196).
+    """What a rule WOULD have done on the account's last N days of real figures.
 
      Gated on `ads.view`; writes nothing anywhere. The rule (saved or not) is replayed day by day over
     the last `days` (1-90, default 30) of the figures the daily audit stored for the account: on each
@@ -166,7 +166,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: PreviewAdsRuleBody,
 ) -> Response[Error | PreviewAdsRuleResponse200]:
-    """What a rule WOULD have done on the account's last N days of real figures (za-196).
+    """What a rule WOULD have done on the account's last N days of real figures.
 
      Gated on `ads.view`; writes nothing anywhere. The rule (saved or not) is replayed day by day over
     the last `days` (1-90, default 30) of the figures the daily audit stored for the account: on each
@@ -204,7 +204,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: PreviewAdsRuleBody,
 ) -> Error | PreviewAdsRuleResponse200 | None:
-    """What a rule WOULD have done on the account's last N days of real figures (za-196).
+    """What a rule WOULD have done on the account's last N days of real figures.
 
      Gated on `ads.view`; writes nothing anywhere. The rule (saved or not) is replayed day by day over
     the last `days` (1-90, default 30) of the figures the daily audit stored for the account: on each

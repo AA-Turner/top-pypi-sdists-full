@@ -3,6 +3,7 @@ import json
 from unittest import mock
 
 import httpx
+import pydantic
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -59,7 +60,7 @@ class TestExceptionHandler:
             "type": "custom-unhandled-exception",
             "status": 500,
         }
-        assert logger.exception.call_args == mock.call(
+        assert logger.error.call_args == mock.call(
             "Unhandled exception occurred.",
             exc_info=(type(exc), exc, None),
         )
@@ -121,7 +122,7 @@ class TestExceptionHandler:
             "type": "unhandled-exception",
             "status": 500,
         }
-        assert logger.exception.call_args == mock.call(
+        assert logger.error.call_args == mock.call(
             "Unhandled exception occurred.",
             exc_info=(type(exc), exc, None),
         )
@@ -203,7 +204,7 @@ class TestExceptionHandler:
             "type": "unhandled-exception",
             "status": 500,
         }
-        assert logger.exception.call_args == mock.call(
+        assert logger.error.call_args == mock.call(
             "Unhandled exception occurred.",
             exc_info=(type(exc), exc, None),
         )
@@ -264,8 +265,10 @@ class TestExceptionHandler:
         exc = SomethingWrongError("something bad")
 
         eh = handler.add_exception_handler(
-            app=app,
-            cors=cors,
+            app,
+            handler.new_exception_handler(
+                cors=cors,
+            ),
         )
         response = eh(request, exc)
 
@@ -277,8 +280,10 @@ class TestExceptionHandler:
         exc = SomethingWrongError("something bad")
 
         eh = handler.add_exception_handler(
-            app=app,
-            cors=cors,
+            app,
+            handler.new_exception_handler(
+                cors=cors,
+            ),
         )
         response = eh(request, exc)
 
@@ -291,8 +296,10 @@ class TestExceptionHandler:
         exc = SomethingWrongError("something bad")
 
         eh = handler.add_exception_handler(
-            app=app,
-            cors=cors,
+            app,
+            handler.new_exception_handler(
+                cors=cors,
+            ),
         )
         response = eh(request, exc)
 
@@ -307,8 +314,10 @@ class TestExceptionHandler:
         cors.allow_origins = ["localhost"]
 
         eh = handler.add_exception_handler(
-            app=app,
-            cors=cors,
+            app,
+            handler.new_exception_handler(
+                cors=cors,
+            ),
         )
         response = eh(request, exc)
 
@@ -324,8 +333,10 @@ class TestExceptionHandler:
         cors.allow_origins = ["localhost"]
 
         eh = handler.add_exception_handler(
-            app=app,
-            cors=cors,
+            app,
+            handler.new_exception_handler(
+                cors=cors,
+            ),
         )
         response = eh(request, exc)
 
@@ -336,9 +347,7 @@ class TestExceptionHandler:
         request = mock.Mock()
         exc = RequestValidationError([])
 
-        eh = handler.add_exception_handler(
-            app=app,
-        )
+        eh = handler.add_exception_handler(app, handler.new_exception_handler())
         response = eh(request, exc)
 
         assert response.status_code == http.HTTPStatus.UNPROCESSABLE_ENTITY
@@ -355,10 +364,12 @@ class TestExceptionHandler:
         exc = RequestValidationError([])
 
         eh = handler.add_exception_handler(
-            app=app,
-            unhandled_wrappers={
-                "422": CustomValidationError,
-            },
+            app,
+            handler.new_exception_handler(
+                unhandled_wrappers={
+                    "422": CustomValidationError,
+                },
+            ),
         )
         response = eh(request, exc)
 
@@ -381,9 +392,11 @@ class TestExceptionHandler:
             logger.debug(str(type(exc)))
 
         eh = handler.add_exception_handler(
-            app=app,
-            logger=logger,
-            pre_hooks=[hook],
+            app,
+            handler.new_exception_handler(
+                logger=logger,
+                pre_hooks=[hook],
+            ),
         )
         eh(request, exc)
 
@@ -427,10 +440,12 @@ async def test_exception_handler_in_app_post_register():
 
     handler.add_exception_handler(
         app,
-        unhandled_wrappers={
-            "422": CustomValidationError,
-            "default": CustomUnhandledException,
-        },
+        handler.new_exception_handler(
+            unhandled_wrappers={
+                "422": CustomValidationError,
+                "default": CustomUnhandledException,
+            },
+        ),
     )
 
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False, client=("1.2.3.4", 123))
@@ -445,23 +460,29 @@ async def test_exception_handler_in_app_post_register():
     }
 
 
-def test_generate_swagger_response_status_problem_deprecated():
-    assert handler.generate_swagger_response(error.BadRequestProblem) == {
-        "content": {
-            "application/problem+json": {
-                "schema": {
-                    "$ref": "#/components/schemas/Problem",
-                },
-                "example": {
-                    "title": "Base http exception.",
-                    "detail": "Additional error context.",
-                    "type": "bad-request-problem",
-                    "status": 400,
-                },
-            },
-        },
-        "description": "Bad Request",
-    }
+async def test_request_validation_keeps_validator_error_message():
+    class Payload(pydantic.BaseModel):
+        x: int
+
+        @pydantic.field_validator("x")
+        @classmethod
+        def validate_x(cls, _x: int) -> int:
+            msg = "bad x"
+            raise ValueError(msg)
+
+    app = FastAPI()
+    handler.add_exception_handler(app, handler.new_exception_handler())
+
+    @app.post("/payload")
+    async def payload(_body: Payload) -> dict:
+        return {}
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False, client=("1.2.3.4", 123))
+    client = httpx.AsyncClient(transport=transport, base_url="https://test")
+
+    r = await client.post("/payload", json={"x": 1})
+    assert r.status_code == http.HTTPStatus.UNPROCESSABLE_ENTITY
+    assert r.json()["errors"][0]["ctx"] == {"error": "bad x"}
 
 
 def test_generate_swagger_response_instantiated_problem():
@@ -557,6 +578,27 @@ def test_generate_swagger_response_multiple_problems():
     }
 
 
+def test_generate_swagger_response_mixed_statuses():
+    eh = handler.new_exception_handler()
+    with pytest.raises(ValueError, match=r"must share a status code, got \[400, 500\]"):
+        eh.generate_swagger_response(error.BadRequestProblem, error.ServerProblem)
+
+
+def test_generate_swagger_response_no_problems():
+    eh = handler.new_exception_handler()
+    with pytest.raises(ValueError, match="At least one problem is required"):
+        eh.generate_swagger_response()
+
+
+def test_generate_swagger_response_unknown_status():
+    class ClientClosedError(error.StatusProblem):
+        status = 499
+        title = "Client closed request."
+
+    eh = handler.new_exception_handler()
+    assert eh.generate_swagger_response(ClientClosedError)["description"] == "Unknown Error"
+
+
 def test_generate_swagger_response_status_problem_with_uri_template():
     eh = handler.new_exception_handler(
         documentation_uri_template="https://docs/errors/{type}",
@@ -641,7 +683,7 @@ async def test_customise_openapi():
             "status",
             "errors",
         ],
-        "title": "RequestValidationError",
+        "title": "HTTPValidationError",
     }
     assert "Problem" in res["components"]["schemas"]
     assert "ValidationError" in res["components"]["schemas"]
@@ -753,7 +795,7 @@ async def test_customise_openapi_handles_no_components_no_422():
             "status",
             "errors",
         ],
-        "title": "RequestValidationError",
+        "title": "HTTPValidationError",
     }
     assert "Problem" in res["components"]["schemas"]
 
@@ -845,7 +887,7 @@ async def test_customise_openapi_handles_security_components_no_422():
             "status",
             "errors",
         ],
-        "title": "RequestValidationError",
+        "title": "HTTPValidationError",
     }
     assert "Problem" in res["components"]["schemas"]
     assert "securitySchemes" in res["components"]
@@ -936,7 +978,7 @@ async def test_customise_openapi_generic_opt_out():
             "status",
             "errors",
         ],
-        "title": "RequestValidationError",
+        "title": "HTTPValidationError",
     }
     assert "Problem" in res["components"]["schemas"]
     assert "ValidationError" in res["components"]["schemas"]
@@ -974,8 +1016,10 @@ async def test_custom_http_exception_handler_in_app():
     app = FastAPI()
 
     handler.add_exception_handler(
-        app=app,
-        http_exception_handler=custom_handler,
+        app,
+        handler.new_exception_handler(
+            http_exception_handler=custom_handler,
+        ),
     )
 
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False, client=("1.2.3.4", 123))
@@ -987,3 +1031,92 @@ async def test_custom_http_exception_handler_in_app():
         "title": "a problem",
         "status": 500,
     }
+
+
+async def test_customise_openapi_handles_422_without_content():
+    app = FastAPI()
+
+    @app.get("/status", responses={422: {"description": "custom"}})
+    async def status(_a: str) -> dict:
+        return {}
+
+    app.openapi = handler.customise_openapi(app.openapi)
+
+    res = app.openapi()
+    response = res["paths"]["/status"]["get"]["responses"]["422"]
+    assert response["description"] == "custom"
+
+
+async def test_customise_openapi_handles_422_with_other_media_type():
+    app = FastAPI()
+
+    @app.get(
+        "/status",
+        responses={422: {"description": "custom", "content": {"text/plain": {"schema": {"type": "string"}}}}},
+    )
+    async def status() -> dict:
+        return {}
+
+    app.openapi = handler.customise_openapi(app.openapi)
+
+    res = app.openapi()
+    content = res["paths"]["/status"]["get"]["responses"]["422"]["content"]
+    assert content == {"text/plain": {"schema": {"type": "string"}}}
+
+
+def test_new_exception_handler_does_not_mutate_arguments(cors):
+    def custom_handler(_eh, _request, _exc) -> error.Problem:
+        return error.Problem("a problem")
+
+    def post_hook(content, _request, response):
+        return content, response
+
+    handlers = {RuntimeError: custom_handler}
+    pre_hooks = []
+    post_hooks = [post_hook]
+
+    for _ in range(2):
+        handler.new_exception_handler(
+            cors=cors,
+            handlers=handlers,
+            pre_hooks=pre_hooks,
+            post_hooks=post_hooks,
+        )
+
+    assert handlers == {RuntimeError: custom_handler}
+    assert pre_hooks == []
+    assert post_hooks == [post_hook]
+
+
+async def test_customise_openapi_customises_cached_schema_once():
+    app = FastAPI()
+
+    @app.get("/status")
+    async def status() -> dict:
+        return {}
+
+    app.openapi = handler.customise_openapi(app.openapi)
+
+    with mock.patch.object(handler, "generic_error_responses", wraps=handler.generic_error_responses) as generic:
+        first = app.openapi()
+        second = app.openapi()
+
+    assert second is first
+    assert generic.call_count == 1
+
+
+async def test_customise_openapi_customises_regenerated_schema():
+    app = FastAPI()
+
+    @app.get("/status")
+    async def status() -> dict:
+        return {}
+
+    app.openapi = handler.customise_openapi(app.openapi)
+
+    app.openapi()
+    app.openapi_schema = None
+    res = app.openapi()
+
+    assert "Problem" in res["components"]["schemas"]
+    assert "4XX" in res["paths"]["/status"]["get"]["responses"]

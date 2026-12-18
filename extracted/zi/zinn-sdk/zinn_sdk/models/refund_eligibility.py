@@ -27,11 +27,11 @@ class RefundEligibility:
         auto_approved (bool): Eligible and needs no human — the money-back path issues immediately.
         amount (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
         reason (str): A customer-safe explanation of the decision.
-        reason_code (RefundEligibilityReasonCode): Which refund rule decided (owner ruling 2026-11-28). `domains_final`:
-            domain registrations are never refunded. `being_completed`: a held or still-delivering order is not refundable.
-            `cloud_excluded`: cloud servers are never refunded. `ai_usage_excluded`: pay-as-you-go AI usage is never
-            refunded (owner ruling 2026-11-28, 12:0xZ). `already_used`: the customer already used the 30-day money-back for
-            this product family (one use per customer per family). Clients render this code, not `reason`.
+        reason_code (RefundEligibilityReasonCode): Which refund rule decided. `domains_final`: domain registrations are
+            never refunded. `being_completed`: a held or still-delivering order is not refundable. `cloud_excluded`: cloud
+            servers are never refunded. `ai_usage_excluded`: pay-as-you-go AI usage is never refunded (12:0xZ).
+            `already_used`: the customer already used the 30-day money-back for this product family (one use per customer
+            per family). Clients render this code, not `reason`.
         product_family (str): The money-back product family the decision is about (for example `website_hosting`,
             `pbn_hosting`, `reseller_hosting`); empty when no family applies.
     """

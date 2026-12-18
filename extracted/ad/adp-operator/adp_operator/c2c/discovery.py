@@ -84,7 +84,23 @@ def broadcast_announce(
             (broadcast_address, BROADCAST_BASE_PORT + offset)
             for offset in range(BROADCAST_PORT_RANGE)
         ]
-        logging.info("[广播] 网络模式 → %s", broadcast_address)
+        local_ip = None
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                probe.connect((broadcast_address, BROADCAST_BASE_PORT))
+                local_ip = probe.getsockname()[0]
+        except OSError as error:
+            logging.warning("[广播] 无法确定本机发送地址: %s", error)
+        if local_ip and local_ip != "0.0.0.0":
+            targets.extend(
+                (local_ip, BROADCAST_BASE_PORT + offset)
+                for offset in range(BROADCAST_PORT_RANGE)
+            )
+        logging.info(
+            "[广播] 网络模式 → %s，同机 → %s",
+            broadcast_address, local_ip or "未确定",
+        )
 
     _do_broadcast(
         send_socket, targets, operator_name, state, executor, registry

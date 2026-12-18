@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import functools
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -19,6 +20,8 @@ from probe.foundation.service_api.wire import API_PROGRESS_TOPIC, Method, Reques
 from . import callers
 from .background.background import BackgroundHost
 from .connection import Connection
+from .fds import FdHandoff, close_fds
+from .own_thread import read_late, start_on_own_thread
 
 #: `outbox.drain` / `box.watch` checks and child starts (a stat, a fork) on their own threads, at
 #: most this many taken in at once, and what a caller is answered within.
@@ -114,13 +117,25 @@ class SdkMethods:
 
     @property
     def hashing(self):
-        """`files.hash`'s niced children, built at the first request."""
+        """`files.hash`'s niced children, built at the first request (`_make_hash_job`, on a thread)."""
+        from .hashing import HashPool  # noqa: PLC0415 -- off the start path; never under `_lock`, which the loop takes
+
         with self._lock:
             if self._hashing is None:
-                from .hashing import HashPool  # noqa: PLC0415 -- off the start path
-
                 self._hashing = HashPool(log=self.log)
             return self._hashing
+
+    def _make_hash_job(self, parameters: dict, handoff: FdHandoff):
+        """`files.hash`'s checked job and the pool: blocking (imports, fstat), a thread. The job owns the fds."""
+        fds = handoff.take()
+        try:
+            from .hashing import need_files_hash  # noqa: PLC0415 -- off the start path
+
+            hashing = self.hashing
+        except BaseException:
+            close_fds(fds)
+            raise
+        return need_files_hash(parameters, fds), hashing
 
     # -- the methods ------------------------------------------------------------------------
 
@@ -177,9 +192,12 @@ class SdkMethods:
             except (asyncio.TimeoutError, TimeoutError):  # its fds: closed by `DeliveryService.dispatch`
                 return {"failed": RelayFailure.TIMEOUT, "message": "the Probe service's relay did not start in time"}
         relay = built.result()
-        from .relay import need_api_call
-
-        call = need_api_call(parameters, connection.take_fds())
+        # Checked on a thread: an open file's fstat may wait on its NFS server (S6); a check past its time closes them.
+        handoff = FdHandoff(connection.take_fds())
+        try:
+            call = await _check(_make_api_call, parameters, handoff, late=_close_late)
+        finally:
+            close_fds(handoff.take())  # what no check took (past its time, or not started)
         try:  # its fds are this call's from here: closed by the relay once submitted, here before that
             call.caller_pid = connection.peer_pid
             call.is_fenced = await _is_caller_fenced(self._check_fenced, connection)
@@ -211,7 +229,7 @@ class SdkMethods:
         while not future.done():
             left = heard[0] + silent_s - time.monotonic()
             if left <= 0:
-                future.add_done_callback(_read_late)
+                future.add_done_callback(read_late)
                 return {"failed": RelayFailure.TIMEOUT, "message": "the Probe service got no answer in time"}
             await asyncio.wait({future}, timeout=left)
         return future.result()
@@ -220,12 +238,16 @@ class SdkMethods:
         """`files.hash` (plan D20, D24): hash the files a training process opened, in this service's
         niced hashing children (at most 2 a machine, the rest queued), within the job's own deadline
         and a margin for its answer."""
-        from .hashing import need_files_hash
-
-        job = need_files_hash(parameters, connection.take_fds())
+        # Its module and pool loaded and its files checked on a thread (a venv or a file in a home that stopped
+        # answering holds an import or an fstat: S6); not done by CHECK_WAIT_S, busy, and its fds closed.
+        handoff = FdHandoff(connection.take_fds())
+        try:
+            job, hashing = await _check(self._make_hash_job, parameters, handoff, late=lambda made: _close_late(made[0]))
+        finally:
+            close_fds(handoff.take())  # what no check took (past its time, or not started)
         wait = max(0.0, job.deadline - time.monotonic()) + HASH_ANSWER_MARGIN_S
         try:
-            return await asyncio.wait_for(asyncio.wrap_future(self.hashing.submit(job)), wait)
+            return await asyncio.wait_for(asyncio.wrap_future(hashing.submit(job)), wait)
         except (asyncio.TimeoutError, TimeoutError):
             return {"expired": True}
 
@@ -317,17 +339,38 @@ class SdkMethods:
 _RAISE = object()
 
 
-async def _check(check: Callable, *args, unread: object = _RAISE):
-    """`check(*args)` on a thread by CHECK_WAIT_S (D6): past it `unread` (a fence check reads fenced, as an
-    unknown does), or RequestTimeout (answered BUSY). The thread's work is never cancelled; it ends on its own."""
-    future = asyncio.ensure_future(asyncio.to_thread(check, *args))
-    done, _ = await asyncio.wait({future}, timeout=CHECK_WAIT_S)
+async def _check(check: Callable, *args, unread: object = _RAISE, late: Callable | None = None):
+    """`check(*args)` on a daemon thread of its own by CHECK_WAIT_S (D6; a home that stopped answering holds only that
+    thread, S6): past it `unread` (a fence check reads fenced, as an unknown does), or RequestTimeout (answered BUSY);
+    a check that ends after that hands its value to `late`. Never cancelled; it ends on its own. Not started (too many
+    still out), it is answered as one past its time."""
+    future = start_on_own_thread(check, *args, name="probe-check")
+    done: set = set()
+    if future is not None:
+        try:
+            done, _ = await asyncio.wait({future}, timeout=CHECK_WAIT_S)
+        except asyncio.CancelledError:  # its caller hung up: what it makes is still closed
+            future.add_done_callback(read_late if late is None else functools.partial(_hand_late, late))
+            raise
     if done:
         return future.result()
-    future.add_done_callback(_read_late)
+    if future is not None:
+        future.add_done_callback(read_late if late is None else functools.partial(_hand_late, late))
     if unread is _RAISE:
         raise RequestTimeout(f"{getattr(check, '__qualname__', check)}: not done within {CHECK_WAIT_S:g}s")
     return unread
+
+
+def _make_api_call(parameters: dict, handoff: FdHandoff):
+    """`api.call`'s checked call (its fds' fstat): a thread. The call owns the fds (closed on a refusal too)."""
+    from .relay import need_api_call  # noqa: PLC0415 -- loaded with the relay, built before this
+
+    return need_api_call(parameters, handoff.take())
+
+
+def _close_late(owner) -> None:
+    """What a check made after its caller gave up (a job, a call): its fds closed."""
+    owner.close()
 
 
 def get_silent_limit(call) -> float:
@@ -338,10 +381,10 @@ def get_silent_limit(call) -> float:
     return sum(get_timeout_parts(call.timeout).values()) + body / SLOWEST_UPLOAD_BPS + CALL_ANSWER_MARGIN_S
 
 
-def _read_late(future: asyncio.Future) -> None:
-    """An answer nobody waits for: read, so it is never reported unread."""
-    if not future.cancelled():
-        future.exception()
+def _hand_late(late: Callable, future: asyncio.Future) -> None:
+    """A check's value nobody waits for: to `late` (what it owns, closed there)."""
+    if not future.cancelled() and future.exception() is None:
+        late(future.result())
 
 
 def has_own_key(env: dict) -> bool:

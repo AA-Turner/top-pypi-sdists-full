@@ -23,12 +23,15 @@ class SiteDomainCheck:
         code (None | SiteDomainCheckCodeType1 | SiteDomainCheckCodeType2Type1 | SiteDomainCheckCodeType3Type1): The
             refusal code `createSite` would put on `primary_domain`, or `null`.
         message (str): The refusal sentence (English; clients render from `code`), or empty.
+        unregistered (None | str): The registrable domain when its registry says it is not registered yet (a warning
+            only; the create is not refused), or `null` when it is registered or the registry could not tell.
     """
 
     primary_domain: str
     ok: bool
     code: None | SiteDomainCheckCodeType1 | SiteDomainCheckCodeType2Type1 | SiteDomainCheckCodeType3Type1
     message: str
+    unregistered: None | str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,6 +51,9 @@ class SiteDomainCheck:
 
         message = self.message
 
+        unregistered: None | str
+        unregistered = self.unregistered
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -56,6 +62,7 @@ class SiteDomainCheck:
                 "ok": ok,
                 "code": code,
                 "message": message,
+                "unregistered": unregistered,
             }
         )
 
@@ -105,11 +112,19 @@ class SiteDomainCheck:
 
         message = d.pop("message")
 
+        def _parse_unregistered(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        unregistered = _parse_unregistered(d.pop("unregistered"))
+
         site_domain_check = cls(
             primary_domain=primary_domain,
             ok=ok,
             code=code,
             message=message,
+            unregistered=unregistered,
         )
 
         site_domain_check.additional_properties = d

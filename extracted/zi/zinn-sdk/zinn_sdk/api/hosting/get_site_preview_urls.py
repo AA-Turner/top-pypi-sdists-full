@@ -99,8 +99,7 @@ def sync_detailed(
     Since W41-L a site on **our own fleet** has a real preview address of its own, minted under our
     preview domain and served over HTTPS, so `unsupported_driver` no longer describes the fleet. The
     reasons now mean: `not_needed` — the site is already reachable at its own address, which is the
-    answer once the customer's domain points at us (⚖️ owner, 2026-09-08: *"no one needs a preview url
-    for something that is already pointing to us"*); `none_issued` — the address is decided but not yet
+    answer once the customer's domain points at us; `none_issued` — the address is decided but not yet
     published, or a resold package's temporary URL is switched off; `unsupported_driver` — the site runs
     somewhere this platform cannot mint one, such as an edge host.
 
@@ -159,8 +158,7 @@ def sync(
     Since W41-L a site on **our own fleet** has a real preview address of its own, minted under our
     preview domain and served over HTTPS, so `unsupported_driver` no longer describes the fleet. The
     reasons now mean: `not_needed` — the site is already reachable at its own address, which is the
-    answer once the customer's domain points at us (⚖️ owner, 2026-09-08: *"no one needs a preview url
-    for something that is already pointing to us"*); `none_issued` — the address is decided but not yet
+    answer once the customer's domain points at us; `none_issued` — the address is decided but not yet
     published, or a resold package's temporary URL is switched off; `unsupported_driver` — the site runs
     somewhere this platform cannot mint one, such as an edge host.
 
@@ -214,8 +212,7 @@ async def asyncio_detailed(
     Since W41-L a site on **our own fleet** has a real preview address of its own, minted under our
     preview domain and served over HTTPS, so `unsupported_driver` no longer describes the fleet. The
     reasons now mean: `not_needed` — the site is already reachable at its own address, which is the
-    answer once the customer's domain points at us (⚖️ owner, 2026-09-08: *"no one needs a preview url
-    for something that is already pointing to us"*); `none_issued` — the address is decided but not yet
+    answer once the customer's domain points at us; `none_issued` — the address is decided but not yet
     published, or a resold package's temporary URL is switched off; `unsupported_driver` — the site runs
     somewhere this platform cannot mint one, such as an edge host.
 
@@ -272,8 +269,7 @@ async def asyncio(
     Since W41-L a site on **our own fleet** has a real preview address of its own, minted under our
     preview domain and served over HTTPS, so `unsupported_driver` no longer describes the fleet. The
     reasons now mean: `not_needed` — the site is already reachable at its own address, which is the
-    answer once the customer's domain points at us (⚖️ owner, 2026-09-08: *"no one needs a preview url
-    for something that is already pointing to us"*); `none_issued` — the address is decided but not yet
+    answer once the customer's domain points at us; `none_issued` — the address is decided but not yet
     published, or a resold package's temporary URL is switched off; `unsupported_driver` — the site runs
     somewhere this platform cannot mint one, such as an edge host.
 

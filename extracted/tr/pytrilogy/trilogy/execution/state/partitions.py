@@ -34,14 +34,14 @@ from typing import TYPE_CHECKING
 from trilogy import Executor
 from trilogy.constants import MagicConstants, logger
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import (
     Comparison,
-    ConceptRef,
     Conditional,
     SubselectComparison,
     WhereClause,
 )
-from trilogy.core.models.build import Factory
+from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.models.core import DataType, ListWrapper
 from trilogy.core.models.datasource import (
     ColumnAssignment,
@@ -50,7 +50,7 @@ from trilogy.core.models.datasource import (
     UpdateKey,
     UpdateKeyType,
 )
-from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute.cte import CTE
 from trilogy.execution.state.exceptions import (
     UNRESOLVABLE_ERRORS,
     is_corrupt_source_error,

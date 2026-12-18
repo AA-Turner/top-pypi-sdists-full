@@ -19,7 +19,7 @@ T = TypeVar("T", bound="AdsPlacementGoal")
 
 @_attrs_define
 class AdsPlacementGoal:
-    """One campaign's top-of-page goal and the daily audit's latest reading of it (za-187).
+    """One campaign's top-of-page goal and the daily audit's latest reading of it.
 
     Attributes:
         campaign_id (str):

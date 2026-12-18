@@ -1,8 +1,5 @@
 #include "Imaging.h"
 
-#define MAX(x, y) (((x) > (y)) ? (x) : (y))
-#define MIN(x, y) (((x) < (y)) ? (x) : (y))
-
 void static inline ImagingLineBoxBlur32(
     UINT32 *lineOut,
     UINT32 *lineIn,
@@ -296,9 +293,6 @@ ImagingHorizontalBoxBlur(Imaging imOut, Imaging imIn, float floatRadius) {
         return ImagingError_MemoryError();
     }
 
-    // printf(">>> radius: %d edges: %d %d, weights: %d %d\n",
-    //     radius, edgeA, edgeB, ww, fw);
-
     ImagingSectionEnter(&cookie);
 
     if (imIn->image8) {
@@ -391,8 +385,13 @@ ImagingBoxBlur(Imaging imOut, Imaging imIn, float xradius, float yradius, int n)
     if (n < 1) {
         return ImagingError_ValueError("number of passes must be greater than zero");
     }
-    if (xradius < 0 || yradius < 0) {
+    /* Negated comparisons, so that NaN is rejected as well. */
+    if (!(xradius >= 0) || !(yradius >= 0)) {
         return ImagingError_ValueError("radius must be >= 0");
+    }
+    /* 2**31 and above cannot be converted to an int. */
+    if (xradius >= 2147483648.0f || yradius >= 2147483648.0f) {
+        return ImagingError_ValueError("radius too large");
     }
 
     if (imIn->mode != imOut->mode || imIn->type != imOut->type ||

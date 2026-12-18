@@ -15,7 +15,7 @@ T = TypeVar("T", bound="PublicNewsPreferencesEnvelopeData")
 class PublicNewsPreferencesEnvelopeData:
     """
     Attributes:
-        email (str): The address
+        email (str): The address, masked (`r***@example.com`).
         status (PublicNewsPreferencesEnvelopeDataStatus):
         locale (str):
     """

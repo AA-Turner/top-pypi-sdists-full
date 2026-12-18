@@ -798,6 +798,57 @@ SubscriptionScope = Union[
 r"""Whether this subscription is attached at the customer level or entity level."""
 
 
+CustomerSubscriptionType = Union[
+    Literal[
+        "stripe",
+        "revenuecat",
+        "quartz",
+    ],
+    UnrecognizedStr,
+]
+r"""The billing processor that bills this plan."""
+
+
+class SubscriptionProcessorTypedDict(TypedDict):
+    type: CustomerSubscriptionType
+    r"""The billing processor that bills this plan."""
+    store: NotRequired[Nullable[str]]
+    r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+
+
+class SubscriptionProcessor(BaseModel):
+    type: CustomerSubscriptionType
+    r"""The billing processor that bills this plan."""
+
+    store: OptionalNullable[str] = UNSET
+    r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["store"])
+        nullable_fields = set(["store"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
 class SubscriptionTypedDict(TypedDict):
     id: str
     r"""The unique identifier of this subscription. If a subscription_id was provided at attach time, it is used; otherwise, falls back to the internal ID."""
@@ -828,6 +879,8 @@ class SubscriptionTypedDict(TypedDict):
     plan: NotRequired[PlanTypedDict]
     scope: NotRequired[SubscriptionScope]
     r"""Whether this subscription is attached at the customer level or entity level."""
+    processor: NotRequired[Nullable[SubscriptionProcessorTypedDict]]
+    r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
 
 
 class Subscription(BaseModel):
@@ -875,9 +928,12 @@ class Subscription(BaseModel):
     scope: Optional[SubscriptionScope] = None
     r"""Whether this subscription is attached at the customer level or entity level."""
 
+    processor: OptionalNullable[SubscriptionProcessor] = UNSET
+    r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["plan", "scope"])
+        optional_fields = set(["plan", "scope", "processor"])
         nullable_fields = set(
             [
                 "canceled_at",
@@ -885,6 +941,7 @@ class Subscription(BaseModel):
                 "trial_ends_at",
                 "current_period_start",
                 "current_period_end",
+                "processor",
             ]
         )
         serialized = handler(self)
@@ -919,6 +976,57 @@ PurchaseScope = Union[
 r"""Whether this purchase is attached at the customer level or entity level."""
 
 
+CustomerPurchaseType = Union[
+    Literal[
+        "stripe",
+        "revenuecat",
+        "quartz",
+    ],
+    UnrecognizedStr,
+]
+r"""The billing processor that bills this plan."""
+
+
+class PurchaseProcessorTypedDict(TypedDict):
+    type: CustomerPurchaseType
+    r"""The billing processor that bills this plan."""
+    store: NotRequired[Nullable[str]]
+    r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+
+
+class PurchaseProcessor(BaseModel):
+    type: CustomerPurchaseType
+    r"""The billing processor that bills this plan."""
+
+    store: OptionalNullable[str] = UNSET
+    r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["store"])
+        nullable_fields = set(["store"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
 class PurchaseTypedDict(TypedDict):
     plan_id: str
     r"""The unique identifier of the purchased plan."""
@@ -931,6 +1039,8 @@ class PurchaseTypedDict(TypedDict):
     plan: NotRequired[PlanTypedDict]
     scope: NotRequired[PurchaseScope]
     r"""Whether this purchase is attached at the customer level or entity level."""
+    processor: NotRequired[Nullable[PurchaseProcessorTypedDict]]
+    r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
 
 
 class Purchase(BaseModel):
@@ -951,10 +1061,13 @@ class Purchase(BaseModel):
     scope: Optional[PurchaseScope] = None
     r"""Whether this purchase is attached at the customer level or entity level."""
 
+    processor: OptionalNullable[PurchaseProcessor] = UNSET
+    r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["plan", "scope"])
-        nullable_fields = set(["expires_at"])
+        optional_fields = set(["plan", "scope", "processor"])
+        nullable_fields = set(["expires_at", "processor"])
         serialized = handler(self)
         m = {}
 
@@ -2003,14 +2116,14 @@ class Tax(BaseModel):
     r"""Calculation status. 'complete' when tax was calculated, 'incomplete' when the calculation errored, 'requires_location' when the customer has no billing address to tax against."""
 
 
-class InvoicePreviewDiscountTypedDict(TypedDict):
+class CustomerInvoicePreviewDiscountTypedDict(TypedDict):
     amount_off: float
     percent_off: NotRequired[float]
     reward_id: NotRequired[str]
     reward_name: NotRequired[str]
 
 
-class InvoicePreviewDiscount(BaseModel):
+class CustomerInvoicePreviewDiscount(BaseModel):
     amount_off: float
 
     percent_off: Optional[float] = None
@@ -2070,7 +2183,7 @@ class LineItemTypedDict(TypedDict):
     r"""The ID of the feature that this line item belongs to."""
     quantity: float
     r"""The quantity of the line item."""
-    discounts: NotRequired[List[InvoicePreviewDiscountTypedDict]]
+    discounts: NotRequired[List[CustomerInvoicePreviewDiscountTypedDict]]
     r"""List of discounts applied to this line item."""
     period: NotRequired[PeriodTypedDict]
     r"""The period of time that this line item is being charged for."""
@@ -2098,7 +2211,7 @@ class LineItem(BaseModel):
     quantity: float
     r"""The quantity of the line item."""
 
-    discounts: Optional[List[InvoicePreviewDiscount]] = None
+    discounts: Optional[List[CustomerInvoicePreviewDiscount]] = None
     r"""List of discounts applied to this line item."""
 
     period: Optional[Period] = None
@@ -2319,7 +2432,7 @@ CustomerDurationType = Union[
 r"""How long the discount lasts"""
 
 
-class RewardsDiscountTypedDict(TypedDict):
+class CustomerRewardsDiscountTypedDict(TypedDict):
     id: str
     r"""The unique identifier for this discount"""
     name: str
@@ -2344,7 +2457,7 @@ class RewardsDiscountTypedDict(TypedDict):
     r"""Total amount saved from this discount"""
 
 
-class RewardsDiscount(BaseModel):
+class CustomerRewardsDiscount(BaseModel):
     id: str
     r"""The unique identifier for this discount"""
 
@@ -2423,12 +2536,12 @@ class RewardsDiscount(BaseModel):
 
 
 class RewardsTypedDict(TypedDict):
-    discounts: List[RewardsDiscountTypedDict]
+    discounts: List[CustomerRewardsDiscountTypedDict]
     r"""Array of active discounts applied to the customer"""
 
 
 class Rewards(BaseModel):
-    discounts: List[RewardsDiscount]
+    discounts: List[CustomerRewardsDiscount]
     r"""Array of active discounts applied to the customer"""
 
 

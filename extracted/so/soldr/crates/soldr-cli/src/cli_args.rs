@@ -36,7 +36,7 @@ cc                     Compile C with a catalogue-backed toolchain\n  \
 c++                    Compile C++ with a catalogue-backed toolchain\n  \
 rustc                  Compile Rust source via the pinned toolchain\n  \
 lint                   Run Soldr's unified Rust and dependency lint suites\n  \
-ci-test                Run the prescribed host-validation DAG\n  \
+test / ci-test         Run the prescribed host-validation DAG\n  \
 replay-nextest         Replay an archived test suite with a packaged runner\n  \
 rustfmt                Format Rust source via the pinned toolchain\n  \
 clippy-driver          Run the clippy linter via the pinned toolchain\n  \
@@ -71,7 +71,7 @@ help                   Print this message or the help of the given subcommand\n\
 #[derive(clap::Parser)]
 #[command(
     name = "soldr",
-    version,
+    version = crate::core::version(),
     about = "Instant tools. Instant builds.",
     long_about = ROOT_LONG_ABOUT,
     before_help = ROOT_BEFORE_HELP,
@@ -195,7 +195,7 @@ same embedded service. To use an external cache wrapper, set\n\
         help = "Cap concurrent daemon compiles (soldr#1761)",
         long_help = "Cap the number of compiles the daemon runs concurrently.
 
-Equivalent to SOLDR_JOBS=N, with precedence over `[jobs].max_parallel_compiles` in config.toml and the legacy ZCCACHE_MAX_PARALLEL_COMPILES. These settings select a fixed cap. With none set, the daemon adjusts the compile budget using CPU utilization, available memory headroom (including Linux cgroup v2 limits), and Linux PSI. The topology-based default (10 on an 8-core/16-thread host) is the nominal floor, and memory pressure can throttle further down to 1 slot. Set SOLDR_ADAPTIVE_ADMISSION=0 or `[jobs].adaptive = false` to use the topology default as a fixed cap, or `[jobs].adaptive_ceiling` to override the default ceiling of four times the logical CPU count.
+Equivalent to SOLDR_JOBS=N, with precedence over `[jobs].max_parallel_compiles` in config.toml and the legacy ZCCACHE_MAX_PARALLEL_COMPILES. These settings select a fixed cap. With none set, the daemon adjusts the compile budget using CPU utilization, available memory headroom (including Linux cgroup v2 limits), and Linux PSI. The topology-based default (10 on an 8-core/16-thread host) is the minimum adaptive limit. Sustained low pressure lets the budget grow within available CPU and memory headroom, even when no compiles are completing. Set SOLDR_ADAPTIVE_ADMISSION=0 or `[jobs].adaptive = false` to use the topology default as a fixed cap, or `[jobs].adaptive_ceiling` to override the default ceiling of four times the logical CPU count.
 
 This governs the daemon, not cargo. `--jobs` is soldr's own flag at every position, so `soldr build --jobs 1` caps the daemon and leaves cargo's parallelism at its default (soldr#2786).
 
@@ -239,26 +239,20 @@ impl Cli {
         // nested soldr invocation (for example cargo-dylint re-entering via
         // the child cargo shim) preserves the caller's explicit no-cache choice.
         if self.no_cache {
-            std::env::set_var(
-                crate::cache_lib::CACHE_ENABLED_ENV_VAR,
-                crate::cache_lib::CACHE_DISABLED_VALUE,
-            );
+            crate::core::EnvKey::SoldrCacheEnabled.set_var(crate::cache_lib::CACHE_DISABLED_VALUE);
         }
         // soldr#1766.
         if self.allow_unpinned {
-            std::env::set_var(crate::toolchain::ALLOW_UNPINNED_ENV_VAR, "1");
+            crate::core::EnvKey::SoldrAllowUnpinned.set_var("1");
         }
         // soldr#1761.
         if let Some(jobs) = self.jobs {
-            std::env::set_var(soldr_core::core::jobs::SOLDR_JOBS_ENV_VAR, jobs.to_string());
+            crate::core::EnvKey::SoldrJobs.set_var(jobs.to_string());
         }
         // soldr#3407. Populate the top tier `core::materialization_mode`
         // resolves, like --jobs, rather than a second decision point.
         if let Some(mode) = self.zccache_mode {
-            std::env::set_var(
-                soldr_core::core::materialization_mode::SOLDR_ZCCACHE_MODE_ENV_VAR,
-                mode.into_mode().as_str(),
-            );
+            crate::core::EnvKey::SoldrZccacheMode.set_var(mode.into_mode().as_str());
         }
         // soldr#1802. Publishing the variable rather than threading a bool
         // keeps `should_timestamp` the single decision point, so the flag
@@ -267,31 +261,26 @@ impl Cli {
         // `conflicts_with` makes both-at-once a parse error, so at most one
         // arm runs and neither needs to defer to the other.
         if self.timestamp_lines || self.no_timestamp_lines {
-            std::env::set_var(
-                crate::cargo_front_door::timestamp_tee::TIMESTAMP_LINES_ENV_VAR,
-                if self.timestamp_lines { "1" } else { "0" },
-            );
+            crate::core::EnvKey::SoldrTimestampLines.set_var(if self.timestamp_lines {
+                "1"
+            } else {
+                "0"
+            });
         }
         // soldr#2302. Publish the env spelling `cache_states::enabled()` reads.
         if self.no_cache_states {
-            std::env::set_var(
-                crate::cargo_front_door::cache_states::NO_CACHE_STATES_ENV_VAR,
-                "1",
-            );
+            crate::core::EnvKey::SoldrNoCacheStates.set_var("1");
         }
         // Porcelain. Publish the env spelling `porcelain::enabled()` reads, so
         // nested soldr invocations (the zthreads/no-cache retries) inherit the
         // mode and emit the one JSON line themselves.
         if self.porcelain {
-            std::env::set_var(crate::cargo_front_door::porcelain::PORCELAIN_ENV_VAR, "1");
+            crate::core::EnvKey::SoldrPorcelain.set_var("1");
         }
         // soldr#2546. Publish the env spelling `debug_trace::enabled()` reads,
         // so nested soldr invocations (shims, lint children) inherit tracing.
         if self.debug {
-            std::env::set_var(
-                crate::cargo_front_door::debug_trace::DEBUG_TRACE_ENV_VAR,
-                "1",
-            );
+            crate::core::EnvKey::SoldrDebugTrace.set_var("1");
         }
     }
 }
@@ -474,6 +463,12 @@ pub(crate) enum Commands {
     /// Run only those checks with `lint python`. `--black` and `--isort` enable
     /// Ruff formatting and import sorting. `--fix` applies both enabled modes.
     ///
+    /// Shell lint runs pinned shellcheck (`shellcheck-py`, `-S info`) over tracked
+    /// `*.sh`/`*.bash` files and extensionless sh/bash scripts; repos without shell
+    /// files skip it. Opt out with `[workspace.metadata.soldr.lint] shell = false`;
+    /// tune with `shell = { version = "0.11.0.1", severity = "style" }`. Per-repo
+    /// suppressions belong in `.shellcheckrc`.
+    ///
     /// `lint plan --format json` prints declared client work without compiling.
     /// `lint rust --attest` verifies a clean committed workspace and writes
     /// tree-bound evidence to stdout and `$SOLDR_HOME/attest/<tree>.json`.
@@ -501,18 +496,18 @@ pub(crate) enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Execute Soldr's frozen validation DAG
+    /// Execute Soldr's frozen validation DAG (`ci-test` alias, soldr#4811)
     ///
-    /// `soldr ci-test` is the CI-oriented orchestration exception to Soldr's
-    /// normal per-rustc boundary: it freezes the compiler domains and
+    /// `soldr test` (formerly `soldr ci-test`) freezes the compiler domains and
     /// schedules fmt, policy checks, clippy, Dylint, nextest, doctests, and
-    /// dependency policy stages. Use `--explain-plan --format json` to inspect
-    /// its versioned plan without invoking compiler work.
-    CiTest {
-        /// `--explain-plan [--format human|json]`, `--target`, `--no-run`, or scope flags
-        /// (`--package`, `--features`, `--all-features`,
-        /// `--no-default-features`). A target without an executor requires
-        /// `--no-run`; toolchain/profile/target-dir overrides are rejected.
+    /// dependency policy stages. Supports `-p`, `-E`, and `-- <nextest args>`
+    /// filtering plus `[soldr.test] skip_unchanged = true` fingerprinting.
+    #[command(alias = "ci-test")]
+    Test {
+        /// `--explain-plan [--format human|json]`, `--target`, `--no-run`,
+        /// scope/filter flags (`-p`/`--package`, `-E`/`--filter-expr`,
+        /// `--features`, `--all-features`, `--no-default-features`,
+        /// `-- <nextest args>`).
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -947,6 +942,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: crate::host_agent_cmd::AgentCommand,
     },
+    /// Inspect or acknowledge recorded daemon/compile stall dumps (soldr#3813)
+    Dumps {
+        #[command(subcommand)]
+        command: crate::cook_watchdog_dump::DumpsSubcommand,
+    },
     /// Show version
     #[command(hide = true)]
     Version {
@@ -963,9 +963,10 @@ pub(crate) enum Commands {
 mod subcommands;
 pub use subcommands::TrimProfileArg;
 pub(crate) use subcommands::{
-    CacheSnapshotArgs, CacheSnapshotSubcommand, CacheSubcommand, DaemonBuildsSubcommand,
-    DaemonSubcommand, DefenderExclusionsSubcommand, GcCargoArgs, GcListKind, GcSubcommand,
-    GcSweepArgs, GcTargetArgs, LogsSubcommand, ToolchainSubcommand,
+    CacheAuditArgs, CacheDagArgs, CacheDagSubcommand, CacheMaterializeArgs, CachePeerArgs,
+    CachePeerSubcommand, CacheSnapshotArgs, CacheSnapshotSubcommand, CacheSubcommand,
+    DaemonBuildsSubcommand, DaemonSubcommand, DefenderExclusionsSubcommand, GcCargoArgs,
+    GcListKind, GcSubcommand, GcSweepArgs, GcTargetArgs, LogsSubcommand, ToolchainSubcommand,
 };
 
 #[cfg(test)]

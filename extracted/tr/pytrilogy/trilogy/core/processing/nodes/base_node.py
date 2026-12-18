@@ -9,25 +9,27 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.functions import propagates_argument_nulls
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildAggregateWrapper,
+from trilogy.core.models.build.concept import (
     BuildConcept,
-    BuildDatasource,
     BuildGrain,
+    LooseBuildConceptList,
+)
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
-    BuildOrderBy,
-    LooseBuildConceptList,
-    handle_content,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.execute import Join, QueryDatasource, UnnestJoin
+from trilogy.core.models.build.lineage import BuildOrderBy
+from trilogy.core.models.build.rowsets import handle_content
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
-from trilogy.core.processing.condition_utility import (
-    drop_proven_non_null,
-    merge_conditions_and_dedup,
-)
+from trilogy.core.processing.condition_null_proofs import drop_proven_non_null
+from trilogy.core.processing.condition_utility import merge_conditions_and_dedup
 from trilogy.utility import UniqueList, append_new, assume_unique, unique
 
 

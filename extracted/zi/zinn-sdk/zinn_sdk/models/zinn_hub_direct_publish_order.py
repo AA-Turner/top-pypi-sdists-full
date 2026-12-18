@@ -20,7 +20,7 @@ class ZinnHubDirectPublishOrder:
         order_id (str):
         state (ZinnHubDirectPublishOrderState):
         held (str): Why a draft order has not been sent yet; empty when not held.
-        live_url (str): The published post
+        live_url (str): The published post, once live.
         sent_at (datetime.datetime | None):
         delivered_at (datetime.datetime | None):
         created_at (datetime.datetime):

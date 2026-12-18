@@ -23,8 +23,8 @@ class AlertList:
             one of them is edited.
         degraded (list[str]): ⛔⛔ **Non-empty means the list above is INCOMPLETE.** Alert providers that raised, by name.
             A failing provider contributes nothing, and nothing is the reassuring value — without this field *"you have no
-            alerts"* and *"we could not look"* render identically (§2.44). The panel says so rather than showing a confident
-            empty state.
+            alerts"* and *"we could not look"* render identically. The panel says so rather than showing a confident empty
+            state.
     """
 
     data: list[Alert]

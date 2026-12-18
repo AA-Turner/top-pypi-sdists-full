@@ -17,13 +17,16 @@ class RegisterPushDeviceBody:
     """
     Attributes:
         installation_id (str): A random id the app generates once per install and keeps.
-        token (str): The push token the phone's operating system issued to the app.
-        platform (RegisterPushDeviceBodyPlatform):
+        token (str): The push token the phone's operating system issued to the app (at most 320 characters). For
+            `platform=web` (the dashboard installed as an app, row 28): the browser's `PushSubscription.toJSON` as JSON
+            text, made with `web_push_key`; its endpoint must be a browser push service (Google, Mozilla, Apple, Microsoft)
+            or it is refused (422).
+        platform (RegisterPushDeviceBodyPlatform): `web` = the dashboard installed as an app in a browser (Web Push).
         device_name (str | Unset):
         os_version (str | Unset):
         app_version (str | Unset):
         locale (str | Unset):
-        time_zone (str | Unset): An IANA zone
+        time_zone (str | Unset): An IANA zone, e.g. Europe/London.
     """
 
     installation_id: str

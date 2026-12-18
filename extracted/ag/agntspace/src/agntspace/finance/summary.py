@@ -249,14 +249,10 @@ async def build_spend_summary(
     # the event loop free while it runs (this helper also feeds the chat
     # prompt block on every turn).
     def _compute() -> dict:
-        if period == "all":
-            # "all" means ALL verified spend, including undated rows (bulk imports
-            # often leave txn_date blank). _period_includes_date returns False for a
-            # blank date, so filtering here would silently drop those txns and make
-            # the spend count disagree with coverage.count (Rule 20). Include them.
-            txns = list(all_verified)
-        else:
-            txns = [t for t in all_verified if _period_includes_date(period, t.txn_date)]
+        # "all" includes undated rows (bulk imports often leave txn_date blank):
+        # ``_period_includes_date`` checks the all-time sentinel before the date,
+        # so this summary and /aggregations count the same rows (Rule 20).
+        txns = [t for t in all_verified if _period_includes_date(period, t.txn_date)]
 
         # Money-flow axis (2026-08-04): "spend" means CONSUMPTION — income,
         # transfers between own accounts, and loan payments are excluded from

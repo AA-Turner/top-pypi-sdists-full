@@ -85,9 +85,8 @@ def sync_detailed(
 
      Gated on `ads.manage`; audit action `ads.build_create`. Records the inputs and starts the site scan
     as a Temporal workflow (status `scanning` -> `scanned`), in which the AI pre-fills `offer` ("what do
-    you sell") from the site. `monthly_budget_minor` is integer minor units of `currency` (§2.8);
-    `markets` are 1-8 `{country: ISO 3166-1 alpha-2, language}` pairs Google Ads can target. Nothing
-    reaches Google.
+    you sell") from the site. `monthly_budget_minor` is integer minor units of `currency`; `markets` are
+    1-8 `{country: ISO 3166-1 alpha-2, language}` pairs Google Ads can target. Nothing reaches Google.
 
     Args:
         body (CreateAdsBuildBody):
@@ -120,9 +119,8 @@ def sync(
 
      Gated on `ads.manage`; audit action `ads.build_create`. Records the inputs and starts the site scan
     as a Temporal workflow (status `scanning` -> `scanned`), in which the AI pre-fills `offer` ("what do
-    you sell") from the site. `monthly_budget_minor` is integer minor units of `currency` (§2.8);
-    `markets` are 1-8 `{country: ISO 3166-1 alpha-2, language}` pairs Google Ads can target. Nothing
-    reaches Google.
+    you sell") from the site. `monthly_budget_minor` is integer minor units of `currency`; `markets` are
+    1-8 `{country: ISO 3166-1 alpha-2, language}` pairs Google Ads can target. Nothing reaches Google.
 
     Args:
         body (CreateAdsBuildBody):
@@ -150,9 +148,8 @@ async def asyncio_detailed(
 
      Gated on `ads.manage`; audit action `ads.build_create`. Records the inputs and starts the site scan
     as a Temporal workflow (status `scanning` -> `scanned`), in which the AI pre-fills `offer` ("what do
-    you sell") from the site. `monthly_budget_minor` is integer minor units of `currency` (§2.8);
-    `markets` are 1-8 `{country: ISO 3166-1 alpha-2, language}` pairs Google Ads can target. Nothing
-    reaches Google.
+    you sell") from the site. `monthly_budget_minor` is integer minor units of `currency`; `markets` are
+    1-8 `{country: ISO 3166-1 alpha-2, language}` pairs Google Ads can target. Nothing reaches Google.
 
     Args:
         body (CreateAdsBuildBody):
@@ -183,9 +180,8 @@ async def asyncio(
 
      Gated on `ads.manage`; audit action `ads.build_create`. Records the inputs and starts the site scan
     as a Temporal workflow (status `scanning` -> `scanned`), in which the AI pre-fills `offer` ("what do
-    you sell") from the site. `monthly_budget_minor` is integer minor units of `currency` (§2.8);
-    `markets` are 1-8 `{country: ISO 3166-1 alpha-2, language}` pairs Google Ads can target. Nothing
-    reaches Google.
+    you sell") from the site. `monthly_budget_minor` is integer minor units of `currency`; `markets` are
+    1-8 `{country: ISO 3166-1 alpha-2, language}` pairs Google Ads can target. Nothing reaches Google.
 
     Args:
         body (CreateAdsBuildBody):

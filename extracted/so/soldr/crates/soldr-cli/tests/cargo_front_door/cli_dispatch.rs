@@ -1,6 +1,7 @@
 #![allow(unused_imports)]
 
 use crate::common;
+use soldr_cli::core::CommandEnvExt as _;
 
 use crate::common::*;
 use serde_json::Value;
@@ -21,11 +22,14 @@ fn version_command_prints_workspace_version() {
 
     assert!(output.status.success(), "version command failed");
 
+    // The binary under build reports its own display version (a patched build
+    // appends `+<SOLDR_VERSION_SUFFIX>`) and, when stamped, its commit.
+    let mut expected = format!("soldr {}", soldr_core::core::version());
+    if let Some(commit) = soldr_core::core::build_commit() {
+        expected.push_str(&format!("\ncommit {commit}"));
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(
-        stdout.trim(),
-        format!("soldr {}", env!("CARGO_PKG_VERSION"))
-    );
+    assert_eq!(stdout.trim(), expected);
 }
 
 #[test]
@@ -34,7 +38,7 @@ fn version_command_emits_versioned_json() {
     let root = temp.path().join("selected-root");
     let output = Command::new(common::soldr_bin())
         .args(["version", "--json"])
-        .env("SOLDR_CACHE_DIR", &root)
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, &root)
         .output()
         .expect("failed to run soldr version --json");
 
@@ -44,7 +48,7 @@ fn version_command_emits_versioned_json() {
         serde_json::from_slice(&output.stdout).expect("version --json did not return JSON");
     assert_eq!(json["schema_version"], 1);
     assert_eq!(json["command"], "version");
-    assert_eq!(json["soldr_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(json["soldr_version"], soldr_core::core::version());
     assert_eq!(PathBuf::from(json["root_dir"].as_str().unwrap()), root);
 }
 

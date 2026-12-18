@@ -8,7 +8,26 @@ import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 
+from probe.foundation.compat.compat import StrEnum
+
 LIMIT_HEADER = "X-Probe-Key-Limit"
+#: The variable a process's own limit comes from (the daemon's jailed CLI runs with `daemon`).
+LIMIT_ENV = "PROBE_KEY_LIMIT"
+
+
+class KeyLimit(StrEnum):
+    """What a machine key may do on one request (the API's `KeyLimit`)."""
+
+    #: The Probe daemon: the old companion key's rules (a delete only moves to the trash).
+    DAEMON = "daemon"
+    #: The MCP server: the old mcp key's rules (read only).
+    READ = "read"
+
+
+def make_limit_headers(limit: str | None) -> dict[str, str]:
+    """The header a request sends for `limit` (none for no limit)."""
+    return {LIMIT_HEADER: str(limit)} if limit else {}
+
 #: Forwarded in place of a value this process cannot pass on as it came; the API refuses it (400), so a
 #: garbled limit never turns into no limit (a full key).
 UNREADABLE_FORWARD = "unreadable"

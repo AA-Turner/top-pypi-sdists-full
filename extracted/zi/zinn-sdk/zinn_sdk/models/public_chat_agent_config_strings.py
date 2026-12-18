@@ -13,7 +13,7 @@ T = TypeVar("T", bound="PublicChatAgentConfigStrings")
 class PublicChatAgentConfigStrings:
     """The widget's own words — button labels, placeholder, greeting fallback, error line — in the language asked for by
     `?locale=` (the nearest of the 58 site locales, else English). ⛔ Served here so the embed script carries no language
-    data (§2.19, §2.22).
+    data.
 
     """
 

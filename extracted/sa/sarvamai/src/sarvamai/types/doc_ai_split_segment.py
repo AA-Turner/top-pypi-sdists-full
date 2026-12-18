@@ -32,6 +32,11 @@ class DocAiSplitSegment(UniversalBaseModel):
     The matched category, or `null` when classification was not requested or no category fits.
     """
 
+    identifier: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The value named by the matched category's `identifier_key`, read from this child document, e.g. `"INV-2041"`. `null` when the category sets no `identifier_key`.
+    """
+
     classification_status: typing.Optional[str] = pydantic.Field(default=None)
     """
     `not_requested`, `matched` or `unknown`.

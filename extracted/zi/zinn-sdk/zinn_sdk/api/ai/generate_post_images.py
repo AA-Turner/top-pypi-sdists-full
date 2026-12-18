@@ -98,8 +98,8 @@ def sync_detailed(
     produce rows in a table, nothing on a page, and a dashboard reporting success.
 
     Alt text is generated and stored in the source language and **localised to the destination site's
-    language when the post is published** (§2.19) — one post goes to many sites, so the language is a
-    property of the site, not of the draft.
+    language when the post is published** — one post goes to many sites, so the language is a property
+    of the site, not of the draft.
 
     The response carries `unmet`: anything the chosen provider could not honour, in words for the
     customer. Nothing is silently dropped. Requires `links.edit`.
@@ -143,8 +143,8 @@ def sync(
     produce rows in a table, nothing on a page, and a dashboard reporting success.
 
     Alt text is generated and stored in the source language and **localised to the destination site's
-    language when the post is published** (§2.19) — one post goes to many sites, so the language is a
-    property of the site, not of the draft.
+    language when the post is published** — one post goes to many sites, so the language is a property
+    of the site, not of the draft.
 
     The response carries `unmet`: anything the chosen provider could not honour, in words for the
     customer. Nothing is silently dropped. Requires `links.edit`.
@@ -183,8 +183,8 @@ async def asyncio_detailed(
     produce rows in a table, nothing on a page, and a dashboard reporting success.
 
     Alt text is generated and stored in the source language and **localised to the destination site's
-    language when the post is published** (§2.19) — one post goes to many sites, so the language is a
-    property of the site, not of the draft.
+    language when the post is published** — one post goes to many sites, so the language is a property
+    of the site, not of the draft.
 
     The response carries `unmet`: anything the chosen provider could not honour, in words for the
     customer. Nothing is silently dropped. Requires `links.edit`.
@@ -226,8 +226,8 @@ async def asyncio(
     produce rows in a table, nothing on a page, and a dashboard reporting success.
 
     Alt text is generated and stored in the source language and **localised to the destination site's
-    language when the post is published** (§2.19) — one post goes to many sites, so the language is a
-    property of the site, not of the draft.
+    language when the post is published** — one post goes to many sites, so the language is a property
+    of the site, not of the draft.
 
     The response carries `unmet`: anything the chosen provider could not honour, in words for the
     customer. Nothing is silently dropped. Requires `links.edit`.

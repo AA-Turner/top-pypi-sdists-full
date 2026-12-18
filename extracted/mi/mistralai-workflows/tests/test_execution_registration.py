@@ -73,7 +73,7 @@ _HEADERS_PATCH = "mistralai.workflows.core._registration.registration_activity.g
 _RETRY_POLICY_PATCH = (
     "mistralai.workflows.core._registration.execution_registration_interceptor._REGISTRATION_RETRY_POLICY"
 )
-_SANDBOX_PATCH = "mistralai.workflows.testing.test_worker.SandboxedWorkflowRunner"
+_SANDBOX_PATCH = "mistralai.workflows.testing.test_worker.get_workflow_runner"
 
 
 def _sdk_error(status_code: int, headers: dict[str, str] | None = None) -> SDKError:
@@ -434,7 +434,7 @@ class TestExecutionRegistration:
 
         # The sandbox re-imports the interceptor module, so a patched policy only reaches an unsandboxed run.
         with (
-            patch(_SANDBOX_PATCH, lambda **_: UnsandboxedWorkflowRunner()),
+            patch(_SANDBOX_PATCH, lambda _: UnsandboxedWorkflowRunner()),
             patch(_RETRY_POLICY_PATCH, short_policy),
         ):
             with pytest.raises(WorkflowFailureError):

@@ -31,7 +31,7 @@ class SubscriptionRenewalOptions:
                 `ARREARS_OUTSTANDING`, …) — the code the single quote's 422 carries. Null when `prepay_quote` is set.
             prepay_refusal_message (None | str): The sentence that goes with `prepay_refusal_code`.
             paypal_auto_renew_offered (bool | Unset): Whether PayPal is offered as an automatic renewal method for this
-                account; false where its market row withholds PayPal renewals (DAY-0039).
+                account; false where its market row withholds PayPal renewals.
     """
 
     subscription_id: UUID

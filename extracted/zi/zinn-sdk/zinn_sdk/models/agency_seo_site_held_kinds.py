@@ -12,7 +12,7 @@ T = TypeVar("T", bound="AgencySeoSiteHeldKinds")
 
 @_attrs_define
 class AgencySeoSiteHeldKinds:
-    """Kinds held for credit"""
+    """Kinds held for credit, and since when."""
 
     additional_properties: dict[str, datetime.datetime] = _attrs_field(init=False, factory=dict)
 

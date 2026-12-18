@@ -11,7 +11,7 @@ T = TypeVar("T", bound="OrgDomainClaimInput")
 
 @_attrs_define
 class OrgDomainClaimInput:
-    """A domain an org says it owns (DAY-1022).
+    """A domain an org says it owns.
 
     Attributes:
         domain (str): A domain name such as example.com.

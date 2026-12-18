@@ -95,8 +95,8 @@ def sync_detailed(
 
      Drops what the hosting platform has cached for the site — everything, or one path. With a `path`,
     the server caches are still cleared whole (the object cache is not keyed by URL) and the CDN purge
-    is narrowed to that one address on each of the site's hostnames (P6e-019; the path used to be
-    accepted and the whole zone purged). A CDN network that cannot purge one address is a `422` with
+    is narrowed to that one address on each of the site's hostnames (the path used to be accepted and
+    the whole zone purged). A CDN network that cannot purge one address is a `422` with
     `refusal.edge.urlPurgeUnsupported`, never a silent full purge. `202` and no body rather than `200`:
     the platform acknowledges the purge and the edge drops the object afterwards, so claiming "done"
     would be a promise about a moment we never observed. The client re-reads the cache resource, whose
@@ -153,8 +153,8 @@ def sync(
 
      Drops what the hosting platform has cached for the site — everything, or one path. With a `path`,
     the server caches are still cleared whole (the object cache is not keyed by URL) and the CDN purge
-    is narrowed to that one address on each of the site's hostnames (P6e-019; the path used to be
-    accepted and the whole zone purged). A CDN network that cannot purge one address is a `422` with
+    is narrowed to that one address on each of the site's hostnames (the path used to be accepted and
+    the whole zone purged). A CDN network that cannot purge one address is a `422` with
     `refusal.edge.urlPurgeUnsupported`, never a silent full purge. `202` and no body rather than `200`:
     the platform acknowledges the purge and the edge drops the object afterwards, so claiming "done"
     would be a promise about a moment we never observed. The client re-reads the cache resource, whose
@@ -206,8 +206,8 @@ async def asyncio_detailed(
 
      Drops what the hosting platform has cached for the site — everything, or one path. With a `path`,
     the server caches are still cleared whole (the object cache is not keyed by URL) and the CDN purge
-    is narrowed to that one address on each of the site's hostnames (P6e-019; the path used to be
-    accepted and the whole zone purged). A CDN network that cannot purge one address is a `422` with
+    is narrowed to that one address on each of the site's hostnames (the path used to be accepted and
+    the whole zone purged). A CDN network that cannot purge one address is a `422` with
     `refusal.edge.urlPurgeUnsupported`, never a silent full purge. `202` and no body rather than `200`:
     the platform acknowledges the purge and the edge drops the object afterwards, so claiming "done"
     would be a promise about a moment we never observed. The client re-reads the cache resource, whose
@@ -262,8 +262,8 @@ async def asyncio(
 
      Drops what the hosting platform has cached for the site — everything, or one path. With a `path`,
     the server caches are still cleared whole (the object cache is not keyed by URL) and the CDN purge
-    is narrowed to that one address on each of the site's hostnames (P6e-019; the path used to be
-    accepted and the whole zone purged). A CDN network that cannot purge one address is a `422` with
+    is narrowed to that one address on each of the site's hostnames (the path used to be accepted and
+    the whole zone purged). A CDN network that cannot purge one address is a `422` with
     `refusal.edge.urlPurgeUnsupported`, never a silent full purge. `202` and no body rather than `200`:
     the platform acknowledges the purge and the edge drops the object afterwards, so claiming "done"
     would be a promise about a moment we never observed. The client re-reads the cache resource, whose

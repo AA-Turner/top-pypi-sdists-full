@@ -667,37 +667,41 @@ def _send_rows(
     cut = {**source, "state": "partial",
            "missing": list(dict.fromkeys([*source.get("missing", []), "truncated_by_token_budget"]))}
 
-    def make_slice(begin: int, end: int) -> dict:
+    def make_slice(begin: int, end: int, *, has_note: bool = True) -> dict:
         more = end < total
         data = {**stable["data"], key: rows[begin:end]} if begin == 0 else {key: rows[begin:end]}
         result = {**stable, "data": data} if begin == 0 else {"data": data}
         result["completeness"] = cut if more else source
         result["rows_sent"] = {"field": f"data.{key}", "start": begin, "end": end, "total": total}
+        if more and has_note:  # Proof run 12-16: told only `rows_sent`, an agent answered with 4 of 15 rows.
+            result["rows_sent"]["rest"] = (f"rows {end}-{total - 1} come with `cursor`: read them before an answer "
+                                           "that needs them")
         cursor_state = {**state, "row": end, "hash": fingerprint, "after": next_native}
         result["next_cursor"] = encode(cursor_state, request) if more else next_cursor
         return wrap(_get_compact_unless_verbose(result, args))
 
-    def fit_slice(begin: int, end: int) -> dict | None:
+    def fit_slice(begin: int, end: int, has_note: bool) -> dict | None:
         """The slice when it fits; one whose cursor passes the size caps does not."""
         try:
-            result = make_slice(begin, end)
+            result = make_slice(begin, end, has_note=has_note)
         except ContinuationError:
             return None
         return result if budget.fits(result) else None
 
-    def take(begin: int) -> tuple[int, dict] | None:
+    def take(begin: int, has_note: bool = True) -> tuple[int, dict] | None:
         """The slice from `begin`: every remaining row when they fit (the last slice carries no cursor), else the
-        most whole rows that fit beside a cursor; None when not one row does."""
-        if (result := fit_slice(begin, total)) is not None:
+        most whole rows that fit beside a cursor and the `rest` note, or without the note when no row fits beside
+        it; None when not one row does."""
+        if (result := fit_slice(begin, total, has_note)) is not None:
             return total, result
         low, high, best = begin + 1, total - 1, None
         while low <= high:
             end = (low + high) // 2
-            if (result := fit_slice(begin, end)) is not None:
+            if (result := fit_slice(begin, end, has_note)) is not None:
                 best, low = (end, result), end + 1
             else:
                 high = end - 1
-        return best
+        return best if best is not None or not has_note else take(begin, has_note=False)
 
     if start:
         # None: this budget fits no row of the rest, which then goes out as fragments (`page`).

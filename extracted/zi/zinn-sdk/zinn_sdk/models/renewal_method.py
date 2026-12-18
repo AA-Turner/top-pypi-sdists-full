@@ -35,11 +35,11 @@ class RenewalMethod:
         paid_until (datetime.datetime): The end of the paid period. No change of method moves it.
         approval_url (None | str): Where the buyer approves a new PayPal agreement; null otherwise.
         paypal_offered (bool | Unset): Whether PayPal may be chosen as this plan's automatic method. False where the
-            account's market row withholds PayPal renewals (DAY-0039); choosing it then answers `422` `PAYPAL_NOT_OFFERED`.
-            Always true while the plan already renews by PayPal.
-        payment_method_id (None | Unset | UUID): DAY-0031: the saved card the customer chose to pay THIS plan; null =
-            the account's primary card (every plan until one is chosen). Only set while `method` is `card`. The renewal
-            charges this card first while it is active and chargeable, else the primary.
+            account's market row withholds PayPal renewals; choosing it then answers `422` `PAYPAL_NOT_OFFERED`. Always true
+            while the plan already renews by PayPal.
+        payment_method_id (None | Unset | UUID): The saved card the customer chose to pay THIS plan; null = the
+            account's primary card (every plan until one is chosen). Only set while `method` is `card`. The renewal charges
+            this card first while it is active and chargeable, else the primary.
         charged_to (None | RenewalChargedTo | Unset): What the automatic renewal is charged to (display only, never a
             full card number): the chosen card's (`payment_method_id`) or else the primary card's brand, last four and
             expiry; the PayPal agreement reference; or the masked address the renewal invoice with its crypto link is

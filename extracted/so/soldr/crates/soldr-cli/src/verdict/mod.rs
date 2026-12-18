@@ -22,6 +22,7 @@ pub mod context;
 pub mod crates;
 pub mod gate;
 pub mod key;
+pub mod policy;
 pub mod profiles;
 pub mod record;
 pub mod store;
@@ -41,7 +42,7 @@ pub enum Mode {
 
 impl Mode {
     pub fn from_env() -> Self {
-        Self::parse(std::env::var(MODE_ENV).ok().as_deref())
+        Self::parse(crate::core::EnvKey::SoldrVerdicts.var().ok().as_deref())
     }
 
     pub fn parse(value: Option<&str>) -> Self {

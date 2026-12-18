@@ -47,10 +47,9 @@ class SiteCdnSecurityUpdate:
             min_tls_version (CdnMinTlsVersion | Unset): The oldest TLS version the edge will negotiate. A string — `1.10` is
                 not a version. Example: 1.2.
             under_attack_hours (None | SiteCdnSecurityUpdateUnderAttackHoursType1 |
-                SiteCdnSecurityUpdateUnderAttackHoursType2Type1 | SiteCdnSecurityUpdateUnderAttackHoursType3Type1 | Unset):
-                P6e-016 (V1 parity, "on for 24 h"). With `security_level: under_attack` only (`422` otherwise): switch it back
-                to the previous level by itself after this many hours. Absent or `null` = until the customer turns it off. Any
-                later level change cancels the timer.
+                SiteCdnSecurityUpdateUnderAttackHoursType2Type1 | SiteCdnSecurityUpdateUnderAttackHoursType3Type1 | Unset): With
+                `security_level: under_attack` only (`422` otherwise): switch it back to the previous level by itself after this
+                many hours. Absent or `null` = until the customer turns it off. Any later level change cancels the timer.
     """
 
     security_level: CdnSecurityLevel | Unset = UNSET

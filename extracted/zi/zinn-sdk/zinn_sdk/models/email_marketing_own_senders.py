@@ -16,8 +16,8 @@ T = TypeVar("T", bound="EmailMarketingOwnSenders")
 
 @_attrs_define
 class EmailMarketingOwnSenders:
-    """The organisation's OWN sending identities (owner ruling 2026-11-08): SMS and WhatsApp go out under the customer's
-    name and WhatsApp Business Account, never Zinn®'s.
+    """The organisation's OWN sending identities: SMS and WhatsApp go out under the customer's name and WhatsApp Business
+    Account, never Zinn®'s.
 
         Attributes:
             sender_request_countries (list[str]): Countries that open once this organisation's own sender name is registered

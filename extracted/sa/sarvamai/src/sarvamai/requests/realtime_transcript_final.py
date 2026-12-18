@@ -3,13 +3,14 @@
 import typing
 
 import typing_extensions
+from .realtime_transcript_final_words_item import RealtimeTranscriptFinalWordsItemParams
 
 
 class RealtimeTranscriptFinalParams(typing_extensions.TypedDict):
     """
     Emitted once per utterance when finalization completes by the
-    non-streaming finalizer. No `confidence` and no `words` array are emitted
-    by this endpoint, even with `return_timestamps=true`.
+    non-streaming finalizer. No `confidence` is emitted. Per-word times are
+    included only with `timestamp_granularity=word`.
     """
 
     event: typing.Literal["transcript.final"]
@@ -45,4 +46,14 @@ class RealtimeTranscriptFinalParams(typing_extensions.TypedDict):
     """
     Segment end (seconds since stream start). Present only when
     `return_timestamps=true`.
+    """
+
+    words: typing_extensions.NotRequired[typing.Sequence[RealtimeTranscriptFinalWordsItemParams]]
+    """
+    Word-level timestamps, one entry per word of `text`, in the same
+    order. Present only when `timestamp_granularity=word`.
+    
+    With `with_diarization=true`, `words` holds the diarized list
+    instead (`word`, `start_s`, `end_s`, `speaker`, ...), and this
+    `{text, start, end}` list isn't added on top.
     """

@@ -17,9 +17,9 @@ class BuyComputeServerAddOnBodyAccess:
 
     ⛔⛔ **Write-only. Never echoed in a response, never logged, never recorded in an audit entry.** It is stored in Vault
     under a path scoped to this assignment and destroyed the moment the install reaches a terminal state. Supply
-    `private_key` **or** `password`, or send `{}` (P3-041, "sign in for me"): with the organisation's web terminal on,
-    we sign in with its key as the machine's own account (sudo) and store no secret; with it off, `{}` is refused 422
-    before anything is stored or charged.
+    `private_key` **or** `password`, or send `{}` ("sign in for me"): with the organisation's web terminal on, we sign
+    in with its key as the machine's own account (sudo) and store no secret; with it off, `{}` is refused 422 before
+    anything is stored or charged.
 
         Attributes:
             private_key (str | Unset): PEM private key. Preferred — the customer can revoke it.

@@ -34,7 +34,7 @@ _DESCRIBING_KWARGS = ("name", "question", "hypothesis")
 #: Every kwarg that names or describes a run (the integrations drop them under a launcher).
 _IDENTITY_KWARGS = _CHOOSING_KWARGS + _DESCRIBING_KWARGS
 #: Kwargs an attach applies to the joined run (rank 0), so never named as ignored.
-_APPLIED_KWARGS = ("config", "run_type", "total_steps", "key_metrics")
+_APPLIED_KWARGS = ("config", "run_type", "total_steps", "key_metrics", "hw")
 #: The run's flags (0586): set only by whoever CREATES the run, never on an attach. The attach path also reopens a
 #: dead run, so applying them here would undo a person's later `probe run set`. They get their own warning.
 _CREATOR_FLAG_KWARGS = ("hidden", "email_alerts")
@@ -163,10 +163,10 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
             "happened to win."
         )
     # Everything else a caller passed is DROPPED -- attach_run has no use for
-    # it. Silence there is its own failure: `probe.init(hw=True)` would stop
-    # collecting hardware metrics with no sign, and tags/description would
-    # simply not arrive. Name them. `config` (plan (c)), `run_type` and `total_steps`
-    # are the exceptions: they reach the joined run below, from global rank 0 only.
+    # it. Silence there is its own failure: tags/description would simply not
+    # arrive. Name them. `config` (plan (c)), `run_type` and `total_steps`
+    # are the exceptions: they reach the joined run below, from global rank 0 only;
+    # `hw` starts (or keeps off) this machine's hardware collector, as a create's does.
     config = kw.get("config")
     run_type = to_run_type(kw["run_type"]) if kw.get("run_type") is not None else None
     total_steps = to_total_steps(kw["total_steps"]) if kw.get("total_steps") is not None else None
@@ -233,14 +233,18 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
         # silent no-op for the rest of its life.
         reopen_if_dead=True,
         write_epoch=write_epoch,
+        # D15: a token with no launcher's PROBE_RUN_ID beside it never reopens a run that already ran.
+        is_token_alone=from_token,
     )
+    _start_hardware(client, run, kw.get("hw"))
     # One line, because the alternative is a researcher wondering why their
-    # curves are on a run they did not create.
-    print(
-        f"probe: attached to run {run.slug or run.id} via "
-        + ("its per-run PROBE_TOKEN" if from_token else "PROBE_RUN_ID"),
-        flush=True,
-    )
+    # curves are on a run they did not create. A reopen names how the run had ended (report 7).
+    via = "its per-run PROBE_TOKEN" if from_token else "PROBE_RUN_ID"
+    reopened_from = getattr(run, "_reopened_from", None)
+    if reopened_from:
+        print(f"probe: reopened run {run.slug or run.id} ({reopened_from}) as a new attempt via {via}", flush=True)
+    else:
+        print(f"probe: attached to run {run.slug or run.id} via {via}", flush=True)
     if from_token:
         # For the CLI inside the job (`probe artifact add` anchors to the run).
         _EXPORTED_RUN_ID = os.environ["PROBE_RUN_ID"] = str(run.id)
@@ -254,12 +258,23 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
     return run, apply_choices
 
 
+def _start_hardware(client: Client, run: "Run", should_collect: bool | None) -> None:
+    """The joined job samples its own machine (D6): one collector per host by the machine's lock, so many ranks
+    joining, or a launcher already collecting here, start no second one. ``hw=False``/``PROBE_HW=0`` keep it off."""
+    from ..delivery.transport.deadlines import without_patience
+    from ..hardware import wiring as hw_wiring
+
+    with without_patience():  # best-effort capture, never part of the join's budget
+        run._hw_monitor = hw_wiring.maybe_start(client, run, should_collect)
+
+
 def _apply_script_choices(client: Client, run: "Run", *, name: str | None, read_name: str | None,
                           authored_by: str | None, config: Any, run_type: str | None, total_steps: int | None,
                           pinned: Any) -> None:
     """From global rank 0, once per job: what the script chose that the launcher's run lacks."""
     if name is not None and _nonzero_global_rank() is None:
-        named = _apply_script_name(client, str(run.id), name, read_name, authored_by)
+        named = _apply_script_name(client, str(run.id), name, read_name, authored_by,
+                                   write_epoch=getattr(run, "write_epoch", None))
         if named is not None:
             run._data = {**run._data, **named}  # the handle reads the name the run now has
     if config is not None and _nonzero_global_rank() is None:
@@ -286,23 +301,26 @@ def _read_run_quietly(client: Client, run_id: str) -> dict | None:
 
 
 def _apply_script_name(client: Client, run_id: str, name: str, read_name: str | None,
-                       authored_by: str | None) -> dict | None:
+                       authored_by: str | None, *, write_epoch: int | None = None) -> dict | None:
     """Name the launcher's run after the script's ``probe.init(name=...)``, once: a compare-and-set on the
     name read, so a rename meanwhile (409) stands. Declared as the script declared it, else undeclared and kept
     like a create-time name. The run's row as renamed, or None when it was not, or the rename waits in the outbox
-    for Probe (T9.8, A10: an unreachable Probe used to drop it)."""
+    for Probe (T9.8, A10: an unreachable Probe used to drop it). `script_name` + this attempt's `write_epoch`
+    (D10): the server names the run on its first attempt only, and fences a rename an older attempt queued."""
     from ...foundation.safe_warn import safe_warn  # never raises, even under `-W error`
     from ..client import make_script_name_patch
     from ..routes import WriteOp, path_for
 
     try:
-        body = make_script_name_patch(name, read_name or name, authored_by)
+        body = {**make_script_name_patch(name, read_name or name, authored_by), "script_name": True}
+        if write_epoch is not None:
+            body["write_epoch"] = int(write_epoch)
         row = client.write("PATCH", path_for(WriteOp.RUN_PATCH, run_id), body, sync=True, raise_permanent=True)
         return row if isinstance(row, dict) and row.get("name") else None
     except errors.ConflictError:
         # Renamed, or its name kept, since it was read: theirs stands, and code finding the run by `name` must know.
-        safe_warn.warn(f"probe: run {run_id} was renamed since it was read, or its name was chosen and is kept; "
-                       f"it keeps that name, not {name!r}",
+        safe_warn.warn(f"probe: run {run_id} was renamed since it was read, its name was chosen and is kept, or "
+                       f"an earlier attempt already ran; it keeps that name, not {name!r}",
                        stacklevel=4)
     except Exception as exc:  # noqa: BLE001 -- naming never costs the job
         safe_warn.warn(f"probe: could not name run {run_id} {name!r} ({type(exc).__name__}); it keeps its name",

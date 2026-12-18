@@ -27,7 +27,8 @@ from mdutils.tools.Link import Inline, Reference
 from mdutils.tools.TextUtils import Align, TextUtils
 from mdutils.tools.MDList import MDList, MDCheckbox
 from textwrap import fill
-from typing import Union, Optional, List, Tuple
+from typing import Dict, Union, Optional, List, Tuple
+import warnings
 
 
 class MdUtils:
@@ -59,9 +60,14 @@ class MdUtils:
         self.author = author
         self.textUtils = TextUtils
         self.title = str(Header(level=1, title=title, style=HeaderStyle[title_header_style.upper()]))
+        self._title_text = title
         self.table_of_contents = ""
         self.file_data_text = ""
-        self._table_titles: List[Tuple[int, str]] = []
+        # Every header added with ``new_header``, in document order, as ``(level, title, listed)``. Headers that are
+        # not listed in the table of contents still take an anchor, so they are needed to number duplicates.
+        self._headers: List[Tuple[int, str, bool]] = []
+        # For each marker made by ``create_marker``, how many headers had been added before it.
+        self._headers_before_marker: Dict[str, int] = {}
         self.reference = Reference()
         self.image = Image(reference=self.reference)
 
@@ -78,6 +84,9 @@ class MdUtils:
         The title, table of contents, body and references are separated by a single blank line. The text never
         starts with blank lines and ends with exactly one newline, or is empty if nothing was added.
 
+        A ``UserWarning`` is emitted for each marker created with ``create_marker`` that was never replaced, because
+        the raw marker ends up in the text.
+
         :return: return a string with the markdown text."""
         sections = (
             self.title,
@@ -88,7 +97,20 @@ class MdUtils:
         text = "\n\n".join(
             section.strip("\n") for section in sections if section.strip("\n")
         )
+        self._warn_unreplaced_markers(text)
         return text + "\n" if text else ""
+
+    def _warn_unreplaced_markers(self, text: str) -> None:
+        for marker in self._headers_before_marker:
+            if marker not in text:
+                continue
+            name = marker[len("##--["):-len("]--##")]
+            warnings.warn(
+                f"Marker '{name}' was never replaced, so '{marker}' is written to the markdown text. "
+                "Pass the marker to a method that takes marker=, such as write() or new_table_of_contents().",
+                UserWarning,
+                stacklevel=3,
+            )
 
     def read_md_file(self, file_name: str) -> str:
         """Reads a Markdown file and save it to global class `file_data_text`.
@@ -128,33 +150,20 @@ class MdUtils:
         :rtype: str
 
         :Example:
+
         >>> from mdutils import MdUtils
         >>> mdfile = MdUtils("Header_Example")
-        >>> print(mdfile.new_header(level=2, title='Header Level 2 Title', style='atx', add_table_of_contents='y'))
+        >>> mdfile.new_header(level=2, title='Header Level 2 Title', style='atx', add_table_of_contents='y')
         '\\n## Header Level 2 Title\\n'
-        >>> print(mdfile.new_header(level=2, title='Header Title', style='setext'))
-        '\\nHeader Title\\n-------------\\n'
+        >>> mdfile.new_header(level=2, title='Header Title', style='setext')
+        '\\nHeader Title\\n------------\\n'
 
         """
-        if add_table_of_contents == "y":
-            self.__add_new_item_table_of_content(level, title)
+        self._headers.append((level, title, add_table_of_contents == "y"))
         self.___update_file_data(
             str(Header(level, title, HeaderStyle[style.upper()], header_id))
         )
         return str(Header(level, title, HeaderStyle[style.upper()], header_id))
-
-    def __add_new_item_table_of_content(self, level: int, item: str):
-        """Automatically add new atx headers to the table of contents.
-
-        Headers are stored as ``(level, title)`` tuples, so any level can be added first or skipped.
-
-        :param level: add levels up to 6.
-        :type level: int
-        :param item: header title to add.
-        :type item: str
-
-        """
-        self._table_titles.append((level, item))
 
     def new_table_of_contents(
         self, table_title: str = "Table of contents", depth: int = 1, marker: str = ""
@@ -182,7 +191,7 @@ class MdUtils:
                 level=1, title=table_title, style=HeaderStyle.SETEXT
             ))
             marker_table_of_contents += mdutils.tools.TableOfContents.TableOfContents().create_table_of_contents(
-                self._table_titles, depth
+                self.__document_headers(table_title, marker), depth
             )
             self.file_data_text = self.place_text_using_marker(
                 marker_table_of_contents, marker
@@ -193,10 +202,24 @@ class MdUtils:
                 level=1, title=table_title, style=HeaderStyle.SETEXT
             ))
             self.table_of_contents += mdutils.tools.TableOfContents.TableOfContents().create_table_of_contents(
-                self._table_titles, depth
+                self.__document_headers(table_title, marker), depth
             )
 
         return self.table_of_contents + marker_table_of_contents
+
+    def __document_headers(self, table_title: str, marker: str) -> List[Tuple[int, str, bool]]:
+        """Return every header of the document in order, as ``(level, title, listed)``, for the table of contents.
+
+        Besides the headers added with ``new_header``, the document title and the table of contents' own header
+        take an anchor, so they are included as not listed. Without a marker the table of contents goes after the
+        title, before the body. With a marker made by ``create_marker`` it goes where the marker is. A marker that
+        was not made by ``create_marker`` is treated as being at the start of the body.
+        """
+        headers = list(self._headers)
+        headers.insert(self._headers_before_marker.get(marker, 0) if marker else 0, (1, table_title, False))
+        if self._title_text:
+            headers.insert(0, (1, self._title_text, False))
+        return headers
 
     def new_table(
         self,
@@ -227,6 +250,7 @@ class MdUtils:
         :rtype: str
 
         :Example:
+
         >>> from mdutils import MdUtils
         >>> md = MdUtils(file_name='Example')
         >>> text_list = ['List of Items', 'Description', 'Result',
@@ -439,6 +463,7 @@ class MdUtils:
         """
 
         new_marker = "##--[" + text_marker + "]--##"
+        self._headers_before_marker[new_marker] = len(self._headers)
         self.___update_file_data(new_marker)
         return new_marker
 
@@ -525,22 +550,19 @@ class MdUtils:
             If param reference_tag is not provided, text param will be used instead.
 
         :Example:
+
         >>> from mdutils import MdUtils
         >>> md = MdUtils("Reference link")
         >>> link = md.new_reference_link(link='https://github.com', text='github', reference_tag='git')
-        >>> md.new_link(link)
         >>> print(repr(link))
         '[github][git]'
         >>> link = md.new_reference_link(link='https://github.com/didix21/mdutils', text='mdutils')
-        >>> md.new_link(link)
         >>> print(repr(link))
         '[mdutils]'
         >>> link = md.new_line(md.new_reference_link(link='https://github.com/didix21/mdutils', text='mdutils',
         ...                                          reference_tag='md', bold_italics_code='b'))
-        >>> md.new_link(link)
         >>> print(repr(link))
-        '[**mdutils**][md]'
-        >>> md.create_md_file()
+        '\\n[**mdutils**][md]'
 
         """
 

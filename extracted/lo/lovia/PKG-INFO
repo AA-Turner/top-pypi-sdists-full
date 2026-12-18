@@ -1,14 +1,17 @@
 Metadata-Version: 2.5
 Name: lovia
-Version: 0.9.504
-Summary: A lightweight and elegant Agent framework
+Version: 1.1.1
+Summary: A lightweight agent framework: a Python library, a ready-made local assistant, and the base for your own
 Project-URL: Homepage, https://github.com/cymoo/lovia
+Project-URL: Documentation, https://cymoo.github.io/lovia/
 Project-URL: Repository, https://github.com/cymoo/lovia
+Project-URL: Issues, https://github.com/cymoo/lovia/issues
+Project-URL: Changelog, https://github.com/cymoo/lovia/releases
 Author-email: wakenee <wakenee@hotmail.com>
 License: MIT
 License-File: LICENSE
 Keywords: agent,ai,framework,llm
-Classifier: Development Status :: 4 - Beta
+Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
@@ -196,7 +199,9 @@ still running in the background: two tasks and two commands.*
 Everything stays in `~/.lovia`, never in your repository. On `127.0.0.1` no
 credentials are needed; any other address requires a token.
 
-**→ [Web UI guide](https://cymoo.github.io/lovia/web-ui/)**
+**→ [Using lovia web](https://cymoo.github.io/lovia/web-ui/)** ·
+[Files and changes](https://cymoo.github.io/lovia/web-files/) ·
+[Settings and CLI](https://cymoo.github.io/lovia/web-settings/)
 
 ## The base for your own harness
 
@@ -291,10 +296,10 @@ lovia needs Python 3.10 or newer.
 
 ## Status
 
-lovia is in beta, on its way to 1.0. Until then, breaking changes can ship in
-patch releases; pin a version if that matters to you.
-[Stability](https://cymoo.github.io/lovia/stability/) lists what 1.0 will
-promise to keep.
+lovia is stable as of 1.0. What [Stability](https://cymoo.github.io/lovia/stability/)
+covers is renamed or removed only behind a deprecation shim kept for at least
+one minor release, and [Upgrading](https://cymoo.github.io/lovia/upgrading/)
+lists every breaking change.
 
 ## License
 

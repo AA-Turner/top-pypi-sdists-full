@@ -106,7 +106,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: DomainForwardWrite,
 ) -> Response[DomainForwardReading | Error]:
-    """Forward a parked domain to another web address (P4-060).
+    """Forward a parked domain to another web address.
 
      Saves the forward and points the domain's apex and `www` at the holder edge (the response's `dns` is
     the holder pass outcome: `written`/`already` when they point there, `live_content` when the zone's
@@ -149,7 +149,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: DomainForwardWrite,
 ) -> DomainForwardReading | Error | None:
-    """Forward a parked domain to another web address (P4-060).
+    """Forward a parked domain to another web address.
 
      Saves the forward and points the domain's apex and `www` at the holder edge (the response's `dns` is
     the holder pass outcome: `written`/`already` when they point there, `live_content` when the zone's
@@ -187,7 +187,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: DomainForwardWrite,
 ) -> Response[DomainForwardReading | Error]:
-    """Forward a parked domain to another web address (P4-060).
+    """Forward a parked domain to another web address.
 
      Saves the forward and points the domain's apex and `www` at the holder edge (the response's `dns` is
     the holder pass outcome: `written`/`already` when they point there, `live_content` when the zone's
@@ -228,7 +228,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: DomainForwardWrite,
 ) -> DomainForwardReading | Error | None:
-    """Forward a parked domain to another web address (P4-060).
+    """Forward a parked domain to another web address.
 
      Saves the forward and points the domain's apex and `www` at the holder edge (the response's `dns` is
     the holder pass outcome: `written`/`already` when they point there, `live_content` when the zone's

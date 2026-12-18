@@ -85,7 +85,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AdsSavedViewInput,
 ) -> Response[CreateAdsSavedViewResponse201 | Error]:
-    """Save the current analytics view under a name (za-286).
+    """Save the current analytics view under a name.
 
      Gated on `ads.view`; scheduling its e-mail (`mail_cadence`, `mail_recipients`) needs `ads.manage`
     (`422 viewMailManage`). Audit action `ads.saved_view.save`. `params` is validated by the analytics
@@ -121,7 +121,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AdsSavedViewInput,
 ) -> CreateAdsSavedViewResponse201 | Error | None:
-    """Save the current analytics view under a name (za-286).
+    """Save the current analytics view under a name.
 
      Gated on `ads.view`; scheduling its e-mail (`mail_cadence`, `mail_recipients`) needs `ads.manage`
     (`422 viewMailManage`). Audit action `ads.saved_view.save`. `params` is validated by the analytics
@@ -152,7 +152,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AdsSavedViewInput,
 ) -> Response[CreateAdsSavedViewResponse201 | Error]:
-    """Save the current analytics view under a name (za-286).
+    """Save the current analytics view under a name.
 
      Gated on `ads.view`; scheduling its e-mail (`mail_cadence`, `mail_recipients`) needs `ads.manage`
     (`422 viewMailManage`). Audit action `ads.saved_view.save`. `params` is validated by the analytics
@@ -186,7 +186,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AdsSavedViewInput,
 ) -> CreateAdsSavedViewResponse201 | Error | None:
-    """Save the current analytics view under a name (za-286).
+    """Save the current analytics view under a name.
 
      Gated on `ads.view`; scheduling its e-mail (`mail_cadence`, `mail_recipients`) needs `ads.manage`
     (`422 viewMailManage`). Audit action `ads.saved_view.save`. `params` is validated by the analytics

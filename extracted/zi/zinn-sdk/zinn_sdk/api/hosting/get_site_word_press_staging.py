@@ -96,15 +96,14 @@ def sync_detailed(
 
     `404` for a site whose platform has no staging to manage. Requires `sites.view`.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05). Despite the `wordpress`
-    segment, which is kept so existing SDKs and integrations keep working, this path serves WordPress,
-    WooCommerce, plain PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click
-    PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. WordPress and WooCommerce (and a PHP
-    site with a WordPress inside it) are copied with WordPress's own tools; every other stack is copied
-    as a whole application (files, its own database and database user, and its stored address moved to
-    the staging address). A stack that cannot have a staging copy is refused `422` with a sentence that
-    names the reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn®
-    fleet.
+    ⭐ **Every stageable hosting type, not only WordPress**. Despite the `wordpress` segment, which is
+    kept so existing SDKs and integrations keep working, this path serves WordPress, WooCommerce, plain
+    PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click PHP applications,
+    Nextcloud, ownCloud, Python, Ruby and.NET. WordPress and WooCommerce (and a PHP site with a
+    WordPress inside it) are copied with WordPress's own tools; every other stack is copied as a whole
+    application (files, its own database and database user, and its stored address moved to the staging
+    address). A stack that cannot have a staging copy is refused `422` with a sentence that names the
+    reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn® fleet.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -144,15 +143,14 @@ def sync(
 
     `404` for a site whose platform has no staging to manage. Requires `sites.view`.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05). Despite the `wordpress`
-    segment, which is kept so existing SDKs and integrations keep working, this path serves WordPress,
-    WooCommerce, plain PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click
-    PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. WordPress and WooCommerce (and a PHP
-    site with a WordPress inside it) are copied with WordPress's own tools; every other stack is copied
-    as a whole application (files, its own database and database user, and its stored address moved to
-    the staging address). A stack that cannot have a staging copy is refused `422` with a sentence that
-    names the reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn®
-    fleet.
+    ⭐ **Every stageable hosting type, not only WordPress**. Despite the `wordpress` segment, which is
+    kept so existing SDKs and integrations keep working, this path serves WordPress, WooCommerce, plain
+    PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click PHP applications,
+    Nextcloud, ownCloud, Python, Ruby and.NET. WordPress and WooCommerce (and a PHP site with a
+    WordPress inside it) are copied with WordPress's own tools; every other stack is copied as a whole
+    application (files, its own database and database user, and its stored address moved to the staging
+    address). A stack that cannot have a staging copy is refused `422` with a sentence that names the
+    reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn® fleet.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -187,15 +185,14 @@ async def asyncio_detailed(
 
     `404` for a site whose platform has no staging to manage. Requires `sites.view`.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05). Despite the `wordpress`
-    segment, which is kept so existing SDKs and integrations keep working, this path serves WordPress,
-    WooCommerce, plain PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click
-    PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. WordPress and WooCommerce (and a PHP
-    site with a WordPress inside it) are copied with WordPress's own tools; every other stack is copied
-    as a whole application (files, its own database and database user, and its stored address moved to
-    the staging address). A stack that cannot have a staging copy is refused `422` with a sentence that
-    names the reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn®
-    fleet.
+    ⭐ **Every stageable hosting type, not only WordPress**. Despite the `wordpress` segment, which is
+    kept so existing SDKs and integrations keep working, this path serves WordPress, WooCommerce, plain
+    PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click PHP applications,
+    Nextcloud, ownCloud, Python, Ruby and.NET. WordPress and WooCommerce (and a PHP site with a
+    WordPress inside it) are copied with WordPress's own tools; every other stack is copied as a whole
+    application (files, its own database and database user, and its stored address moved to the staging
+    address). A stack that cannot have a staging copy is refused `422` with a sentence that names the
+    reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn® fleet.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -233,15 +230,14 @@ async def asyncio(
 
     `404` for a site whose platform has no staging to manage. Requires `sites.view`.
 
-    ⭐ **Every stageable hosting type, not only WordPress** (owner 2026-11-05). Despite the `wordpress`
-    segment, which is kept so existing SDKs and integrations keep working, this path serves WordPress,
-    WooCommerce, plain PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click
-    PHP applications, Nextcloud, ownCloud, Python, Ruby and .NET. WordPress and WooCommerce (and a PHP
-    site with a WordPress inside it) are copied with WordPress's own tools; every other stack is copied
-    as a whole application (files, its own database and database user, and its stored address moved to
-    the staging address). A stack that cannot have a staging copy is refused `422` with a sentence that
-    names the reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn®
-    fleet.
+    ⭐ **Every stageable hosting type, not only WordPress**. Despite the `wordpress` segment, which is
+    kept so existing SDKs and integrations keep working, this path serves WordPress, WooCommerce, plain
+    PHP, static (PBN included), Node, headless CMS, Joomla and the other one-click PHP applications,
+    Nextcloud, ownCloud, Python, Ruby and.NET. WordPress and WooCommerce (and a PHP site with a
+    WordPress inside it) are copied with WordPress's own tools; every other stack is copied as a whole
+    application (files, its own database and database user, and its stored address moved to the staging
+    address). A stack that cannot have a staging copy is refused `422` with a sentence that names the
+    reason, and a non-WordPress stack is refused `422` when the site is not on the Zinn® fleet.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

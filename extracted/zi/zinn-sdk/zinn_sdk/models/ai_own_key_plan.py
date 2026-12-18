@@ -12,10 +12,10 @@ T = TypeVar("T", bound="AiOwnKeyPlan")
 
 @_attrs_define
 class AiOwnKeyPlan:
-    """The own-AI-key fee for this account (ANS-240, owner answers A099 + A240): one plan per account, USD 10 a month or
-    USD 100 a year, covering every AI feature run on the customer's own key. While `in_force` is false nobody's own key
-    is refused. An account on its 30 days' notice carries `required_from`; once `own_key_allowed` is false, a call the
-    own key would pay for pauses with `422 AI_OWN_KEY_PLAN` and nothing is charged.
+    """The own-AI-key fee for this account: one plan per account, USD 10 a month or USD 100 a year, covering every AI
+    feature run on the customer's own key. While `in_force` is false nobody's own key is refused. An account on its 30
+    days' notice carries `required_from`; once `own_key_allowed` is false, a call the own key would pay for pauses with
+    `422 AI_OWN_KEY_PLAN` and nothing is charged.
 
         Attributes:
             in_force (bool): Whether the fee is launched for everybody.

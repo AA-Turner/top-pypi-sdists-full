@@ -16,11 +16,13 @@ from probe.integrations._live import get_outcome, get_pass_mark
 from probe.integrations.miles.samples.mapping import (
     HOST,
     SCHEDULED_STEP_KEY,
+    START_TASK_KEY,
     build_group_key,
     build_task,
+    get_agent_task_fields,
     get_status,
     read_error_message,
-    read_generate_flag,
+    read_agent_path,
     read_named_error,
     read_reward,
 )
@@ -208,11 +210,8 @@ class LiveRollouts:
         """The start: task, host, try and split (Miles' own `evaluation` flag, as its finished samples'); a train try
         also its group, step and the weights its engines serve; the engine its requests go to (Miles' router,
         `single_turn.py:21`)."""
-        metadata = getattr(sample, "metadata", None)
-        row = dict(metadata) if isinstance(metadata, Mapping) else {}
-        if rollout.is_agent:  # a copy: the agent keeps the trial's own task key only when the row has none
-            row.update(get_agent_task_fields(sample, row, args))
-        task = build_task(sample, row)
+        task = set_start_task(sample, args, is_agent=rollout.is_agent)
+        rollout.task_key = task["task_key"]
         fields: dict[str, Any] = {"host": HOST, "try_number": rollout.try_number,
                                   "split": "eval" if rollout.is_eval else "train",
                                   "extras": {"miles": _drop_none({"sample_index": rollout.index,
@@ -236,6 +235,8 @@ class LiveRollouts:
         for output in outputs:
             if isinstance(getattr(output, "metadata", None), dict):
                 output.metadata["probe_attempt_key"] = rollout.key
+                if rollout.task_key:  # the task it started under, for a sample its agent never named (`mapping.py`)
+                    output.metadata[START_TASK_KEY] = rollout.task_key
                 if rollout.scheduled_step is not None:  # the finished sample's group and step (`samples.py`)
                     output.metadata[SCHEDULED_STEP_KEY] = rollout.scheduled_step
         rollout.outputs = list(outputs)
@@ -529,23 +530,18 @@ def _read_named_error(outputs: list) -> tuple[str, str] | None:
     return None
 
 
-def get_agent_task_fields(sample: Any, metadata: Mapping[str, Any], args: Any) -> dict[str, Any]:
-    """The task fields Probe's Harbor agent will give this row (`local:<instance_id>`), when it is the agent the row
-    runs: Miles runs `sample.agent_function_path`, else the run's flag (`agentic_tool_call.py:71`). So the running
-    row names the task its finished sample will. {} for any other agent; a Probe error warns once and gives {}."""
-    try:  # a public door (tests/test_private_wheel.py): without the CLI package no row runs that agent
-        from probe.connectors.miles.harbor_agent import AGENT_FUNCTION_PATH, build_task_fields
-    except ImportError:
-        return {}
-    try:
-        path = getattr(sample, "agent_function_path", None) or read_generate_flag(args, "custom_agent_function_path")
-        path = getattr(path, "path", path)  # a CustomFunctionConfig once Miles resolves it, else its path
-        return build_task_fields(metadata) if path == AGENT_FUNCTION_PATH else {}
-    except Exception as exc:  # noqa: BLE001 -- fail open: the try starts under the row's own task
-        if "task" not in _WARNED:
-            _WARNED.add("task")
-            log.warning("Probe could not name a Miles agent try's task from its agent: %s", exc)
-        return {}
+def set_start_task(sample: Any, args: Any, *, is_agent: bool) -> dict:
+    """The task a try starts under (`build_task`; an agent try's agent fields read off a copy: the agent keeps the
+    trial's own key only when the row has none), its key stamped on the sample (`START_TASK_KEY`): a sample Miles
+    hands back aborted is a copy of this one, and files under this key, not a prompt hash (`mapping.py`)."""
+    metadata = getattr(sample, "metadata", None)
+    row = dict(metadata) if isinstance(metadata, Mapping) else {}
+    if is_agent:
+        row.update(get_agent_task_fields(sample, row, read_agent_path(args)))
+    task = build_task(sample, row)
+    if isinstance(metadata, dict):
+        metadata[START_TASK_KEY] = task["task_key"]
+    return task
 
 
 #: What this process already warned about once.

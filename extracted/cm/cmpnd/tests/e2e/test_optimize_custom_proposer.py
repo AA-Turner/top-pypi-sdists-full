@@ -44,6 +44,7 @@ PROPOSER_BINDING = "proposer-lm"
 # `cmpnd-fake/` model, so the proposer gets a name of its own, and its calls are told
 # apart from the program's (`fake_lm.FAKE_MODEL`) by the model each LM span names.
 PROPOSER_MODEL = f"{fake_lm.MODEL_PREFIX}proposer"
+REFLECTION_MODEL = f"{fake_lm.MODEL_PREFIX}reflection"
 
 # What the refusing proposer raises. A module constant, so it travels with the function
 # into the kernel.
@@ -125,7 +126,7 @@ def optimize(deployment_id: str, trainset, proposer, lms: dict[str, str]):
         trainset=trainset,
         valset=trainset,
         metric=feedback_metric,
-        reflection_lm=fake_lm.FAKE_MODEL,
+        reflection_lm=REFLECTION_MODEL,
         proposer=proposer,
         lms=lms,
         max_metric_calls=BUDGET_METRIC_CALLS,
@@ -150,16 +151,22 @@ def test_the_documented_proposer_completes_a_run(trainset, server_client):
     # this count is the only place on the path that says so.
     run = optimization_evidence.settled_run(server_client, run_id, field="proposal_kernels")
     assert run["status"] == "completed", f"run {run_id} is {run['status']!r}, want 'completed'"
-    assert run["proposal_kernels"] >= 1, (
+    assert run["proposal_kernels"] >= 2, (
         f"run {run_id} reports {run['proposal_kernels']} proposal kernels, so its proposer never ran in a sandbox"
     )
 
-    # The run's traces in its program's trace list: the rollouts declare the program,
-    # and each phase spent its own binding.
-    rows = optimization_evidence.run_traces(
-        server_client, program_name=program_name, run_id=run_id, phases=("rollout", "reflection")
-    )
+    # The probe can publish the first reflection trace before the custom proposer runs.
+    def with_proposal():
+        rows = optimization_evidence.run_traces(
+            server_client, program_name=program_name, run_id=run_id, phases=("rollout", "reflection")
+        )
+        return rows if sum(optimization_evidence.phase_of(row) == "reflection" for row in rows) >= 2 else []
+
+    rows = helpers.poll_until(with_proposal, timeout=optimization_evidence.TRACES_SECONDS)
+    assert rows, "expected reflection traces for both preflight and the custom proposer"
     models = optimization_evidence.lm_models_by_phase(server_client, rows, phases_with_calls=("rollout", "reflection"))
+    # Only the probe uses the ambient reflection model. Every rewrite must use proposer-lm.
+    assert models["reflection"].pop(optimization_evidence.wire_model(REFLECTION_MODEL), 0) == 1, models
     optimization_evidence.assert_each_phase_spent_its_binding(
         models, {"rollout": fake_lm.FAKE_MODEL, "reflection": PROPOSER_MODEL}
     )
@@ -190,6 +197,6 @@ def test_a_proposer_that_refuses_every_task_fails_its_run(trainset, server_clien
     # The proposer ran and refused, which is a different ending from a proposer that was
     # never reached, and the kernel count is what tells the two apart.
     run = optimization_evidence.settled_run(server_client, refused.value.optimization_id, field="proposal_kernels")
-    assert run["proposal_kernels"] >= 1, (
+    assert run["proposal_kernels"] >= 2, (
         f"run {run['run_id']} reports {run['proposal_kernels']} proposal kernels, so its proposer never ran"
     )

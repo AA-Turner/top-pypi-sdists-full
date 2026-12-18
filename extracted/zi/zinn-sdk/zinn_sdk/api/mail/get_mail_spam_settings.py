@@ -78,8 +78,8 @@ def sync_detailed(
 ) -> Response[Error | MailSpamSettings]:
     """The domain's spam settings.
 
-     Allowed senders, blocked senders and the junk policy for every mailbox on this domain (P4-073). The
-    defaults (both lists empty, junk on) when never saved. Requires `mail.view`.
+     Allowed senders, blocked senders and the junk policy for every mailbox on this domain. The defaults
+    (both lists empty, junk on) when never saved. Requires `mail.view`.
 
     Args:
         mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -111,8 +111,8 @@ def sync(
 ) -> Error | MailSpamSettings | None:
     """The domain's spam settings.
 
-     Allowed senders, blocked senders and the junk policy for every mailbox on this domain (P4-073). The
-    defaults (both lists empty, junk on) when never saved. Requires `mail.view`.
+     Allowed senders, blocked senders and the junk policy for every mailbox on this domain. The defaults
+    (both lists empty, junk on) when never saved. Requires `mail.view`.
 
     Args:
         mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -139,8 +139,8 @@ async def asyncio_detailed(
 ) -> Response[Error | MailSpamSettings]:
     """The domain's spam settings.
 
-     Allowed senders, blocked senders and the junk policy for every mailbox on this domain (P4-073). The
-    defaults (both lists empty, junk on) when never saved. Requires `mail.view`.
+     Allowed senders, blocked senders and the junk policy for every mailbox on this domain. The defaults
+    (both lists empty, junk on) when never saved. Requires `mail.view`.
 
     Args:
         mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -170,8 +170,8 @@ async def asyncio(
 ) -> Error | MailSpamSettings | None:
     """The domain's spam settings.
 
-     Allowed senders, blocked senders and the junk policy for every mailbox on this domain (P4-073). The
-    defaults (both lists empty, junk on) when never saved. Requires `mail.view`.
+     Allowed senders, blocked senders and the junk policy for every mailbox on this domain. The defaults
+    (both lists empty, junk on) when never saved. Requires `mail.view`.
 
     Args:
         mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

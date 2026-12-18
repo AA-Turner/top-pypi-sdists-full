@@ -16,9 +16,13 @@ use crate::index::{
     write_sidecar_code_vectors, write_sidecar_vectors,
 };
 use crate::output::Format;
+use crate::python_ast::resolved_call;
 use crate::python_outline::{ParameterText, function_parameters};
+use crate::recursion_shape::recursion_tags;
+use crate::return_identity::canonical_return_expression;
 use crate::syntax::{self, Node};
 use crate::toml;
+use crate::untangle::inline_expressions;
 use crate::venv::Venv;
 
 /// Schema version matching `src/index.rs::INDEX_SCHEMA`.
@@ -548,7 +552,25 @@ fn extract_function_entry(
         workflow_role: None,
         installed: None,
         installed_version: None,
+        calls: numeric_calls(node),
+        return_expression: inline_expressions::return_expression(node)
+            .and_then(|(_, tree)| canonical_return_expression(&tree)),
+        recursions: recursion_tags(node),
     })
+}
+
+/// The `numpy` and `scipy` functions that `function` calls, resolved through the module's imports
+/// (`np.linalg.slogdet` gives `numpy.linalg.slogdet`), in first-use order without repeats.
+/// Method calls on values (`x.mean()`) stay out: their receiver type is unknown.
+fn numeric_calls(function: &Node<'_>) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    function
+        .dfs()
+        .filter(|node| node.kind() == "call")
+        .filter_map(|call| resolved_call(&call))
+        .filter(|name| name.starts_with("numpy.") || name.starts_with("scipy."))
+        .filter(|name| seen.insert(name.clone()))
+        .collect()
 }
 
 fn extract_class_entry(
@@ -566,6 +588,7 @@ fn extract_class_entry(
     let mut init_params = Vec::new();
     let mut init_written = Vec::new();
     let mut members = Vec::new();
+    let mut recursions = BTreeSet::new();
 
     if let Some(body) = node.field("body") {
         for item in body.named_children() {
@@ -588,6 +611,7 @@ fn extract_class_entry(
             let Some(m_name) = func.field("name").map(|n| n.text().into_owned()) else {
                 continue;
             };
+            recursions.extend(recursion_tags(&func));
             let raw_params = function_parameters(src, &func);
             let (parameters, parameters_written) = split_parameters(&raw_params, Receiver::Drop);
             if m_name == "__init__" {
@@ -627,6 +651,9 @@ fn extract_class_entry(
         workflow_role: None,
         installed: None,
         installed_version: None,
+        calls: Vec::new(),
+        return_expression: None,
+        recursions: recursions.into_iter().collect(),
     })
 }
 

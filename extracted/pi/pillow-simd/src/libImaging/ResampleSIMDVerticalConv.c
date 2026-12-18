@@ -1,6 +1,6 @@
 
 void
-ImagingResampleVerticalConvolution8u(UINT32 *lineOut, Imaging imIn,
+ImagingResampleVerticalConvolution8u(UINT32 *restrict lineOut, Imaging imIn,
     int xmin, int xmax, INT16 *k, int coefs_precision)
 {
     int x;

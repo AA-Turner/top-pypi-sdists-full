@@ -1,6 +1,7 @@
 #![allow(unused_imports)]
 
 use crate::common;
+use soldr_cli::core::CommandEnvExt as _;
 
 use crate::common::*;
 use serde_json::Value;
@@ -39,7 +40,7 @@ fn rustup_passthrough_forwards_args_unchanged_for_unscoped_subcommands() {
     let output = isolated_soldr_command()
         .args(["rustup", "show"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
         .output()
         .expect("failed to run soldr rustup show");
 
@@ -65,9 +66,13 @@ fn rustup_passthrough_injects_toolchain_for_target_add() {
     let output = isolated_soldr_command()
         .args(["rustup", "target", "add", "x86_64-unknown-linux-musl"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
+        .env_key(
+            soldr_cli::core::EnvKey::RustupHome,
+            workspace.join("rustup-home"),
+        )
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
         // soldr#3692: an inherited RUSTUP_TOOLCHAIN suppresses injection.
-        .env_remove("RUSTUP_TOOLCHAIN")
+        .env_remove_key(soldr_cli::core::EnvKey::RustupToolchain)
         .output()
         .expect("failed to run soldr rustup target add");
 
@@ -109,7 +114,11 @@ fn rustup_passthrough_does_not_double_inject_toolchain() {
             "aarch64-apple-darwin",
         ])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
+        .env_key(
+            soldr_cli::core::EnvKey::RustupHome,
+            workspace.join("rustup-home"),
+        )
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
         .output()
         .expect("failed to run soldr rustup target add --toolchain nightly");
 
@@ -152,7 +161,11 @@ fn toolchain_install_invokes_rustup_with_channel() {
     let output = isolated_soldr_command()
         .args(["toolchain", "install"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
+        .env_key(
+            soldr_cli::core::EnvKey::RustupHome,
+            workspace.join("rustup-home"),
+        )
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
         .output()
         .expect("failed to run soldr toolchain install");
 
@@ -194,7 +207,11 @@ fn toolchain_prepare_installs_channel_components_and_targets() {
     let output = isolated_soldr_command()
         .args(["toolchain", "prepare"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
+        .env_key(
+            soldr_cli::core::EnvKey::RustupHome,
+            workspace.join("rustup-home"),
+        )
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
         .output()
         .expect("failed to run soldr toolchain prepare");
 
@@ -270,8 +287,8 @@ fn toolchain_prepare_installs_plugins_with_version() {
     let output = isolated_soldr_command()
         .args(["toolchain", "prepare"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
         .output()
         .expect("failed to run soldr toolchain prepare");
 
@@ -330,11 +347,11 @@ fn toolchain_prepare_host_cargo_keeps_managed_install_home_without_managed_rustu
     let output = isolated_soldr_command()
         .args(["toolchain", "prepare"])
         .current_dir(&workspace)
-        .env("SOLDR_CACHE_DIR", &cache_root)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
-        .env_remove("CARGO_HOME")
-        .env_remove("RUSTUP_HOME")
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, &cache_root)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
+        .env_remove_key(soldr_cli::core::EnvKey::CargoHome)
+        .env_remove_key(soldr_cli::core::EnvKey::RustupHome)
         .output()
         .expect("failed to run soldr toolchain prepare");
 
@@ -389,10 +406,13 @@ fn toolchain_prepare_plugin_install_clears_inherited_rustc_wrappers() {
     let output = isolated_soldr_command()
         .args(["toolchain", "prepare"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
-        .env("RUSTC_WRAPPER", "/tmp/outer-wrapper")
-        .env("RUSTC_WORKSPACE_WRAPPER", "/tmp/outer-workspace-wrapper")
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
+        .env_key(soldr_cli::core::EnvKey::RustcWrapper, "/tmp/outer-wrapper")
+        .env_key(
+            soldr_cli::core::EnvKey::RustcWorkspaceWrapper,
+            "/tmp/outer-workspace-wrapper",
+        )
         .output()
         .expect("failed to run soldr toolchain prepare");
 
@@ -431,8 +451,8 @@ fn toolchain_prepare_installs_plugin_with_locked_flag() {
     let output = isolated_soldr_command()
         .args(["toolchain", "prepare"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
         .output()
         .expect("failed to run soldr toolchain prepare");
 
@@ -479,9 +499,9 @@ fn rustup_passthrough_injects_toolchain_for_component_add() {
     let output = isolated_soldr_command()
         .args(["rustup", "component", "add", "clippy"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
         // soldr#3692: an inherited RUSTUP_TOOLCHAIN suppresses injection.
-        .env_remove("RUSTUP_TOOLCHAIN")
+        .env_remove_key(soldr_cli::core::EnvKey::RustupToolchain)
         .output()
         .expect("failed to run soldr rustup component add");
 
@@ -518,7 +538,7 @@ fn rustup_passthrough_does_not_inject_for_toolchain_list() {
     let output = isolated_soldr_command()
         .args(["rustup", "toolchain", "list"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
         .output()
         .expect("failed to run soldr rustup toolchain list");
 
@@ -542,7 +562,7 @@ fn rustup_passthrough_forwards_version_flag_verbatim() {
     let output = isolated_soldr_command()
         .args(["rustup", "--version"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
         .output()
         .expect("failed to run soldr rustup --version");
 
@@ -570,7 +590,7 @@ fn rustup_passthrough_handles_target_add_equals_form_for_explicit_toolchain() {
             "aarch64-apple-darwin",
         ])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
         .output()
         .expect("failed to run soldr rustup target add --toolchain=...");
 
@@ -613,8 +633,8 @@ fn toolchain_prepare_plugin_without_version_uses_no_version_flag() {
     let output = isolated_soldr_command()
         .args(["toolchain", "prepare"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
         .output()
         .expect("failed to run soldr toolchain prepare");
 
@@ -675,9 +695,9 @@ fn toolchain_ensure_runs_prepare_then_smoke_verify_in_json_mode() {
     let output = isolated_soldr_command()
         .args(["toolchain", "ensure", "--json"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
-        .env("SOLDR_TEST_RUSTC_BIN", &rustc)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, &rustc)
         .output()
         .expect("failed to run soldr toolchain ensure --json");
 
@@ -812,9 +832,9 @@ fn toolchain_ensure_json_names_a_target_whose_std_files_are_missing() {
         let output = isolated_soldr_command()
             .args(["toolchain", "ensure", "--json"])
             .current_dir(&workspace)
-            .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-            .env("SOLDR_TEST_CARGO_BIN", &cargo)
-            .env("SOLDR_TEST_RUSTC_BIN", &rustc)
+            .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+            .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
+            .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, &rustc)
             .output()
             .expect("failed to run soldr toolchain ensure --json");
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -860,9 +880,9 @@ fn toolchain_ensure_human_mode_succeeds_without_json() {
     let output = isolated_soldr_command()
         .args(["toolchain", "ensure"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
-        .env("SOLDR_TEST_RUSTC_BIN", &rustc)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, &rustc)
         .output()
         .expect("failed to run soldr toolchain ensure");
 
@@ -901,9 +921,9 @@ fn toolchain_ensure_json_reports_smoke_failure_when_rustc_returns_nonzero() {
     let output = isolated_soldr_command()
         .args(["toolchain", "ensure", "--json"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
-        .env("SOLDR_TEST_RUSTC_BIN", &rustc)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, &rustc)
         .output()
         .expect("failed to run soldr toolchain ensure --json (failing smoke)");
 
@@ -942,9 +962,9 @@ fn toolchain_ensure_no_channel_emits_empty_schema_v1_payload() {
     let output = isolated_soldr_command()
         .args(["toolchain", "ensure", "--json"])
         .current_dir(&workspace)
-        .env("SOLDR_TEST_RUSTUP_BIN", &rustup)
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
-        .env("SOLDR_TEST_RUSTC_BIN", &rustc)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, &rustc)
         .output()
         .expect("failed to run soldr toolchain ensure --json (no channel)");
 
@@ -962,6 +982,63 @@ fn toolchain_ensure_no_channel_emits_empty_schema_v1_payload() {
     assert!(
         parsed["channel"].is_null(),
         "channel must be null when no manifest: {parsed}"
+    );
+}
+
+/// soldr#4845: with no `rust-toolchain.toml`, the flags declare the
+/// toolchain. soldr 0.9.67 rejected `--channel`, so setup-soldr fell back to
+/// running rustup itself on every job.
+#[test]
+fn toolchain_ensure_takes_channel_profile_component_and_rust_target_flags() {
+    let workspace = unique_temp_dir("toolchain-ensure-flags");
+    let rustup_log = workspace.join("rustup.log");
+    let cargo_log = workspace.join("cargo.log");
+    let rustup = install_logging_fake_rustup(&rustup_log);
+    let cargo =
+        install_logging_versioned_fake_cargo(&cargo_log, "cargo 1.94.1 (abc1234 2026-04-15)");
+    let rustc = install_versioned_fake_rustc("rustc 1.94.1 (def5678 2026-04-15)");
+
+    let output = isolated_soldr_command()
+        .args(["toolchain", "ensure", "--json", "--channel", "1.94.1"])
+        .args(["--profile", "default", "--component", "clippy"])
+        .args(["--rust-target", "x86_64-unknown-linux-musl"])
+        .current_dir(&workspace)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustupBin, &rustup)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, &rustc)
+        .output()
+        .expect("failed to run soldr toolchain ensure with flags");
+    assert!(
+        output.status.success(),
+        "ensure with flags failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|_| panic!("ensure --json stdout not JSON: {stdout}"));
+    assert_eq!(parsed["channel"], Value::from("1.94.1"));
+    assert_eq!(parsed["components_added"], serde_json::json!(["clippy"]));
+    assert_eq!(
+        parsed["targets_added"],
+        serde_json::json!(["x86_64-unknown-linux-musl"])
+    );
+    assert_eq!(parsed["smoke_verify"]["ok"], Value::from(true));
+
+    let invocations = read_logged_rustup_invocations(&rustup_log);
+    let install = invocations
+        .iter()
+        .find(|args| args.starts_with(&["toolchain".to_string(), "install".to_string()]))
+        .unwrap_or_else(|| panic!("no toolchain install: {invocations:?}"));
+    assert!(install.contains(&"1.94.1".to_string()), "{install:?}");
+    let profile = install.iter().position(|arg| arg == "--profile");
+    assert_eq!(
+        profile
+            .and_then(|index| install.get(index + 1))
+            .map(String::as_str),
+        Some("default"),
+        "{install:?}"
     );
 }
 

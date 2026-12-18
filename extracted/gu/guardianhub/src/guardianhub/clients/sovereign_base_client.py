@@ -78,6 +78,8 @@ class SovereignBaseClient:
             **kwargs
     ) -> Any:
         request_timeout = timeout if timeout is not None else self._default_timeout
+        # A caller that passes a dict gets the response headers in it (LiteLLM's x-litellm-response-cost)
+        response_headers: Optional[dict] = kwargs.pop("response_headers", None)
         if path:
             url = f"{self._base_url.rstrip('/')}/{path.lstrip('/')}"
         else:
@@ -113,6 +115,8 @@ class SovereignBaseClient:
             # 🚀 Use the shared client (No 'async with' here!)
             response = await self._client.request(method, url,timeout=request_timeout, **kwargs)
             response.raise_for_status()
+            if response_headers is not None:
+                response_headers.update({k.lower(): v for k, v in response.headers.items()})
             return response.json()
         except httpx.HTTPStatusError as e:
             logger.error(f"❌ [SOVEREIGN_FAILURE] {method} {path} | Status: {e.response.status_code}")

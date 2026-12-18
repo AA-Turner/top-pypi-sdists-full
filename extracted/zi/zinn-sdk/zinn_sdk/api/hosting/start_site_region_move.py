@@ -124,7 +124,7 @@ def sync_detailed(
     throughout; writes are held only for the short freeze before the cutover. Refused with a `422`
     naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
     `REGION_UNAVAILABLE`) or a `409` while a move is already open (`MOVE_IN_PROGRESS`). Requires
-    `sites.create`. P4-037: the first move per site every 12 months is free; after it the `fee` on
+    `sites.create`.: the first move per site every 12 months is free; after it the `fee` on
     `getSiteRegionMove` is charged through the add-on order (tax, invoice) and needs
     `billing.payment.manage`; the move starts once it is paid (`SiteRegionMovePaid`).
     `PAYMENT_METHOD_REQUIRED` carries the payment step and holds the city for two hours;
@@ -168,7 +168,7 @@ def sync(
     throughout; writes are held only for the short freeze before the cutover. Refused with a `422`
     naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
     `REGION_UNAVAILABLE`) or a `409` while a move is already open (`MOVE_IN_PROGRESS`). Requires
-    `sites.create`. P4-037: the first move per site every 12 months is free; after it the `fee` on
+    `sites.create`.: the first move per site every 12 months is free; after it the `fee` on
     `getSiteRegionMove` is charged through the add-on order (tax, invoice) and needs
     `billing.payment.manage`; the move starts once it is paid (`SiteRegionMovePaid`).
     `PAYMENT_METHOD_REQUIRED` carries the payment step and holds the city for two hours;
@@ -207,7 +207,7 @@ async def asyncio_detailed(
     throughout; writes are held only for the short freeze before the cutover. Refused with a `422`
     naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
     `REGION_UNAVAILABLE`) or a `409` while a move is already open (`MOVE_IN_PROGRESS`). Requires
-    `sites.create`. P4-037: the first move per site every 12 months is free; after it the `fee` on
+    `sites.create`.: the first move per site every 12 months is free; after it the `fee` on
     `getSiteRegionMove` is charged through the add-on order (tax, invoice) and needs
     `billing.payment.manage`; the move starts once it is paid (`SiteRegionMovePaid`).
     `PAYMENT_METHOD_REQUIRED` carries the payment step and holds the city for two hours;
@@ -249,7 +249,7 @@ async def asyncio(
     throughout; writes are held only for the short freeze before the cutover. Refused with a `422`
     naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
     `REGION_UNAVAILABLE`) or a `409` while a move is already open (`MOVE_IN_PROGRESS`). Requires
-    `sites.create`. P4-037: the first move per site every 12 months is free; after it the `fee` on
+    `sites.create`.: the first move per site every 12 months is free; after it the `fee` on
     `getSiteRegionMove` is charged through the add-on order (tax, invoice) and needs
     `billing.payment.manage`; the move starts once it is paid (`SiteRegionMovePaid`).
     `PAYMENT_METHOD_REQUIRED` carries the payment step and holds the city for two hours;

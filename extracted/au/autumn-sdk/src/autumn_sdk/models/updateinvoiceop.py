@@ -25,7 +25,7 @@ class UpdateInvoiceGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.7.0"
+    ] = "2.8.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -368,7 +368,7 @@ UpdateInvoiceType = Union[
     ],
     UnrecognizedStr,
 ]
-r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount or one of its price's `discounts`, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
 
 
 class UpdateInvoiceGroupFeatureTypedDict(TypedDict):
@@ -621,7 +621,7 @@ class UpdateInvoiceTier1TypedDict(TypedDict):
     percent_off: float
     r"""Percent taken off spend inside this threshold"""
     spend: float
-    r"""This invoice's spend that fell inside this threshold"""
+    r"""This invoice's spend that fell inside this threshold. On a line with a `discount_id`: the charge of the entry's `applies_to` features the percent applied to."""
     discount: float
     r"""What came off that spend"""
     label: NotRequired[str]
@@ -639,7 +639,7 @@ class UpdateInvoiceTier1(BaseModel):
     r"""Percent taken off spend inside this threshold"""
 
     spend: float
-    r"""This invoice's spend that fell inside this threshold"""
+    r"""This invoice's spend that fell inside this threshold. On a line with a `discount_id`: the charge of the entry's `applies_to` features the percent applied to."""
 
     discount: float
     r"""What came off that spend"""
@@ -706,7 +706,7 @@ class UpdateInvoiceItemTypedDict(TypedDict):
     entities: List[UpdateInvoiceEntityTypedDict]
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
     type: NotRequired[UpdateInvoiceType]
-    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount or one of its price's `discounts`, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
     unit_price: NotRequired[Nullable[float]]
     r"""Price per unit on a usage line billed at one rate. Null when the price is tiered."""
     credit_system_id: NotRequired[str]
@@ -723,10 +723,12 @@ class UpdateInvoiceItemTypedDict(TypedDict):
     r"""The part of a usage line's amount its credit system's volume discount took off"""
     tiers: NotRequired[List[UpdateInvoiceTierUnionTypedDict]]
     r"""On a `usage` line with a tiered price: the tiers its quantity fell in. On a `discount` line: the spend thresholds this invoice reached and what each took off"""
+    discount_id: NotRequired[str]
+    r"""On a `discount` line from a price's `discounts`: the `id` of the entry it came from. Absent on a volume discount from the price's `tiers`."""
     counter_start: NotRequired[float]
-    r"""On a `discount` line: spend at list price earlier in the balance's period, before this invoice"""
+    r"""On a `discount` line: the counter earlier in the balance's period, before this invoice. Spend at list price; on a line with a `discount_id`, the list spend or units of the entry's `based_on` features."""
     counter_end: NotRequired[float]
-    r"""On a `discount` line: spend at list price in the period including this invoice"""
+    r"""On a `discount` line: the counter in the period including this invoice"""
     counter_period: NotRequired[str]
     r"""On a `discount` line: the period the counter runs over, as start/end dates"""
     balance_id: NotRequired[str]
@@ -771,7 +773,7 @@ class UpdateInvoiceItem(BaseModel):
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
 
     type: Optional[UpdateInvoiceType] = None
-    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount or one of its price's `discounts`, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
 
     unit_price: OptionalNullable[float] = UNSET
     r"""Price per unit on a usage line billed at one rate. Null when the price is tiered."""
@@ -797,11 +799,14 @@ class UpdateInvoiceItem(BaseModel):
     tiers: Optional[List[UpdateInvoiceTierUnion]] = None
     r"""On a `usage` line with a tiered price: the tiers its quantity fell in. On a `discount` line: the spend thresholds this invoice reached and what each took off"""
 
+    discount_id: Optional[str] = None
+    r"""On a `discount` line from a price's `discounts`: the `id` of the entry it came from. Absent on a volume discount from the price's `tiers`."""
+
     counter_start: Optional[float] = None
-    r"""On a `discount` line: spend at list price earlier in the balance's period, before this invoice"""
+    r"""On a `discount` line: the counter earlier in the balance's period, before this invoice. Spend at list price; on a line with a `discount_id`, the list spend or units of the entry's `based_on` features."""
 
     counter_end: Optional[float] = None
-    r"""On a `discount` line: spend at list price in the period including this invoice"""
+    r"""On a `discount` line: the counter in the period including this invoice"""
 
     counter_period: Optional[str] = None
     r"""On a `discount` line: the period the counter runs over, as start/end dates"""
@@ -831,6 +836,7 @@ class UpdateInvoiceItem(BaseModel):
                 "credits_applied",
                 "discount_allocated",
                 "tiers",
+                "discount_id",
                 "counter_start",
                 "counter_end",
                 "counter_period",

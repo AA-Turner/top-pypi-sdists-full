@@ -16,9 +16,11 @@ from collections.abc import Iterator
 import copy
 import importlib.metadata as importlib_metadata
 import os.path
-from typing import Any, Protocol, TYPE_CHECKING, TypeVar, cast, overload
+from types import TracebackType
+from typing import Any, Protocol, Self, TYPE_CHECKING, TypeVar, cast, overload
 from urllib import parse
 import warnings
+import weakref
 
 try:
     import keyring
@@ -67,6 +69,7 @@ if TYPE_CHECKING:
 _T = TypeVar('_T')
 
 _logger = _log.setup_logging('openstack')
+
 
 SCOPE_KEYS = {
     'domain_id',
@@ -427,6 +430,7 @@ class CloudRegion:
         self.load_auth_from_cache()
         self._openstack_config = openstack_config
         self._keystone_session = session
+        self._owns_keystone_session = session is None
         self._session_constructor = session_constructor or ks_session.Session
         self._app_name = app_name
         self._app_version = app_version
@@ -1034,6 +1038,36 @@ class CloudRegion:
             ('openstacksdk', importlib_metadata.version('openstacksdk'))
         )
 
+    def __enter__(self) -> Self:
+        """Return this region without eagerly creating a session."""
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Release the connection pool of a session created by this region.
+
+        We only close sessions we created ourselves. Sessions provided by a
+        caller are assumed to be borrowed and never closed. Owned session
+        pools are also released when this region is garbage collected.
+        Closing leaves the region reusable and its finalizer armed so that
+        pools reopened by subsequent use can still be cleaned up.
+        """
+        if not self._owns_keystone_session:
+            return
+
+        session = self._keystone_session
+        if session is None:
+            return
+
+        session.close()
+
     def get_session(self) -> ks_session.Session:
         """Return a keystoneauth session based on the auth credentials."""
         if self._keystone_session is not None:
@@ -1068,6 +1102,10 @@ class CloudRegion:
             collect_timing=bool(self.config.get('timing')),
             discovery_cache=self._discovery_cache,
         )
+        # Register only for sessions created here. This bound method
+        # retains the session, not the region, so the region can still be
+        # collected. The registry keeps the finalizer alive.
+        weakref.finalize(self, self._keystone_session.close)
         self.insert_user_agent()
         # Using old keystoneauth with new os-client-config fails if
         # we pass in app_name and app_version. Those are not essential,

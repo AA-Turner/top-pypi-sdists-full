@@ -94,9 +94,9 @@ def sync_detailed(
     """Change the out-of-stock pause settings, or reset them to Recommended (za-N2).
 
      Gated on `ads.manage`, audit-logged with the before and after values. Every number is the customer's
-    own (owner 2026-10-30); `reset: true` puts each back to our Recommended value. Switching
-    `stock_pause_auto` off resumes every ad it is holding paused. `422 stockInvalid` for an unknown
-    field or a value outside its bounds.
+    own; `reset: true` puts each back to our Recommended value. Switching `stock_pause_auto` off resumes
+    every ad it is holding paused. `422 stockInvalid` for an unknown field or a value outside its
+    bounds.
 
     Args:
         connection_id (UUID):
@@ -131,9 +131,9 @@ def sync(
     """Change the out-of-stock pause settings, or reset them to Recommended (za-N2).
 
      Gated on `ads.manage`, audit-logged with the before and after values. Every number is the customer's
-    own (owner 2026-10-30); `reset: true` puts each back to our Recommended value. Switching
-    `stock_pause_auto` off resumes every ad it is holding paused. `422 stockInvalid` for an unknown
-    field or a value outside its bounds.
+    own; `reset: true` puts each back to our Recommended value. Switching `stock_pause_auto` off resumes
+    every ad it is holding paused. `422 stockInvalid` for an unknown field or a value outside its
+    bounds.
 
     Args:
         connection_id (UUID):
@@ -163,9 +163,9 @@ async def asyncio_detailed(
     """Change the out-of-stock pause settings, or reset them to Recommended (za-N2).
 
      Gated on `ads.manage`, audit-logged with the before and after values. Every number is the customer's
-    own (owner 2026-10-30); `reset: true` puts each back to our Recommended value. Switching
-    `stock_pause_auto` off resumes every ad it is holding paused. `422 stockInvalid` for an unknown
-    field or a value outside its bounds.
+    own; `reset: true` puts each back to our Recommended value. Switching `stock_pause_auto` off resumes
+    every ad it is holding paused. `422 stockInvalid` for an unknown field or a value outside its
+    bounds.
 
     Args:
         connection_id (UUID):
@@ -198,9 +198,9 @@ async def asyncio(
     """Change the out-of-stock pause settings, or reset them to Recommended (za-N2).
 
      Gated on `ads.manage`, audit-logged with the before and after values. Every number is the customer's
-    own (owner 2026-10-30); `reset: true` puts each back to our Recommended value. Switching
-    `stock_pause_auto` off resumes every ad it is holding paused. `422 stockInvalid` for an unknown
-    field or a value outside its bounds.
+    own; `reset: true` puts each back to our Recommended value. Switching `stock_pause_auto` off resumes
+    every ad it is holding paused. `422 stockInvalid` for an unknown field or a value outside its
+    bounds.
 
     Args:
         connection_id (UUID):

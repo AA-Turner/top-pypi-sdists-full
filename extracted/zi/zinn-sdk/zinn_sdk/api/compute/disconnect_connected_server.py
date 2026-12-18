@@ -98,11 +98,10 @@ def sync_detailed(
     """Disconnect a server; its monthly charge stops. Nothing on the machine is touched by us.
 
      The agent's next report receives `410` and removes its own files only. Needs
-    `billing.payment.manage`. Audited `compute.connected_server.remove` (metadata `live_sites`).
-    DAY-0917: while the machine still serves live sites the call is refused `409 live_sites_on_server` —
-    `details[0]` is `{field: live_sites, code: count, message: "<N>"}` (the exact count), then up to 10
-    `{field: domain, code: live_site, message: "<domain>"}` — until it is repeated with
-    `confirm_live_sites=true`.
+    `billing.payment.manage`. Audited `compute.connected_server.remove` (metadata `live_sites`).: while
+    the machine still serves live sites the call is refused `409 live_sites_on_server` — `details[0]` is
+    `{field: live_sites, code: count, message: "<N>"}` (the exact count), then up to 10 `{field: domain,
+    code: live_site, message: "<domain>"}` — until it is repeated with `confirm_live_sites=true`.
 
     Args:
         server_id (UUID):
@@ -137,11 +136,10 @@ def sync(
     """Disconnect a server; its monthly charge stops. Nothing on the machine is touched by us.
 
      The agent's next report receives `410` and removes its own files only. Needs
-    `billing.payment.manage`. Audited `compute.connected_server.remove` (metadata `live_sites`).
-    DAY-0917: while the machine still serves live sites the call is refused `409 live_sites_on_server` —
-    `details[0]` is `{field: live_sites, code: count, message: "<N>"}` (the exact count), then up to 10
-    `{field: domain, code: live_site, message: "<domain>"}` — until it is repeated with
-    `confirm_live_sites=true`.
+    `billing.payment.manage`. Audited `compute.connected_server.remove` (metadata `live_sites`).: while
+    the machine still serves live sites the call is refused `409 live_sites_on_server` — `details[0]` is
+    `{field: live_sites, code: count, message: "<N>"}` (the exact count), then up to 10 `{field: domain,
+    code: live_site, message: "<domain>"}` — until it is repeated with `confirm_live_sites=true`.
 
     Args:
         server_id (UUID):
@@ -171,11 +169,10 @@ async def asyncio_detailed(
     """Disconnect a server; its monthly charge stops. Nothing on the machine is touched by us.
 
      The agent's next report receives `410` and removes its own files only. Needs
-    `billing.payment.manage`. Audited `compute.connected_server.remove` (metadata `live_sites`).
-    DAY-0917: while the machine still serves live sites the call is refused `409 live_sites_on_server` —
-    `details[0]` is `{field: live_sites, code: count, message: "<N>"}` (the exact count), then up to 10
-    `{field: domain, code: live_site, message: "<domain>"}` — until it is repeated with
-    `confirm_live_sites=true`.
+    `billing.payment.manage`. Audited `compute.connected_server.remove` (metadata `live_sites`).: while
+    the machine still serves live sites the call is refused `409 live_sites_on_server` — `details[0]` is
+    `{field: live_sites, code: count, message: "<N>"}` (the exact count), then up to 10 `{field: domain,
+    code: live_site, message: "<domain>"}` — until it is repeated with `confirm_live_sites=true`.
 
     Args:
         server_id (UUID):
@@ -208,11 +205,10 @@ async def asyncio(
     """Disconnect a server; its monthly charge stops. Nothing on the machine is touched by us.
 
      The agent's next report receives `410` and removes its own files only. Needs
-    `billing.payment.manage`. Audited `compute.connected_server.remove` (metadata `live_sites`).
-    DAY-0917: while the machine still serves live sites the call is refused `409 live_sites_on_server` —
-    `details[0]` is `{field: live_sites, code: count, message: "<N>"}` (the exact count), then up to 10
-    `{field: domain, code: live_site, message: "<domain>"}` — until it is repeated with
-    `confirm_live_sites=true`.
+    `billing.payment.manage`. Audited `compute.connected_server.remove` (metadata `live_sites`).: while
+    the machine still serves live sites the call is refused `409 live_sites_on_server` — `details[0]` is
+    `{field: live_sites, code: count, message: "<N>"}` (the exact count), then up to 10 `{field: domain,
+    code: live_site, message: "<domain>"}` — until it is repeated with `confirm_live_sites=true`.
 
     Args:
         server_id (UUID):

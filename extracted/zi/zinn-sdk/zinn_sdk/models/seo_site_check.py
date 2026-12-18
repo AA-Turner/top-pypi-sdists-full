@@ -32,7 +32,7 @@ class SeoSiteCheck:
             `performance`, `accessibility`, `best_practices`, `seo` (0-100), `lcp_ms`, `cls_milli`, `inp_ms`, `ttfb_ms`,
             `fcp_ms`, `opportunities`; `free_reason` when it cost nothing.
         error (str):
-        spent_micros (int): Net Zinn® credits taken
+        spent_micros (int): Net Zinn® credits taken, read from the ledger.
         currency (SeoSiteCheckCurrency):
         created_at (datetime.datetime):
         finished_at (datetime.datetime | None):

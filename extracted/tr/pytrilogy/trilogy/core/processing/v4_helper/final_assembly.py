@@ -8,10 +8,10 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
 from trilogy.core.processing import plan_trace
-from trilogy.core.processing.condition_utility import args_holding_on_absent
+from trilogy.core.processing.condition_absence import args_holding_on_absent
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
 
 from .constants import FINAL_NODE_ID
@@ -28,13 +28,13 @@ from .final_facts import _final_facts
 from .final_merge import _merged_final
 from .final_parts import _FinalAssembly, _FinalExtras
 from .final_sole_contributor import _assemble_sole_contributor
-from .grain_contract import _filter_built_columns
+from .grain_contract import _filter_built_columns, _filter_group_keys
 from .group_parts import RootRequest, _GroupBuild
 from .history import V4History
 from .join_plan import elect_bridges, plan_final_join
 from .models import ExtentOwnership, GroupAttrs, pairing_keys
 from .parent_folds import _elide_single_parent_passthrough
-from .planned_keys import _group_region_reads, _planned_side
+from .planned_key_sides import _group_region_reads, _planned_side
 from .projection import literal_producible, parent_output_addresses, widen_projection
 from .strategy_common import (
     _bridge_candidates,
@@ -295,6 +295,11 @@ def _final_assembly(
         for gid, node in built.items()
         if gid in attrs and attrs[gid].derivation == Derivation.FILTER
     }
+    grouped_filters = {
+        gid: keys
+        for gid in built_filters
+        if (keys := _filter_group_keys(built[gid])) is not None
+    }
     bridged = elect_bridges(
         group_graph,
         attrs,
@@ -305,6 +310,7 @@ def _final_assembly(
         facts.contract.authored_axes,
         reader_grain=pairing_keys(facts.contract.required_grain),
         built=built_filters,
+        grouped=grouped_filters,
     )
     extras = _final_extra_sides(
         group_graph,
@@ -325,6 +331,7 @@ def _final_assembly(
         facts.contract.authored_axes,
         extras=bridged.extras + extras.groups,
         built=built_filters,
+        grouped=grouped_filters,
     )
     return _FinalAssembly(
         group_graph=group_graph,

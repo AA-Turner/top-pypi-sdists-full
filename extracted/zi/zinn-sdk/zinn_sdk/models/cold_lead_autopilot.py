@@ -28,8 +28,8 @@ class ColdLeadAutopilot:
         use_live_find (bool):
         daily_cap_minor (int): USD cents per UTC day.
         currency (ColdLeadAutopilotCurrency):
-        unit_price_micros (int): One store lead
-        live_unit_price_micros (int): One Live Find lead
+        unit_price_micros (int): One store lead, USD micros.
+        live_unit_price_micros (int): One Live Find lead, USD micros.
         max_leads_per_day (int): The most store leads the cap buys in a day.
         last_run_at (datetime.datetime | None):
         next_run_at (datetime.datetime | None):

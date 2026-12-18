@@ -2825,14 +2825,31 @@ def run_vaxrank_from_parsed_args(args, *, epitope_dataset=None, epitope_config_o
             nc_orf_catalog_arg = getattr(args, 'nc_orf_catalog', 'bundled')
             if isinstance(nc_orf_catalog_arg, str) and nc_orf_catalog_arg.strip().lower() in ('none', 'false'):
                 nc_orf_catalog_arg = None
+            from isovar.cli.rna_args import (
+                alignment_file_from_args as isovar_alignment_file_from_args,
+                cram_reference_from_args as isovar_cram_reference_from_args,
+            )
+
+            variant_genome = (
+                variants[0].genome
+                if len(variants) > 0
+                else (sv_inputs[0].genome if sv_inputs else None)
+            )
+            open_alignment = _lazy("alignment_file_from_args")
+            if open_alignment is isovar_alignment_file_from_args:
+                alignment_file = open_alignment(args, genome=variant_genome)
+            else:
+                alignment_file = open_alignment(args)
+            cram_ref = isovar_cram_reference_from_args(args, genome=variant_genome)
             isovar_results = _lazy("run_isovar")(
                 variants=variants,
                 germline_variants=germline_variants,
-                alignment_file=_lazy("alignment_file_from_args")(args),
+                alignment_file=alignment_file,
                 read_collector=_lazy("read_collector_from_args")(args),
                 protein_sequence_creator=protein_sequence_creator,
                 filter_thresholds=_lazy("filter_threshold_dict_from_args")(args),
                 nc_orf_catalog=nc_orf_catalog_arg,
+                **({"reference_filename": cram_ref} if cram_ref is not None else {}),
                 **_lazy("phasing_parameters_from_args")(args, variants),
                 **sv_run_kwargs,
             )

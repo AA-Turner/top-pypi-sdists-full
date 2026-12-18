@@ -25,7 +25,7 @@ T = TypeVar("T", bound="Invoice")
 class Invoice:
     """A legal billing document — an invoice or a credit note. An immutable snapshot with a gapless, per-entity number, a
     captured tax treatment and frozen FX rates; a reprint years later is byte-identical to the original. Amounts are
-    integer minor units (§2.8); the margin/registrar-cost fields on the underlying order are never exposed (§2.4).
+    integer minor units; the margin/registrar-cost fields on the underlying order are never exposed.
 
         Attributes:
             id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -58,10 +58,10 @@ class Invoice:
             credits_invoice_id (None | Unset | UUID): For a `credit_note`, the invoice it un-bills. Always null on an
                 `invoice`.
             issued_at (datetime.datetime | None | Unset): When the document was issued and its number allocated.
-            vat_check (InvoiceVatCheck | None | Unset): P1-159: the proof of the buyer's VAT-number check that a reverse
-                charge rests on, frozen on the invoice when it was issued (which registry, what it answered, when, and its
-                consultation number when it issued one). Null on a credit note, a consumer sale, or an invoice issued before the
-                proof was kept.
+            vat_check (InvoiceVatCheck | None | Unset): The proof of the buyer's VAT-number check that a reverse charge
+                rests on, frozen on the invoice when it was issued (which registry, what it answered, when, and its consultation
+                number when it issued one). Null on a credit note, a consumer sale, or an invoice issued before the proof was
+                kept.
     """
 
     id: UUID

@@ -87,7 +87,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | RefreshAdsNetworkCampaignsResponse202 | RefreshAdsNetworkCampaignsResponse503]:
-    """Read a campaign-feed network account's campaigns and spend again now (za-54).
+    """Read a campaign-feed network account's campaigns and spend again now.
 
      Gated on `ads.manage`. Starts one read on Temporal (one per connection per minute) and answers 202;
     503 when the workflow could not be started.
@@ -119,7 +119,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | RefreshAdsNetworkCampaignsResponse202 | RefreshAdsNetworkCampaignsResponse503 | None:
-    """Read a campaign-feed network account's campaigns and spend again now (za-54).
+    """Read a campaign-feed network account's campaigns and spend again now.
 
      Gated on `ads.manage`. Starts one read on Temporal (one per connection per minute) and answers 202;
     503 when the workflow could not be started.
@@ -146,7 +146,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | RefreshAdsNetworkCampaignsResponse202 | RefreshAdsNetworkCampaignsResponse503]:
-    """Read a campaign-feed network account's campaigns and spend again now (za-54).
+    """Read a campaign-feed network account's campaigns and spend again now.
 
      Gated on `ads.manage`. Starts one read on Temporal (one per connection per minute) and answers 202;
     503 when the workflow could not be started.
@@ -176,7 +176,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | RefreshAdsNetworkCampaignsResponse202 | RefreshAdsNetworkCampaignsResponse503 | None:
-    """Read a campaign-feed network account's campaigns and spend again now (za-54).
+    """Read a campaign-feed network account's campaigns and spend again now.
 
      Gated on `ads.manage`. Starts one read on Temporal (one per connection per minute) and answers 202;
     503 when the workflow could not be started.

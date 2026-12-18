@@ -29,7 +29,7 @@ class SeoIndexCheck:
         not_indexed (int):
         unknown (int): Pages the index could not be asked about — refunded.
         results (list[SeoIndexCheckResultsItem]):
-        price_micros (int): Price per page
+        price_micros (int): Price per page, USD micros.
         charged_micros (int): Debited up front.
         refunded_micros (int): Returned for unanswered pages.
         currency (SeoIndexCheckCurrency):

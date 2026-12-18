@@ -206,7 +206,7 @@ class MibInstrumController(AbstractMibInstrumController):
         """Flip-flop Finite State Machine."""
         self.__index_mib()
         debug.logger and debug.FLAG_INS and debug.logger(
-            f"flipFlopFsm: input var-binds {varBinds!r}"
+            f"flipFlopFsm: input var-binds {debug.scrub_varbinds(varBinds)!r}"
         )
         """Query MIB variables."""
         (mibTree,) = self.__mib_builder.import_symbols("SNMPv2-SMI", "iso")  # type: ignore
@@ -231,7 +231,14 @@ class MibInstrumController(AbstractMibInstrumController):
             if state == "stop":
                 break
 
-            for idx, (name, val) in enumerate(varBinds):
+            # These have to reach all the variables, whatever happens
+            isEnding = state in ("writeCleanup", "writeUndo")
+
+            indexedVarBinds = list(enumerate(varBinds))
+            if state == "writeUndo":
+                indexedVarBinds.reverse()
+
+            for idx, (name, val) in indexedVarBinds:
                 mgmtFun = getattr(mibTree, state, None)
                 if not mgmtFun:
                     raise error.SmiError(f"Unsupported state handler {state} at {self}")
@@ -243,24 +250,35 @@ class MibInstrumController(AbstractMibInstrumController):
                     # on subscription
                     rval = mgmtFun((tuple(name), val), **context)
 
-                except error.SmiError:
+                except Exception:
                     exc_t, exc_v, exc_tb = sys.exc_info()
+                    if not isinstance(exc_v, error.SmiError):
+                        # Whatever a managed object fails with, the request
+                        # is answered and the other objects are told to
+                        # clean up or to undo
+                        cause = exc_v
+                        exc_v = error.GenError(name=name, idx=idx, msg=repr(cause))
+                        exc_v.__cause__ = cause
                     debug.logger & debug.FLAG_INS and debug.logger(
                         "flipFlopFsm: fun {} exception {} for {}={!r} with traceback: {}".format(
                             mgmtFun,
                             exc_t,
                             name,
-                            val,
+                            debug.scrub(name, val),
                             traceback.format_exception(exc_t, exc_v, exc_tb),
                         )
                     )
+                    if isinstance(exc_v, error.MibOperationError):
+                        if exc_v.get("idx") is None:
+                            exc_v.update({"idx": idx})
                     if origExc is None:  # Take the first exception
                         origExc, origTraceback = exc_v, exc_tb
                     status = "err"
-                    break
+                    if not isEnding:
+                        break
                 else:
                     debug.logger & debug.FLAG_INS and debug.logger(
-                        f"flipFlopFsm: fun {mgmtFun} suceeded for {name}={val!r}"
+                        f"flipFlopFsm: fun {mgmtFun} suceeded for {name}={debug.scrub(name, val)!r}"
                     )
                     if rval is not None:
                         outputVarBinds.append((rval[0], rval[1]))
@@ -281,6 +299,7 @@ class MibInstrumController(AbstractMibInstrumController):
 
     def read_next_variables(self, *varBinds, **context):
         """Read next MIB variables."""
+        context.setdefault("nextFindings", {})
         return self.flip_flop_fsm(self.fsm_read_next_variable, *varBinds, **context)
 
     def write_variables(self, *varBinds, **context):

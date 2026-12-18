@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: samplomatic
-Version: 0.21.0
+Version: 0.22.0
 Summary: Serving all of your circuit sampling needs since 2025.
 Author-email: Qiskit Development Team <qiskit@us.ibm.com>
 License-Expression: Apache-2.0
@@ -11,14 +11,18 @@ Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.11
-Requires-Python: >=3.10
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE.txt
-Requires-Dist: qiskit>=2.3.0
+Requires-Dist: qiskit<3,>=2.3.0
 Requires-Dist: numpy>=1.26
 Requires-Dist: rustworkx>=0.16.0
 Requires-Dist: pybase64>=1.4.0
-Requires-Dist: orjson>=3.9.0
+Requires-Dist: meteorjson>=3.13.0
 Provides-Extra: dev
 Requires-Dist: pytest; extra == "dev"
 Requires-Dist: pytest-benchmark; extra == "dev"

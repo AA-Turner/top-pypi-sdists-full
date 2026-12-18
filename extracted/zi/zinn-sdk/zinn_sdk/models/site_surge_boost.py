@@ -16,7 +16,7 @@ T = TypeVar("T", bound="SiteSurgeBoost")
 
 @_attrs_define
 class SiteSurgeBoost:
-    """Surge autoboost for one website (P7-260).
+    """Surge autoboost for one website.
 
     Attributes:
         offered (bool):

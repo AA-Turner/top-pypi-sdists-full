@@ -15,8 +15,8 @@ class PublicOwnCloudComputePrice:
 
     Attributes:
         interval (str): The billing cadence, e.g. `monthly` or `annual`.
-        amount_minor (int): Integer minor units (§2.8), the **minimum** across every data centre this size is priced in
-            at this cadence.
+        amount_minor (int): Integer minor units, the **minimum** across every data centre this size is priced in at this
+            cadence.
         currency (str): ISO 4217 code.
     """
 

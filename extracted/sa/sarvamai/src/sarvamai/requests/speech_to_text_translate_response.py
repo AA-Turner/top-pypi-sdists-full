@@ -19,7 +19,7 @@ class SpeechToTextTranslateResponseParams(typing_extensions.TypedDict):
 
     diarized_transcript: typing_extensions.NotRequired[DiarizedTranscriptParams]
     """
-    Diarized transcript of the provided speech. Always `null` on the REST API — diarization is only available via the Batch API.
+    Diarized transcript of the provided speech. Not returned by the REST API: diarization is only available through the Batch API.
     """
 
     language_probability: typing_extensions.NotRequired[float]
@@ -30,8 +30,6 @@ class SpeechToTextTranslateResponseParams(typing_extensions.TypedDict):
     - When `language_code` is not provided in the request
     - When `language_code` is set to `unknown`
     
-    **When it returns null:**
+    **When it is left out:**
     - When a specific `language_code` is provided (language detection is skipped)
-    
-    The parameter is always present in the response.
     """

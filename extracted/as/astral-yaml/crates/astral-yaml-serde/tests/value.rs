@@ -1,6 +1,6 @@
 use astral_yaml::Budget;
 use astral_yaml_serde::{
-    DeserializationPolicy, Spanned, Tagged, Value, from_str, from_str_with_policy, to_string,
+    ErrorKind, Spanned, Tagged, Value, from_str, from_stream_with_work_budget, to_string,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -112,6 +112,22 @@ fn tagged_value_in_a_serde_option() {
     insta::assert_snapshot!(Spanned::<Value>::deserialize(&value).unwrap_err(), @"a YAML value has no source metadata");
 }
 
+#[test_case("340282366920938463463374607431768211456", "integer out of range"; "decimal")]
+#[test_case("1e9999", "float out of range"; "float")]
+fn application_tags_preserve_text_until_numeric_conversion(text: &str, message: &str) {
+    let source = format!("!Number {text}");
+    let value = from_str::<Value>(&source).unwrap();
+    assert_eq!(Tagged::<&str>::deserialize(&value).unwrap().value, text);
+
+    let error = from_str::<Tagged<f64>>(&source).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Serde);
+    assert_eq!(error.message, message);
+    assert_eq!(
+        Tagged::<f64>::deserialize(&value).unwrap_err().message,
+        message
+    );
+}
+
 #[test]
 fn untagged_strings_do_not_coerce_to_integers() {
     let value = from_str::<Value>("'080'").unwrap();
@@ -133,12 +149,9 @@ fn unsupported_serde_types_report_that_a_yaml_value_is_expected() {
 
 #[test]
 fn alias_expansion_obeys_the_work_budget() {
+    let stream = astral_yaml::parse("[&port !Port 080, *port]").unwrap();
     let budget = Budget::new(2);
-    let policy = DeserializationPolicy {
-        work_budget: Some(&budget),
-        ..DeserializationPolicy::default()
-    };
-    let error = from_str_with_policy::<Value>("[&port !Port 080, *port]", policy).unwrap_err();
+    let error = from_stream_with_work_budget::<Value>(&stream, &budget).unwrap_err();
     insta::assert_snapshot!(error, @"$[1]: deserialization resource limit exceeded at bytes 18..23 (line 1, column 19)");
 }
 
@@ -281,4 +294,32 @@ fn value_conversion_uses_the_stored_type() {
     let string = Value::String("42".into());
     insta::assert_snapshot!(f32::deserialize(&string).unwrap_err(), @"expected a number");
     insta::assert_snapshot!(f64::deserialize(&string).unwrap_err(), @"expected a number");
+}
+
+// https://yaml.org/spec/1.2.2/#3213-node-comparison
+#[test_case(32)]
+#[test_case(33)]
+fn reordered_mappings_compare_entry_counts(length: u32) {
+    let left = Value::Mapping(
+        // Repeat the first entry so equality requires matching it twice.
+        std::iter::once(0)
+            .chain(0..length - 1)
+            .map(|i| (Value::Integer(i.into()), Value::Null))
+            .collect(),
+    );
+    let mut right = left.clone();
+    assert_eq!(left, right);
+
+    right.as_mapping_mut().unwrap().last_mut().unwrap().1 = Value::Bool(true);
+    assert_ne!(left, right);
+
+    let entries = right.as_mapping_mut().unwrap();
+    entries.last_mut().unwrap().1 = Value::Null;
+    entries.reverse();
+    assert_eq!(left, right);
+
+    let entries = right.as_mapping_mut().unwrap();
+    entries[1] = entries[0].clone();
+    assert_ne!(left, right);
+    assert_ne!(right, left);
 }

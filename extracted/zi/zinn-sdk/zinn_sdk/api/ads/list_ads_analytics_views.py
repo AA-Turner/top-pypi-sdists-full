@@ -89,7 +89,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsAnalyticsViewsResponse200]:
-    """The saved analytics views of the organisations the caller can see (za-286).
+    """The saved analytics views of the organisations the caller can see.
 
      Gated on `ads.view`. A saved view is a name over the `/ads/analytics` filters (`params`, exactly the
     analytics API's query parameters) and chart choices (`chart`: `metric`, `board`), shared by everyone
@@ -123,7 +123,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsAnalyticsViewsResponse200 | None:
-    """The saved analytics views of the organisations the caller can see (za-286).
+    """The saved analytics views of the organisations the caller can see.
 
      Gated on `ads.view`. A saved view is a name over the `/ads/analytics` filters (`params`, exactly the
     analytics API's query parameters) and chart choices (`chart`: `metric`, `board`), shared by everyone
@@ -152,7 +152,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsAnalyticsViewsResponse200]:
-    """The saved analytics views of the organisations the caller can see (za-286).
+    """The saved analytics views of the organisations the caller can see.
 
      Gated on `ads.view`. A saved view is a name over the `/ads/analytics` filters (`params`, exactly the
     analytics API's query parameters) and chart choices (`chart`: `metric`, `board`), shared by everyone
@@ -184,7 +184,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsAnalyticsViewsResponse200 | None:
-    """The saved analytics views of the organisations the caller can see (za-286).
+    """The saved analytics views of the organisations the caller can see.
 
      Gated on `ads.view`. A saved view is a name over the `/ads/analytics` filters (`params`, exactly the
     analytics API's query parameters) and chart choices (`chart`: `metric`, `board`), shared by everyone

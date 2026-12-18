@@ -21,9 +21,9 @@ T = TypeVar("T", bound="AdsImportedPlan")
 
 @_attrs_define
 class AdsImportedPlan:
-    """za-265: the imported account's plan from its own history. `state` is `ok`, `notEnoughHistory` or `noConversions` (no
-    waste is judged on a thin or conversion-less history — `decided_by` carries the counts and the bars that decided it)
-    or `paused` (the org is not in good standing). Money in integer micros; conversions in thousandths.
+    """The imported account's plan from its own history. `state` is `ok`, `notEnoughHistory` or `noConversions` (no waste
+    is judged on a thin or conversion-less history — `decided_by` carries the counts and the bars that decided it) or
+    `paused` (the org is not in good standing). Money in integer micros; conversions in thousandths.
 
         Attributes:
             state (AdsImportedPlanState):

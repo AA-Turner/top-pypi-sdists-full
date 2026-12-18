@@ -14,13 +14,13 @@ class SiteWordPressTheme:
 
     Attributes:
         name (str): The theme's slug, as WordPress knows it. Example: twentytwentyfive.
-        title (str): The theme header's Theme Name as plain one-line text (P3-091), or `""` when the platform does not
-            report it; a screen then shows the slug. Example: Twenty Twenty-Five.
+        title (str): The theme header's Theme Name as plain one-line text, or `""` when the platform does not report it;
+            a screen then shows the slug. Example: Twenty Twenty-Five.
         author (str): The theme header's Author as plain text (tags stripped), or `""`. Example: the WordPress team.
         description (str): The theme header's Description folded to one line (tags stripped, clamped to 200 characters),
             or `""`. Example: Twenty Twenty-Five emphasizes simplicity and adaptability..
-        screenshot_url (str): The https address of the theme's screenshot on the site itself (P3-091), or `""` when the
-            theme has none, the site is not served over https, or it could not be read. Example: https://example.com/wp-
+        screenshot_url (str): The https address of the theme's screenshot on the site itself, or `""` when the theme has
+            none, the site is not served over https, or it could not be read. Example: https://example.com/wp-
             content/themes/twentytwentyfive/screenshot.png.
         status (str): The theme's activation status, in the vendor's own words. Example: active.
         version (str): The installed version, or `""` when the vendor did not state one. Example: 1.2.

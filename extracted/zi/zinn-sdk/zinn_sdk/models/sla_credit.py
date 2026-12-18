@@ -20,7 +20,7 @@ class SlaCredit:
         id (UUID):
         period_start (datetime.datetime):
         credit_percent (int):
-        amount_minor (int): The credit in integer minor units of `currency` (§2.8 — money is never a float).
+        amount_minor (int): The credit in integer minor units of `currency` (— money is never a float).
         currency (str):
         outcome (SlaCreditOutcome): Whether the month adjudicated, or the credit was granted because our coverage could
             not decide it.

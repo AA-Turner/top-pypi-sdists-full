@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from ...sdk.settings.settings import resolve
+from ...foundation.request_identity.request_identity import DEVICE_HEADER, get_forwarded_device
 from ...foundation.tls.tls import ssl_context
 from probe.mcp.server.pool import _client_headers_var, _env
 
@@ -172,10 +173,17 @@ def identity_for_token(token: str | None) -> dict | None:
     """
     if not token:
         return None
-    entry = _accept_cache.get(hashlib.sha256(token.encode()).hexdigest())
+    entry = _accept_cache.get(_get_cache_key(token))
     if entry is None or entry[0] <= time.monotonic():
         return None
     return entry[1]
+
+
+def _get_cache_key(token: str) -> str:
+    """The caches' key: the token, and the caller's machine id when they sent one (F1 D21: a machine key is
+    taken only from its own computer, so the same key from two computers gets two verdicts)."""
+    device = (get_forwarded_device() or {}).get(DEVICE_HEADER)
+    return hashlib.sha256(token.encode() if device is None else f"{token}\0{device}".encode()).hexdigest()
 
 
 def _identity_from_me(body: dict) -> dict | None:
@@ -206,7 +214,8 @@ async def _upstream_rejects(token: str) -> bool:
     edge check is a UX affordance, not the security boundary: the API still
     authenticates the tool call behind it.
     """
-    key = hashlib.sha256(token.encode()).hexdigest()
+    device = get_forwarded_device() or {}
+    key = _get_cache_key(token)
     now = time.monotonic()
     expires = _verify_cache.get(key)
     if expires is not None:
@@ -219,7 +228,7 @@ async def _upstream_rejects(token: str) -> bool:
             return False
         _accept_cache.pop(key, None)
     try:
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = {"Authorization": f"Bearer {token}", **device}
         headers.update(_client_headers_var.get() or {})
         response = await _verify_http_client().get("/v1/me", headers=headers)
     except httpx.HTTPError:

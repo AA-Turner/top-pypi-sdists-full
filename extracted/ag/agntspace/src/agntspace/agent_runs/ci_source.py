@@ -476,6 +476,12 @@ def location_of(job: dict, runner_names: set[str]) -> str:
     return "cloud"
 
 
+def lessons_kept(read_from: list[str]) -> bool:
+    """Whether the repository keeps lessons where a new one is added: the lessons file or the lessons folder.
+    A repository with neither has nothing to open; its first lesson starts the lessons file."""
+    return LESSON_FILE in read_from or f"{LESSON_DIR}/" in read_from
+
+
 def lessons_home(read_from: list[str]) -> str:
     """Where a new lesson of this repository goes: the lessons file when it keeps one, else its lessons
     folder when it keeps lessons one per file (``docs/lessons/``), else the lessons file to start."""
@@ -1185,6 +1191,8 @@ class CiSource:
         self._errors_unreadable: set[str] = set()
         # CI KPI trends: repo -> (read at, gating jobs or None, default branch); repo -> day the kept runs were refreshed
         self._gating: dict[str, tuple[float, dict | None, str]] = {}
+        # repo -> default branch as GitHub reported it (never the KPI fallback guess): a card's create-file link
+        self._default_branch: dict[str, str] = {}
         # Per repository: (read at, workflow name -> its summary jobs), from the workflow files.
         self._summary_jobs: dict[str, tuple[float, dict[str, list[str]]]] = {}
         self._attempts_backfilled: dict[str, str] = {}
@@ -1275,7 +1283,7 @@ class CiSource:
             if repo not in repos:
                 self.repos.pop(repo, None)
                 for cache in (self._history, self._history_at, self._today_runs, self._lesson_files, self._lesson_entries,
-                              self._summary_jobs):
+                              self._summary_jobs, self._default_branch):
                     cache.pop(repo, None)
         self._wake.set()
         return {"repos": repos, "wsl_distro": wsl_distro}
@@ -1792,9 +1800,17 @@ class CiSource:
         full = self._repeats_full.get(repo)
         if full is None or repo not in self._lesson_entries or not st.get("lessons"):
             return  # one half is not read yet: with no lessons read, "no lesson" cannot be said
+        read_from = st["lessons"].get("read_from") or []
+        kept = lessons_kept(read_from)
+        if not kept and repo not in self._default_branch:
+            try:
+                await self._gating_for(repo)  # the create-file link needs the branch; kept once read
+            except Exception:  # noqa: BLE001 — without it the card's step shows no button, never a wrong one
+                log.debug("ci_source: default branch not read for %s", repo, exc_info=True)
         try:
             await self._on_learning(repo, list(full["items"]), list(st["lessons"].get("classes") or []),
-                                    lessons_at=lessons_home(st["lessons"].get("read_from") or []))
+                                    lessons_at=lessons_home(read_from), lessons_kept=kept,
+                                    default_branch=self._default_branch.get(repo, ""))
         except Exception:  # noqa: BLE001 — proposing is never allowed to break the poll
             log.warning("ci_source: the lesson proposer failed for %s", repo, exc_info=True)
 
@@ -1892,7 +1908,10 @@ class CiSource:
         if hit and time.monotonic() - hit[0] < GATING_EVERY_S:
             return hit[1], hit[2]
         info = await self._fetch(f"repos/{repo}")
-        branch = str((info or {}).get("default_branch") or "main")
+        reported = str((info or {}).get("default_branch") or "")
+        if reported:
+            self._default_branch[repo] = reported
+        branch = reported or "main"
         gating: dict | None = None
         try:
             rules = await self._fetch(f"repos/{repo}/rules/branches/{branch}")

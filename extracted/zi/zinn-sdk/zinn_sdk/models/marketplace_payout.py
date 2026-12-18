@@ -33,9 +33,9 @@ class MarketplacePayout:
         external_ref (str | Unset): The rail's own reference — a transaction hash, a batch id. Empty for account credit,
             which never leaves the platform and therefore has no external record.
         note (str | Unset):
-        fee_minor (int | Unset): The payment provider's fee, passed on AT COST and taken off this payout (owner ruling
-            2026-10-25 — PayPal 2% capped USD 14 domestic / USD 90 international; bank and crypto e-mail payouts carry
-            none). 0 when there is no fee.
+        fee_minor (int | Unset): The payment provider's fee, passed on AT COST and taken off this payout (PayPal 2%
+            capped USD 14 domestic / USD 90 international; bank and crypto e-mail payouts carry none). 0 when there is no
+            fee.
         net_minor (int | Unset): What reaches the seller — `amount_minor - fee_minor`.
         statement_number (None | str | Unset): The self-billed invoice number (`ZD-SBI-YYYY-NNNNNN`) — the payout
             statement IS the seller's invoice to us. Set once the payout is paid; then `GET …/payouts/{payout_id}/statement`

@@ -9,6 +9,8 @@ mod link_key;
 mod native_inputs;
 mod tool_keys;
 
+pub(super) use library_metadata::flush_and_close_durable_kv as flush_and_close_rust_library_metadata;
+pub(super) use library_metadata::record_compiler_version;
 pub(super) use tool_keys::salt_request_with_tool_stamps;
 
 /// Fallback compiler-identity hash used only when `CompilerHashCache`
@@ -37,8 +39,9 @@ pub(super) enum BuildContextResult {
         compat_ctx: CompileContext,
         /// Parsed args for extern crate info, output path derivation, etc.
         rustc_args: Box<crate::depgraph::RustcParsedArgs>,
-        /// Failed native resolution must bypass every cache-hit path.
-        native_inputs_complete: bool,
+        /// Failed native resolution must bypass every cache-hit path, carrying
+        /// the inner reason for passthrough diagnostics.
+        native_inputs_error: Option<&'static str>,
     },
 }
 
@@ -165,7 +168,8 @@ pub(super) fn build_rustc_compile_context(
         link_key::add_link_key_material(&mut rustc_args, product, linker_hash);
     }
 
-    let native_inputs_complete = native_inputs::add_inputs(&mut rustc_args, raw_args, cwd);
+    let native_inputs_error =
+        native_inputs::add_inputs_result(&mut rustc_args, raw_args, cwd).err();
 
     let mut rustc_ctx = crate::depgraph::RustcCompileContext::from_parsed_args_with_driver(
         &rustc_args,
@@ -173,6 +177,7 @@ pub(super) fn build_rustc_compile_context(
         compiler_hash,
         is_plain_rustc_driver(compilation),
     );
+    normalize_out_dir_remaps(&mut rustc_ctx.remap_path_prefixes);
     tool_keys::normalize_managed_remaps(&mut rustc_ctx.remap_path_prefixes, client_env, raw_args);
 
     let compat_ctx = CompileContext {
@@ -190,7 +195,7 @@ pub(super) fn build_rustc_compile_context(
         rustc_ctx: Box::new(rustc_ctx),
         compat_ctx,
         rustc_args: Box::new(rustc_args),
-        native_inputs_complete,
+        native_inputs_error,
     }
 }
 
@@ -221,8 +226,9 @@ pub(super) async fn build_rustc_compile_context_async(
         link_key::add_link_key_material(&mut rustc_args, product, linker_hash);
     }
 
-    let native_inputs_complete =
-        native_inputs::add_inputs_async(&mut rustc_args, raw_args, cwd).await;
+    let native_inputs_error = native_inputs::add_inputs_async(&mut rustc_args, raw_args, cwd)
+        .await
+        .err();
 
     let mut rustc_ctx = crate::depgraph::RustcCompileContext::from_parsed_args_with_driver(
         &rustc_args,
@@ -230,6 +236,7 @@ pub(super) async fn build_rustc_compile_context_async(
         compiler_hash,
         is_plain_rustc_driver(compilation),
     );
+    normalize_out_dir_remaps(&mut rustc_ctx.remap_path_prefixes);
     tool_keys::normalize_managed_remaps(&mut rustc_ctx.remap_path_prefixes, client_env, raw_args);
 
     let compat_ctx = CompileContext {
@@ -247,7 +254,7 @@ pub(super) async fn build_rustc_compile_context_async(
         rustc_ctx: Box::new(rustc_ctx),
         compat_ctx,
         rustc_args: Box::new(rustc_args),
-        native_inputs_complete,
+        native_inputs_error,
     }
 }
 
@@ -1096,6 +1103,43 @@ pub(super) fn rust_remap_value_matches_old(value: &str, old: &Path) -> bool {
     };
     let existing_old = Path::new(existing_old);
     existing_old.is_absolute() && same_key_path(existing_old, old)
+}
+
+/// Does any user `--remap-path-prefix` source contain `path` or lie beneath
+/// it? Rustc applies the last matching remap, so an overlapping user remap
+/// decides the spelling and an injected one must stay out of its way.
+/// Key the injected `OUT_DIR` remap (zccache#2359) by its checkout-independent
+/// destination rather than the physical target dir it maps from.
+fn normalize_out_dir_remaps(remaps: &mut [String]) {
+    for remap in remaps.iter_mut() {
+        if let Some(normalized) = out_dir_remap_key_value(remap) {
+            *remap = normalized;
+        }
+    }
+}
+
+pub(super) fn rust_args_have_remap_overlapping(args: &[String], path: &Path) -> bool {
+    let path = crate::core::path::normalize_for_key(path);
+    let mut values = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--remap-path-prefix" {
+            values.extend(iter.next().map(String::as_str));
+        } else if let Some(value) = arg.strip_prefix("--remap-path-prefix=") {
+            values.push(value);
+        }
+    }
+    values.into_iter().any(|value| {
+        let Some((old, _)) = value.rsplit_once('=') else {
+            return false;
+        };
+        let old = crate::core::path::normalize_for_key(Path::new(old));
+        let old = old.trim_end_matches('/');
+        !old.is_empty()
+            && (path == old
+                || path.starts_with(&format!("{old}/"))
+                || old.starts_with(&format!("{path}/")))
+    })
 }
 
 pub(super) fn rust_remap_values_have_old<'a>(

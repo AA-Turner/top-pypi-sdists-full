@@ -975,7 +975,9 @@ def send_targets(store) -> list:
         cfg = _cfg(c)
         # YOURS, and marked as such. The builder defaults to this rather than to whatever chat
         # spoke most recently, which is how an alert addressed itself to an input group.
-        add(ch, cfg.get('assistant_chat') or cfg.get('notify_chat'), f'you — your own {ch}',
+        from .remote_assistant import configured_chat
+        own_chat = configured_chat(cfg, ch) if ch == 'whatsapp' else cfg.get('assistant_chat') or cfg.get('notify_chat')
+        add(ch, own_chat, f'you — your own {ch}',
             f"the chat Taskuary talks to you in, on the {c['Name']} card", mine=True)
         if ch == 'email': add(ch, cfg.get('address'), f"you — {cfg.get('address')}", f"the mailbox on the {c['Name']} card", mine=True)
     # WhatsApp's paired account knows about reachable chats that have never entered Taskuary:
@@ -1017,6 +1019,41 @@ def send_targets(store) -> list:
         {k: v for k, v in r.items() if not k.startswith('_')}
         for r in sorted(tos.values(), key=lambda x: (x['_last'], x['name'].lower()), reverse=True)
     ]} for ch, tos in seen.items()]
+
+
+def _audience_line(label, groups):
+    from .terminal import fence
+    parts = []
+    for role in ('to', 'cc'):
+        raw = groups.get(role)
+        if not isinstance(raw, list): continue
+        addresses = [' '.join(a.split())[:120] for a in raw if isinstance(a, str) and '@' in a]
+        if not addresses: continue
+        extra = f' (+{len(addresses)-10} more)' if len(addresses) > 10 else ''
+        parts.append(role + ' ' + fence(', '.join(addresses[:10])) + extra)
+    return label + ' — ' + ' · '.join(parts) if parts else ''
+
+
+def visible_recipients(msg: dict) -> str:
+    """Historical To/Cc on this message, never a suggestion to add someone to a reply."""
+    if str(msg.get('Channel') or '').lower() != 'email': return ''
+    try: rec = json.loads(msg.get('RecipientsJson') or '{}')
+    except (ValueError, TypeError): return ''
+    return _audience_line('On this email', rec) if isinstance(rec, dict) else ''
+
+
+def reply_audience(store, msg: dict) -> str:
+    """Show the actual options for this message before drafting, with no preferred audience."""
+    if str(msg.get('Channel') or '').lower() != 'email' or msg.get('Direction') == 'out' or msg.get('Status') in ('context', 'history'):
+        return ''
+    try:
+        env = reply_envelope(store, msg)
+        direct = reply_envelope(store, msg, 'reply_to') if env and len(env['to']) + len(env['cc']) > 1 else None
+    except (ValueError, TypeError, AttributeError):
+        return ''  # Incomplete mailbox metadata must not suppress the message itself.
+    if not direct: return ''
+    return '\n'.join((_audience_line('Reply target (only=true, add selected cc if needed)', direct),
+                      _audience_line('Reply all (only=false)', env)))
 
 
 def reply_envelope(store, msg: dict, mode: str = 'reply_all'):
@@ -1334,10 +1371,8 @@ def reply_to_message(store, msg: dict, body: str, to: list = None, cc: list = No
         repo, _, num = ref[3:].rpartition('#')
         if not (ref.startswith('gh:') and repo and num.isdigit()):
             raise RuntimeError('this github item carries no issue/PR reference to comment on')
-        connector_id = _source_connector_id(store, 'github', repo)
-        c = store.get_connector(connector_id, with_secret=True) if connector_id else \
-            store.get_connector_by_type('github', with_secret=True)
-        if not (c and c.get('Secret')): raise RuntimeError('no GitHub PAT saved')
+        from .ci import _conn
+        c = _conn(store, repo)
         from .github import comment_issue
         url = comment_issue(c['Secret'], repo, int(num), body)
         return {'channel': 'github', 'to': [f'{repo}#{num}'], 'url': url}

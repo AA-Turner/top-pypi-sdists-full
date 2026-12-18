@@ -88,12 +88,12 @@ def sync_detailed(
 ) -> Response[Error | ListVisibilityAuditPagesResponse200]:
     """Every affected page of a site audit, with its faults.
 
-     P5-057. A site audit (`kind=onpage`) counts each fault; this lists WHICH pages carry it: every
-    crawled URL with at least one fault, its HTTP status, its fault codes (the same codes as the audit's
-    findings), the broken link targets on it and, for a page that cannot be indexed, why. Complete,
-    never a sample: the audit's crawl budget bounds it, plus the non-indexable URLs the crawler found.
-    Read from the crawl the audit already paid for, so it spends nothing. `issue_counts` counts pages
-    per code over the whole list before `issue` filters it. Refused with `422`
+     A site audit (`kind=onpage`) counts each fault; this lists WHICH pages carry it: every crawled URL
+    with at least one fault, its HTTP status, its fault codes (the same codes as the audit's findings),
+    the broken link targets on it and, for a page that cannot be indexed, why. Complete, never a sample:
+    the audit's crawl budget bounds it, plus the non-indexable URLs the crawler found. Read from the
+    crawl the audit already paid for, so it spends nothing. `issue_counts` counts pages per code over
+    the whole list before `issue` filters it. Refused with `422`
     (`refusal.visibility.onpagePagesUnavailable`) when the crawl's pages can no longer be read: run the
     audit again.
 
@@ -129,12 +129,12 @@ def sync(
 ) -> Error | ListVisibilityAuditPagesResponse200 | None:
     """Every affected page of a site audit, with its faults.
 
-     P5-057. A site audit (`kind=onpage`) counts each fault; this lists WHICH pages carry it: every
-    crawled URL with at least one fault, its HTTP status, its fault codes (the same codes as the audit's
-    findings), the broken link targets on it and, for a page that cannot be indexed, why. Complete,
-    never a sample: the audit's crawl budget bounds it, plus the non-indexable URLs the crawler found.
-    Read from the crawl the audit already paid for, so it spends nothing. `issue_counts` counts pages
-    per code over the whole list before `issue` filters it. Refused with `422`
+     A site audit (`kind=onpage`) counts each fault; this lists WHICH pages carry it: every crawled URL
+    with at least one fault, its HTTP status, its fault codes (the same codes as the audit's findings),
+    the broken link targets on it and, for a page that cannot be indexed, why. Complete, never a sample:
+    the audit's crawl budget bounds it, plus the non-indexable URLs the crawler found. Read from the
+    crawl the audit already paid for, so it spends nothing. `issue_counts` counts pages per code over
+    the whole list before `issue` filters it. Refused with `422`
     (`refusal.visibility.onpagePagesUnavailable`) when the crawl's pages can no longer be read: run the
     audit again.
 
@@ -165,12 +165,12 @@ async def asyncio_detailed(
 ) -> Response[Error | ListVisibilityAuditPagesResponse200]:
     """Every affected page of a site audit, with its faults.
 
-     P5-057. A site audit (`kind=onpage`) counts each fault; this lists WHICH pages carry it: every
-    crawled URL with at least one fault, its HTTP status, its fault codes (the same codes as the audit's
-    findings), the broken link targets on it and, for a page that cannot be indexed, why. Complete,
-    never a sample: the audit's crawl budget bounds it, plus the non-indexable URLs the crawler found.
-    Read from the crawl the audit already paid for, so it spends nothing. `issue_counts` counts pages
-    per code over the whole list before `issue` filters it. Refused with `422`
+     A site audit (`kind=onpage`) counts each fault; this lists WHICH pages carry it: every crawled URL
+    with at least one fault, its HTTP status, its fault codes (the same codes as the audit's findings),
+    the broken link targets on it and, for a page that cannot be indexed, why. Complete, never a sample:
+    the audit's crawl budget bounds it, plus the non-indexable URLs the crawler found. Read from the
+    crawl the audit already paid for, so it spends nothing. `issue_counts` counts pages per code over
+    the whole list before `issue` filters it. Refused with `422`
     (`refusal.visibility.onpagePagesUnavailable`) when the crawl's pages can no longer be read: run the
     audit again.
 
@@ -204,12 +204,12 @@ async def asyncio(
 ) -> Error | ListVisibilityAuditPagesResponse200 | None:
     """Every affected page of a site audit, with its faults.
 
-     P5-057. A site audit (`kind=onpage`) counts each fault; this lists WHICH pages carry it: every
-    crawled URL with at least one fault, its HTTP status, its fault codes (the same codes as the audit's
-    findings), the broken link targets on it and, for a page that cannot be indexed, why. Complete,
-    never a sample: the audit's crawl budget bounds it, plus the non-indexable URLs the crawler found.
-    Read from the crawl the audit already paid for, so it spends nothing. `issue_counts` counts pages
-    per code over the whole list before `issue` filters it. Refused with `422`
+     A site audit (`kind=onpage`) counts each fault; this lists WHICH pages carry it: every crawled URL
+    with at least one fault, its HTTP status, its fault codes (the same codes as the audit's findings),
+    the broken link targets on it and, for a page that cannot be indexed, why. Complete, never a sample:
+    the audit's crawl budget bounds it, plus the non-indexable URLs the crawler found. Read from the
+    crawl the audit already paid for, so it spends nothing. `issue_counts` counts pages per code over
+    the whole list before `issue` filters it. Refused with `422`
     (`refusal.visibility.onpagePagesUnavailable`) when the crawl's pages can no longer be read: run the
     audit again.
 

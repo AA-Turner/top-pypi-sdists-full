@@ -14,7 +14,7 @@ import sys
 import traceback
 
 from pyasn1.error import PyAsn1Error
-from pyasn1.type import namedtype, univ
+from pyasn1.type import base, namedtype, univ
 
 from pysnmp import cache, debug
 from pysnmp.proto import rfc1902
@@ -197,9 +197,7 @@ OBJECT-IDENTITY
   STATUS {}
   DESCRIPTION "{}"
   REFERENCE "{}"
-""".format(
-            self.getStatus(), self.getDescription(), self.getReference()
-        )
+""".format(self.getStatus(), self.getDescription(), self.getReference())
 
     ## compatibility with legacy code
     def set_status(self, status):
@@ -450,18 +448,10 @@ class MibTree(ObjectType):
         raise error.NoSuchObjectError(name=name, idx=context.get("idx"))
 
     def getNextBranch(self, name, **context):
-        # Start from the beginning
-        if self._vars:
-            first = list(self._vars.keys())[0]
-        else:
-            first = ()
-        if self._vars and name < first:
-            return self._vars[first]
-        else:
-            try:
-                return self._vars[self._vars.next_key(name)]
-            except KeyError:
-                raise error.NoSuchObjectError(name=name, idx=context.get("idx"))
+        try:
+            return self._vars[self._vars.next_key(name)]
+        except KeyError:
+            raise error.NoSuchObjectError(name=name, idx=context.get("idx"))
 
     def getNode(self, name, **context):
         """Return tree node found by name"""
@@ -492,24 +482,14 @@ class MibTree(ObjectType):
     def readTest(self, varBind, **context):
         name, val = varBind
 
-        if name == self.name:
-            acFun = context.get("acFun")
-            if acFun:
-                if self.maxAccess not in (
-                    "read-only",
-                    "read-write",
-                    "read-create",
-                ) or acFun("read", (name, self.syntax), **context):
-                    raise error.NoAccessError(name=name, idx=context.get("idx"))
+        try:
+            node = self.getBranch(name, **context)
+
+        except (error.NoSuchInstanceError, error.NoSuchObjectError):
+            return  # missing object is not an error here
+
         else:
-            try:
-                node = self.getBranch(name, **context)
-
-            except (error.NoSuchInstanceError, error.NoSuchObjectError):
-                return  # missing object is not an error here
-
-            else:
-                node.readTest(varBind, **context)
+            node.readTest(varBind, **context)
 
     def readGet(self, varBind, **context):
         name, val = varBind
@@ -537,6 +517,16 @@ class MibTree(ObjectType):
         nextName = name
         direction = self.depthFirst
 
+        # What a search going on from a branch finds does not depend on where
+        # it started, so the searches of one request share their findings.
+        # Otherwise each variable could take a walk over the whole tree.
+        findings = context.get("nextFindings")
+        passed = []
+
+        def conclude(finding):
+            if findings is not None:
+                findings.update(dict.fromkeys(passed, finding))
+
         while True:  # NOTE(etingof): linear search here
             if direction == self.depthFirst:
                 direction = self.breadthFirst
@@ -550,7 +540,20 @@ class MibTree(ObjectType):
                 try:
                     node = self.getNextBranch(nextName, **context)
 
+                    if findings is not None:
+                        key = methodName, self.name, node.name
+                        if key in findings:
+                            finding = findings[key]
+                            if finding is None:
+                                raise error.NoSuchObjectError(
+                                    name=name, idx=context.get("idx")
+                                )
+                            conclude(finding)
+                            return finding[0]
+                        passed.append(key)
+
                 except (error.NoSuchInstanceError, error.NoSuchObjectError):
+                    conclude(None)
                     if topOfTheMib:
                         if endOfMib is not None:
                             return name, endOfMib
@@ -561,13 +564,22 @@ class MibTree(ObjectType):
                 nextName = node.name
 
             try:
-                return getattr(node, methodName)((nextName, val), **context)
+                found = getattr(node, methodName)((nextName, val), **context)
+                conclude((found,))
+                return found
 
-            except (
-                error.NoAccessError,
-                error.NoSuchInstanceError,
-                error.NoSuchObjectError,
-            ):
+            except error.NoAccessError:
+                # Do not ask about each of the instances in between
+                skipFun = context.get("skipFun")
+                if skipFun and isinstance(self, MibScalar):
+                    visible = skipFun(node.name, **context)
+                    if visible is None:
+                        nextName = (float("inf"),)
+                    elif visible > node.name:
+                        # just before that name
+                        nextName = visible[:-1] + (visible[-1] - 1, float("inf"))
+
+            except (error.NoSuchInstanceError, error.NoSuchObjectError):
                 pass
 
     def readTestNext(self, varBind, **context):
@@ -657,45 +669,48 @@ class MibScalar(MibTree):
 
     # Read operation
 
+    def __isReadable(self, name, **context):
+        acFun = context.get("acFun")
+        return not acFun or (
+            self.maxAccess in ("read-only", "read-write", "read-create")
+            and not acFun("read", (name, self.syntax), **context)
+        )
+
     def readTest(self, varBind, **context):
         name, val = varBind
 
-        if name == self.name:
-            raise error.NoAccessError(name=name, idx=context.get("idx"))
-
-        acFun = context.get("acFun")
-        if acFun:
-            if self.maxAccess not in (
-                "read-only",
-                "read-write",
-                "read-create",
-            ) or acFun("read", (name, self.syntax), **context):
-                raise error.NoAccessError(name=name, idx=context.get("idx"))
-
-        MibTree.readTest(self, varBind, **context)
+        # What can not be read does not exist for the requester, but is no
+        # reason to withhold the other variables of the request
+        if self.__isReadable(name, **context):
+            try:
+                MibTree.readTest(self, varBind, **context)
+            except error.NoSuchInstanceError:
+                pass
 
     def readGet(self, varBind, **context):
         name, val = varBind
 
+        if not self.__isReadable(name, **context):
+            return name, exval.noSuchObject
+
         try:
-            node = self.getBranch(name, **context)
+            return self.getBranch(name, **context).readGet(varBind, **context)
 
         except error.NoSuchInstanceError:
             return name, exval.noSuchInstance
 
-        else:
-            return node.readGet(varBind, **context)
-
     def readTestNext(self, varBind, **context):
         name, val = varBind
 
+        # Skip the instances altogether if none of them may be in the view.
+        # They are checked one by one otherwise.
         acFun = context.get("acFun")
         if acFun:
             if self.maxAccess not in (
                 "read-only",
                 "read-write",
                 "read-create",
-            ) or acFun("read", (name, self.syntax), **context):
+            ) or acFun("read", (self.name, self.syntax), subtree=True, **context):
                 raise error.NoAccessError(name=name, idx=context.get("idx"))
 
         MibTree.readTestNext(self, varBind, **context)
@@ -712,7 +727,7 @@ class MibScalar(MibTree):
                 "read-only",
                 "read-write",
                 "read-create",
-            ) or acFun("read", (name, self.syntax), **context):
+            ) or acFun("read", (self.name, self.syntax), subtree=True, **context):
                 raise error.NoAccessError(name=name, idx=context.get("idx"))
 
         return MibTree.readGetNext(self, varBind, **context)
@@ -742,7 +757,7 @@ class MibScalarInstance(MibTree):
         MibTree.__init__(self, typeName + instId, syntax)
         self.typeName = typeName
         self.instId = instId
-        self.__oldSyntax = None
+        self.__newSyntax = self.__oldSyntax = None
 
     #
     # Managed object value access methods
@@ -751,7 +766,7 @@ class MibScalarInstance(MibTree):
     # noinspection PyUnusedLocal
     def getValue(self, name, **context):
         debug.logger & debug.FLAG_INS and debug.logger(
-            f"getValue: returning {self.syntax!r} for {self.name}"
+            f"getValue: returning {debug.scrub(self.name, self.syntax)!r} for {self.name}"
         )
         return self.syntax.clone()
 
@@ -768,14 +783,18 @@ class MibScalarInstance(MibTree):
             else:
                 return self.syntax.clone(value)
 
-        except PyAsn1Error:
+        except (PyAsn1Error, OverflowError, TypeError, ValueError):
             exc_t, exc_v, exc_tb = sys.exc_info()
             debug.logger & debug.FLAG_INS and debug.logger(
                 "setValue: {}={!r} failed with traceback {}".format(
-                    self.name, value, traceback.format_exception(exc_t, exc_v, exc_tb)
+                    self.name,
+                    debug.scrub(self.name, value),
+                    traceback.format_exception(exc_t, exc_v, exc_tb),
                 )
             )
-            if isinstance(exc_v, error.TableRowManagement):
+            if isinstance(
+                exc_v, (error.TableRowManagement, error.InconsistentValueError)
+            ):
                 raise exc_v
             else:
                 raise error.WrongValueError(
@@ -827,7 +846,7 @@ class MibScalarInstance(MibTree):
         # Return current variable (name, value)
         if name == self.name and self.syntax.isValue:
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"readGet: {self.name}={self.syntax!r}"
+                f"readGet: {self.name}={debug.scrub(self.name, self.syntax)!r}"
             )
             return self.name, self.getValue(name, **context)
         else:
@@ -841,14 +860,24 @@ class MibScalarInstance(MibTree):
         if name != self.name or name <= oName or not self.syntax.isValue:
             raise error.NoSuchInstanceError(name=name, idx=context.get("idx"))
 
+        self.__checkNextAccess(name, **context)
+
+    def __checkNextAccess(self, name, **context):
+        # The column only checks the name the search came with, which is not
+        # the name of the instance found.
+        acFun = context.get("acFun")
+        if acFun and acFun("read", (name, self.syntax), **context):
+            raise error.NoAccessError(name=name, idx=context.get("idx"))
+
     def readGetNext(self, varBind, **context):
         name, val = varBind
 
         oName = context.get("oName")
 
         if name == self.name and name > oName and self.syntax.isValue:
+            self.__checkNextAccess(name, **context)
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"readGetNext: {self.name}={self.syntax!r}"
+                f"readGetNext: {self.name}={debug.scrub(self.name, self.syntax)!r}"
             )
             return self.readGet(varBind, **context)
         else:
@@ -857,11 +886,26 @@ class MibScalarInstance(MibTree):
     # Write operation: two-phase commit
 
     # noinspection PyAttributeOutsideInit
+    def _checkType(self, varBind, **context):
+        """Refuse a value of another type that a request brings.
+
+        A value would otherwise be converted, so that an integer could be
+        written to a string. The application may pass whatever converts.
+        """
+        name, val = varBind
+        if (
+            context.get("acFun")
+            and isinstance(val, base.SimpleAsn1Type)
+            and val.tagSet != self.syntax.tagSet
+        ):
+            raise error.WrongTypeError(name=name, idx=context.get("idx"))
+
     def writeTest(self, varBind, **context):
         name, val = varBind
 
         # Make sure write's allowed
         if name == self.name:
+            self._checkType(varBind, **context)
             try:
                 self.__newSyntax = self.setValue(val, name, **context)
 
@@ -879,6 +923,9 @@ class MibScalarInstance(MibTree):
             raise error.NoSuchInstanceError(name=name, idx=context.get("idx"))
 
     def writeCommit(self, varBind, **context):
+        # An index column of a row that exists already
+        if self.__newSyntax is None:
+            return
         # Backup original value
         if self.__oldSyntax is None:
             self.__oldSyntax = self.syntax
@@ -889,14 +936,15 @@ class MibScalarInstance(MibTree):
     def writeCleanup(self, varBind, **context):
         self.branchVersionId += 1
         name, val = varBind
-        debug.logger & debug.FLAG_INS and debug.logger(f"writeCleanup: {name}={val!r}")
+        debug.logger & debug.FLAG_INS and debug.logger(f"writeCleanup: {name}={debug.scrub(name, val)!r}")
         # Drop previous value
         self.__newSyntax = self.__oldSyntax = None
 
     # noinspection PyAttributeOutsideInit
     def writeUndo(self, varBind, **context):
-        # Revive previous value
-        self.syntax = self.__oldSyntax
+        # Revive previous value, unless the new one has not been committed
+        if self.__oldSyntax is not None:
+            self.syntax = self.__oldSyntax
         self.__newSyntax = self.__oldSyntax = None
 
     # Table column instance specifics
@@ -908,12 +956,17 @@ class MibScalarInstance(MibTree):
         name, val = varBind
 
         if name == self.name:
+            self._checkType(varBind, **context)
             try:
                 self.__newSyntax = self.setValue(val, name, **context)
 
             except error.MibOperationError:
                 # SMI exceptions may carry additional content
                 why = sys.exc_info()[1]
+                if isinstance(
+                    why, (error.InconsistentValueError, error.RowDestructionWanted)
+                ):
+                    raise why
                 if "syntax" in why:
                     self.__newSyntax = why["syntax"]
                 else:
@@ -933,16 +986,20 @@ class MibScalarInstance(MibTree):
         self.branchVersionId += 1
         name, val = varBind
 
-        debug.logger & debug.FLAG_INS and debug.logger(f"createCleanup: {name}={val!r}")
+        debug.logger & debug.FLAG_INS and debug.logger(f"createCleanup: {name}={debug.scrub(name, val)!r}")
 
         if val is not None:
             self.writeCleanup(varBind, **context)
+        else:
+            self.__newSyntax = self.__oldSyntax = None
 
     def createUndo(self, varBind, **context):
         name, val = varBind
 
         if val is not None:
             self.writeUndo(varBind, **context)
+        else:
+            self.__newSyntax = None
 
     # Destroy operation
 
@@ -968,9 +1025,10 @@ class MibScalarInstance(MibTree):
     # noinspection PyUnusedLocal
     def destroyCleanup(self, varBind, **context):
         self.branchVersionId += 1
+        self.__newSyntax = None
 
     def destroyUndo(self, varBind, **context):
-        pass
+        self.__newSyntax = None
 
 
 # Conceptual table classes
@@ -1021,7 +1079,7 @@ class MibTableColumn(MibScalar):
                 or acFun("write", (name, self.syntax), **context)
             ):
                 debug.logger & debug.FLAG_ACL and debug.logger(
-                    f"createTest: {name}={val!r} {self.maxAccess} at {self.name}"
+                    f"createTest: {name}={debug.scrub(name, val)!r} {self.maxAccess} at {self.name}"
                 )
                 raise error.NoCreationError(name=name, idx=context.get("idx"))
 
@@ -1048,9 +1106,10 @@ class MibTableColumn(MibScalar):
         self.__createdInstances[name].createCommit(varBind, **context)
 
         # ...commit new column instance
-        self._vars[name], self.__createdInstances[name] = self.__createdInstances[
-            name
-        ], self._vars.get(name)
+        self._vars[name], self.__createdInstances[name] = (
+            self.__createdInstances[name],
+            self._vars.get(name),
+        )
 
     def createCleanup(self, varBind, **context):
         name, val = varBind
@@ -1058,34 +1117,26 @@ class MibTableColumn(MibScalar):
         # Drop previous column instance
         self.branchVersionId += 1
         if name in self.__createdInstances:
-            if self.__createdInstances[name] is not None:
-                self.__createdInstances[name].createCleanup(varBind, **context)
-            del self.__createdInstances[name]
+            newInstance = self.__createdInstances.pop(name)
+            if newInstance is not None:
+                newInstance.createCleanup(varBind, **context)
 
-        elif name in self._vars:
+        # It has taken its place on commit, or there was an instance already
+        if name in self._vars:
             self._vars[name].createCleanup(varBind, **context)
 
     def createUndo(self, varBind, **context):
         name, val = varBind
 
-        # Set back previous column instance, drop the new one
         if name in self.__createdInstances:
-            self._vars[name] = self.__createdInstances[name]
-            del self.__createdInstances[name]
-            # Remove new instance on rollback
-            if self._vars[name] is None:
-                del self._vars[name]
-
-            else:
-                # Catch half-created instances (hackerish)
-                try:
-                    self._vars[name] == 0
-
-                except PyAsn1Error:
+            newInstance = self.__createdInstances.pop(name)
+            if newInstance is None:
+                # It has taken its place on commit
+                if name in self._vars:
                     del self._vars[name]
-
-                else:
-                    self._vars[name].createUndo(varBind, **context)
+            elif name in self._vars:
+                # There was an instance already, which took the value
+                self._vars[name].createUndo(varBind, **context)
 
     # Column destruction
 
@@ -1122,24 +1173,32 @@ class MibTableColumn(MibScalar):
     def destroyCleanup(self, varBind, **context):
         name, val = varBind
 
-        # Drop instance copy
+        # Drop instance copy, and what a refused request wanted to create
         self.branchVersionId += 1
+        self.__createdInstances.pop(name, None)
 
         if name in self.__destroyedInstances:
             self.__destroyedInstances[name].destroyCleanup(varBind, **context)
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"destroyCleanup: {name}={val!r}"
+                f"destroyCleanup: {name}={debug.scrub(name, val)!r}"
             )
             del self.__destroyedInstances[name]
+
+        elif name in self._vars:
+            # The request has been refused
+            self._vars[name].destroyCleanup(varBind, **context)
 
     def destroyUndo(self, varBind, **context):
         name, val = varBind
 
         # Set back column instance
+        self.__createdInstances.pop(name, None)
         if name in self.__destroyedInstances:
             self._vars[name] = self.__destroyedInstances[name]
-            self._vars[name].destroyUndo(varBind, **context)
             del self.__destroyedInstances[name]
+
+        if name in self._vars:
+            self._vars[name].destroyUndo(varBind, **context)
 
     # Set/modify column
 
@@ -1158,7 +1217,12 @@ class MibTableColumn(MibScalar):
                 self.__rowOpWanted[name] = excValue
             else:
                 self.__rowOpWanted[name] = error.RowCreationWanted()
-            self.createTest(varBind, **context)
+            try:
+                self.createTest(varBind, **context)
+            except error.RowDestructionWanted:
+                # There is nothing to destroy
+                self.__createdInstances.pop(name, None)
+                self.__rowOpWanted[name] = error.RowDestructionWanted()
 
         except error.RowDestructionWanted:
             self.__rowOpWanted[name] = error.RowDestructionWanted()
@@ -1166,7 +1230,7 @@ class MibTableColumn(MibScalar):
 
         if name in self.__rowOpWanted:
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"{self.__rowOpWanted[name]} flagged by {name}={val!r}, exception {sys.exc_info()[1]}"
+                f"{self.__rowOpWanted[name]} flagged by {name}={debug.scrub(name, val)!r}, exception {sys.exc_info()[1]}"
             )
             raise self.__rowOpWanted[name]
 
@@ -1197,21 +1261,21 @@ class MibTableColumn(MibScalar):
 
         self.branchVersionId += 1
 
+        if name not in self._vars and name not in self.__rowOpWanted:
+            return  # the same request has destroyed the row
+
         self.__delegateWrite("Cleanup", varBind, **context)
 
         if name in self.__rowOpWanted:
             e = self.__rowOpWanted[name]
             del self.__rowOpWanted[name]
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"{e} dropped by {name}={val!r}"
+                f"{e} dropped by {name}={debug.scrub(name, val)!r}"
             )
             raise e
 
     def writeUndo(self, varBind, **context):
         name, val = varBind
-
-        if name in self.__rowOpWanted:
-            self.__rowOpWanted[name] = error.RowDestructionWanted()
 
         self.__delegateWrite("Undo", varBind, **context)
 
@@ -1219,7 +1283,7 @@ class MibTableColumn(MibScalar):
             e = self.__rowOpWanted[name]
             del self.__rowOpWanted[name]
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"{e} dropped by {name}={val!r}"
+                f"{e} dropped by {name}={debug.scrub(name, val)!r}"
             )
             raise e
 
@@ -1235,6 +1299,7 @@ class MibTableRow(MibTree):
         MibTree.__init__(self, name)
         self.__idToIdxCache = cache.Cache()
         self.__idxToIdCache = cache.Cache()
+        self.__rowActions = {}
         self.indexNames = ()
         self.augmentingRows = {}
 
@@ -1390,9 +1455,21 @@ class MibTableRow(MibTree):
         indices = []
         for impliedFlag, modName, symName in self.indexNames:
             (mibObj,) = mibBuilder.import_symbols(modName, symName)
-            syntax, instId = self.setFromName(
-                mibObj.syntax, instId, impliedFlag, indices
-            )
+            try:
+                syntax, instId = self.setFromName(
+                    mibObj.syntax, instId, impliedFlag, indices
+                )
+            except (
+                PyAsn1Error,
+                IndexError,
+                OverflowError,
+                TypeError,
+                ValueError,
+            ):
+                # no row can have an instance that does not fit the INDEX
+                raise error.NoCreationError(
+                    name=excludeName + nameSuffix, idx=context.get("idx")
+                )
             indexVals[mibObj.name] = syntax
             indices.append(syntax)
 
@@ -1417,9 +1494,16 @@ class MibTableRow(MibTree):
                     name,
                     nameSuffix,
                     name in indexVals and "index " or "",
-                    indexVals.get(name, val),
+                    debug.scrub(name, indexVals.get(name, val)),
                 )
             )
+
+    def __checkRowAction(self, subAction, action, name, **context):
+        # One request can not both create and destroy a row
+        if subAction == "Test":
+            instId = name[len(self.name) + 1 :]
+            if self.__rowActions.setdefault(instId, action) != action:
+                raise error.InconsistentValueError(name=name, idx=context.get("idx"))
 
     def __delegate(self, subAction, varBind, **context):
         name, val = varBind
@@ -1433,6 +1517,7 @@ class MibTableRow(MibTree):
 
         except error.RowCreationWanted:
             createAction = "create" + subAction
+            self.__checkRowAction(subAction, "create", name, **context)
 
             self.__manageColumns(
                 createAction,
@@ -1448,6 +1533,7 @@ class MibTableRow(MibTree):
 
         except error.RowDestructionWanted:
             destroyAction = "destroy" + subAction
+            self.__checkRowAction(subAction, "destroy", name, **context)
 
             self.__manageColumns(
                 destroyAction,
@@ -1478,9 +1564,15 @@ class MibTableRow(MibTree):
 
     def writeCleanup(self, varBind, **context):
         self.branchVersionId += 1
+        # What has been built from a table follows the version of one or
+        # another of its columns, and has to see a change of any of them
+        for column in self._vars.values():
+            column.branchVersionId += 1
+        self.__rowActions.pop(varBind[0][len(self.name) + 1 :], None)
         self.__delegate("Cleanup", varBind, **context)
 
     def writeUndo(self, varBind, **context):
+        self.__rowActions.pop(varBind[0][len(self.name) + 1 :], None)
         self.__delegate("Undo", varBind, **context)
 
     # Table row management

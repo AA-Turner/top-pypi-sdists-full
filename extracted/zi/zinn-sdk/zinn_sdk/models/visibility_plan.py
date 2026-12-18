@@ -29,9 +29,9 @@ class VisibilityPlan:
         external_allowance (int): External targets allowed; -1 is unlimited.
         external_used (int):
         external_remaining (int | Unset): Room for more external targets; -1 is unlimited.
-        seo_basics_start_when_paid (bool | Unset): True while the organisation is on a site trial only (TRIALCUT, owner
-            2026-12-03). A trial gets no free SEO basics (index checks, Trust Flow, rank phrases); they start the moment it
-            moves to a paid plan. A surface shows that notice instead of an upsell.
+        seo_basics_start_when_paid (bool | Unset): True while the organisation is on a site trial only. A trial gets no
+            free SEO basics (index checks, Trust Flow, rank phrases); they start the moment it moves to a paid plan. A
+            surface shows that notice instead of an upsell.
         byo_seo_providers (list[str] | Unset): SEO providers this organisation has connected its **own** API key for, by
             name (`majestic`, `ahrefs`, `moz`, `dataforseo_backlinks`). Their checks run against the customer's own
             subscription and cost nothing here.

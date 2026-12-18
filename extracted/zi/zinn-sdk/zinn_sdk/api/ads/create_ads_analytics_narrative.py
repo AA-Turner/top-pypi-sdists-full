@@ -166,7 +166,7 @@ def sync_detailed(
     currency: str | Unset = UNSET,
 ) -> Response[CreateAdsAnalyticsNarrativeResponse200 | Error]:
     """The selected period in plain words - what moved, why, and where the month is heading - with every
-    figure checked (za-285).
+    figure checked.
 
      Gated on `ads.view` (none anywhere is a `404`, nothing spent); the paying organisation is ONE
     organisation (`org_id` in the body, the query or `X-Zinn-Org` when the caller holds several; two
@@ -269,7 +269,7 @@ def sync(
     currency: str | Unset = UNSET,
 ) -> CreateAdsAnalyticsNarrativeResponse200 | Error | None:
     """The selected period in plain words - what moved, why, and where the month is heading - with every
-    figure checked (za-285).
+    figure checked.
 
      Gated on `ads.view` (none anywhere is a `404`, nothing spent); the paying organisation is ONE
     organisation (`org_id` in the body, the query or `X-Zinn-Org` when the caller holds several; two
@@ -367,7 +367,7 @@ async def asyncio_detailed(
     currency: str | Unset = UNSET,
 ) -> Response[CreateAdsAnalyticsNarrativeResponse200 | Error]:
     """The selected period in plain words - what moved, why, and where the month is heading - with every
-    figure checked (za-285).
+    figure checked.
 
      Gated on `ads.view` (none anywhere is a `404`, nothing spent); the paying organisation is ONE
     organisation (`org_id` in the body, the query or `X-Zinn-Org` when the caller holds several; two
@@ -468,7 +468,7 @@ async def asyncio(
     currency: str | Unset = UNSET,
 ) -> CreateAdsAnalyticsNarrativeResponse200 | Error | None:
     """The selected period in plain words - what moved, why, and where the month is heading - with every
-    figure checked (za-285).
+    figure checked.
 
      Gated on `ads.view` (none anywhere is a `404`, nothing spent); the paying organisation is ONE
     organisation (`org_id` in the body, the query or `X-Zinn-Org` when the caller holds several; two

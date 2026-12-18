@@ -1,4 +1,4 @@
-"""Opt-in filing for named inboxes and new downloads. No content or model calls.
+"""Opt-in filing for named inboxes and new downloads. No model calls.
 
 The owner's policy lives outside every managed root. Only the scheduler may file.
 Web requests can preview files and configure the managed policy in inbox_setup.
@@ -20,6 +20,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from agntspace.infra.source_probe import probe
 
 log = logging.getLogger(__name__)
 # arch:deterministic — separate filing authorities, never model-selected.
@@ -350,6 +352,66 @@ def _identity(s: os.stat_result) -> tuple[int, ...]:
     return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
 
 
+def _matches(channel: Channel, source: Path) -> list[Rule]:
+    return [
+        r
+        for r in channel.rules
+        if source.name.casefold().startswith(r.prefix) and source.suffix.casefold() in r.suffixes
+    ]
+
+
+@dataclass(frozen=True)
+class FilingObservation:
+    """A stable scheduler observation. The path alone cannot identify a folder."""
+
+    channel: str
+    source: Path
+    target: Path
+    identity: tuple[int, ...]
+    revision: tuple[str, str, int | None]
+    folders: tuple[str, ...]
+    policy: str
+
+
+def _bound_folders(channel: Channel, target: Path, channels: list[Channel]) -> tuple[str, ...]:
+    _directory(channel.inbox)
+    _directory(target.parent)
+    receiver = channel
+    if channel.name == "downloads":
+        (receiver,) = (c for c in channels if c.name != "downloads" and c.inbox == target.parent)
+    return tuple(
+        _arrival_id(d.lstat()) for d in (channel.root, channel.inbox, receiver.root, target.parent)
+    )
+
+
+def _observe(
+    channel: Channel,
+    source: Path,
+    target: Path,
+    snap: os.stat_result,
+    policy: str,
+    channels: list[Channel],
+) -> FilingObservation:
+    if source.parent != channel.inbox or target.name != source.name:
+        raise ValueError("unexpected transfer")
+    folders = _bound_folders(channel, target, channels)
+    if target.parent.lstat().st_dev != snap.st_dev:
+        raise ValueError("destination changed")
+    # On Windows st_ctime may be creation time. Also bind the no-recall
+    # handle's file ID and actual change token without reading document bytes.
+    item = probe(source, hash_local=False)
+    if (
+        item.availability != "local"
+        or item.size != snap.st_size
+        or item.mtime_ns != snap.st_mtime_ns
+    ):
+        raise ValueError("source changed")
+    revision = (item.item_id, item.version, item.change_ns)
+    return FilingObservation(
+        channel.name, source, target, _identity(snap), revision, folders, policy
+    )
+
+
 def _file(source: Path, target: Path, snapshot: os.stat_result, *, downloads: bool = False) -> None:
     """No overwrites, no cross-device copy fallback. A collision is a hold."""
     _directory(source.parent)
@@ -373,6 +435,8 @@ def _file(source: Path, target: Path, snapshot: os.stat_result, *, downloads: bo
 class FileInboxes:
     """Reads a machine-local policy on every pass. Disabled without an explicit path."""
 
+    initialize_downloads = True
+
     def __init__(
         self, config: Path | None, vault: Path, settings_service: Any, activity_logger: Any = None
     ):
@@ -382,7 +446,7 @@ class FileInboxes:
         self.vault = vault
         self.settings = settings_service
         self._task: asyncio.Task | None = None
-        self._previous: dict[Path, tuple[Path, tuple[int, ...]]] = {}
+        self._previous: dict[Path, FilingObservation] = {}
 
     def paused(self) -> bool:
         return (
@@ -405,6 +469,42 @@ class FileInboxes:
     def poll(self) -> dict:
         return self._scan(True)
 
+    def _deliver(self, observed: FilingObservation) -> str:
+        """Repeat permission and identity checks at the scheduler's write boundary."""
+        automatic, channels, activation = self.policy()
+        revision = _fingerprint((channels, activation))
+        if not automatic or revision != observed.policy or self.paused():
+            return "unavailable"
+        (channel,) = (c for c in channels if c.name == observed.channel)
+        source, target = observed.source, observed.target
+        rules = _matches(channel, source)
+        if len(rules) != 1 or rules[0].target != target.parent:
+            return "unavailable"
+        if (
+            source.parent != channel.inbox
+            or _bound_folders(channel, target, channels) != observed.folders
+        ):
+            return "unavailable"
+        downloads = channel.name == "downloads"
+        existing = None
+        if downloads:
+            if not self.config:
+                return "unavailable"
+            existing = _existing_downloads(
+                self.config, channel, [], initialize=False, activation=activation
+            )
+            if existing is None:
+                return "unavailable"
+        state, snap = _check_file(source, downloads=downloads, existing=existing)
+        if snap is None:
+            return state
+        if _observe(channel, source, target, snap, revision, channels) != observed or self.paused():
+            return "unavailable"
+        if os.path.lexists(target):
+            return "collision"
+        _file(source, target, snap, downloads=downloads)
+        return "filed"
+
     def _scan(
         self,
         scheduler: bool,
@@ -412,6 +512,7 @@ class FileInboxes:
         offset: int = 0,
         limit: int = 0,
         view: str = "all",
+        offer=None,
     ) -> dict:
         result: dict[str, Any] = {"mode": "off", "channels": []}
         if not self.config:
@@ -429,6 +530,7 @@ class FileInboxes:
                 self._previous = {}
             return {"mode": "invalid", "channels": []}
         result["mode"] = "paused" if paused else "automatic" if automatic else "preview"
+        revision = _fingerprint((channels, activation)) if automatic else ""
         if selected != "all" and not any(item.name == selected for item in channels):
             selected = channels[0].name
         page: dict[str, Any] = {"entries": [], "offset": offset, "total": 0}
@@ -463,7 +565,7 @@ class FileInboxes:
                         self.config,
                         channel,
                         contents,
-                        initialize=scheduler and not paused,
+                        initialize=self.initialize_downloads and scheduler and not paused,
                         activation=activation,
                     )
                     if existing is None:
@@ -477,18 +579,14 @@ class FileInboxes:
             for source in listing:
                 dest = ""
                 cloud_inbox = ""
+                token = None
                 try:
                     state, snap = _check_file(source, downloads=downloads, existing=existing)
                     if state == "existing":
                         summary["excluded"] = summary.get("excluded", 0) + 1
                         continue
                     if snap is not None:
-                        matches = [
-                            r
-                            for r in channel.rules
-                            if source.name.casefold().startswith(r.prefix)
-                            and source.suffix.casefold() in r.suffixes
-                        ]
+                        matches = _matches(channel, source)
                         if len(matches) != 1:
                             state = "ambiguous" if matches else "unmatched"
                         else:
@@ -503,25 +601,35 @@ class FileInboxes:
                                 state = "collision"
                             elif folder.stat().st_dev != snap.st_dev:
                                 state = "unavailable"
+                            elif automatic and not scheduler and not paused and offer:
+                                state, token = offer(
+                                    _observe(channel, source, target, snap, revision, channels)
+                                )
                             elif scheduler and automatic and not paused:
-                                observed[source] = (target, _identity(snap))
+                                observed[source] = _observe(
+                                    channel, source, target, snap, revision, channels
+                                )
                                 if self._previous.get(source) != observed[source]:
                                     state = "settling"
-                                elif not self.paused():
-                                    _file(source, target, snap, downloads=downloads)
-                                    state = "filed"
+                                else:
+                                    state = self._deliver(observed[source])
                 except FileExistsError:
                     state = "collision"
-                except (OSError, ValueError):
+                except (AttributeError, KeyError, OSError, TypeError, ValueError):
                     state = "unavailable"
                 counts[state] += 1
                 if (
                     not scheduler
                     and selected in ("all", channel.name)
-                    and (view == "all" or (state == "ready") == (view == "matched"))
+                    and (
+                        view == "all"
+                        or (state in ("ready", "confirmation", "approved")) == (view == "matched")
+                    )
                 ):
                     if offset <= page["total"] < offset + limit:
                         entry = {"name": source.name, "state": state, "destination": dest}
+                        if token:
+                            entry["token"] = token
                         if cloud_inbox:
                             entry["cloud_inbox"] = cloud_inbox
                         if selected != "all":
@@ -570,3 +678,11 @@ class FileInboxes:
         if self._task:
             self._task.cancel()
             self._task = None
+
+
+class OperatorInboxes(FileInboxes):
+    """Keep operator TOML precedence without granting an unjournaled transfer path."""
+
+    def policy(self):
+        _, channels, version = super().policy()
+        return False, channels, version

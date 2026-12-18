@@ -92,16 +92,15 @@ def sync_detailed(
      Adds a priced line. A `hosting_plan` line needs a `plan_version_id`; a
     `domain_register`/`domain_transfer`/`domain_renew` line needs a `domain_name`, `tld` and
     `period_years`. The line shape and price are validated + stamped by the server; a bad shape (or a
-    plan version with no price) is a `422`. Server capacity has no effect on adding a line (owner ruling
-    2026-11-22): a plan is never refused, delayed or annotated for room before payment. A
-    `domain_transfer` line that would be free under the transfer offer is also a `422` when a guard on
-    the offer refuses it; `error.code` is one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`,
-    `PREMIUM_NAME`, `CHECK_FAILED` or `FREE_TRANSFER_LIMIT`, and `error.refusal.key`
-    (`refusal.freeTransfer.*`) is the sentence to show in the reader's language. Nothing is added to the
-    cart by a refused call. One CDN tier per order: an `extra` line for a Premium CDN or Enterprise-
-    grade CDN rung beside one already in the cart is a `422` with `error.refusal.key`
-    `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an order that holds two rungs is
-    refused with the same key before any payment.
+    plan version with no price) is a `422`. Server capacity has no effect on adding a line: a plan is
+    never refused, delayed or annotated for room before payment. A `domain_transfer` line that would be
+    free under the transfer offer is also a `422` when a guard on the offer refuses it; `error.code` is
+    one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`, `PREMIUM_NAME`, `CHECK_FAILED` or
+    `FREE_TRANSFER_LIMIT`, and `error.refusal.key` (`refusal.freeTransfer.*`) is the sentence to show in
+    the reader's language. Nothing is added to the cart by a refused call. One CDN tier per order: an
+    `extra` line for a Premium CDN or Enterprise-grade CDN rung beside one already in the cart is a
+    `422` with `error.refusal.key` `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an
+    order that holds two rungs is refused with the same key before any payment.
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -139,16 +138,15 @@ def sync(
      Adds a priced line. A `hosting_plan` line needs a `plan_version_id`; a
     `domain_register`/`domain_transfer`/`domain_renew` line needs a `domain_name`, `tld` and
     `period_years`. The line shape and price are validated + stamped by the server; a bad shape (or a
-    plan version with no price) is a `422`. Server capacity has no effect on adding a line (owner ruling
-    2026-11-22): a plan is never refused, delayed or annotated for room before payment. A
-    `domain_transfer` line that would be free under the transfer offer is also a `422` when a guard on
-    the offer refuses it; `error.code` is one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`,
-    `PREMIUM_NAME`, `CHECK_FAILED` or `FREE_TRANSFER_LIMIT`, and `error.refusal.key`
-    (`refusal.freeTransfer.*`) is the sentence to show in the reader's language. Nothing is added to the
-    cart by a refused call. One CDN tier per order: an `extra` line for a Premium CDN or Enterprise-
-    grade CDN rung beside one already in the cart is a `422` with `error.refusal.key`
-    `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an order that holds two rungs is
-    refused with the same key before any payment.
+    plan version with no price) is a `422`. Server capacity has no effect on adding a line: a plan is
+    never refused, delayed or annotated for room before payment. A `domain_transfer` line that would be
+    free under the transfer offer is also a `422` when a guard on the offer refuses it; `error.code` is
+    one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`, `PREMIUM_NAME`, `CHECK_FAILED` or
+    `FREE_TRANSFER_LIMIT`, and `error.refusal.key` (`refusal.freeTransfer.*`) is the sentence to show in
+    the reader's language. Nothing is added to the cart by a refused call. One CDN tier per order: an
+    `extra` line for a Premium CDN or Enterprise-grade CDN rung beside one already in the cart is a
+    `422` with `error.refusal.key` `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an
+    order that holds two rungs is refused with the same key before any payment.
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -181,16 +179,15 @@ async def asyncio_detailed(
      Adds a priced line. A `hosting_plan` line needs a `plan_version_id`; a
     `domain_register`/`domain_transfer`/`domain_renew` line needs a `domain_name`, `tld` and
     `period_years`. The line shape and price are validated + stamped by the server; a bad shape (or a
-    plan version with no price) is a `422`. Server capacity has no effect on adding a line (owner ruling
-    2026-11-22): a plan is never refused, delayed or annotated for room before payment. A
-    `domain_transfer` line that would be free under the transfer offer is also a `422` when a guard on
-    the offer refuses it; `error.code` is one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`,
-    `PREMIUM_NAME`, `CHECK_FAILED` or `FREE_TRANSFER_LIMIT`, and `error.refusal.key`
-    (`refusal.freeTransfer.*`) is the sentence to show in the reader's language. Nothing is added to the
-    cart by a refused call. One CDN tier per order: an `extra` line for a Premium CDN or Enterprise-
-    grade CDN rung beside one already in the cart is a `422` with `error.refusal.key`
-    `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an order that holds two rungs is
-    refused with the same key before any payment.
+    plan version with no price) is a `422`. Server capacity has no effect on adding a line: a plan is
+    never refused, delayed or annotated for room before payment. A `domain_transfer` line that would be
+    free under the transfer offer is also a `422` when a guard on the offer refuses it; `error.code` is
+    one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`, `PREMIUM_NAME`, `CHECK_FAILED` or
+    `FREE_TRANSFER_LIMIT`, and `error.refusal.key` (`refusal.freeTransfer.*`) is the sentence to show in
+    the reader's language. Nothing is added to the cart by a refused call. One CDN tier per order: an
+    `extra` line for a Premium CDN or Enterprise-grade CDN rung beside one already in the cart is a
+    `422` with `error.refusal.key` `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an
+    order that holds two rungs is refused with the same key before any payment.
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -226,16 +223,15 @@ async def asyncio(
      Adds a priced line. A `hosting_plan` line needs a `plan_version_id`; a
     `domain_register`/`domain_transfer`/`domain_renew` line needs a `domain_name`, `tld` and
     `period_years`. The line shape and price are validated + stamped by the server; a bad shape (or a
-    plan version with no price) is a `422`. Server capacity has no effect on adding a line (owner ruling
-    2026-11-22): a plan is never refused, delayed or annotated for room before payment. A
-    `domain_transfer` line that would be free under the transfer offer is also a `422` when a guard on
-    the offer refuses it; `error.code` is one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`,
-    `PREMIUM_NAME`, `CHECK_FAILED` or `FREE_TRANSFER_LIMIT`, and `error.refusal.key`
-    (`refusal.freeTransfer.*`) is the sentence to show in the reader's language. Nothing is added to the
-    cart by a refused call. One CDN tier per order: an `extra` line for a Premium CDN or Enterprise-
-    grade CDN rung beside one already in the cart is a `422` with `error.refusal.key`
-    `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an order that holds two rungs is
-    refused with the same key before any payment.
+    plan version with no price) is a `422`. Server capacity has no effect on adding a line: a plan is
+    never refused, delayed or annotated for room before payment. A `domain_transfer` line that would be
+    free under the transfer offer is also a `422` when a guard on the offer refuses it; `error.code` is
+    one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`, `PREMIUM_NAME`, `CHECK_FAILED` or
+    `FREE_TRANSFER_LIMIT`, and `error.refusal.key` (`refusal.freeTransfer.*`) is the sentence to show in
+    the reader's language. Nothing is added to the cart by a refused call. One CDN tier per order: an
+    `extra` line for a Premium CDN or Enterprise-grade CDN rung beside one already in the cart is a
+    `422` with `error.refusal.key` `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an
+    order that holds two rungs is refused with the same key before any payment.
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

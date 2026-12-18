@@ -32,6 +32,7 @@ class WorkerFeatures(BaseModel):
 
     upload_graph: bool | None = None
     events_api_version: str | None = None
+    sequence_remote_storage_enabled: bool | None = None
 
 
 class WorkerInfo(BaseModel):

@@ -6,6 +6,7 @@ import os
 import sys
 import time
 import uuid
+from enum import Enum
 from ..... import agent_session
 from ......foundation.safe_warn import safe_warn as _diagnostics
 
@@ -54,6 +55,62 @@ def _takeover_threshold() -> int:
     interval = _heartbeat_interval()
     wanted = math.ceil(3 * interval) if interval > 0 else 0
     return int(min(_TAKEOVER_MAX_SILENCE, max(_TAKEOVER_MIN_SILENCE, wanted)))
+
+
+def _get_seconds_since(at: object) -> float | None:
+    """Seconds from the ISO time `at` to now; None when it does not parse (no zone reads as UTC)."""
+    from datetime import datetime
+    from probe.foundation.compat.compat import UTC
+
+    try:
+        parsed = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - parsed).total_seconds()
+
+
+def describe_ending(status: object, ended_at: object) -> str:
+    """How a run ended, for a person: "crashed 3 h 44 min ago", or "crashed" when the end time does not parse."""
+    seconds = _get_seconds_since(ended_at) if ended_at else None
+    if seconds is None:
+        return str(status)
+    minutes = int(max(0.0, seconds) // 60)
+    if minutes < 1:
+        ago = "under a minute ago"
+    elif minutes < 60:
+        ago = f"{minutes} min ago"
+    elif minutes < 48 * 60:
+        ago = f"{minutes // 60} h {minutes % 60} min ago"
+    else:
+        ago = f"{minutes // (24 * 60)} days ago"
+    return f"{status} {ago}"
+
+
+#: The server's 409 code for a token-alone reopen of a run that already ran (D15, `app/runs/lifecycle/writers/attempts.py`).
+_TOKEN_LEFT_OVER = "TOKEN_LEFT_OVER"
+#: Ends the chosen-ending and past-window refusals of an ended run, whose job carries PROBE_RUN_ID: a Kubernetes
+#: job re-submitted for a new run often keeps the old Secret (D11). The token-alone refusal has no run id: not there.
+_STALE_SECRET_HINT = (
+    "If this job was submitted for a newer run, its Secret still carries this run's PROBE_RUN_ID / PROBE_TOKEN; "
+    "bind the new one."
+)
+
+
+class AttachRefusal(str, Enum):  # not StrEnum: Python 3.10
+    """Why a job's attach will not take an ended run back (`_get_attach_refusal`)."""
+
+    #: Somebody chose that ending: completed, canceled, a failed exit (not a scheduler's SIGTERM).
+    CHOSEN = "chosen"
+    #: An ending nobody chose, but longer ago than the window attach adopts (`_older_than_reopen_window`).
+    PAST_WINDOW = "past_window"
+
+
+def _get_refusal_code(exc: errors.RosError) -> str | None:
+    """A refusal's `detail.code`, or None."""
+    detail = getattr(exc, "detail", None)
+    return detail.get("code") if isinstance(detail, dict) else None
 
 
 def _takeover_sleep(seconds: float) -> None:
@@ -146,6 +203,7 @@ class TakeoverMixin:
         launcher: bool = False,
         writer: dict | None = None,
         wait: bool = False,
+        is_token_alone: bool = False,
     ) -> dict:
         """``POST /v1/runs/{id}/reopen`` — flip a dead run back to running.
 
@@ -169,12 +227,23 @@ class TakeoverMixin:
         ``PROBE_TAKEOVER_WAIT_SEC`` (300; 0 in a notebook) with one stderr line;
         a run that turns out completed raises ``IncumbentCompleted`` naming the
         choices (a rewind, or a new attempt). It never appends onto a completed
-        run. The same path ``probe.init(external_id=...)`` takes."""
+        run. The same path ``probe.init(external_id=...)`` takes.
+
+        ``is_token_alone`` (D15): this process holds the run's per-run token and no PROBE_RUN_ID from its launcher.
+        The server then refuses (409 ``TOKEN_LEFT_OVER``) a run an attempt already ran in; an older server ignores
+        it."""
         if wait:
             if keep_epoch or takeover_stale_after_seconds is not None:
                 raise errors.ValidationError(
                     "reopen_run(wait=True) picks its own takeover threshold and bumps the epoch: "
                     "drop keep_epoch and takeover_stale_after_seconds"
+                )
+            if is_token_alone:
+                # A relaunch by id names its run; a job with only a token attaches (`attach_run`), whose reopen
+                # carries D15's refusal. Waiting would send a reopen without it.
+                raise errors.ValidationError(
+                    "reopen_run(wait=True) is a relaunch that names its run: drop is_token_alone, or attach with "
+                    "attach_run(reopen_if_dead=True, is_token_alone=True)"
                 )
             return self._wait_then_reopen(
                 run_id,
@@ -201,11 +270,13 @@ class TakeoverMixin:
                     # writer-gone needs `in-process`). Ignored by older servers.
                     body["heartbeat"] = bool(heartbeat)
                     body["launcher"] = bool(launcher)
+            if is_token_alone:
+                body["token_alone"] = True
             if writer is not None:
                 # 2.8: the reopening process's lease, written in the reopen's
                 # transaction under the receipt's epoch (ignored on a run that
                 # is not `leases`). Only after `run_writer_leases`.
-                body["writer"] = writer
+                body["writer"] = _build_writer_registration(writer)
             # A large rewind legitimately outlasts the 30s default (measured:
             # ~34s for 2.5M points), and the route is idempotent by session_id
             # so even a timeout here is safely retryable — but not needing the
@@ -230,7 +301,7 @@ class TakeoverMixin:
                 'the server, or relaunch with on_conflict="supersede"'
             ) from exc
 
-    def _reopen_for_attach(self, data: dict, *, session_id: str | None) -> dict:
+    def _reopen_for_attach(self, data: dict, *, session_id: str | None, is_token_alone: bool = False) -> dict:
         """Make `data` a row this process can actually write to, or raise.
 
         Four cases, and the distinctions are the whole point:
@@ -258,6 +329,11 @@ class TakeoverMixin:
           (`_get_reopen_window_seconds`, C4).
         * reopen refused because a concurrent attach won -- re-read and accept
           the live row, same reasoning as the first case.
+
+        ``is_token_alone`` (D15): the job has a per-run token and no PROBE_RUN_ID from its launcher. It never
+        reopens an ended run whose dead attempt ran (`_did_an_attempt_run`): a retry carries the id (`probe exec
+        --job-token`), and a token found alone is far more likely left over. A run nobody attached yet still reopens. A reopen
+        marks the row `_reopened_from` ("crashed 3 h 44 min ago") for the attach's one line.
         """
         status = data.get("status")
         if status in self._LIVE_RUN_STATUSES:
@@ -272,29 +348,52 @@ class TakeoverMixin:
             "job, clear it; to deliberately continue this run, "
             f"`{get_fresh_token_command(get_hint_ref(data.get('slug'), run_id))}` "
             "reopens it and prints the job's PROBE_RUN_ID and PROBE_RUN_EPOCH "
-            "(`--checkpoint latest` restarts it from a checkpoint)."
+            f"(`--checkpoint latest` restarts it from a checkpoint). {_STALE_SECRET_HINT}"
         )
         is_queue_guess = status == "completed" and not data.get("attached_at")
-        if status not in self._REOPENABLE_ON_ATTACH and not self._ended_by_preemption(data) and not is_queue_guess:
+        refusal = self._get_attach_refusal(data)
+        if refusal == AttachRefusal.CHOSEN:
             raise chosen
         ended_at = data.get("ended_at")
-        if ended_at and self._older_than_reopen_window(ended_at, data):
+        if refusal == AttachRefusal.PAST_WINDOW:
             raise errors.ConflictError(
                 f"run {data.get('slug') or run_id} ended at {ended_at}, past the "
                 f"{self._describe_reopen_window(data)} attach will adopt. "
                 "A run id this old in the environment is far more likely to be "
-                "stale than intended; clear PROBE_RUN_ID or reopen explicitly."
+                f"stale than intended; clear PROBE_RUN_ID or reopen explicitly. {_STALE_SECRET_HINT}"
             )
         if status in self._UNSTARTED_ON_ATTACH:
             # 'created' / 'pending' is not a DEAD run, so /reopen refuses it (its reopenable
             # set is the four terminal verdicts). It was never started -- the
             # honest transition is a plain status PATCH, and it needs no epoch
             # bump because no earlier attempt wrote anything to supersede.
-            self.transport.request("PATCH", path_for(WriteOp.RUN_PATCH, run_id), json_body={"status": "running"})
+            try:
+                self.transport.request("PATCH", path_for(WriteOp.RUN_PATCH, run_id), json_body={"status": "running"})
+            except errors.ConflictError:
+                # The run ended between the read and this PATCH (a sweep), and a run token never sets an ended run
+                # back to running (D11, 409 STATUS_NEEDS_REOPEN): decide again on the row as it is now.
+                fresh = self.get_run(run_id)
+                if fresh.get("status") in self._UNSTARTED_ON_ATTACH:
+                    raise
+                return self._reopen_for_attach(fresh, session_id=session_id, is_token_alone=is_token_alone)
             return self.get_run(run_id)
+        ending = describe_ending(status, ended_at)
+        left_over = errors.ConflictError(
+            f"run {data.get('slug') or run_id} {ending} and this job has only its token: a retry carries "
+            "the PROBE_RUN_ID its launcher exported (`probe exec --job-token`); if this job is not a retry of "
+            "that run, the token is left over: unset PROBE_TOKEN"
+        )
+        if is_token_alone and self._did_an_attempt_run(data):
+            raise left_over
         try:
-            receipt = self.reopen_run(run_id, session_id=session_id or str(uuid.uuid4()))
-        except errors.ConflictError:
+            receipt = self.reopen_run(
+                run_id, session_id=session_id or str(uuid.uuid4()), is_token_alone=is_token_alone
+            )
+        except errors.ConflictError as exc:
+            if _get_refusal_code(exc) == _TOKEN_LEFT_OVER:
+                # The server saw what this row does not show: the run's own process held a lease (`probe.init()`
+                # opened it and died before its first metric), so an attempt ran (D15).
+                raise left_over from None
             # Lost the race to a sibling rank. Whatever it did, the row is live
             # now -- re-read and use it rather than dying on a door someone else
             # already opened.
@@ -310,7 +409,7 @@ class TakeoverMixin:
                 # A server older than /reopen: the same refusal attach always gave a completed run.
                 raise chosen from None
             raise
-        row = receipt.get("run") or receipt
+        row = {**(receipt.get("run") or receipt), "_reopened_from": ending}  # attach_run pops it: not a row field
         if receipt.get("write_epoch") is not None:
             row = {**row, "write_epoch": receipt["write_epoch"]}
             _repin_bracket_lease(run_id, receipt["write_epoch"])
@@ -319,6 +418,36 @@ class TakeoverMixin:
             # guard (attach_run pops this; it is not a row field).
             row = {**row, "_resume_last_step": receipt["last_step"]}
         return row
+
+    @classmethod
+    def _get_attach_refusal(cls, data: dict) -> AttachRefusal | None:
+        """Why a job's attach (`reopen_if_dead`) will not take this run back, or None when it will (an open run, or
+        an ending nobody chose inside its window). `probe exec RUN` refuses on it before its command starts (D13)."""
+        status = data.get("status")
+        if status in cls._LIVE_RUN_STATUSES:
+            return None
+        is_queue_guess = status == "completed" and not data.get("attached_at")
+        if status not in cls._REOPENABLE_ON_ATTACH and not cls._ended_by_preemption(data) and not is_queue_guess:
+            return AttachRefusal.CHOSEN
+        ended_at = data.get("ended_at")
+        if ended_at and cls._older_than_reopen_window(ended_at, data):
+            return AttachRefusal.PAST_WINDOW
+        return None
+
+    @staticmethod
+    def _did_an_attempt_run(row: dict) -> bool:
+        """D15: whether an ended attempt of `row` ran, as far as the row shows: a job attached (`attached_at`), or
+        the run holds what only a job writes (a metric, or a second span beside the launcher's one), which still
+        shows when the first beat skipped its `attached_at` stamp on a busy row or a takeover cleared it. A row
+        without counts shows none. The server decides the rest under the reopen's lock (`token_alone`): a run its
+        own `probe.init()` opened holds that process's lease, though it may have died before anything above."""
+        if row.get("attached_at"):
+            return True
+        counts = row.get("counts")
+        if not isinstance(counts, dict):
+            return False
+        metrics, spans = counts.get("metrics"), counts.get("spans")
+        return (isinstance(metrics, int) and metrics > 0) or (isinstance(spans, int) and spans > 1)
 
     @staticmethod
     def _ended_by_preemption(row: dict) -> bool:
@@ -362,16 +491,8 @@ class TakeoverMixin:
         """True when `ended_at` is outside `row`'s adopt window. Unparseable ⇒ False:
         a timestamp we cannot read is not evidence the run is stale, and refusing
         on it would break attach against any server whose format drifts."""
-        from datetime import datetime
-        from probe.foundation.compat.compat import UTC
-
-        try:
-            parsed = datetime.fromisoformat(str(ended_at).replace("Z", "+00:00"))
-        except (TypeError, ValueError):
-            return False
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=UTC)
-        return (datetime.now(UTC) - parsed).total_seconds() > cls._get_reopen_window_seconds(row)
+        seconds = _get_seconds_since(ended_at)
+        return seconds is not None and seconds > cls._get_reopen_window_seconds(row)
 
     def _mark_run_process(self) -> None:
         """A script opening or joining a run is that run's process from now on
@@ -380,5 +501,5 @@ class TakeoverMixin:
         made, so the CLI's client marks nothing (`probe exec` marks itself)."""
         if getattr(self.transport, "surface", None) == Surface.SDK.value:
             agent_session.mark_run_process()
-from probe.sdk.client.resources.runs.reopen.conflict import _repin_bracket_lease  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.client.resources.runs.reopen.conflict import _repin_bracket_lease, _build_writer_registration  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.runs.reopen.status_holds import _TAKEOVER_BUDGET_SLACK_SECONDS  # noqa: E402 -- pieces need each other; the front door loads this one first

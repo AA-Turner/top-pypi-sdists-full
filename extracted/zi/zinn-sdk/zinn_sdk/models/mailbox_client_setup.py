@@ -23,10 +23,9 @@ class MailboxClientSetup:
     Attributes:
         address (str): The mailbox address.
         domain (str):
-        provider (MailProvider): Which provider serves a domain's mail. `custom` is **the reseller's own provider**
-            (W40-MAIL, owner ruling 2026-09-06): a white-label reseller sells mail they buy elsewhere, declares its MX / SPF
-            / DKIM / autodiscover / client hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is
-            defaulted for it.
+        provider (MailProvider): Which provider serves a domain's mail. `custom` is **the reseller's own provider**: a
+            white-label reseller sells mail they buy elsewhere, declares its MX / SPF / DKIM / autodiscover / client
+            hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for it.
         username (str): What to type in the username field — the **full address**, on both the incoming and the outgoing
             server.
         auth (MailboxClientSetupAuth): How the customer proves who they are. `password` means the mailbox's own

@@ -30,9 +30,9 @@ class ClientReportClientInput:
         notes (str | Unset): Your own notes; never printed.
         cadence (ClientReportCadence | Unset):
         send_email (bool | Unset):
-        narrative (bool | Unset): zs-541: open each report with a few paragraphs in plain words, written by AI in the
-            client's language from the report's own figures. Paid from Zinn® credits through the connected Zinn® SEO site
-            the report covers (the plugin-AI meter); a report covering no connected site is made without it.
+        narrative (bool | Unset): Open each report with a few paragraphs in plain words, written by AI in the client's
+            language from the report's own figures. Paid from Zinn® credits through the connected Zinn® SEO site the report
+            covers (the plugin-AI meter); a report covering no connected site is made without it.
         active (bool | Unset):
     """
 

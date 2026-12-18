@@ -41,17 +41,17 @@ class SitePlanChoices:
         choose_plan_code (str | Unset): `getSitePlanChoices` only. The plan a "Choose a plan" on this site opens: the
             entry plan of the application the site runs (a Moodle site on Application Hosting answers `app_moodle_pro`),
             when that plan is on sale on the site's own line. Empty when the site runs no mapped application; the client
-            then uses its line's trial plan. s1014 PLANFIX: the line default sent a Moodle trial site to Joomla.
-        renewal_unpaid (bool | Unset): P1-087 (owner decision 2026-11-16): a renewal is unpaid and only a cheaper plan
-            the usage fits may be chosen. Choosing one cancels the unpaid renewal and opens ONE unpaid order at the cheaper
-            price (`pay_order_id` on the change result), paid at once with any method; paying it reinstates the plan and its
-            sites. Upgrades carry `blocked_reason: renewal_unpaid`. False otherwise (and `reason: renewal_unpaid` still
-            closes the surface when the unpaid renewal cannot be replaced).
-        paypal_rejoin (bool | Unset): P1-085: the subscription is billed by a PayPal agreement. A change cancels that
-            agreement and opens a new one at the new price, which the customer approves at PayPal (`paypal_approval_url` on
-            the change result); the confirm dialog says so before the change is made. False otherwise.
-        lve_ladder (list[str] | Unset): P1-120: every LVE performance rung key, lowest first. A client compares an
-            option's `lve_tier` with a support recommendation's `advised_tier` by position in this list.
+            then uses its line's trial plan.: the line default sent a Moodle trial site to Joomla.
+        renewal_unpaid (bool | Unset): A renewal is unpaid and only a cheaper plan the usage fits may be chosen.
+            Choosing one cancels the unpaid renewal and opens ONE unpaid order at the cheaper price (`pay_order_id` on the
+            change result), paid at once with any method; paying it reinstates the plan and its sites. Upgrades carry
+            `blocked_reason: renewal_unpaid`. False otherwise (and `reason: renewal_unpaid` still closes the surface when
+            the unpaid renewal cannot be replaced).
+        paypal_rejoin (bool | Unset): The subscription is billed by a PayPal agreement. A change cancels that agreement
+            and opens a new one at the new price, which the customer approves at PayPal (`paypal_approval_url` on the change
+            result); the confirm dialog says so before the change is made. False otherwise.
+        lve_ladder (list[str] | Unset): Every LVE performance rung key, lowest first. A client compares an option's
+            `lve_tier` with a support recommendation's `advised_tier` by position in this list.
     """
 
     current: None | SitePlanOption

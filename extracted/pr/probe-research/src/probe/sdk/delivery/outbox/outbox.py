@@ -11,7 +11,7 @@ from probe.foundation.compat.compat import StrEnum
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.durable import durable
 from probe.sdk.delivery.outbox.drainers.detached import _own_credential_queue, maybe_spawn
-from probe.sdk.delivery.outbox.kept_key import list_kept_key_queues, use_kept_key
+from probe.sdk.delivery.outbox.kept_key import list_unheld_kept_key_queues, use_kept_key
 from probe.sdk.delivery.outbox.lease import (WAITING_WAKE_NAME, WAKE_NAME, _asked_to_stop, _drop_caps, _lease_path,
                                              _stop_path, _write_caps)
 from probe.sdk.delivery.outbox.linger import LingerEnd, _linger, _work_arrived
@@ -277,19 +277,16 @@ def _retry_own_dead_letters(journal) -> None:
 
 
 def _ask_for_kept_key_drains(journal) -> None:
-    """A root's worker asks for a drain of each credential queue under it that keeps its key and whose key this
-    environment does not hold (D6.2): no process holding that key is left to ask, and a box with no Probe service
-    has no other look. `maybe_spawn` starts one only when it has work and a free lease."""
+    """A root's worker asks for a drain of each credential queue under it that keeps a usable key this environment does
+    not hold (D6.2, `list_unheld_kept_key_queues`): no process holding that key is left to ask, and a box with no Probe
+    service has no other look. `maybe_spawn` starts one only when it has work and a free lease."""
     from ..ops.ops import CREDENTIAL_NAMESPACE
-    from .drainers.detached import _env_fingerprints
 
     if journal.receipt_enabled or journal.dir.parent.name == CREDENTIAL_NAMESPACE:
         return
     try:
-        held = _env_fingerprints()
-        for folder in list_kept_key_queues(journal.dir):
-            if folder.name not in held:
-                maybe_spawn(str(folder))
+        for folder in list_unheld_kept_key_queues(journal.dir):
+            maybe_spawn(str(folder))
     except Exception:  # noqa: BLE001 -- best-effort, like every kick
         pass
 

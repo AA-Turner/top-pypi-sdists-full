@@ -21,8 +21,8 @@ class ListAdsConnectMetaAccountsResponse200:
     """
     Attributes:
         data (list[AdsGrantAccount]):
-        failure (None | Unset | VendorFailure): Why the list is empty when Meta REFUSED it (the §2.57 class, never the
-            raw vendor text). `null` when Meta answered.
+        failure (None | Unset | VendorFailure): Why the list is empty when Meta REFUSED it (the class, never the raw
+            vendor text). `null` when Meta answered.
     """
 
     data: list[AdsGrantAccount]

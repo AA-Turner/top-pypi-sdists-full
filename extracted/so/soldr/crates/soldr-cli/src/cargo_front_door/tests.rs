@@ -4,6 +4,7 @@
 //! stays comfortably under the 1000-LOC ceiling.
 
 use super::*;
+use crate::core::{CommandEnvExt as _, CommandTargetEnvExt as _, EnvFamily};
 
 /// Create a directory symlink, or return false when the platform/session
 /// cannot make one (Windows needs Developer Mode or elevation).
@@ -73,43 +74,17 @@ use std::path::{Path, PathBuf};
 /// they don't race under parallel `cargo test`.
 use crate::TEST_PROCESS_ENV_LOCK as ENV_LOCK;
 
-struct EnvVarGuard {
-    key: &'static str,
-    previous: Option<OsString>,
-}
-
-impl EnvVarGuard {
-    fn set(key: &'static str, value: impl AsRef<OsStr>) -> Self {
-        let previous = std::env::var_os(key);
-        std::env::set_var(key, value);
-        Self { key, previous }
-    }
-
-    fn remove(key: &'static str) -> Self {
-        let previous = std::env::var_os(key);
-        std::env::remove_var(key);
-        Self { key, previous }
-    }
-}
-
-impl Drop for EnvVarGuard {
-    fn drop(&mut self) {
-        if let Some(value) = &self.previous {
-            std::env::set_var(self.key, value);
-        } else {
-            std::env::remove_var(self.key);
-        }
-    }
-}
+type EnvVarGuard = soldr_core::test_util::ScopedEnv;
 
 fn remove_env_vars(keys: &[&'static str]) -> Vec<EnvVarGuard> {
-    keys.iter().map(|&key| EnvVarGuard::remove(key)).collect()
+    keys.iter()
+        .map(|&key| {
+            EnvVarGuard::remove(crate::core::EnvName::parse(key).expect("registered env name"))
+        })
+        .collect()
 }
 
-fn command_env_override(
-    command: &std::process::Command,
-    key: &'static str,
-) -> Option<Option<OsString>> {
+fn command_env_override(command: &std::process::Command, key: &str) -> Option<Option<OsString>> {
     command
         .get_envs()
         .find(|(candidate, _)| *candidate == OsStr::new(key))
@@ -151,7 +126,7 @@ fn zthreads_fallback_removes_plain_rustflags_token() {
         zthreads_fallback::ATTEMPTED_ENV,
         "RUSTC_BOOTSTRAP",
     ]);
-    std::env::set_var("RUSTFLAGS", "-C debuginfo=1 -Zthreads=8");
+    crate::core::EnvKey::Rustflags.set_var("-C debuginfo=1 -Zthreads=8");
 
     let plan = zthreads_fallback::plan_from_environment().expect("plain flags are removable");
     assert_eq!(plan.value, "8");
@@ -171,14 +146,10 @@ fn zthreads_fallback_removes_encoded_and_target_tokens() {
         zthreads_fallback::ATTEMPTED_ENV,
         "RUSTC_BOOTSTRAP",
     ]);
-    std::env::set_var(
-        "CARGO_ENCODED_RUSTFLAGS",
-        "-C\x1fopt-level=2\x1f-Zthreads=4",
-    );
-    std::env::set_var(
-        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
-        "-C target-cpu=native -Zthreads=4",
-    );
+    crate::core::EnvKey::CargoEncodedRustflags.set_var("-C\x1fopt-level=2\x1f-Zthreads=4");
+    EnvFamily::CargoTargetRustflags
+        .with_segment("X86_64_UNKNOWN_LINUX_GNU")
+        .set_var("-C target-cpu=native -Zthreads=4");
 
     let plan = zthreads_fallback::plan_from_environment().expect("encoded flags are removable");
     assert_eq!(plan.value, "4");
@@ -203,11 +174,11 @@ fn zthreads_fallback_rejects_other_z_flags_and_bootstrap() {
         zthreads_fallback::ATTEMPTED_ENV,
         "RUSTC_BOOTSTRAP",
     ]);
-    std::env::set_var("RUSTFLAGS", "-Zthreads=8 -Zshare-generics=y");
+    crate::core::EnvKey::Rustflags.set_var("-Zthreads=8 -Zshare-generics=y");
     assert!(zthreads_fallback::plan_from_environment().is_none());
 
-    std::env::set_var("RUSTFLAGS", "-Zthreads=8");
-    std::env::set_var("RUSTC_BOOTSTRAP", "1");
+    crate::core::EnvKey::Rustflags.set_var("-Zthreads=8");
+    crate::core::EnvKey::RustcBootstrap.set_var("1");
     assert!(zthreads_fallback::plan_from_environment().is_none());
 }
 
@@ -289,18 +260,18 @@ fn target_registry_memo_does_not_export_a_client_side_marker() {
 fn cargo_wait_timeout_is_disabled_when_unset_or_zero() {
     let _lock = ENV_LOCK.lock();
 
-    let _guard = EnvVarGuard::remove(CARGO_WAIT_TIMEOUT_ENV_VAR);
+    let _guard = EnvVarGuard::remove(crate::core::EnvKey::SoldrCargoWaitTimeoutSecs);
     assert_eq!(cargo_wait_timeout().expect("unset timeout"), None);
     drop(_guard);
 
-    let _guard = EnvVarGuard::set(CARGO_WAIT_TIMEOUT_ENV_VAR, "0");
+    let _guard = EnvVarGuard::set(crate::core::EnvKey::SoldrCargoWaitTimeoutSecs, "0");
     assert_eq!(cargo_wait_timeout().expect("zero timeout"), None);
 }
 
 #[test]
 fn cargo_wait_timeout_accepts_positive_seconds() {
     let _lock = ENV_LOCK.lock();
-    let _guard = EnvVarGuard::set(CARGO_WAIT_TIMEOUT_ENV_VAR, "7");
+    let _guard = EnvVarGuard::set(crate::core::EnvKey::SoldrCargoWaitTimeoutSecs, "7");
 
     assert_eq!(
         cargo_wait_timeout().expect("positive timeout"),
@@ -313,7 +284,7 @@ fn cargo_wait_timeout_rejects_invalid_values() {
     let _lock = ENV_LOCK.lock();
 
     for value in ["", "-1", "not-a-number", "18446744073709551616"] {
-        let _guard = EnvVarGuard::set(CARGO_WAIT_TIMEOUT_ENV_VAR, value);
+        let _guard = EnvVarGuard::set(crate::core::EnvKey::SoldrCargoWaitTimeoutSecs, value);
         let message = cargo_wait_timeout()
             .expect_err("invalid timeout must fail")
             .to_string();
@@ -420,7 +391,7 @@ fn timeout_error_mentions_cleanup_and_recovery() {
 #[test]
 fn cargo_timeout_retry_policy_is_compile_like_and_cache_enabled() {
     let _lock = ENV_LOCK.lock();
-    let _guard = EnvVarGuard::remove(CARGO_TIMEOUT_RETRY_DISABLE_ENV_VAR);
+    let _guard = EnvVarGuard::remove(crate::core::EnvKey::SoldrNoCargoTimeoutRetry);
 
     for verb in [
         "build", "b", "check", "c", "test", "t", "clippy", "doc", "d",
@@ -445,7 +416,7 @@ fn cargo_timeout_retry_policy_is_compile_like_and_cache_enabled() {
 #[test]
 fn cargo_timeout_retry_policy_honors_disable_env() {
     let _lock = ENV_LOCK.lock();
-    let _guard = EnvVarGuard::set(CARGO_TIMEOUT_RETRY_DISABLE_ENV_VAR, "1");
+    let _guard = EnvVarGuard::set(crate::core::EnvKey::SoldrNoCargoTimeoutRetry, "1");
 
     assert!(
         !cargo_timeout_retry_allowed(true, &[String::from("build")]),
@@ -582,8 +553,8 @@ fn aborted_build_cleanup_prunes_rmetas_and_incremental_dirs() {
 #[test]
 fn child_cargo_scrubs_soldr_cache_lifecycle_controls() {
     let mut command = std::process::Command::new("cargo");
-    command.env(SOLDR_CACHE_LIFECYCLE_ENV_VAR, "command");
-    command.env(SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS_ENV_VAR, "1");
+    command.env_key(crate::core::EnvKey::SoldrCacheLifecycle, "command");
+    command.env_key(crate::core::EnvKey::SoldrCacheShutdownTimeoutSecs, "1");
 
     scrub_soldr_cache_lifecycle_env_for_child_cargo(&mut command);
 
@@ -600,33 +571,38 @@ fn child_cargo_scrubs_soldr_cache_lifecycle_controls() {
 #[test]
 fn fresh_workspace_env_guard_removes_and_restores_soldr_workspace_state() {
     let _lock = ENV_LOCK.lock();
-    let _zccache = EnvVarGuard::set(crate::cache_lib::ZCCACHE_CACHE_DIR_ENV_VAR, "/old/zccache");
-    let _target_bundle = EnvVarGuard::set(crate::TARGET_CACHE_BUNDLE_DIR_ENV_VAR, "/old/bundle");
-    let _setup = EnvVarGuard::set("SETUP_SOLDR_WORKSPACE", "/old/workspace");
-    let _cache_dir = EnvVarGuard::set("SOLDR_CACHE_DIR", "/intentional/cache");
+    let _zccache = EnvVarGuard::set(crate::core::EnvKey::ZccacheCacheDir, "/old/zccache");
+    let _target_bundle = EnvVarGuard::set(
+        crate::core::EnvKey::SoldrTargetCacheBundleDir,
+        "/old/bundle",
+    );
+    let _setup = EnvVarGuard::set(crate::core::EnvKey::SetupSoldrWorkspace, "/old/workspace");
+    let _cache_dir = EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, "/intentional/cache");
 
     {
         let _guard = FreshSoldrWorkspaceEnvGuard::apply_unless_trusted(false);
 
-        assert!(std::env::var_os(crate::cache_lib::ZCCACHE_CACHE_DIR_ENV_VAR).is_none());
-        assert!(std::env::var_os(crate::TARGET_CACHE_BUNDLE_DIR_ENV_VAR).is_none());
-        assert!(std::env::var_os("SETUP_SOLDR_WORKSPACE").is_none());
+        assert!(crate::core::EnvKey::ZccacheCacheDir.get_os().is_none());
+        assert!(crate::core::EnvKey::SoldrTargetCacheBundleDir
+            .get_os()
+            .is_none());
+        assert!(crate::core::EnvKey::SetupSoldrWorkspace.get_os().is_none());
         assert_eq!(
-            std::env::var_os("SOLDR_CACHE_DIR"),
+            crate::core::EnvKey::SoldrCacheDir.get_os(),
             Some(OsString::from("/intentional/cache"))
         );
     }
 
     assert_eq!(
-        std::env::var_os(crate::cache_lib::ZCCACHE_CACHE_DIR_ENV_VAR),
+        crate::core::EnvKey::ZccacheCacheDir.get_os(),
         Some(OsString::from("/old/zccache"))
     );
     assert_eq!(
-        std::env::var_os(crate::TARGET_CACHE_BUNDLE_DIR_ENV_VAR),
+        crate::core::EnvKey::SoldrTargetCacheBundleDir.get_os(),
         Some(OsString::from("/old/bundle"))
     );
     assert_eq!(
-        std::env::var_os("SETUP_SOLDR_WORKSPACE"),
+        crate::core::EnvKey::SetupSoldrWorkspace.get_os(),
         Some(OsString::from("/old/workspace"))
     );
 }
@@ -634,12 +610,12 @@ fn fresh_workspace_env_guard_removes_and_restores_soldr_workspace_state() {
 #[test]
 fn trusted_workspace_env_guard_leaves_inherited_soldr_state_available() {
     let _lock = ENV_LOCK.lock();
-    let _zccache = EnvVarGuard::set(crate::cache_lib::ZCCACHE_CACHE_DIR_ENV_VAR, "/old/zccache");
+    let _zccache = EnvVarGuard::set(crate::core::EnvKey::ZccacheCacheDir, "/old/zccache");
 
     let _guard = FreshSoldrWorkspaceEnvGuard::apply_unless_trusted(true);
 
     assert_eq!(
-        std::env::var_os(crate::cache_lib::ZCCACHE_CACHE_DIR_ENV_VAR),
+        crate::core::EnvKey::ZccacheCacheDir.get_os(),
         Some(OsString::from("/old/zccache"))
     );
 }
@@ -647,10 +623,13 @@ fn trusted_workspace_env_guard_leaves_inherited_soldr_state_available() {
 #[test]
 fn child_cargo_scrubs_inherited_soldr_workspace_state() {
     let _lock = ENV_LOCK.lock();
-    let _setup = EnvVarGuard::set("SETUP_SOLDR_WORKSPACE", "/old/workspace");
+    let _setup = EnvVarGuard::set(crate::core::EnvKey::SetupSoldrWorkspace, "/old/workspace");
     let mut command = std::process::Command::new("cargo");
-    command.env(crate::cache_lib::ZCCACHE_CACHE_DIR_ENV_VAR, "/old/zccache");
-    command.env(crate::TARGET_CACHE_BUNDLE_DIR_ENV_VAR, "/old/bundle");
+    command.env_key(crate::core::EnvKey::ZccacheCacheDir, "/old/zccache");
+    command.env_key(
+        crate::core::EnvKey::SoldrTargetCacheBundleDir,
+        "/old/bundle",
+    );
 
     scrub_inherited_soldr_workspace_env_for_child_cargo(&mut command);
 
@@ -659,7 +638,10 @@ fn child_cargo_scrubs_inherited_soldr_workspace_state() {
         Some(None)
     );
     assert_eq!(
-        command_env_override(&command, crate::TARGET_CACHE_BUNDLE_DIR_ENV_VAR),
+        command_env_override(
+            &command,
+            crate::core::EnvKey::SoldrTargetCacheBundleDir.name()
+        ),
         Some(None)
     );
     assert_eq!(
@@ -1251,63 +1233,47 @@ fn force_managed_cargo_subcommands_defaults_to_false_when_unset() {
     // Serialize on the env mutex used elsewhere in this file so we don't
     // race against other env-touching tests in the same binary.
     let _guard = ENV_LOCK.lock();
-    let prev = std::env::var_os(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR);
+    let prev = crate::core::EnvKey::SoldrForceManagedCargoSubcommands.get_os();
     // SAFETY: the test acquires ENV_LOCK to serialize against any other
     // test that mutates process env.
-    unsafe {
-        std::env::remove_var(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR);
-    }
+    crate::core::EnvKey::SoldrForceManagedCargoSubcommands.remove_var();
     assert!(!force_managed_cargo_subcommands());
     if let Some(value) = prev {
-        unsafe {
-            std::env::set_var(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR, value);
-        }
+        crate::core::EnvKey::SoldrForceManagedCargoSubcommands.set_var(value);
     }
 }
 
 #[test]
 fn force_managed_cargo_subcommands_parses_falsey_strings_as_false() {
     let _guard = ENV_LOCK.lock();
-    let prev = std::env::var_os(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR);
+    let prev = crate::core::EnvKey::SoldrForceManagedCargoSubcommands.get_os();
     for falsey in ["", " ", "0", "false", "no", "off", "  off  "] {
-        unsafe {
-            std::env::set_var(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR, falsey);
-        }
+        crate::core::EnvKey::SoldrForceManagedCargoSubcommands.set_var(falsey);
         assert!(
             !force_managed_cargo_subcommands(),
             "value {falsey:?} should parse as false",
         );
     }
     match prev {
-        Some(value) => unsafe {
-            std::env::set_var(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR, value);
-        },
-        None => unsafe {
-            std::env::remove_var(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR);
-        },
+        Some(value) => crate::core::EnvKey::SoldrForceManagedCargoSubcommands.set_var(value),
+        None => crate::core::EnvKey::SoldrForceManagedCargoSubcommands.remove_var(),
     }
 }
 
 #[test]
 fn force_managed_cargo_subcommands_parses_truthy_strings_as_true() {
     let _guard = ENV_LOCK.lock();
-    let prev = std::env::var_os(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR);
+    let prev = crate::core::EnvKey::SoldrForceManagedCargoSubcommands.get_os();
     for truthy in ["1", "true", "yes", "on", "TRUE", " on "] {
-        unsafe {
-            std::env::set_var(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR, truthy);
-        }
+        crate::core::EnvKey::SoldrForceManagedCargoSubcommands.set_var(truthy);
         assert!(
             force_managed_cargo_subcommands(),
             "value {truthy:?} should parse as true",
         );
     }
     match prev {
-        Some(value) => unsafe {
-            std::env::set_var(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR, value);
-        },
-        None => unsafe {
-            std::env::remove_var(FORCE_MANAGED_CARGO_SUBCOMMANDS_ENV_VAR);
-        },
+        Some(value) => crate::core::EnvKey::SoldrForceManagedCargoSubcommands.set_var(value),
+        None => crate::core::EnvKey::SoldrForceManagedCargoSubcommands.remove_var(),
     }
 }
 
@@ -1358,23 +1324,19 @@ fn find_on_path_locates_executable_in_a_path_dir() {
     let source = std::fs::metadata(&exe_path).unwrap().permissions();
     crate::platform::fs::permissions::make_executable_from(&exe_path, &source).unwrap();
 
-    let prev_path = std::env::var_os("PATH").unwrap_or_default();
+    let prev_path = crate::core::EnvKey::Path.get_os().unwrap_or_default();
     let mut new_path = std::ffi::OsString::from(dir.path());
     if !prev_path.is_empty() {
         let sep = crate::platform::host::facts::path_list_separator();
         new_path.push(sep);
         new_path.push(&prev_path);
     }
-    unsafe {
-        std::env::set_var("PATH", &new_path);
-    }
+    crate::core::EnvKey::Path.set_var(&new_path);
 
     // The probe name is intentionally unsuffixed on both platforms — on
     // Windows the PATHEXT sweep in find_on_path picks up the `.exe`.
     let resolved = find_on_path("soldr-test-find-on-path-fixture");
-    unsafe {
-        std::env::set_var("PATH", &prev_path);
-    }
+    crate::core::EnvKey::Path.set_var(&prev_path);
 
     let resolved_path = resolved.expect("fixture must be found on PATH");
     assert!(
@@ -1395,15 +1357,11 @@ fn find_on_path_locates_executable_in_a_path_dir() {
 fn find_on_path_returns_none_when_missing() {
     let _guard = ENV_LOCK.lock();
     let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
-    let prev_path = std::env::var_os("PATH").unwrap_or_default();
+    let prev_path = crate::core::EnvKey::Path.get_os().unwrap_or_default();
     let new_path: std::ffi::OsString = dir.path().into();
-    unsafe {
-        std::env::set_var("PATH", &new_path);
-    }
+    crate::core::EnvKey::Path.set_var(&new_path);
     let resolved = find_on_path("definitely-not-on-path-soldr-test-816");
-    unsafe {
-        std::env::set_var("PATH", &prev_path);
-    }
+    crate::core::EnvKey::Path.set_var(&prev_path);
     assert_eq!(resolved, None);
 }
 
@@ -1493,7 +1451,7 @@ fn nextest_archive_linux_bootstrap_reconstructs_zig_linker_env() {
         .path()
         .join(crate::platform::executable::name::native("zig"));
     std::fs::write(&zig, b"fake zig").unwrap();
-    let _zig = EnvVarGuard::set("ZIG", &zig);
+    let _zig = EnvVarGuard::set(crate::core::EnvKey::Zig, &zig);
 
     let targets = [
         (
@@ -1557,10 +1515,13 @@ fn arm_cross_linker_preflight_rejects_missing_or_host_fallback() {
 fn build_env_cache_inputs_include_cross_toolchain_identity() {
     let _lock = ENV_LOCK.lock();
     let _linker = EnvVarGuard::set(
-        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER",
+        crate::core::EnvFamily::CargoTargetLinker.with_segment("AARCH64_UNKNOWN_LINUX_GNU"),
         "/tmp/arm-linker",
     );
-    let _cc = EnvVarGuard::set("CC_aarch64_unknown_linux_gnu", "/tmp/arm-cc");
+    let _cc = EnvVarGuard::set(
+        crate::core::EnvFamily::Cc.with_segment("aarch64_unknown_linux_gnu"),
+        "/tmp/arm-cc",
+    );
 
     let first_inputs = build_env_inputs(None);
     let first_hash = stable_hash_json(&first_inputs);
@@ -1578,10 +1539,9 @@ fn build_env_cache_inputs_include_cross_toolchain_identity() {
         Some("/tmp/arm-cc")
     );
 
-    std::env::set_var(
-        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER",
-        "/tmp/different-arm-linker",
-    );
+    EnvFamily::CargoTargetLinker
+        .with_segment("AARCH64_UNKNOWN_LINUX_GNU")
+        .set_var("/tmp/different-arm-linker");
     let second_hash = stable_hash_json(&build_env_inputs(None));
     assert_ne!(
         first_hash, second_hash,
@@ -1600,11 +1560,11 @@ fn nextest_archive_darwin_bootstrap_reuses_blessed_env() {
     std::fs::create_dir_all(&llvm_bin).unwrap();
     std::fs::write(&fake_dsymutil, b"fake dsymutil").unwrap();
 
-    let _sdkroot = EnvVarGuard::set("SDKROOT", &sdk);
-    let _llvm = EnvVarGuard::set("SOLDR_LLVM_DIR", &llvm_bin);
-    let _dsymutil = EnvVarGuard::set("SOLDR_DSYMUTIL", &fake_dsymutil);
-    let _legacy_sys = EnvVarGuard::set(crate::blessed_build::USE_LEGACY_VENDORED_SYS_ENV_VAR, "1");
-    let _system_cmake = EnvVarGuard::set(crate::blessed_build::USE_SYSTEM_CMAKE_ENV_VAR, "1");
+    let _sdkroot = EnvVarGuard::set(crate::core::EnvKey::Sdkroot, &sdk);
+    let _llvm = EnvVarGuard::set(crate::core::EnvKey::SoldrLlvmDir, &llvm_bin);
+    let _dsymutil = EnvVarGuard::set(crate::core::EnvKey::SoldrDsymutil, &fake_dsymutil);
+    let _legacy_sys = EnvVarGuard::set(crate::core::EnvKey::SoldrUseLegacyVendoredSys, "1");
+    let _system_cmake = EnvVarGuard::set(crate::core::EnvKey::SoldrUseSystemCmake, "1");
 
     let paths = SoldrPaths::with_root(tmp.path().join("soldr"));
     let mut bin_dirs = Vec::new();
@@ -1659,25 +1619,16 @@ fn nextest_archive_darwin_bootstrap_reuses_blessed_env() {
 #[test]
 fn explicit_cross_linker_and_rustflags_override_soldr_fast() {
     let _lock = ENV_LOCK.lock();
-    let _soldr_linker = EnvVarGuard::set("SOLDR_LINKER", "fast");
+    let _soldr_linker = EnvVarGuard::set(crate::core::EnvKey::SoldrLinker, "fast");
     let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
     let paths = SoldrPaths::with_root(root.path().join("soldr"));
 
-    for (target, linker_key, rustflags_key) in [
-        (
-            "aarch64-unknown-linux-gnu",
-            "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER",
-            "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
-        ),
-        (
-            "aarch64-unknown-linux-musl",
-            "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER",
-            "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS",
-        ),
-    ] {
+    for target in ["aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl"] {
+        let linker_key = EnvFamily::CargoTargetLinker.target(target);
+        let rustflags_key = EnvFamily::CargoTargetRustflags.target(target);
         let mut command = std::process::Command::new("cargo");
-        command.env(linker_key, "/tmp/zigbuild-shims/target-linker");
-        command.env(rustflags_key, "-C link-self-contained=no");
+        command.env_target(&linker_key, "/tmp/zigbuild-shims/target-linker");
+        command.env_target(&rustflags_key, "-C link-self-contained=no");
         target::apply_linker_override_blocking(
             &mut command,
             &argvec(&format!("build --target {target}")),
@@ -1687,12 +1638,12 @@ fn explicit_cross_linker_and_rustflags_override_soldr_fast() {
         .unwrap();
 
         assert_eq!(
-            command_env_override(&command, linker_key),
+            command_env_override(&command, linker_key.name()),
             Some(Some("/tmp/zigbuild-shims/target-linker".into())),
             "SOLDR_LINKER=fast must not replace the explicit {target} linker",
         );
         assert_eq!(
-            command_env_override(&command, rustflags_key),
+            command_env_override(&command, rustflags_key.name()),
             Some(Some("-C link-self-contained=no".into())),
             "SOLDR_LINKER=fast must not replace the explicit {target} rustflags",
         );
@@ -1703,15 +1654,15 @@ fn explicit_cross_linker_and_rustflags_override_soldr_fast() {
 fn command_target_linker_overrides_parent_environment() {
     let _lock = ENV_LOCK.lock();
     let _parent = EnvVarGuard::set(
-        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER",
+        crate::core::EnvFamily::CargoTargetLinker.with_segment("AARCH64_UNKNOWN_LINUX_GNU"),
         "/tmp/parent-linker",
     );
-    let _soldr_linker = EnvVarGuard::set("SOLDR_LINKER", "fast");
+    let _soldr_linker = EnvVarGuard::set(crate::core::EnvKey::SoldrLinker, "fast");
     let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
     let paths = SoldrPaths::with_root(root.path().join("soldr"));
     let mut command = std::process::Command::new("cargo");
-    command.env(
-        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER",
+    command.env_target(
+        &EnvFamily::CargoTargetLinker.target("aarch64-unknown-linux-gnu"),
         "/tmp/command-linker",
     );
 
@@ -1732,7 +1683,7 @@ fn command_target_linker_overrides_parent_environment() {
 #[test]
 fn known_cargo_build_target_uses_explicit_target_arg() {
     let _lock = ENV_LOCK.lock();
-    let _guard = EnvVarGuard::remove("CARGO_BUILD_TARGET");
+    let _guard = EnvVarGuard::remove(crate::core::EnvKey::CargoBuildTarget);
 
     assert_eq!(
         target::known_cargo_build_target(
@@ -1753,7 +1704,10 @@ fn known_cargo_build_target_uses_explicit_target_arg() {
 #[test]
 fn known_cargo_build_target_prefers_defaulted_target_then_env() {
     let _lock = ENV_LOCK.lock();
-    let _guard = EnvVarGuard::set("CARGO_BUILD_TARGET", "x86_64-unknown-linux-musl");
+    let _guard = EnvVarGuard::set(
+        crate::core::EnvKey::CargoBuildTarget,
+        "x86_64-unknown-linux-musl",
+    );
 
     assert_eq!(
         target::known_cargo_build_target(&argvec("build"), Some("x86_64-pc-windows-msvc")),
@@ -1904,7 +1858,7 @@ fn zlib_ng_arm_wrapper_written_only_for_aarch64_msvc() {
     let (key, value) = ensure_zlib_ng_arm_cmake_wrapper(&paths, "aarch64-pc-windows-msvc")
         .unwrap()
         .expect("aarch64-pc-windows-msvc gets the wrapper");
-    assert_eq!(key, "CMAKE_TOOLCHAIN_FILE_aarch64-pc-windows-msvc");
+    assert_eq!(key.name(), "CMAKE_TOOLCHAIN_FILE_aarch64-pc-windows-msvc");
     let body = std::fs::read_to_string(&value).expect("wrapper file exists");
     assert!(
         body.contains("$ENV{CMAKE_TOOLCHAIN_FILE_aarch64_pc_windows_msvc}"),
@@ -2170,7 +2124,7 @@ fn persist_build_log_history_trusts_daemon_finalized_aggregate() {
     // there are no events in this fresh redb).
     let root = kernal_api::fs::TemporaryDirectory::new().expect("temp root");
     let paths = SoldrPaths::with_root(root.path().join("soldr"));
-    let db_path = crate::cache_lib::data_db_path(&paths);
+    let db_path = crate::cache_lib::builds_db_path(&paths);
     let mut record = new_build_record(4242, "/repo".to_string(), 1_000);
     record.crate_count = 7;
     record.slowest_crate_us = Some(9_000);
@@ -2186,6 +2140,7 @@ fn persist_build_log_history_trusts_daemon_finalized_aggregate() {
         session_id: "test-session".to_string(),
         session_log_path: session_dir.join("last-session.log"),
         journal_path: session_dir.join("last-session.jsonl"),
+        final_stats: Default::default(),
         session_stats_path: session_dir.join("last-session-stats.json"),
     };
 
@@ -2220,8 +2175,6 @@ fn persist_build_log_history_trusts_daemon_finalized_aggregate() {
 
 #[test]
 fn persist_build_log_history_excludes_stale_legacy_session_files() {
-    // Regression for #1827: fixed-name legacy files belong to no current
-    // embedded-service build and must never enter per-build history.
     let root = kernal_api::fs::TemporaryDirectory::new().expect("temp root");
     let paths = SoldrPaths::with_root(root.path().join("soldr"));
     let session_dir = root.path().join("zc");
@@ -2231,6 +2184,7 @@ fn persist_build_log_history_excludes_stale_legacy_session_files() {
         session_id: "stale-global-session".to_string(),
         session_log_path: session_dir.join("last-session.log"),
         journal_path: session_dir.join("last-session.jsonl"),
+        final_stats: Default::default(),
         session_stats_path: session_dir.join("last-session-stats.json"),
     };
     let sentinel = "DO_NOT_ARCHIVE_THIS_LEGACY_SECRET";
@@ -2287,16 +2241,16 @@ fn persist_build_log_history_excludes_stale_legacy_session_files() {
         assert!(archive_body.contains(crate_name));
         assert!(!archive_body.contains(sentinel));
 
-        let record =
-            crate::daemon::db::get_build(&crate::cache_lib::data_db_path(&paths), build_session_id)
-                .expect("read build")
-                .expect("record");
+        let db_path = crate::cache_lib::builds_db_path(&paths);
+        let record = crate::daemon::db::get_build(&db_path, build_session_id)
+            .expect("read build")
+            .expect("record");
         let log_paths = record.log_paths.expect("log paths");
         assert!(log_paths.session_log_path.is_none());
         assert!(log_paths.journal_path.is_none());
         assert!(log_paths.archived_session_log_path.is_none());
         assert!(log_paths.archived_journal_path.is_none());
-        assert!(log_paths.archived_session_stats_path.is_some());
+        assert!(log_paths.archived_session_stats_path.is_none());
         assert!(log_paths.archived_compile_journal_path.is_some());
     }
 }
@@ -2308,7 +2262,7 @@ fn build_session_bookkeeping_never_falls_back_to_direct_state_db() {
     let repo = root.path().join("repo");
     std::fs::create_dir_all(&repo).expect("repo dir");
 
-    let db_path = crate::cache_lib::data_db_path(&paths);
+    let db_path = crate::cache_lib::builds_db_path(&paths);
     super::build_session::start_and_warn_on_jobs_drift(&paths, 99, &repo, 1_000);
     super::build_session::persist_build_session_end_fallback(&paths, 99, 0, 1_250);
 
@@ -2362,138 +2316,6 @@ fn compile_journal_history_uses_effective_embedded_version_root() {
             .join(zccache::core::config::versioned_subdir())
             .join("logs/compile_journal.jsonl")
     );
-}
-
-// soldr#1790: rendering-level RED->GREEN evidence for the build-log writer. Since
-// soldr#1814/#2257, daemon-owned history reaches production exclusively over IPC; this
-// fixture injects the response payload rather than reopening state.sqlite3 from the CLI.
-#[test]
-#[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
-fn write_build_log_reflects_seeded_compile_session_events() {
-    let root = kernal_api::fs::TemporaryDirectory::new().expect("temp root");
-    let paths = SoldrPaths::with_root(root.path().join("soldr"));
-    let cwd_dir = root.path().join("project");
-    std::fs::create_dir_all(&cwd_dir).expect("mkdir cwd");
-
-    let session_id = 9001_u64;
-    let events = vec![
-        crate::daemon::db::Event {
-            ts_ms: 1_000,
-            session_id: Some(session_id),
-            kind: crate::daemon::db::EventKind::CompileStart,
-            crate_name: Some("crate-a".to_string()),
-            duration_us: None,
-            target_dir: None,
-            exit_code: None,
-        },
-        crate::daemon::db::Event {
-            ts_ms: 1_500,
-            session_id: Some(session_id),
-            kind: crate::daemon::db::EventKind::CompileEnd,
-            crate_name: Some("crate-a".to_string()),
-            duration_us: Some(500_000),
-            target_dir: None,
-            exit_code: Some(0),
-        },
-        crate::daemon::db::Event {
-            ts_ms: 1_600,
-            session_id: Some(session_id),
-            kind: crate::daemon::db::EventKind::CompileEnd,
-            crate_name: Some("crate-b".to_string()),
-            duration_us: Some(100_000),
-            target_dir: None,
-            exit_code: Some(0),
-        },
-    ];
-
-    let args = vec![
-        "soldr".to_string(),
-        "cargo".to_string(),
-        "build".to_string(),
-    ];
-    let request = crate::build_log::BuildLogRequest {
-        paths: &paths,
-        session_id,
-        cwd: &cwd_dir,
-        args: &args,
-        started_at_ms: 1_000,
-        ended_at_ms: 1_600,
-        exit_code: 0,
-        compile_journal_path: None,
-        compile_journal_start_len: 0,
-        // soldr#1799: a managed-home binary must render `managed` (checkable).
-        toolchain: Some(crate::build_log::ToolchainHomes {
-            home_origin: "managed",
-            binary: paths.root.join("cargo").join("bin").join("cargo"),
-        }),
-        wrapper: None,
-        fingerprint_dirty: Vec::new(),
-    };
-
-    let path = crate::build_log::write_build_log_with_history_for_test(&request, &events)
-        .expect("write_build_log");
-    assert_eq!(path.extension().and_then(|e| e.to_str()), Some("xml"));
-    let raw = std::fs::read_to_string(&path).expect("read build log");
-    // soldr#1799: the discriminant CI keys on, plus the binary that justifies
-    // it. Without the path, home_origin="managed" is unfalsifiable.
-    assert!(
-        raw.contains("<toolchain") && raw.contains("home_origin=\"managed\""),
-        "build log must carry the toolchain home origin, got:
-{raw}"
-    );
-    assert!(
-        raw.contains("binary=\""),
-        "build log must name the resolved binary, got:
-{raw}"
-    );
-    assert!(
-        raw.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"),
-        "must start with the XML declaration: {raw}"
-    );
-
-    // Both crates must be present as compile items.
-    assert!(
-        raw.contains("<item crate=\"crate-a\" duration_ms=\"500\" cache=\"unknown\"/>"),
-        "crate-a compile item: {raw}"
-    );
-    assert!(
-        raw.contains("<item crate=\"crate-b\" duration_ms=\"100\" cache=\"unknown\"/>"),
-        "crate-b compile item: {raw}"
-    );
-
-    // Derived link section: crate-b has the later CompileEnd, so it is
-    // treated as the linking crate. It also still appears in the
-    // compile section above (intentional, not a double-count bug).
-    assert!(
-        raw.contains("<item crate=\"crate-b\" duration_ms=\"100\"/>"),
-        "crate-b link item: {raw}"
-    );
-    assert!(raw.contains("derived=\"true\""), "{raw}");
-
-    // The compile AND link group nodes both carry the derived
-    // build-settings attributes.
-    for group in ["<compile", "<link"] {
-        let start = raw
-            .find(group)
-            .unwrap_or_else(|| panic!("{group} node missing: {raw}"));
-        let head_end = raw[start..]
-            .find('>')
-            .map(|i| start + i)
-            .unwrap_or(raw.len());
-        let head = &raw[start..head_end];
-        for attr_name in ["target=", "profile=", "debug=", "opt_level=", "lto="] {
-            assert!(
-                head.contains(attr_name),
-                "{group} node missing {attr_name}: {head}"
-            );
-        }
-    }
-
-    // Totals: wall_ms spans the request's started/ended, cpu_ms sums the
-    // two compile durations (500ms + 100ms).
-    assert!(raw.contains("wall_ms=\"600\""), "{raw}");
-    assert!(raw.contains("cpu_ms=\"600\""), "{raw}");
-    assert!(raw.contains("crate_count=\"2\""), "{raw}");
 }
 
 #[test]
@@ -2635,7 +2457,7 @@ fn dylint_smoke_failure_never_calls_source_build() {
         "unexpected error: {message}"
     );
     assert!(
-        message.contains("Dylint v6.2.0 is not built for this machine"),
+        message.contains("Dylint v6.6.0 is not built for this machine"),
         "unexpected error: {message}"
     );
     assert!(
@@ -2658,17 +2480,17 @@ mod log_summary_tests;
 #[test]
 fn explicit_reld_replaces_the_blessed_msvc_lld_link_default() {
     let _lock = ENV_LOCK.lock();
-    let _soldr_linker = EnvVarGuard::set("SOLDR_LINKER", "reld");
+    let _soldr_linker = EnvVarGuard::set(crate::core::EnvKey::SoldrLinker, "reld");
     let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
     let fake = root.path().join("reld-bin").join("reld");
     std::fs::create_dir_all(fake.parent().unwrap()).unwrap();
     std::fs::write(&fake, "#!/bin/sh\n").unwrap();
-    let _reld = EnvVarGuard::set("SOLDR_RELD_BIN", fake.to_str().unwrap());
+    let _reld = EnvVarGuard::set(crate::core::EnvKey::SoldrReldBin, fake.to_str().unwrap());
     let paths = SoldrPaths::with_root(root.path().join("soldr"));
-    let key = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER";
+    let key = EnvFamily::CargoTargetLinker.target("x86_64-pc-windows-msvc");
 
     let mut command = std::process::Command::new("cargo");
-    command.env(key, "lld-link");
+    command.env_target(&key, "lld-link");
     target::apply_linker_override_blocking(
         &mut command,
         &argvec("build --target x86_64-pc-windows-msvc"),
@@ -2676,12 +2498,14 @@ fn explicit_reld_replaces_the_blessed_msvc_lld_link_default() {
         &paths,
     )
     .unwrap();
-    let linker = command_env_override(&command, key).flatten().unwrap();
+    let linker = command_env_override(&command, key.name())
+        .flatten()
+        .unwrap();
     assert_ne!(linker, "lld-link", "SOLDR_LINKER=reld was ignored");
     assert!(linker.to_string_lossy().contains("reld"), "{linker:?}");
 
     let mut command = std::process::Command::new("cargo");
-    command.env(key, "/opt/custom/link");
+    command.env_target(&key, "/opt/custom/link");
     target::apply_linker_override_blocking(
         &mut command,
         &argvec("build --target x86_64-pc-windows-msvc"),
@@ -2690,7 +2514,7 @@ fn explicit_reld_replaces_the_blessed_msvc_lld_link_default() {
     )
     .unwrap();
     assert_eq!(
-        command_env_override(&command, key),
+        command_env_override(&command, key.name()),
         Some(Some("/opt/custom/link".into())),
         "a user-set target linker still wins over SOLDR_LINKER"
     );

@@ -14,8 +14,8 @@ T = TypeVar("T", bound="MarketplacePayoutRailOption")
 
 @_attrs_define
 class MarketplacePayoutRailOption:
-    """A rail as the seller choosing one sees it. The minimum and the fee note are served here because requires them
-    **where the rail is chosen** — the rail changes what the seller actually receives.
+    """A rail as the seller choosing one sees it. The minimum and the fee note are served here because our policy requires
+    them **where the rail is chosen** — the rail changes what the seller actually receives.
 
         Attributes:
             code (str):
@@ -29,19 +29,19 @@ class MarketplacePayoutRailOption:
                 they choose the rail**.
 
                 ⛔ This exists because warned that a rail with no driver "would offer a vendor a choice that silently cannot
-                pay". The owner ruled on 2026-08-28 that all rails go live staff-operated, so the honest answer had to be
-                expressible before the rows existed. (Payoneer was withdrawn on 2026-10-25; each of PayPal, bank and crypto
-                turns `automated` only after its staff test payout succeeds.) A payout on such a rail holds under
-                `awaiting_manual_send` — a wait with a stated timescale, never a fault.
+                pay". The that all rails go live staff-operated, so the honest answer had to be expressible before the rows
+                existed. (Payoneer was withdrawn on 2026-10-25; each of PayPal, bank and crypto turns `automated` only after its
+                staff test payout succeeds.) A payout on such a rail holds under `awaiting_manual_send` — a wait with a stated
+                timescale, never a fault.
             eta_note (str): When the seller can expect the money, as prose. Prose rather than a number for the same reason
                 `fee_note` is: "instantly" and "within 3 business days of the weekly run" are not the same kind of claim.
             requires_verification (bool): Whether this rail needs the seller's identity file approved before money may
-                leave. ⚖️ Owner, 2026-08-28: *"show what is available after kyc"* — a screen cannot answer that from a hardcoded
-                list, because the answer differs per rail and is operator-editable.
+                leave. A screen cannot answer that from a hardcoded list, because the answer differs per rail and is operator-
+                editable.
 
                 ⛔ `false` for account credit **only**, and it is not a loophole: credit never leaves the platform, so there is
                 no transfer for AML to be about. This field decides what the seller is SHOWN; the payout gate re-reads the
-                underlying facts regardless (§7a).
+                underlying facts regardless.
     """
 
     code: str

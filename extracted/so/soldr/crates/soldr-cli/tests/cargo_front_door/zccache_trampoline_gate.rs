@@ -2,6 +2,7 @@
 
 #![allow(clippy::print_stdout)]
 
+use soldr_cli::core::CommandEnvExt as _;
 use std::process::Output;
 
 use serde_json::Value;
@@ -14,18 +15,16 @@ struct EntryEnv {
     _broker: common::BrokerHomeGuard,
     cache_dir: kernal_api::fs::TemporaryDirectory,
     home_dir: kernal_api::fs::TemporaryDirectory,
-    namespace: String,
 }
 
 impl EntryEnv {
-    fn new(tag: &str) -> Self {
+    fn new() -> Self {
         let cache_dir = kernal_api::fs::TemporaryDirectory::new().expect("create temp cache dir");
         let home_dir = kernal_api::fs::TemporaryDirectory::new().expect("create temp home dir");
         Self {
             _broker: common::BrokerHomeGuard::new(cache_dir.path(), home_dir.path()),
             cache_dir,
             home_dir,
-            namespace: format!("soldr-gate-{tag}-{}", std::process::id()),
         }
     }
 
@@ -44,8 +43,8 @@ impl EntryEnv {
     fn node_cache_command(&self, mount: &std::path::Path) -> std::process::Command {
         let mut command = self.command();
         command
-            .env("FORGE_NODE_CACHE", "1")
-            .env("ZCCACHE_CACHE_DIR", mount);
+            .env_key(soldr_cli::core::EnvKey::ForgeNodeCache, "1")
+            .env_key(soldr_cli::core::EnvKey::ZccacheCacheDir, mount);
         command
     }
 
@@ -55,12 +54,17 @@ impl EntryEnv {
             // Keep every compatibility probe inside this test's Soldr-owned
             // root.  `ZCCACHE_CACHE_DIR` below is an inherited upstream
             // sentinel: the command must not adopt it as the daemon root.
-            .env("SOLDR_CACHE_DIR", self.cache_dir.path())
-            .env("HOME", self.home_dir.path())
-            .env("USERPROFILE", self.home_dir.path())
-            .env("ZCCACHE_CACHE_DIR", self.cache_dir.path())
-            .env("ZCCACHE_DAEMON_NAMESPACE", &self.namespace)
-            .env_remove("FORGE_NODE_CACHE");
+            .env_key(
+                soldr_cli::core::EnvKey::SoldrCacheDir,
+                self.cache_dir.path(),
+            )
+            .env_key(soldr_cli::core::EnvKey::Home, self.home_dir.path())
+            .env_key(soldr_cli::core::EnvKey::Userprofile, self.home_dir.path())
+            .env_key(
+                soldr_cli::core::EnvKey::ZccacheCacheDir,
+                self.cache_dir.path(),
+            )
+            .env_remove_key(soldr_cli::core::EnvKey::ForgeNodeCache);
         command
     }
 }
@@ -86,7 +90,7 @@ fn assert_explained(text: &str) {
 
 #[test]
 fn spawning_subcommand_is_refused_with_embedded_hint() {
-    let env = EntryEnv::new("start");
+    let env = EntryEnv::new();
     let output = env.run(&["start"]);
     let text = combined(&output);
     assert!(!output.status.success(), "output: {text}");
@@ -101,7 +105,7 @@ fn spawning_subcommand_is_refused_with_embedded_hint() {
 
 #[test]
 fn status_subcommand_is_refused() {
-    let output = EntryEnv::new("status").run(&["status"]);
+    let output = EntryEnv::new().run(&["status"]);
     let text = combined(&output);
     assert_eq!(output.status.code(), Some(2), "output: {text}");
     assert!(
@@ -114,7 +118,7 @@ fn status_subcommand_is_refused() {
 
 #[test]
 fn cache_root_uses_soldr_owned_resolution() {
-    let env = EntryEnv::new("cacheroot");
+    let env = EntryEnv::new();
     let output = env.run(&["cache-root", "--json"]);
     let text = combined(&output);
     assert!(output.status.success(), "output: {text}");
@@ -135,7 +139,7 @@ fn node_cache_uses_writable_owned_mount() {
         return;
     }
     let mount = kernal_api::fs::TemporaryDirectory::new().expect("create node cache mount");
-    let env = EntryEnv::new("node-cache");
+    let env = EntryEnv::new();
     let daemon = common::isolated_daemon::isolated_daemon_executable(
         &common::soldr_daemon_bin(),
         env.cache_dir.path(),
@@ -143,10 +147,7 @@ fn node_cache_uses_writable_owned_mount() {
     let output = env
         .node_cache_command(mount.path())
         .args(["daemon", "start"])
-        .env(
-            soldr_cli::daemon::lifecycle::SOLDR_DAEMON_EXE_ENV_VAR,
-            daemon,
-        )
+        .env_key(soldr_cli::core::EnvKey::SoldrInternalDaemonExe, daemon)
         .output()
         .expect("start broker-owned daemon");
     assert!(output.status.success(), "output: {}", combined(&output));
@@ -171,7 +172,7 @@ fn node_cache_ignores_readonly_mount() {
     if soldr_platform::host::facts::os() == soldr_platform::host::facts::HostOs::Windows {
         return;
     }
-    let env = EntryEnv::new("readonly-node-cache");
+    let env = EntryEnv::new();
     let mount = kernal_api::fs::TemporaryDirectory::new().expect("create node cache mount");
     let mut permissions = mount
         .path()
@@ -195,7 +196,7 @@ fn node_cache_ignores_readonly_mount() {
 
 #[test]
 fn session_end_id_json_routes_to_native_soldr_command() {
-    let output = EntryEnv::new("sessionend").run(&[
+    let output = EntryEnv::new().run(&[
         "session-end",
         "--id",
         "00000000-0000-0000-0000-000000000001",
@@ -212,8 +213,7 @@ fn session_end_id_json_routes_to_native_soldr_command() {
 
 #[test]
 fn session_end_legacy_positional_id_remains_a_native_alias() {
-    let output = EntryEnv::new("sessionend-positional")
-        .run(&["session-end", "00000000-0000-0000-0000-000000000002"]);
+    let output = EntryEnv::new().run(&["session-end", "00000000-0000-0000-0000-000000000002"]);
     let text = combined(&output);
     assert!(output.status.success(), "output: {text}");
     assert!(
@@ -225,14 +225,14 @@ fn session_end_legacy_positional_id_remains_a_native_alias() {
 
 #[test]
 fn version_flag_is_served_by_soldr() {
-    let output = EntryEnv::new("version").run(&["--version"]);
+    let output = EntryEnv::new().run(&["--version"]);
     let text = combined(&output);
     assert!(output.status.success(), "output: {text}");
 }
 
 #[test]
 fn help_and_no_args_are_reserved_without_fetching() {
-    let env = EntryEnv::new("help");
+    let env = EntryEnv::new();
     let help = env.run(&["--help"]);
     let help_text = combined(&help);
     assert!(help.status.success(), "output: {help_text}");
@@ -254,7 +254,7 @@ fn help_and_no_args_are_reserved_without_fetching() {
 
 #[test]
 fn version_selector_is_rejected_without_external_resolution() {
-    let output = EntryEnv::new("selector").run_spec("zccache@1.2.3", &["cache-root"]);
+    let output = EntryEnv::new().run_spec("zccache@1.2.3", &["cache-root"]);
     let text = combined(&output);
     assert_eq!(output.status.code(), Some(2), "output: {text}");
     assert!(
@@ -272,7 +272,7 @@ fn retired_and_unsupported_forms_have_migration_guidance() {
         ["rust-plan"].as_slice(),
         ["unknown-upstream-command"].as_slice(),
     ] {
-        let output = EntryEnv::new("retired").run(args);
+        let output = EntryEnv::new().run(args);
         let text = combined(&output);
         assert_eq!(
             output.status.code(),
@@ -287,7 +287,7 @@ fn retired_and_unsupported_forms_have_migration_guidance() {
 
 #[test]
 fn stop_targets_soldr_daemon_and_leaves_no_upstream_runtime_copy() {
-    let env = EntryEnv::new("nospawn");
+    let env = EntryEnv::new();
     let stop = env.run(&["stop"]);
     let text = combined(&stop);
     assert!(stop.status.success(), "output: {text}");

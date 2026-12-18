@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lizard
-Version: 1.26.1
+Version: 1.26.2
 Summary: A code analyzer without caring the C/C++ header files. It works with Java, C/C++, JavaScript, Python, Ruby, Swift, Objective C. Metrics includes cyclomatic complexity number etc.
 Home-page: http://www.lizard.ws
 Download-URL: https://pypi.python.org/lizard/
@@ -72,6 +72,7 @@ A list of supported languages:
 -  Fortran
 -  GDScript
 -  Golang
+-  Groovy (with Gradle scripts and Jenkinsfiles)
 -  Java
 -  JavaScript (With ES6 and JSX)
 -  Kotlin
@@ -88,8 +89,10 @@ A list of supported languages:
 -  Scala
 -  Solidity
 -  Structured Text (St)
+-  Svelte (see `Svelte analysis <docs/svelte-analysis.md>`_)
 -  Swift
 -  TTCN-3
+-  Twig
 -  TypeScript (With TSX)
 -  VueJS
 -  Zig
@@ -115,9 +118,8 @@ often very hard to get all the included folders and files right when
 they are complicated. But we don't really need that kind of accuracy for
 cyclomatic complexity.
 
-It requires Python 3.8 or above. The test suite runs on Python 3.8, 3.9, 3.10,
-3.11, 3.12, 3.13 and 3.14, on Linux and Windows, in continuous integration;
-other versions are not verified.
+It requires Python 3.8 or above. The test suite runs on Python 3.8, 3.13,
+and 3.14 on Linux and Windows in continuous integration on the default branch.
 
 JavaScript and TypeScript parameters
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

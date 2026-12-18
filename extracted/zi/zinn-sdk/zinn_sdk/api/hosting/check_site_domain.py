@@ -112,7 +112,11 @@ def sync_detailed(
     covers a whole registrable domain. `ok: true` means `createSite` would not refuse the domain for
     that reason; it is not a reservation, and `createSite` stays authoritative. `code` is
     `SUBDOMAIN_NEEDS_PARENT_ZONE` when refused; a client renders its own localized words from the code.
-    Read-only: nothing is created or held. Requires `sites.create`.
+    `unregistered` is a warning, never a refusal: it names the registrable domain when its registry
+    positively answers that nobody has registered it (looked up over RDAP, bounded, reused for ten
+    minutes); the site can still be created and goes live once the domain is registered and its DNS
+    points at us. Any unknown registry answer is `null`. Read-only: nothing is created or held. Requires
+    `sites.create`.
 
     Args:
         primary_domain (str):
@@ -163,7 +167,11 @@ def sync(
     covers a whole registrable domain. `ok: true` means `createSite` would not refuse the domain for
     that reason; it is not a reservation, and `createSite` stays authoritative. `code` is
     `SUBDOMAIN_NEEDS_PARENT_ZONE` when refused; a client renders its own localized words from the code.
-    Read-only: nothing is created or held. Requires `sites.create`.
+    `unregistered` is a warning, never a refusal: it names the registrable domain when its registry
+    positively answers that nobody has registered it (looked up over RDAP, bounded, reused for ten
+    minutes); the site can still be created and goes live once the domain is registered and its DNS
+    points at us. Any unknown registry answer is `null`. Read-only: nothing is created or held. Requires
+    `sites.create`.
 
     Args:
         primary_domain (str):
@@ -209,7 +217,11 @@ async def asyncio_detailed(
     covers a whole registrable domain. `ok: true` means `createSite` would not refuse the domain for
     that reason; it is not a reservation, and `createSite` stays authoritative. `code` is
     `SUBDOMAIN_NEEDS_PARENT_ZONE` when refused; a client renders its own localized words from the code.
-    Read-only: nothing is created or held. Requires `sites.create`.
+    `unregistered` is a warning, never a refusal: it names the registrable domain when its registry
+    positively answers that nobody has registered it (looked up over RDAP, bounded, reused for ten
+    minutes); the site can still be created and goes live once the domain is registered and its DNS
+    points at us. Any unknown registry answer is `null`. Read-only: nothing is created or held. Requires
+    `sites.create`.
 
     Args:
         primary_domain (str):
@@ -258,7 +270,11 @@ async def asyncio(
     covers a whole registrable domain. `ok: true` means `createSite` would not refuse the domain for
     that reason; it is not a reservation, and `createSite` stays authoritative. `code` is
     `SUBDOMAIN_NEEDS_PARENT_ZONE` when refused; a client renders its own localized words from the code.
-    Read-only: nothing is created or held. Requires `sites.create`.
+    `unregistered` is a warning, never a refusal: it names the registrable domain when its registry
+    positively answers that nobody has registered it (looked up over RDAP, bounded, reused for ten
+    minutes); the site can still be created and goes live once the domain is registered and its DNS
+    points at us. Any unknown registry answer is `null`. Read-only: nothing is created or held. Requires
+    `sites.create`.
 
     Args:
         primary_domain (str):

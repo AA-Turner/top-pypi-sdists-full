@@ -232,13 +232,14 @@ def test_s061_19_the_docs_say_what_spec_061s_docs_list_says(ws: ModuleType) -> N
     # both postpone templates carry the Revisit on: line, and a Depends on line is the other form
     assert comments.count("Revisit on: `") == 2
     assert "Revisit on: `docs/product.md`, `docs/product/**`" in comments
-    # a wait on an issue goes through chains.py link, which writes the line too (#1205)
-    assert "which writes the blocked-by relation and the body's `Depends on` line" in comments
-    assert "put the `Depends on #N` line in the issue's body by hand" in comments
+    # a wait on an issue goes through chains.py link (#1205), and on a pull request through
+    # shipmill wait, since a Depends on line holds nothing (S-160-23)
+    assert "which writes the blocked-by relation (or, where the forge refuses it, its own record" in comments
+    assert "record the wait with `shipmill wait <n> --on <owner/repo#N>" in comments
     for path in ((*triage, "references", "flags.md"), (*triage, "references", "triage-rubric.md")):
         text = folded(*path)
-        assert "changed a path its postpone comment's `Revisit on:` line names" in text, path
-        assert "without that line, any stable release did (spec 061)" in text, path
+        assert "changed a path its postpone verdict's `revisit` names" in text, path  # spec 160: the marker's key
+        assert "without one, any stable release did (spec 061)" in text, path
     setup = folded("skills", "shipmill-setup", "SKILL.md")
     assert "by their issues and pull requests, one by one (spec 061, D-87)" in setup
     assert "past `retry_hours` it is handed to no session and waits until it changes" in setup

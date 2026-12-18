@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flash-linear-attention"
-version = "0.6.1"
+version = "0.6.2"
 description = "Fast linear attention models and layers"
 readme = "README.md"
 authors = [
     { name = "Songlin Yang", email = "yangsl66@mit.edu" },
     { name = "Yu Zhang", email = "yzhang.cs@outlook.com" },
+    { name = "Zhiyuan Li", email = "lizhiyuan@moonshot.ai" },
 ]
 license = "MIT"
 license-files = ["LICENSE"]
@@ -19,20 +20,20 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 requires-python = ">=3.10"
-dependencies = ["fla-core==0.6.1", "transformers>=5.6.2,<6"]
+dependencies = ["fla-core==0.6.2", "transformers>=5.6.2,<6"]
 
 [project.urls]
 Homepage = "https://github.com/fla-org/flash-linear-attention"
 Repository = "https://github.com/fla-org/flash-linear-attention"
 
 [project.optional-dependencies]
-cuda = ["fla-core[cuda]==0.6.1"]
-rocm = ["fla-core[rocm]==0.6.1"]
-xpu = ["fla-core[xpu]==0.6.1"]
-npu = ["fla-core[npu]==0.6.1"]
-cpu = ["fla-core[cpu]==0.6.1"]
-tilelang = ["fla-core[tilelang]==0.6.1"]
-conv1d = ["fla-core[conv1d]==0.6.1"]
+cuda = ["fla-core[cuda]==0.6.2"]
+rocm = ["fla-core[rocm]==0.6.2"]
+xpu = ["fla-core[xpu]==0.6.2"]
+npu = ["fla-core[npu]==0.6.2"]
+cpu = ["fla-core[cpu]==0.6.2"]
+tilelang = ["fla-core[tilelang]==0.6.2"]
+conv1d = ["fla-core[conv1d]==0.6.2"]
 benchmark = ["matplotlib", "pandas", "datasets>=3.3.0"]
 test = ["pytest", "pytest-xdist"]
 

@@ -18,8 +18,7 @@ class StatusSubscribeRequest:
     address, seeing a 202 and waiting for mail that was never going to come is the failure that refusal prevents.
 
         Attributes:
-            kind (StatusSubscribeRequestKind | Unset): ⚖️ Owner, 2026-09-03 - *"on the status page can you set up webhook
-                for updates for it"*. `webhook` requires `endpoint`; `email` requires `email`. Default:
+            kind (StatusSubscribeRequestKind | Unset): `Webhook` requires `endpoint`; `email` requires `email`. Default:
                 StatusSubscribeRequestKind.EMAIL.
             email (str | Unset):
             endpoint (str | Unset): An `https://` endpoint that will receive one signed JSON POST per incident update. ⛔

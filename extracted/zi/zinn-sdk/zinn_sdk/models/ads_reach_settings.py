@@ -11,12 +11,11 @@ T = TypeVar("T", bound="AdsReachSettings")
 
 @_attrs_define
 class AdsReachSettings:
-    """za-86 (PARITY86) — a connection's reach settings for campaigns that cannot enter the auction (stored, or the
-    Recommended).
+    """A connection's reach settings for campaigns that cannot enter the auction (stored, or the Recommended).
 
-        Attributes:
-            reach_min_searches (int):
-            reach_test_days (int):
+    Attributes:
+        reach_min_searches (int):
+        reach_test_days (int):
     """
 
     reach_min_searches: int

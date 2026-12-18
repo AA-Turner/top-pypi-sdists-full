@@ -89,7 +89,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsNetworkNoticesResponse200]:
-    """The ad-network changes that affect this organisation's accounts (za-195).
+    """The ad-network changes that affect this organisation's accounts.
 
      Gated on `ads.view`. Each item is one staff-curated vendor change (dated, with the vendor's own
     source page) matched against one connection by the daily audit: which campaigns or ad groups it
@@ -123,7 +123,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsNetworkNoticesResponse200 | None:
-    """The ad-network changes that affect this organisation's accounts (za-195).
+    """The ad-network changes that affect this organisation's accounts.
 
      Gated on `ads.view`. Each item is one staff-curated vendor change (dated, with the vendor's own
     source page) matched against one connection by the daily audit: which campaigns or ad groups it
@@ -152,7 +152,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ListAdsNetworkNoticesResponse200]:
-    """The ad-network changes that affect this organisation's accounts (za-195).
+    """The ad-network changes that affect this organisation's accounts.
 
      Gated on `ads.view`. Each item is one staff-curated vendor change (dated, with the vendor's own
     source page) matched against one connection by the daily audit: which campaigns or ad groups it
@@ -184,7 +184,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ListAdsNetworkNoticesResponse200 | None:
-    """The ad-network changes that affect this organisation's accounts (za-195).
+    """The ad-network changes that affect this organisation's accounts.
 
      Gated on `ads.view`. Each item is one staff-curated vendor change (dated, with the vendor's own
     source page) matched against one connection by the daily audit: which campaigns or ad groups it

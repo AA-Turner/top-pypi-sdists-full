@@ -20,7 +20,7 @@ T = TypeVar("T", bound="AdsGrowSuggestion")
 
 @_attrs_define
 class AdsGrowSuggestion:
-    """One weekly "Suggestion to grow" (za-85). `detail` depends on `kind`; money in integer micros with `currency`.
+    """One weekly "Suggestion to grow". `detail` depends on `kind`; money in integer micros with `currency`.
 
     Attributes:
         id (UUID):

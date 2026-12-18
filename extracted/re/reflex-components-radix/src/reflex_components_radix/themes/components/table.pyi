@@ -254,7 +254,7 @@ class TableRoot(elements.Table, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -517,7 +517,7 @@ class TableHeader(elements.Thead, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -784,7 +784,7 @@ class TableRow(elements.Tr, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1073,7 +1073,7 @@ class TableColumnHeaderCell(elements.Th, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1336,7 +1336,7 @@ class TableBody(elements.Tbody, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -1672,7 +1672,7 @@ class TableCell(elements.Td, CommonPaddingProps, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.
@@ -2017,7 +2017,7 @@ class TableRowHeaderCell(elements.Th, CommonPaddingProps, RadixThemesComponent):
             context_menu: Defines the ID of a <menu> element which will serve as the element's context menu.
             dir: Defines the text direction. Allowed values are ltr (Left-To-Right) or rtl (Right-To-Left)
             draggable: Defines whether the element can be dragged.
-            enter_key_hint: Hints what media types the media element is able to play.
+            enter_key_hint: Hints the label or icon to display on the virtual keyboard's enter key.
             hidden: Defines whether the element is hidden.
             input_mode: Defines the type of the element.
             item_prop: Defines the name of the element for metadata purposes.

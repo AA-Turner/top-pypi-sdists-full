@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[Error | PublisherApplicationList]:
     """List an org's applications to sell guest posts on its sites.
 
-     section 6.9 (DAY-1169). Every site the org applied with, its state (`awaiting_proof`, `in_review`,
-    `approved`, `rejected`) and the two ways to prove it owns the site. `terms` is the publisher terms
-    version a new application accepts. Requires `org.read`.
+     section 6.9. Every site the org applied with, its state (`awaiting_proof`, `in_review`, `approved`,
+    `rejected`) and the two ways to prove it owns the site. `terms` is the publisher terms version a new
+    application accepts. Requires `org.read`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -112,9 +112,9 @@ def sync(
 ) -> Error | PublisherApplicationList | None:
     """List an org's applications to sell guest posts on its sites.
 
-     section 6.9 (DAY-1169). Every site the org applied with, its state (`awaiting_proof`, `in_review`,
-    `approved`, `rejected`) and the two ways to prove it owns the site. `terms` is the publisher terms
-    version a new application accepts. Requires `org.read`.
+     section 6.9. Every site the org applied with, its state (`awaiting_proof`, `in_review`, `approved`,
+    `rejected`) and the two ways to prove it owns the site. `terms` is the publisher terms version a new
+    application accepts. Requires `org.read`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -141,9 +141,9 @@ async def asyncio_detailed(
 ) -> Response[Error | PublisherApplicationList]:
     """List an org's applications to sell guest posts on its sites.
 
-     section 6.9 (DAY-1169). Every site the org applied with, its state (`awaiting_proof`, `in_review`,
-    `approved`, `rejected`) and the two ways to prove it owns the site. `terms` is the publisher terms
-    version a new application accepts. Requires `org.read`.
+     section 6.9. Every site the org applied with, its state (`awaiting_proof`, `in_review`, `approved`,
+    `rejected`) and the two ways to prove it owns the site. `terms` is the publisher terms version a new
+    application accepts. Requires `org.read`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -173,9 +173,9 @@ async def asyncio(
 ) -> Error | PublisherApplicationList | None:
     """List an org's applications to sell guest posts on its sites.
 
-     section 6.9 (DAY-1169). Every site the org applied with, its state (`awaiting_proof`, `in_review`,
-    `approved`, `rejected`) and the two ways to prove it owns the site. `terms` is the publisher terms
-    version a new application accepts. Requires `org.read`.
+     section 6.9. Every site the org applied with, its state (`awaiting_proof`, `in_review`, `approved`,
+    `rejected`) and the two ways to prove it owns the site. `terms` is the publisher terms version a new
+    application accepts. Requires `org.read`.
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

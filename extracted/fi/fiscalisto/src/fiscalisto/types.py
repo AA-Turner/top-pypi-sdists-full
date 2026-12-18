@@ -935,6 +935,8 @@ __all__ = [
     "InvitePortalSupplierParams",
     "Invoice",
     "InvoiceAdvanceApplication",
+    "InvoiceAdvanceApplicationApplied",
+    "InvoiceAdvanceApplicationAppliedInInvoice",
     "InvoiceBatch",
     "InvoiceBatchCompletedEvent",
     "InvoiceBatchInvoicesItem",
@@ -3583,6 +3585,8 @@ class AttendancePerson(TypedDict):
     """El día en que cae el primer día del rol, o null."""
     remote_allowed: bool
     """true si puede marcar fuera de su lugar (home office)."""
+    exempt: bool
+    """true si está exceptuado del registro electrónico obligatorio (STPS, DOF 16-12-2026, Disposición Quinta, fr. XV)."""
     methods: list[Literal["kiosk_qr", "printed_qr", "kiosk_pin"]] | None
     """Sus propias formas de checar, o null: las de su lugar."""
     photo_policy: Literal["off", "optional", "required"] | None
@@ -4649,6 +4653,26 @@ class InvoiceSubstitutes(TypedDict):
     """La cancelación de la anterior, igual que su `cancellation` en GET /v1/invoices/{id}: `accepted` si ya quedó cancelada, `pending` si el SAT la está terminando (o espera al receptor), `scheduled` si Fiscalisto la vuelve a pedir sola, `failed` si hay que pedirla de nuevo. El webhook de la anterior dice cuando cambia."""
 
 
+class InvoiceAdvanceApplicationApplied(TypedDict):
+    """La parte del anticipo que se aplicó, en la moneda del anticipo: antes de impuestos y con IVA."""
+    amount: float
+    """Importe."""
+    total: float
+    """Total en la moneda del comprobante (Total)."""
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+
+
+class InvoiceAdvanceApplicationAppliedInInvoice(TypedDict):
+    """Esa parte como se timbró, en la moneda de la factura (la nota de aplicación o el descuento del remanente). En otra moneda, se pasa a pesos con el tipo de cambio del anticipo y de pesos a la moneda de la factura con el de la factura, redondeando hacia abajo."""
+    amount: float
+    """Importe."""
+    total: float
+    """Total en la moneda del comprobante (Total)."""
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+
+
 class InvoiceAdvanceApplication(TypedDict):
     """La aplicación del anticipo: método, nota de aplicación y su estado."""
     advance: str | None
@@ -4663,6 +4687,12 @@ class InvoiceAdvanceApplication(TypedDict):
     """La nota de aplicación del anticipo (inv_…), con method egreso."""
     credit_note_error: NotRequired[str]
     """Por qué no se timbró la nota de aplicación (repita con la misma Idempotency-Key)."""
+    applied: NotRequired[InvoiceAdvanceApplicationApplied]
+    """La parte del anticipo que se aplicó, en la moneda del anticipo: antes de impuestos y con IVA."""
+    applied_in_invoice: NotRequired[InvoiceAdvanceApplicationAppliedInInvoice]
+    """Esa parte como se timbró, en la moneda de la factura (la nota de aplicación o el descuento del remanente). En otra moneda, se pasa a pesos con el tipo de cambio del anticipo y de pesos a la moneda de la factura con el de la factura, redondeando hacia abajo."""
+    remaining: NotRequired[float]
+    """Lo que le queda al anticipo después de esta aplicación, en su moneda; 0 si ya se aplicó completo."""
 
 
 # Un CFDI 4.0 emitido: factura de ingreso o global, traslado, nota de crédito (E), complemento de pago (P) o recibo de nómina (N).
@@ -5774,7 +5804,7 @@ class AdvanceCustomer(TypedDict):
 
 
 class Advance(TypedDict):
-    """Un anticipo timbrado que aún no se aplica."""
+    """Un anticipo timbrado al que aún le queda algo por aplicar."""
     object: Literal["advance"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     uuid: str
@@ -5791,10 +5821,14 @@ class Advance(TypedDict):
     """El anticipo antes de impuestos."""
     total: float
     """Total en la moneda del comprobante (Total)."""
+    remaining: float
+    """Lo que le queda por aplicar, con IVA y en su moneda: el total menos las partes ya aplicadas en facturas vigentes."""
     iva: str
     """Tasa de IVA trasladado: "0.16" (por omisión), "0.08" (región fronteriza), "0" o "exento". También como número (0.16, 16), con seis decimales ("0.160000") o en por ciento ("16%"); la respuesta la da como "0.16"."""
     currency: str
     """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+    exchange_rate: float | None
+    """El tipo de cambio del anticipo (null en pesos): con él se pasa a pesos la parte que se aplica a una factura en otra moneda."""
 
 
 class InvoiceBatchInvoicesItem(TypedDict):
@@ -18274,7 +18308,7 @@ class ReceivableCustomer(TypedDict):
 class Receivable(TypedDict):
     """Lo que un cliente le debe a un emisor en una moneda, de sus facturas abiertas."""
     id: str
-    """El RFC y la moneda (RFC:MXN): para starting_after."""
+    """Identificador por cliente y moneda. Con RFC genérico también distingue el nombre. Para paginar, pase el id completo en starting_after."""
     object: Literal["receivable"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     livemode: bool
@@ -18838,6 +18872,8 @@ class IssuerBranding(TypedDict):
     """Color del PDF (#RRGGBB); null: el de Fiscalisto (#0B7C77)."""
     pdf_payment_note: bool
     """Si el PDF de sus facturas de ingreso lleva «Cómo se paga» (PUE o PPD explicado al cliente) junto al total; true por omisión."""
+    pdf_show_address: bool
+    """Si el PDF de las facturas de la Matriz muestra el domicilio fiscal completo debajo del lugar de expedición; false por omisión."""
     logo_url: str | None
     """Dirección pública del logo; null si no tiene."""
 
@@ -24131,6 +24167,8 @@ class UpdateIssuerBrandingParams(TypedDict):
     """Color del PDF, como #2563EB. null: el de Fiscalisto (#0B7C77)."""
     pdf_payment_note: NotRequired[bool]
     """Si el PDF de sus facturas de ingreso lleva «Cómo se paga» junto al total: una frase que explica al cliente si se paga en una sola exhibición (PUE) o en parcialidades (PPD). Por omisión true. El método y la forma de pago se imprimen siempre."""
+    pdf_show_address: NotRequired[bool]
+    """Si el PDF de las facturas emitidas desde la Matriz muestra el domicilio fiscal completo debajo del lugar de expedición (calle, número, colonia, municipio y estado capturados en Datos fiscales). Por omisión false; el XML siempre lleva solo el código postal."""
 
 
 class GetScheduleSettingsParams(TypedDict):
@@ -25485,7 +25523,7 @@ class ListReceivablesParams(TypedDict):
     issuer: NotRequired[str]
     """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
     customer: NotRequired[str]
-    """Solo este cliente: su RFC o su id (cus_…)."""
+    """El RFC incluye todos los nombres que lo comparten. Para elegir uno con RFC genérico, use su id de cliente (cus_…)."""
 
 
 class GetCollectionSettingsParams(TypedDict):
@@ -30261,7 +30299,7 @@ class UpdateAttendanceSettingsParams(TypedDict):
     correction_requests: NotRequired[bool]
     """true: cada empleado puede pedir desde su enlace una corrección (una marca que olvidó o que hizo mal), con su motivo; se aprueba o se rechaza con /v1/attendance/requests. Por omisión true."""
     correction_days: NotRequired[int]
-    """Hasta cuántos días atrás puede pedirla (1 a 31). Por omisión 7."""
+    """Hasta cuántos días atrás puede pedirla (1 a 31). Por omisión 15 (Disposición Sexta STPS, DOF 16-12-2026)."""
 
 
 class ListAttendanceSitesParams(TypedDict):
@@ -30384,6 +30422,8 @@ class UpdateAttendancePersonParams(TypedDict):
     """Su rol de turnos (reemplaza su semana), o null para quitarlo."""
     remote_allowed: NotRequired[bool]
     """true: puede marcar fuera de su lugar (home office), con su ubicación."""
+    exempt: NotRequired[bool]
+    """true: exceptuado del registro electrónico obligatorio (STPS, DOF 16-12-2026, Disposición Quinta, fr. XV: confianza, dirección, gerencia, supervisión); no genera faltas si no marca."""
     methods: NotRequired[list[Literal["kiosk_qr", "printed_qr", "kiosk_pin"]] | None]
     """Sus propias formas de checar (kiosk_qr, printed_qr, kiosk_pin); null: las de su lugar. Marcar fuera sigue a remote_allowed."""
     photo_policy: NotRequired[Literal["off", "optional", "required"] | None]
@@ -32805,6 +32845,10 @@ ListSatInvoicesParams = TypedDict(
         "cost_center": "NotRequired[str]",
         "tag": "NotRequired[str]",
         "cash_confirmation": "NotRequired[Literal[\"pending\", \"confirmed\"]]",
+        "cash_confirmed_at[gte]": "NotRequired[str]",
+        "cash_confirmed_at[gt]": "NotRequired[str]",
+        "cash_confirmed_at[lte]": "NotRequired[str]",
+        "cash_confirmed_at[lt]": "NotRequired[str]",
         "date_gte": "NotRequired[str]",
         "date_lte": "NotRequired[str]",
     },
@@ -33689,7 +33733,7 @@ class OpenPosSessionParams(TypedDict):
     issuer: NotRequired[str]
     """El emisor (iss_…). Por omisión, su único emisor."""
     register_id: NotRequired[str]
-    """La caja (GET /v1/pos/registers). Sin ella, la primera caja activa del emisor (se crea «Caja 1» si no tiene ninguna)."""
+    """La caja (GET /v1/pos/registers). Sin ella, la primera caja activa del emisor (o de las sucursales de quien creó la llave, si tiene restricción por sucursal; para llaves sin restricción se crea «Caja 1» si no tiene ninguna)."""
     opening_cash: float
     """El fondo inicial en efectivo, en pesos."""
     notes: NotRequired[str]
@@ -36848,6 +36892,10 @@ class ApplyAdvanceParams(InvoiceCreate):
     """El cuerpo de POST /v1/invoices (la factura de lo vendido) con method y remainder."""
     method: NotRequired[Literal["egreso", "remanente"]]
     """egreso (la factura completa y después una nota de crédito por el anticipo, opción A) o remanente (la factura solo por lo que falta, opción B)."""
+    amount: NotRequired[float]
+    """Cuánto del anticipo aplicar, con IVA y en la moneda del anticipo; el resto queda abierto para otra factura. Por omisión, lo que le queda; con egreso, si no cabe en la factura, lo que cabe."""
+    conversion_rate: NotRequired[float]
+    """Tipo de cambio opcional (pesos por unidad de moneda extranjera, hasta 6 decimales) para convertir la parte del anticipo cuando una moneda es MXN y la otra es extranjera. Por omisión se usa el tipo de cambio histórico del anticipo y el exchange_rate de la factura; los CFDI siguen llevando el exchange_rate de la factura."""
     remainder: NotRequired[ApplyAdvanceParamsRemainder]
     """Cómo se paga lo que falta del anticipo: ahora con su forma de pago, o después (PPD)."""
 

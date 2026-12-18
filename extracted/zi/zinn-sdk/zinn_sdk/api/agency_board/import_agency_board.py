@@ -85,7 +85,7 @@ def sync_detailed(
      Reads a Trello board export (the JSON from Trello's "Print, export and share" menu) and writes ONE
     new board: open lists become columns; cards keep their description, due date, labels, checklist
     items and comments; archived cards come in archived; closed lists and attachments are skipped and
-    counted. ANS-120.
+    counted..
 
     ⛔ Same permission, plan gate and board allowance as creating a board by hand (`agency.board.manage`,
     `max_boards`): an import is a board create and never the way round the cap. A file that is not a
@@ -124,7 +124,7 @@ def sync(
      Reads a Trello board export (the JSON from Trello's "Print, export and share" menu) and writes ONE
     new board: open lists become columns; cards keep their description, due date, labels, checklist
     items and comments; archived cards come in archived; closed lists and attachments are skipped and
-    counted. ANS-120.
+    counted..
 
     ⛔ Same permission, plan gate and board allowance as creating a board by hand (`agency.board.manage`,
     `max_boards`): an import is a board create and never the way round the cap. A file that is not a
@@ -158,7 +158,7 @@ async def asyncio_detailed(
      Reads a Trello board export (the JSON from Trello's "Print, export and share" menu) and writes ONE
     new board: open lists become columns; cards keep their description, due date, labels, checklist
     items and comments; archived cards come in archived; closed lists and attachments are skipped and
-    counted. ANS-120.
+    counted..
 
     ⛔ Same permission, plan gate and board allowance as creating a board by hand (`agency.board.manage`,
     `max_boards`): an import is a board create and never the way round the cap. A file that is not a
@@ -195,7 +195,7 @@ async def asyncio(
      Reads a Trello board export (the JSON from Trello's "Print, export and share" menu) and writes ONE
     new board: open lists become columns; cards keep their description, due date, labels, checklist
     items and comments; archived cards come in archived; closed lists and attachments are skipped and
-    counted. ANS-120.
+    counted..
 
     ⛔ Same permission, plan gate and board allowance as creating a board by hand (`agency.board.manage`,
     `max_boards`): an import is a board create and never the way round the cap. A file that is not a

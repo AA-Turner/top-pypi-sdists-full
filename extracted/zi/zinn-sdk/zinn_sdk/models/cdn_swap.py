@@ -26,7 +26,7 @@ class CdnSwap:
     Attributes:
         id (UUID):
         site_id (UUID):
-        status (CdnSwapStatus): `moved_back` (P6e-031): the customer moved the site back to its old CDN during the drain
+        status (CdnSwapStatus): `moved_back`: the customer moved the site back to its old CDN during the drain
             (`moveBackSiteCdnSwap`). ⭐ `awaiting_delegation` is the state to render carefully: the move is complete on our
             side, **both edges are serving the site**, and it is waiting on your registrar. ⛔ `rolled_back` and `failed` are
             different: the first means the site is back where it started and nobody need do anything; the second means a
@@ -78,18 +78,16 @@ class CdnSwap:
         gap_probe (CdnSwapGapProbe): What the outside probe measured during a CDN move: public GETs of http and https,
             apex and www, every few seconds from the start of the move to past its cut-over. Only names that served when the
             move started are watched.
-        move_back_available (bool): P6e-031: "Move back" is offered (`moveBackSiteCdnSwap`). True only after the
-            delegation moved (before that, `cancellable` is the button) and while the old zone still exists; false once it
-            has been removed.
+        move_back_available (bool): "Move back" is offered (`moveBackSiteCdnSwap`). True only after the delegation moved
+            (before that, `cancellable` is the button) and while the old zone still exists; false once it has been removed.
         from_nameservers (list[str]): The nameservers the domain used BEFORE the move (the old zone's pair), captured
             when the move opened. A move back points the domain at these again.
         moved_back_at (datetime.datetime | None): When the customer moved the site back; `null` unless it was moved
             back.
-        settings_plan (CdnSettingsCarryPlan | None): P6e-033. This move's settings plan; `null` when a network is
-            unknown.
-        settings_carry (CdnSettingsCarryReport): P6e-033. What the move's settings carry did, per setting: the source
-            zone's values were read before anything moved (`source_read`), then written onto `target` (`destination` after
-            the move, `source` after a move back). `applied` took, `cannot_move` the new network cannot hold (the setting or
+        settings_plan (CdnSettingsCarryPlan | None): This move's settings plan; `null` when a network is unknown.
+        settings_carry (CdnSettingsCarryReport): What the move's settings carry did, per setting: the source zone's
+            values were read before anything moved (`source_read`), then written onto `target` (`destination` after the
+            move, `source` after a move back). `applied` took, `cannot_move` the new network cannot hold (the setting or
             that value), `failed` the network refused; `skipped` names why nothing was written (`nothing_read`,
             `shared_zone`, `no_account`). Empty before the move reads the source.
     """

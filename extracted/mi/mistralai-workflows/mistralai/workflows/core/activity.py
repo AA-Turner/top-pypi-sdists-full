@@ -257,19 +257,21 @@ def _decorate_activity(
     @wraps(func)
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
         """This wrapper is used to execute an activity from a Workflow."""
+        # Each config read resolves the running workflow's config, so read it once per call.
+        worker_config = config.worker
         effective_max_attempts = (
             retry_policy_max_attempts
             if retry_policy_max_attempts is not None
-            else config.worker.retry_policy_max_attempts
+            else worker_config.retry_policy_max_attempts
         )
         effective_backoff = (
             retry_policy_backoff_coefficient
             if retry_policy_backoff_coefficient is not None
-            else config.worker.retry_policy_backoff_coefficient
+            else worker_config.retry_policy_backoff_coefficient
         )
         effective_local_backoff = (
-            config.worker.local_retry_backoff_coefficient
-            if config.worker.local_retry_backoff_coefficient is not None
+            worker_config.local_retry_backoff_coefficient
+            if worker_config.local_retry_backoff_coefficient is not None
             else effective_backoff
         )
         rate_limit_config = get_rate_limit(func)

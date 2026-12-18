@@ -9,15 +9,20 @@ import logging
 import shlex
 import signal
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, TextIO
 
+from bitfab.function_signature import (
+    describe_registered_function,
+    register_functions,
+)
 from bitfab.replay import (
     _REPLAY_PERSISTENCE_TIMEOUT_SECONDS,
     CODE_CHANGE_CHOICES,
     JUDGE_ASSERTIONS_DEPRECATION,
+    SKIPPED_SCENARIO_WARNING,
     ReplayConcurrency,
     ReplayError,
     ReplayExperimentStart,
@@ -256,19 +261,19 @@ def _describe_selection(options: Mapping[str, Any]) -> str:
 def _describe_selected_traces(options: Mapping[str, Any]) -> str:
     scenario_ids = options.get("scenario_ids")
     if scenario_ids:
-        return f"{len(scenario_ids)} scenarios"
+        return _count_of(len(scenario_ids), "scenario")
     trace_ids = options.get("trace_ids")
     dataset_ids = options.get("dataset_ids")
     if trace_ids and dataset_ids:
         datasets = (
             "the dataset" if len(dataset_ids) == 1 else f"{len(dataset_ids)} datasets"
         )
-        return f"{len(trace_ids)} traces of {datasets}"
+        return f"{_count_of(len(trace_ids), 'trace')} of {datasets}"
     if trace_ids:
-        return f"{len(trace_ids)} traces"
+        return _count_of(len(trace_ids), "trace")
     limit = options.get("limit")
     if limit is not None:
-        return f"{limit} traces"
+        return _count_of(limit, "trace")
     dataset_count = len(options.get("dataset_ids") or [None])
     return (
         f"{dataset_count} datasets' traces" if dataset_count > 1 else "dataset traces"
@@ -290,6 +295,29 @@ class _RemovedDbBranchFlag(argparse.Action):
         )
 
 
+def _pipeline_help(registry: ReplayRegistry | None) -> str:
+    if registry is None:
+        return "The registry entry to run."
+    return f"The registry entry to run, one of: {', '.join(registry.names)}"
+
+
+def _require_registry_entry(
+    registry: ReplayRegistry, pipeline: str, stderr: TextIO
+) -> None:
+    if pipeline in registry.names:
+        return
+    print(
+        f"No registry entry named '{pipeline}'. The registry has: "
+        f"{', '.join(registry.names)}",
+        file=stderr,
+    )
+    raise SystemExit(2)
+
+
+def _count_of(count: int, noun: str) -> str:
+    return f"{count} {noun if count == 1 else noun + 's'}"
+
+
 def _parser(registry: ReplayRegistry | None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Replay production traces",
@@ -300,7 +328,8 @@ def _parser(registry: ReplayRegistry | None) -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "pipeline", choices=registry.names if registry is not None else None
+        "pipeline",
+        help=_pipeline_help(registry),
     )
     parser.add_argument(
         "--limit",
@@ -435,10 +464,12 @@ def _parser(registry: ReplayRegistry | None) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--baseline-experiment-id",
-        metavar="UUID",
+        metavar="UUID|original-traces",
         help=(
-            "Compare this run against that earlier experiment instead of the "
-            "original traces."
+            "Compare this run against that earlier experiment. Defaults to the "
+            "last matching experiment on the trace function's baseline branch, "
+            "then to the original traces. Pass original-traces to always "
+            "compare against the original traces."
         ),
     )
     parser.add_argument("--grader-ids", type=_comma_separated)
@@ -624,7 +655,7 @@ def _resume_command(args: argparse.Namespace, experiment_id: str) -> str:
         carried += ["--param", param]
     return " ".join(
         [
-            "Resume with: bitfab-replay --registry",
+            "Resume with: bitfab-run-scenarios --registry",
             registry_path,
             shlex.quote(args.pipeline),
             *(shlex.quote(arg) for arg in carried),
@@ -704,27 +735,42 @@ def _parse_seed_scenarios(raw: str, path: str) -> list[dict[str, Any]]:
             if line.strip()
         ]
 
-    scenarios: list[dict[str, Any]] = []
-    for where, value in entries:
-        if not isinstance(value, dict) or not isinstance(value.get("input"), list):
-            raise ValueError(
-                f'{where} of {path!r} must be an object with an "input" array. '
-                "Wrap a single argument as [arg]."
-            )
-        for required in ("name", "description"):
-            text = value.get(required)
-            if not isinstance(text, str) or not text.strip():
-                raise ValueError(
-                    f'{where} of {path!r} is missing a "{required}". Every scenario '
-                    "needs a name and a description."
-                )
-        if "expected" in value:
-            raise ValueError(
-                f'{where} of {path!r} carries "expected", which a scenario does '
-                "not record: nothing runs until it is replayed. Remove the field."
-            )
-        scenarios.append(value)
-    return scenarios
+    return [_seed_scenario_entry(where, value, path) for where, value in entries]
+
+
+def _seed_scenario_entry(where: str, value: Any, path: str) -> dict[str, Any]:
+    if isinstance(value, str):
+        value = {"description": value}
+    if not isinstance(value, dict):
+        raise ValueError(
+            f"{where} of {path!r} must be an object, or a string holding only "
+            "the scenario's description."
+        )
+    description = value.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError(
+            f'{where} of {path!r} is missing a "description". Every scenario '
+            "needs a description."
+        )
+    name = value.get("name")
+    if name is not None and (not isinstance(name, str) or not name.strip()):
+        raise ValueError(
+            f'{where} of {path!r} has a blank "name". Remove it, or give the '
+            "scenario a title."
+        )
+    if "input" in value and not isinstance(value["input"], list):
+        raise ValueError(
+            f'{where} of {path!r} has an "input" that is not an array. '
+            "Wrap a single argument as [arg]."
+        )
+    if "kwargs" in value and not isinstance(value["kwargs"], dict):
+        raise ValueError(f'{where} of {path!r} has "kwargs" that is not an object.')
+    if "expected" in value:
+        raise ValueError(
+            f'{where} of {path!r} carries "expected", which a scenario does '
+            "not record: nothing runs until it is replayed. Remove the field."
+        )
+    return value
 
 
 def _resolve_registry_options(
@@ -786,16 +832,18 @@ def seed_scenarios_from_registry(
 
     Each case's ``input`` and ``kwargs`` are recorded as a call to the
     registered function would record them, under the trace function key
-    replay selects by, with the case's ``name``, ``description``, and
-    optional ``sandboxes``, ``trigger``, ``data``, and ``categoryIds``.
+    replay selects by, with the case's ``description`` and optional
+    ``name``, ``sandboxes``, ``trigger``, ``data``, and ``categoryIds``. A
+    case with neither ``input`` nor ``kwargs`` is saved with no input yet.
+    Earlier versions of the SDK read that as a call with no arguments,
+    which is now written ``"input": []``.
     """
     registration = registry.get(pipeline)
     scenario_ids = [
         registration.client.seed_scenario(
             registration.trace_function_key,
-            args=list(scenario.get("input", [])),
-            kwargs=dict(scenario.get("kwargs") or {}),
-            name=scenario["name"],
+            **_seed_scenario_call(scenario),
+            name=scenario.get("name"),
             description=scenario["description"],
             sandboxes=scenario.get("sandboxes"),
             trigger=scenario.get("trigger"),
@@ -808,6 +856,15 @@ def seed_scenarios_from_registry(
         "pipeline": pipeline,
         "traceFunctionKey": registration.trace_function_key,
         "scenarioIds": scenario_ids,
+    }
+
+
+def _seed_scenario_call(scenario: Mapping[str, Any]) -> dict[str, Any]:
+    if "input" not in scenario and "kwargs" not in scenario:
+        return {"args": None, "kwargs": None}
+    return {
+        "args": list(scenario.get("input") or []),
+        "kwargs": dict(scenario.get("kwargs") or {}),
     }
 
 
@@ -836,23 +893,48 @@ def reseed_from_registry(
     }
 
 
+_MAX_TRACES_PER_SCENARIO_REQUEST = 100
+
+
+def _seed_scenarios_from_traces(
+    registry: ReplayRegistry,
+    pipeline: str,
+    trace_ids: Sequence[str],
+) -> dict[str, Any]:
+    registration = registry.get(pipeline)
+    scenarios: list[dict[str, Any]] = []
+    for start in range(0, len(trace_ids), _MAX_TRACES_PER_SCENARIO_REQUEST):
+        response = registration.client.http_client.seed_scenarios_from_traces(
+            registration.trace_function_key,
+            list(trace_ids[start : start + _MAX_TRACES_PER_SCENARIO_REQUEST]),
+        )
+        scenarios.extend(response["scenarios"])
+    return {
+        "pipeline": pipeline,
+        "traceFunctionKey": registration.trace_function_key,
+        "scenarios": scenarios,
+    }
+
+
 def _seed_parser(registry: ReplayRegistry) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bitfab-seed",
-        description="Seed cases, or re-seed traces, through a registered pipeline",
+        description=(
+            "Seed cases, or make scenarios from traces, through a registered pipeline"
+        ),
     )
-    parser.add_argument("pipeline", choices=registry.names)
+    parser.add_argument("pipeline", help=_pipeline_help(registry))
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--from-trace",
         dest="from_trace",
         type=_comma_separated,
         help=(
-            "Re-seed these traces: run the registered function once on each "
-            "trace's recorded inputs and record the result under the same trace "
-            "id, keeping the previous run as history under a new id. Nothing is "
-            "mocked and no experiment is created; verdicts, assertions, and "
-            "dataset membership stay on the trace."
+            "Make a scenario from each of these traces, which replays with the "
+            "trace's recorded inputs. A trace that already has a scenario keeps "
+            "it. Nothing runs and no trace is recorded: run the scenarios with "
+            "bitfab-run-scenarios --scenario-ids. A trace another function "
+            "recorded, or one that is the outcome of a replay, is refused."
         ),
     )
     source.add_argument(
@@ -869,11 +951,15 @@ def _seed_parser(registry: ReplayRegistry) -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "With --cases, save each case as a scenario instead of running it. "
-            'Each case is an object with an "input" array, a "name", and a '
-            '"description", plus optional "kwargs", "sandboxes" (each '
-            'sandbox\'s starting state, by sandbox name), "trigger", "data", '
-            'and "categoryIds". Nothing runs and no trace is recorded; replay '
-            "them with --scenario-ids."
+            'Each case is an object with a "description", plus optional '
+            '"name", "input" array, "kwargs", "sandboxes" (each sandbox\'s '
+            'starting state, by sandbox name), "trigger", "data", and '
+            '"categoryIds". A case can also be a plain string, which is its '
+            'description. A case with no "input" and no "kwargs" is saved '
+            "with no input yet, and replay leaves it out until one is "
+            "written. The function's parameters are sent to Bitfab first, so "
+            "inputs can be written for it. Nothing runs and no trace is "
+            "recorded; replay them with --scenario-ids."
         ),
     )
     return parser
@@ -889,22 +975,13 @@ def run_seed_cli(
     """Run the SDK-owned seed command against a project registry."""
     parser = _seed_parser(registry)
     args = parser.parse_args(argv)
+    _require_registry_entry(registry, args.pipeline, stderr)
     if args.scenarios and not args.cases:
         parser.error("--scenarios goes with --cases.")
     if args.from_trace:
-        print(
-            f'[seed] Re-seeding {len(args.from_trace)} trace(s) through "{args.pipeline}"...',
-            file=stderr,
+        return _seed_scenarios_from_traces_cli(
+            registry, args.pipeline, args.from_trace, stdout=stdout, stderr=stderr
         )
-        reseed_result = reseed_from_registry(registry, args.pipeline, args.from_trace)
-        for entry in reseed_result["reseeded"]:
-            print(
-                f"[seed] {entry['traceId']} now holds the fresh run; the previous "
-                f"run is kept as {entry['previousRunTraceId']}",
-                file=stderr,
-            )
-        print(json.dumps(reseed_result, indent=2), file=stdout)
-        return reseed_result
     if args.scenarios:
         return _seed_scenarios_cli(registry, args, stdout=stdout, stderr=stderr)
     cases = _parse_seed_cases(Path(args.cases).read_text(encoding="utf-8"), args.cases)
@@ -924,6 +1001,39 @@ def run_seed_cli(
     return result
 
 
+def _seed_scenarios_from_traces_cli(
+    registry: ReplayRegistry,
+    pipeline: str,
+    trace_ids: Sequence[str],
+    *,
+    stdout: TextIO,
+    stderr: TextIO,
+) -> dict[str, Any]:
+    print(
+        f'[seed] Making scenarios from {len(trace_ids)} trace(s) of "{pipeline}"...',
+        file=stderr,
+    )
+    result = _seed_scenarios_from_traces(registry, pipeline, trace_ids)
+    for entry in result["scenarios"]:
+        print(
+            f"[seed] Created scenario {entry['scenarioId']} from trace {entry['traceId']}"
+            if entry["created"]
+            else f"[seed] Trace {entry['traceId']} already has scenario {entry['scenarioId']}",
+            file=stderr,
+        )
+    scenario_ids = list(
+        dict.fromkeys(entry["scenarioId"] for entry in result["scenarios"])
+    )
+    print(
+        "[seed] Nothing ran and no trace was recorded. Each scenario replays with "
+        "its trace's recorded inputs. Run them with --scenario-ids "
+        + ",".join(scenario_ids),
+        file=stderr,
+    )
+    print(json.dumps(result, indent=2), file=stdout)
+    return result
+
+
 def _seed_scenarios_cli(
     registry: ReplayRegistry,
     args: argparse.Namespace,
@@ -934,22 +1044,68 @@ def _seed_scenarios_cli(
     scenarios = _parse_seed_scenarios(
         Path(args.cases).read_text(encoding="utf-8"), args.cases
     )
+    _send_seeded_signature(args.pipeline, registry.get(args.pipeline), stderr)
     print(
-        f'[seed] Saving {len(scenarios)} scenario(s) for "{args.pipeline}"...',
+        f'[seed] Seeding {len(scenarios)} scenario(s) into "{args.pipeline}"...',
         file=stderr,
     )
     result = seed_scenarios_from_registry(registry, args.pipeline, scenarios)
     scenario_ids = result["scenarioIds"]
     for scenario, scenario_id in zip(scenarios, scenario_ids, strict=True):
-        print(f"[seed] Saved scenario {scenario_id}: {scenario['name']}", file=stderr)
-    preview = ",".join(scenario_ids[:3]) + (",..." if len(scenario_ids) > 3 else "")
-    print(
-        f"[seed] Saved {len(scenario_ids)} scenario(s) for "
-        f'"{result["traceFunctionKey"]}". Replay them with --scenario-ids {preview}',
-        file=stderr,
-    )
+        label = scenario.get("name") or scenario["description"]
+        no_inputs = "" if _has_inputs(scenario) else " (no inputs yet)"
+        print(f"[seed] Created scenario {scenario_id}: {label}{no_inputs}", file=stderr)
+    print(_seed_scenarios_next_step(scenarios, scenario_ids), file=stderr)
     print(json.dumps(result, indent=2), file=stdout)
     return result
+
+
+GIVE_SCENARIO_INPUTS = (
+    "To give a scenario its inputs, open it in Bitfab and press Generate inputs, or "
+    "have a coding agent use save_scenario or generate_scenario"
+)
+
+
+def _has_inputs(scenario: Mapping[str, Any]) -> bool:
+    return "input" in scenario or "kwargs" in scenario
+
+
+def _seed_scenarios_next_step(
+    scenarios: Sequence[Mapping[str, Any]], scenario_ids: Sequence[str]
+) -> str:
+    pairs = list(zip(scenarios, scenario_ids, strict=True))
+    with_inputs = [sid for scenario, sid in pairs if _has_inputs(scenario)]
+    without_inputs = [sid for scenario, sid in pairs if not _has_inputs(scenario)]
+    if not without_inputs:
+        preview = ",".join(scenario_ids[:3]) + (",..." if len(scenario_ids) > 3 else "")
+        return f"[seed] Replay them with --scenario-ids {preview}"
+    if not with_inputs:
+        return (
+            "[seed] None of these scenarios has inputs yet, so a replay would skip "
+            f"them. {GIVE_SCENARIO_INPUTS}. Then run them with --scenario-ids "
+            f"{','.join(scenario_ids)}"
+        )
+    return (
+        "[seed] Replay the scenarios with inputs with --scenario-ids "
+        f"{','.join(with_inputs)}. These have no inputs yet, so a replay would skip "
+        f"them: {','.join(without_inputs)}. {GIVE_SCENARIO_INPUTS}."
+    )
+
+
+def _send_seeded_signature(
+    name: str, registration: ReplayRegistration, stderr: TextIO
+) -> None:
+    [outcome] = register_functions(
+        [(name, registration.trace_function_key, registration.fn, registration.client)]
+    )
+    if outcome["status"] == "not sent":
+        print(
+            f'[seed] Warning: the parameters of "{name}" were not sent to Bitfab '
+            f"({outcome['reason']}). Seeding goes on.",
+            file=stderr,
+        )
+        return
+    print(f"[seed] Parameters: {describe_registered_function(outcome)}", file=stderr)
 
 
 def _load_code_change(path: str | None) -> dict[str, Any] | None:
@@ -998,11 +1154,17 @@ def _render_summary(pipeline: str, result: ReplayResult, stderr: TextIO) -> None
     changed = 0
     errors = 0
     carried_over = 0
+    comparable = 0
     for item in result["items"]:
         if item.get("carried_over"):
             carried_over += 1
-        elif item["error"] is not None:
+            continue
+        if item.get("original_trace_id"):
+            comparable += 1
+        if item["error"] is not None:
             errors += 1
+        elif not item.get("original_trace_id"):
+            continue
         elif item["result"] == item["original_output"]:
             same += 1
         else:
@@ -1013,10 +1175,18 @@ def _render_summary(pipeline: str, result: ReplayResult, stderr: TextIO) -> None
     print(f"  Replayed: {len(result['items']) - carried_over}", file=stderr)
     if carried_over > 0:
         print(f"  Finished before resume: {carried_over}", file=stderr)
-    print(f"  Same:     {same}", file=stderr)
-    print(f"  Changed:  {changed}", file=stderr)
+    if comparable > 0:
+        print(f"  Same:     {same}", file=stderr)
+        print(f"  Changed:  {changed}", file=stderr)
     if errors > 0:
         print(f"  Errors:   {errors}", file=stderr)
+    skipped = len(result.get("skipped_scenarios") or [])
+    if skipped > 0:
+        print(
+            f"  Skipped:  {_count_of(skipped, 'scenario')} "
+            "(each reason is printed above)",
+            file=stderr,
+        )
     print(f"\n  {result['experiment_url']}", file=stderr)
 
 
@@ -1129,6 +1299,20 @@ class _DeliveryProblems(logging.Handler):
             + "\n"
             for message, count in counts
         )
+
+
+def _not_a_skipped_scenario_warning(record: logging.LogRecord) -> bool:
+    return not str(record.msg).startswith(SKIPPED_SCENARIO_WARNING)
+
+
+@contextlib.contextmanager
+def _skipped_scenario_warnings_left_to_the_command() -> Iterator[None]:
+    replay_logger = logging.getLogger("bitfab.replay")
+    replay_logger.addFilter(_not_a_skipped_scenario_warning)
+    try:
+        yield
+    finally:
+        replay_logger.removeFilter(_not_a_skipped_scenario_warning)
 
 
 def _report_experiment_start(
@@ -1378,7 +1562,9 @@ def check_replay_arguments(argv: list[str]) -> None:
 def registration_for_args(
     registry: ReplayRegistry, argv: list[str]
 ) -> ReplayRegistration:
-    return registry.get(_parser(registry).parse_args(argv).pipeline)
+    pipeline = _parser(registry).parse_args(argv).pipeline
+    _require_registry_entry(registry, pipeline, sys.stderr)
+    return registry.get(pipeline)
 
 
 def run_replay_cli(
@@ -1390,12 +1576,14 @@ def run_replay_cli(
 ) -> ReplayResult | dict[str, Any]:
     """Run the SDK-owned replay command against a project registry.
 
-    The installed ``bitfab-replay`` executable calls this after loading the
-    registry passed through ``--registry``. SDK upgrades own common flags,
-    lifecycle progress, result serialization, and summary output.
+    The installed ``bitfab-run-scenarios`` executable (also installed as
+    ``bitfab-replay``) calls this after loading the registry passed through
+    ``--registry``. SDK upgrades own common flags, lifecycle progress, result
+    serialization, and summary output.
     """
     parser = _parser(registry)
     args = parser.parse_args(argv)
+    _require_registry_entry(registry, args.pipeline, stderr)
     if args.seed is not None:
         return run_seed_cli(registry, argv, stdout=stdout, stderr=stderr)
     _require_code_change(args)
@@ -1601,7 +1789,7 @@ def run_replay_cli(
         if context is None:
             raise ValueError(
                 "concurrency primitive 'process' re-execs this command per "
-                "work item, so it only runs under the installed bitfab-replay "
+                "work item, so it only runs under the installed bitfab-run-scenarios "
                 "entrypoint."
             )
         options["process_launcher"] = build_process_launcher(
@@ -1636,7 +1824,10 @@ def run_replay_cli(
         stderr, args, interrupted_experiment_ids
     )
     try:
-        with cli_flags(_cli_invocation_flags(parser, args)):
+        with (
+            cli_flags(_cli_invocation_flags(parser, args)),
+            _skipped_scenario_warnings_left_to_the_command(),
+        ):
             result = registration.client.replay(
                 registration.trace_function_key, registration.fn, **options
             )
@@ -1662,6 +1853,15 @@ def run_replay_cli(
             )
         raise
 
+    skipped_scenarios = result.get("skipped_scenarios") or []
+    for skipped in skipped_scenarios:
+        print(f"Bitfab: {skipped['message']}", file=stderr)
+    if not result["items"] and skipped_scenarios:
+        print(serialize_replay_result(result), file=stdout)
+        raise ValueError(
+            f"All {len(skipped_scenarios)} selected scenario(s) were skipped, so "
+            "nothing was replayed. The reason for each is above."
+        )
     if args.dry_run:
         _render_dry_run(args.pipeline, result, stderr)
     else:

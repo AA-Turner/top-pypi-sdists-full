@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | PreviewAdsPageFixResponse200]:
-    """The page as it is and as it will be after the fix (za-210).
+    """The page as it is and as it will be after the fix.
 
      Gated on `ads.view`. `before` and `after` are the whole page HTML with a `<base>` for its own
     assets; the dashboard shows them in a sandboxed iframe (nothing on the page runs). 422
@@ -120,7 +120,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | PreviewAdsPageFixResponse200 | None:
-    """The page as it is and as it will be after the fix (za-210).
+    """The page as it is and as it will be after the fix.
 
      Gated on `ads.view`. `before` and `after` are the whole page HTML with a `<base>` for its own
     assets; the dashboard shows them in a sandboxed iframe (nothing on the page runs). 422
@@ -151,7 +151,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | PreviewAdsPageFixResponse200]:
-    """The page as it is and as it will be after the fix (za-210).
+    """The page as it is and as it will be after the fix.
 
      Gated on `ads.view`. `before` and `after` are the whole page HTML with a `<base>` for its own
     assets; the dashboard shows them in a sandboxed iframe (nothing on the page runs). 422
@@ -185,7 +185,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | PreviewAdsPageFixResponse200 | None:
-    """The page as it is and as it will be after the fix (za-210).
+    """The page as it is and as it will be after the fix.
 
      Gated on `ads.view`. `before` and `after` are the whole page HTML with a `<base>` for its own
     assets; the dashboard shows them in a sandboxed iframe (nothing on the page runs). 422

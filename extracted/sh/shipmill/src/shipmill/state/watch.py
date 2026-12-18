@@ -70,17 +70,6 @@ Each of the --releases newest version tags (default 3):
   PUBLISHED       PyPI lists it; NO_REGISTRY when the package isn't on PyPI at all
   The watch posts no notice on a fixed issue and reports none missing (D-69, #921)
 
-The requester's answer (spec 021), for each closed issue that a published pre-release tag
-among those fixed (github-pr-triage's shipped.py --json) and that holds a pre-release notice
-shipmill posted before D-69 (its newest comment with the `<!-- shipmill:available:
-pre-release <tag> -->` marker, the notice); the requester is the issue's author, compared by
-login exactly, and an issue a bot or a deleted account opened has none. Reported, never an
-action by itself: no label, hold, or reopen follows from it (D-16):
-  REQUESTER_REPORT  the requester commented after the notice (a shipmill notice is no
-                  comment of theirs), or reacted 👎 to it: the issue, the tag, and the
-                  comment's or the notice's link, for triage to read as a possible regression
-  The notice's reactions are read (one more gh call) only when it has a 👎 at all
-
 Hold and postmortems (a repo with a shipmill config):
   HOLD            an open shipmill-hold issue, with who opened it and when (reported, never
                   an action by itself: a person stopped the factory on purpose)
@@ -107,7 +96,9 @@ standard. Each row is an action for the maintainer, never an agent's, and in no 
                   fix "set the due date of #N's milestone"
 
 Config upgrades (a repo with a shipmill config; spec 014's shipmill-upgrade issues, each
-with the `<!-- shipmill-upgrade: <id> <version> -->` marker on its first line):
+opened by its upgrade pair, spec 160; one of shipmill's with no pair, such as one in the legacy
+spelling, is unread: an upgrade issue all the same, so never in ISSUES, with no row, since
+nothing says which upgrade it proposes):
   UPGRADE_PENDING an open upgrade issue an agent session takes up now, as #N with the
                   upgrade's id and what the session does: ask the maintainer (the
                   [autonomy] upgrade default, propose, and act under an open shipmill-hold),
@@ -118,7 +109,7 @@ with the `<!-- shipmill-upgrade: <id> <version> -->` marker on its first line):
                   closing it. One labelled needs-decision whose question has no trusted reply
                   is in NEEDS_DECISION instead. Upgrade issues are never in ISSUES or
                   ISSUES_OPEN. With --trusted-only, one the release workflow opened as the
-                  Bot github-actions[bot], with both the label and the marker, reads as above
+                  Bot github-actions[bot], with both the label and the pair, reads as above
                   (D-30); one triage_state.py reads as UNTRUSTED (opened by neither an OWNER,
                   MEMBER, or COLLABORATOR, the --bot-login, nor so by the release workflow)
                   stays in UNTRUSTED and nothing else (D-16)
@@ -162,7 +153,9 @@ deployments and issues shipmill operate writes):
                   hasn't made its deployment yet, so a hand-started deploy can read as due
                   for those few minutes
   INCIDENT_OPEN   an open issue labelled [operate] incident_label (default "incident"),
-                  with its age and the pull requests linked to close it
+                  with its age and the pull requests linked to close it; one whose body
+                  opens with no `incident` pair is noted that shipmill operate doesn't read
+                  it, as one it opened before spec 160 (close it once resolved, D-199)
   DEPLOYMENTS_FORBIDDEN  a deployments or deployment-statuses read failed on GitHub's
                   "Resource not accessible by integration (HTTP 403)": the token's GitHub App
                   has no deployments: read (#973). One row per repo, subject the repo, naming
@@ -207,8 +200,8 @@ Intake (github-issue-triage's triage_state.py):
                   UPSTREAM #N, or UPSTREAM_UNOWNED #N when nobody linked or took it
                   (#1487): never in ISSUES, NEEDS_DECISION, or an agent row. With
                   [agents], an open direction issue (spec 034: labelled shipmill-direction,
-                  <!-- shipmill-direction --> as its body's first line, opened by an OWNER,
-                  MEMBER, or COLLABORATOR or the --bot-login, which triage_state.py marks
+                  written by shipmill with its direction pair or, a legacy one, none, opened
+                  by an OWNER, MEMBER, or COLLABORATOR or the --bot-login, which triage_state.py marks
                   "direction": true on its line) is in neither ISSUES nor ISSUES_OPEN
   PRS_OPEN        open non-draft pull requests (reported, never an action by itself),
                   less the ones NEEDS_DECISION, UNTRUSTED, and PRS_PARKED list, as #N each:
@@ -237,10 +230,11 @@ Intake (github-issue-triage's triage_state.py):
                   no assignee stays in PRS_OPEN, for a session to assign. Under [autonomy]
                   land = "propose", the ones labelled shipmill-ready wait on a person's merge
                   and follow as TO_MERGE #N, after a "; " when both parts are there:
-                  WITH_PERSON #4 (@a); TO_MERGE #12 (spec 061). One whose body's Depends on
-                  lines name an item still open, or one whose state can't be read, follows
-                  as WAITS_ON #N (owner/repo#M ...), never in PRS_OPEN or the land window's
-                  queue (spec 041, #1645); --tier 3 prints this row too
+                  WITH_PERSON #4 (@a); TO_MERGE #12 (spec 061). One that depends on an item
+                  still open (its reading's depends= or a waits-on pair, S-160-23), or one
+                  whose state can't be read, follows as WAITS_ON #N (owner/repo#M ...), never
+                  in PRS_OPEN or the land window's queue (spec 041, #1645); --tier 3 prints
+                  this row too
   AGENT_DRAFT     open draft pull requests the --bot-login authored (D-67, #914) with nothing
                   open on them: no needs-decision question waiting on a reply and no hold
                   comment naming an item still open. An agent's row: a session marks each
@@ -269,7 +263,7 @@ Intake (github-issue-triage's triage_state.py):
                   `intake_state.py --json`, run once per repo in the checkout with the
                   --bot-login, and with --plans (with --tool when given, [agents] wip as
                   --wip, and the --role flags) only when the checkout has docs/product.md:
-                  PLAN_DUE with its goals (G-n), PLAN_MALFORMED,
+                  PLAN_DUE with its goals (G-n),
                   PLAN_ANSWERED, PLAN_ACCEPTED, PLAN_DONE (a finished plan whose
                   outcome is due, spec 097), and PLAN_HOLD_MET (a held plan whose
                   condition was met, its re-check due, spec 098; a PLAN_HELD plan is in
@@ -800,8 +794,8 @@ from types import ModuleType
 from typing import Any
 from xml.parsers.expat import ExpatError
 
+from shipmill import config_marks, model, release_marks, script_commands, thread_output
 from shipmill import gh_call as gh_call_bridge
-from shipmill import model, script_commands, thread_output
 from shipmill.bundle import skills_dir
 from shipmill.scripts import precheck
 from shipmill.state import triage
@@ -825,15 +819,12 @@ def package_command(module: str) -> tuple[str, ...]:
     return (sys.executable, "-P", "-c", boot, str(Path(__file__).resolve().parents[2]))
 
 
-# shipmill.scripts.shipped (moved by S-148-9), run in a child that imports the package
-SHIPPED_COMMAND = package_command("shipmill.scripts.shipped")
 DIRECTION = Path("docs/product.md")  # the product's direction (spec 024), whose goals a plan serves
 # intake_state.py's plan states (spec 028): the ones that make it exit 1, in its order, and the rest
 # PLAN_DONE: spec 097; PLAN_HOLD_MET (a held plan's re-check) and PLAN_HELD, no action: spec 098
 # PLAN_REPLACED (spec 106): an older open plan of a goal, its session closes it for the newer one
 PLAN_ACTION = (
     "PLAN_DUE",
-    "PLAN_MALFORMED",
     "PLAN_ANSWERED",
     "PLAN_ACCEPTED",
     "PLAN_DONE",
@@ -1109,12 +1100,9 @@ POSTMORTEM_REASONS = {None, "", "COMPLETED"}  # closed as done; "" or None on is
 ISSUE_LIMIT = 1000  # per label or search; no repo has that many holds, incidents, or proposals
 PROPOSAL_LABEL = "shipmill-proposal"  # shipmill's github.PROPOSAL_LABEL
 PROPOSAL_SEARCH = 'in:title "Ready to"'  # proposals opened before the label; the marker in the body decides
-PROPOSAL = re.compile(r"<!-- shipmill:propose deploy=(?P<env>\S+) -->")  # shipmill's operate.deploy_marker
-PROPOSED_TAG = re.compile(r"<!-- shipmill:tag=(?P<tag>\S+) -->")
-# a notice's first line, as shipped.py wrote it before D-69 (spec 021); none is posted since #921
-AVAILABLE = re.compile(r"^<!-- shipmill:available: (\S+) (\S+) -->\s*$")
-COMMENT_ID = re.compile(r"#issuecomment-(\d+)$")  # an issue comment's URL names its id
 GHOST = "ghost"  # the login GitHub shows for every deleted account
+# spec 160 D3: an open incident whose body opens with no incident pair, as INCIDENT_OPEN notes it
+UNREAD_INCIDENT = "no incident pair: shipmill operate doesn't read it (one opened before spec 160 reads so)"
 ENV_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # shipmill's environments._NAME
 # uv's resolution error for a pinned shipmill its index doesn't list: PyPI doesn't serve the
 # release yet, or uv's cached index (kept up to 10 minutes) predates the upload (#597). Read
@@ -1125,13 +1113,13 @@ NO_VERSION = re.compile(
     r" are unsatisfiable"
 )
 PINNED = re.compile(r"shipmill==(\d+\.\d+\.\d+)")  # the second word of the pinned uvx form, whole
-# a config upgrade's issue (spec 014): triage_state.py's label and first-line marker, one
-# definition for the watch and for the trust filter that lets the release workflow's in (D-30)
+# a config upgrade's issue (spec 014): triage_state.py's label and upgrade pair, one definition
+# for the watch and for the trust filter that lets the release workflow's in (D-30)
 UPGRADE_LABEL: str = TRIAGE.UPGRADE_LABEL
 UPGRADE_LATER_LABEL = "shipmill-upgrade-later"  # shipmill's github.UPGRADE_LATER_LABEL: answered "not now"
 UPGRADE_BRANCH = "shipmill/upgrade-"  # an upgrade pull request's head: this and the upgrade's id
-# shipmill's question for a missing direction (spec 034): triage_state.py's label, marker, and
-# rule (direction_issue), one definition for the watch and for triage
+# shipmill's question for a missing direction (spec 034): triage_state.py's label and rule
+# (direction_issue), one definition for the watch and for triage
 DIRECTION_LABEL: str = TRIAGE.DIRECTION_LABEL
 DIRECTION_BRANCH = "shipmill/direction"  # the head of the pull request adding docs/product.md
 # a refused direction is the maintainer's to repair (D-34): the fix names the check, nothing else
@@ -2017,132 +2005,6 @@ def fetch_tag_runs(repo: str, tag: str) -> list[Run]:
     return sorted(found, key=lambda r: r.created, reverse=True)
 
 
-def fixed_issues(repo: str, repo_dir: Path, prev: str, tag: str, env: dict[str, str] | None = None) -> list[int]:
-    """The closed issues the release fixed, from shipped.py --json, which reads and never
-    posts (D-69); ``env`` is the process environment it runs in"""
-    out = run([*SHIPPED_COMMAND, repo, prev, tag, "--repo-dir", str(repo_dir), "--json"], env=env)
-    found = []
-    for line in out.splitlines():
-        record = json.loads(line)
-        number = record.get("number") if isinstance(record, dict) else None
-        if not isinstance(number, int) or isinstance(number, bool):
-            raise Refused(f"error: shipped.py printed {line!r}, a record without an issue number")
-        found.append(number)
-    return found
-
-
-# -- the requester's answer (spec 021) -----------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Notice:
-    """An issue's newest pre-release notice, and what its requester (the issue's author) did
-    after it: the comments they wrote, and whether anyone reacted 👍 or 👎 to it at all"""
-
-    number: int
-    tag: str
-    url: str  # the notice comment's, ending #issuecomment-<id>
-    requester: str
-    voted: bool  # a 👎 by anyone: only then are its reactions read
-    after: tuple[str, ...]  # the URLs of the requester's comments after the notice, oldest first
-
-
-@dataclass(frozen=True)
-class Reaction:
-    login: str
-    content: str  # the REST API's: +1, -1, laugh, ...
-    created: dt.datetime
-
-
-def pre_release(tag: str) -> bool:
-    """A dev, a, b, or rc release tag, whose notice asks the requester to answer"""
-    key = version_key(tag)
-    return key is not None and (key[3] < 4 or key[5] != 2**62)
-
-
-def pre_release_notice(number: int, view: dict[str, Any]) -> Notice | None:
-    """The issue's newest pre-release notice, from `gh issue view --json author,comments`;
-    None without one, or when the author is a bot or a deleted account: a requester is a
-    person, compared by login exactly (gh names an App author app/<slug>, its comments <slug>)"""
-    author = view.get("author") or {}
-    login = author.get("login")
-    if not isinstance(login, str) or not login or author.get("is_bot") or login == GHOST:
-        return None
-    comments = view["comments"]
-    found = None
-    for at, comment in enumerate(comments):
-        marker = AVAILABLE.match(comment["body"].partition("\n")[0])
-        # anyone can write a marker: one whose tag is no pre-release tag is no notice, so its
-        # text never reaches the row (D-16)
-        if marker is not None and marker.group(1) == "pre-release" and pre_release(marker.group(2)):
-            found = at, marker.group(2)
-    if found is None:
-        return None
-    at, tag = found
-    notice = comments[at]
-    after = tuple(
-        c["url"]
-        for c in comments[at + 1 :]
-        if (c.get("author") or {}).get("login") == login and AVAILABLE.match(c["body"].partition("\n")[0]) is None
-    )
-    groups = {g["content"] for g in notice.get("reactionGroups") or [] if g["users"]["totalCount"] > 0}
-    return Notice(number, tag, notice["url"], login, "THUMBS_DOWN" in groups, after)
-
-
-def requester_rows(notice: Notice, reactions: list[Reaction], now: dt.datetime) -> list[Row]:
-    """REQUESTER_REPORT when the requester commented after the notice or reacted 👎 (S-021-7).
-    Anyone else's reaction or comment is triage's, as before; the row is reported only, and
-    nothing follows from it by itself. A 👍 gives no row: D-69 retired REQUESTER_CONFIRMED"""
-    mine = sorted((r for r in reactions if r.login == notice.requester), key=lambda r: r.created)
-    down = [r for r in mine if r.content == "-1"]
-    subject = f"#{notice.number}"
-    rows = []
-    said = []
-    if notice.after:
-        more = f" (+{len(notice.after) - 1} more)" if len(notice.after) > 1 else ""
-        said.append(f"commented after the notice, {notice.after[0]}{more}")
-    if down:
-        said.append(f"reacted 👎 {ago(now - down[0].created)} ago, {notice.url}")
-    if said:
-        rows.append(Row("REQUESTER_REPORT", subject, f"{notice.tag}: the requester {'; '.join(said)}"))
-    return rows
-
-
-def fetch_view(repo: str, number: int) -> dict[str, Any]:
-    view: dict[str, Any] = json.loads(
-        run(["gh", "issue", "view", str(number), "-R", repo, "--json", "author,comments"])
-    )
-    return view
-
-
-def fetch_reactions(repo: str, url: str) -> list[Reaction]:
-    """The reactions to an issue comment, by its URL, through the REST API"""
-    found = COMMENT_ID.search(url)
-    if found is None:
-        raise Refused(f"error: {url} names no issue comment")
-    jq = '.[] | [(.user.login // ""), .content, .created_at]'
-    cmd = ["gh", "api", "-X", "GET", "--paginate", f"repos/{repo}/issues/comments/{found.group(1)}/reactions"]
-    out = run([*cmd, "--jq", jq])
-    return [Reaction(str(r[0]), str(r[1]), parse_time(str(r[2]))) for r in map(json.loads, out.splitlines())]
-
-
-def answers_rows(
-    repo: str,
-    numbers: list[int],
-    now: dt.datetime,
-    view_of: Callable[[int], dict[str, Any]],
-    reactions_of: Callable[[str], list[Reaction]],
-) -> list[Row]:
-    """The requester rows of the issues a pre-release fixed: each issue read once, and its
-    notice's reactions only when someone reacted 👎 to it"""
-    rows = []
-    for number in numbers:
-        notice = pre_release_notice(number, view_of(number))
-        if notice is not None:
-            rows += requester_rows(notice, reactions_of(notice.url) if notice.voted else [], now)
-    return rows
-
-
 # -- holds and operations ------------------------------------------------------------------
 
 
@@ -2731,20 +2593,20 @@ def proposal_issues(labelled: list[Issue], search: Callable[[], list[Issue]]) ->
 
 
 def proposal_rows(issues: list[Issue], caller: str, held: bool, repo: str) -> list[Row]:
-    """The open proposal issues shipmill operate opens for a deploy that waits on approval;
-    the fix is the detail's approve command, naming the repo. The environment comes from the
-    issue's body, which anyone can write on an issue the title search finds, so a name no
-    environment can have never reaches the fix (D-16)"""
+    """The open proposal issues shipmill operate opens for a deploy that waits on approval,
+    read from the `propose deploy=` and `tag` pairs their bodies open with (spec 160); the fix is
+    the detail's approve command, naming the repo. The environment comes from the issue's body,
+    which anyone can write on an issue the title search finds, so a name no environment can have
+    never reaches the fix (D-16)"""
     rows = []
     for issue in issues:
-        found = PROPOSAL.search(issue.body)
-        if found is None:
+        found = release_marks.proposal(issue.body)
+        if found is None or found.deploy is None:
             continue
-        env = found.group("env")
-        tag = PROPOSED_TAG.search(issue.body)
+        env = found.deploy
         approve = f"gh workflow run {caller} -f approve={env} -f dry-run=false"
         first = f"close the {HOLD_LABEL} issues, then " if held else ""
-        detail = f"#{issue.number} {tag.group('tag') if tag else issue.title}: {first}{approve}"
+        detail = f"#{issue.number} {found.tag.text if found.tag else issue.title}: {first}{approve}"
         if ENV_NAME.fullmatch(env):
             fix = f"{first}gh workflow run {caller} -R {repo} -f approve={env} -f dry-run=false"
         else:
@@ -2820,6 +2682,9 @@ def unpromoted_row(
 
 
 def incident_rows(issues: list[Issue], label: str, now: dt.datetime, repo: str) -> list[Row]:
+    """INCIDENT_OPEN per open issue with the label. One whose body opens with no `incident` pair
+    is noted so (spec 160 D3): shipmill operate doesn't read it, so an incident it opened before
+    spec 160 neither stops a second incident nor a second rollback; close it once resolved"""
     rows = []
     for issue in issues:
         if label not in issue.labels:
@@ -2827,6 +2692,8 @@ def incident_rows(issues: list[Issue], label: str, now: dt.datetime, repo: str) 
         prs = " ".join(f"#{n}" for n in issue.closing_prs)
         linked = f"PR {prs} links it" if prs else "no PR links it"
         detail = f"{issue.title}; open {ago(now - issue.created)}, {linked}"
+        if release_marks.incident(issue.body) is None:
+            detail += f"; {UNREAD_INCIDENT}"
         if issue.closing_prs:
             hotfix = " or ".join(f"{repo}#{n}" for n in issue.closing_prs)
             fix = f"land the hotfix pull request linked to it: {hotfix}"
@@ -3325,41 +3192,22 @@ def operations_rows(
 # -- intake --------------------------------------------------------------------------------
 
 
-Comments = list[tuple[str, str, str]]  # (login, author association, body), oldest first
+# A comment as the decision rules read it (triage.Comment): its author, text, the reading bound to
+# it (spec 160 section 3) and when it was posted, from the same read, so the PRS_OPEN row orders
+# the answered pull requests by their reply's time (S-122-4) with no read of its own
+Comment = triage.Comment
+Comments = list[Comment]  # oldest first
 
 
-class Comment(tuple[str, str, str]):
-    """A comment as the decision rules read it, (login, author association, body), that also
-    carries when it was posted (at) from the same read, so the PRS_OPEN row orders the answered
-    pull requests by their reply's time (S-122-4) with no read of its own; at is None only when
-    the read gave no time"""
-
-    at: dt.datetime | None
-
-    def __new__(cls, login: str, association: str, body: str, at: dt.datetime | None) -> Comment:
-        made = super().__new__(cls, (login, association, body))
-        made.at = at
-        return made
-
-
-def comment_time(value: object) -> dt.datetime | None:
-    """A comment's time as a read gives it: None when the read gave none, else an ISO time"""
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise Refused(f"error: a comment's time must be an ISO time string, got {value!r}")
-    return parse_time(value)
-
-
-def pr_comments(repo: str, number: int, read: Callable[[list[str]], str] = run) -> Comments:
+def pr_comments(repo: str, number: int, bot_login: str | None, read: Callable[[list[str]], str] = run) -> Comments:
     """A pull request's conversation comments, every page, through the REST API (a Bot's
-    login carries "[bot]" there, as --bot-login does), each with its time"""
-    jq = '.[] | [(.user.login // "ghost"), .author_association, (.body // ""), .created_at]'
-    out = read(["gh", "api", "--paginate", f"repos/{repo}/issues/{number}/comments", "--jq", jq])
-    return [
-        Comment(str(c[0]), str(c[1]), str(c[2]), comment_time(c[3] if len(c) > 3 else None))
-        for c in map(json.loads, out.splitlines())
-    ]
+    login carries "[bot]" there, as --bot-login does), each with its time and the reading bound
+    to it (triage.comment_tuples)"""
+    out = read(["gh", "api", "--paginate", f"repos/{repo}/issues/{number}/comments", "--jq", triage.REST_COMMENT])
+    try:
+        return triage.rest_comments(out, bot_login)
+    except ValueError as error:
+        raise Refused(f"error: {repo}#{number}'s comments can't be read: {error}") from None
 
 
 def reply_time(comments: Comments, bot_login: str | None) -> dt.datetime | None:
@@ -3371,7 +3219,7 @@ def reply_time(comments: Comments, bot_login: str | None) -> dt.datetime | None:
         return None
     for comment in comments[asked + 1 :]:
         if TRIAGE.replies(comment, bot_login):
-            return comment.at if isinstance(comment, Comment) else None
+            return comment.at
     return None
 
 
@@ -3385,9 +3233,15 @@ class Upgrades:
 
 
 def upgrade_id(issue: Issue) -> str | None:
-    """The upgrade an issue proposes, from the marker on its body's first line; None without one"""
+    """The upgrade an issue proposes, from the upgrade pair that opens its body; None without one"""
     name: str | None = TRIAGE.upgrade_id(issue.body)
     return name
+
+
+def unread_upgrade(issue: Issue) -> bool:
+    """Spec 160 D3: an upgrade issue of shipmill's with no upgrade pair, such as one in the legacy
+    spelling: it exists, and nothing reads which upgrade it proposes"""
+    return config_marks.unread(issue.body, config_marks.UPGRADE)
 
 
 ANSWERED = "answered; take up the answer"  # an upgrade or direction issue's answer, a reply or a relay
@@ -3430,7 +3284,8 @@ def upgrade_rows(
     (a reply, or with the label off an answer relayed from a session after the question,
     triage_state.py's relayed), ask again when that relay is out of its grammar (D-93, #1302:
     "relay not counted: <reason>; ask again"), open the pull request (act), or ask. The id comes from the
-    marker only; the fix never holds issue text (D-16)"""
+    pair only; the fix never holds issue text (D-16). An unread one (unread_upgrade) is owned and
+    has no row, since nothing says which upgrade it proposes"""
     rows: list[Row] = []
     waiting: list[int] = []
     owned: set[int] = set()
@@ -3438,6 +3293,8 @@ def upgrade_rows(
     for issue in sorted(issues, key=lambda i: i.number):
         name = upgrade_id(issue) if UPGRADE_LABEL in issue.labels else None
         if name is None:
+            if UPGRADE_LABEL in issue.labels and unread_upgrade(issue):  # spec 160 D3
+                owned.add(issue.number)
             continue  # not shipmill's proposal: triage reads it as any issue
         owned.add(issue.number)
         if not upgrade_open(issue, level):
@@ -3684,7 +3541,7 @@ def direction_state(
             lambda: direction_problems(repo_dir, branch, tool, execute),
             lambda: direction_found(repo, read),
             lambda: direction_prs(repo, read),
-            lambda n: pr_comments(repo, n, read),
+            lambda n: pr_comments(repo, n, bot_login, read),
             bot_login,
             lambda n: direction_reopened(repo, n, read),
         )
@@ -3766,12 +3623,23 @@ class Window:
 
     def due(self, now: dt.datetime) -> bool:
         """Open, and the spacing lets the next held merge through at now, on the caller's clock:
-        no held merge, no spacing, or the last held merge plus the spacing at now or earlier"""
-        if not self.open:
-            return False
-        if self.last_held_merge is None or self.spacing_minutes == 0:
-            return True
-        return self.last_held_merge + dt.timedelta(minutes=self.spacing_minutes) <= now
+        `model.queued`, the one window rule (spec 159, S-159-17), holds nothing over the window as
+        the watch sees it at now (at)"""
+        return not model.queued(self.at(now), QUEUE_HELD, now)
+
+    def at(self, now: dt.datetime) -> model.WindowNow:
+        """The window at the caller's clock: next_merge the last held merge plus the spacing, or
+        now when that has passed, the spacing is 0, or no held merge happened, as
+        `land_window.LandWindow.next_merge` gives it; never the printed next_merge, which past the
+        spacing is `shipmill window`'s own later now (#2089)"""
+        spaced = None if self.last_held_merge is None or self.spacing_minutes == 0 else self.last_held_merge
+        merge = now if spaced is None else max(now, spaced + dt.timedelta(minutes=self.spacing_minutes))
+        return model.WindowNow(self.timezone, self.open, self.opens, merge)
+
+
+# what holds a queued pull request in the watch's queue: it carries queued_label, so model.queued
+# reads it held, whichever label the config names
+QUEUE_HELD = ("queued_label",)
 
 
 def parse_window(text: str) -> Window | None:
@@ -4040,7 +3908,7 @@ def intake(
     held: list[tuple[int, str]] = []  # and the ones still held, with what holds each
     queued: list[int] = []  # spec 056: the ones in the land window's queue, out of PRS_OPEN
     to_merge: list[int] = []  # S-061-11: under land = "propose", the ones labelled shipmill-ready
-    waits: list[tuple[int, list[str]]] = []  # spec 041: held by a Depends on line naming an open item
+    waits: list[tuple[int, list[str]]] = []  # S-160-23: held by a dependency on an open item
     answers: dict[int, dt.datetime | None] = {}  # S-122-4: the answered needs-decision ones, by reply time
     linked = depends_holds([p for p in prs if not (trusted_only and p["isCrossRepository"])], repo, hold_states)
     for pr in prs:
@@ -4175,19 +4043,17 @@ def own_draft(pr: dict[str, Any], bot_login: str | None) -> bool:
 def depends_holds(
     prs: Sequence[dict[str, Any]], repo: str, hold_states: HoldStates | None = None
 ) -> dict[int, list[str]]:
-    """Spec 041: each pull request whose body's Depends on lines (triage_state.py's
-    dependency_refs, a plain #N of the repo itself) name an item still open, with those items
-    as owner/repo#N, sorted; the states read once for every pull request, only when one names
-    an item. One whose state can't be read holds, so a failed read never hands it to land"""
-    owner, _, name = repo.partition("/")
+    """S-160-23: each pull request that depends on an item still open (its `depends`, listed_prs':
+    its reading's depends= and its waits-on pairs), with those items as owner/repo#N, sorted; the
+    states read once for every pull request, only when one names an item. One whose state can't
+    be read holds, so a failed read never hands it to land"""
     named: dict[int, set[Ref]] = {}
     for pr in prs:
-        number = int(pr["number"])
-        spelled = TRIAGE.dependency_refs({"body": pr.get("body") or ""}, (owner, name))
-        folded = {TRIAGE.fold(r): r for r in spelled}  # one spelling per item, case ignored
-        refs = {r for f, r in folded.items() if f != TRIAGE.fold((owner, name, number))}
-        if refs:
-            named[number] = refs
+        folded: dict[Ref, Ref] = {}
+        for ref in (TRIAGE.ref_of(model.ItemRef.parse(r)) for r in pr["depends"]):
+            folded.setdefault(TRIAGE.fold(ref), ref)  # one spelling per item, the first, case ignored
+        if folded:
+            named[int(pr["number"])] = set(folded.values())
     if not named:
         return {}
     wanted = set().union(*named.values())
@@ -4213,13 +4079,13 @@ def open_hold(
     comments: Comments, repo: str, number: int, hold_states: HoldStates | None = None, *, bot_login: str | None
 ) -> str | None:
     """The first item a hold comment on an agent's draft (#number) names that is still open,
-    as owner/repo#N, triage_state.py's hold_refs rule ("waits on #12", "blocked by o/r#5",
-    never the draft itself), its states read only when one is named; None when every one is
-    closed or merged, or none is named. Only a comment by an OWNER, MEMBER, or COLLABORATOR or
-    the bot_login holds (D-16, #2534): an outsider's hold sentence never keeps a draft from
-    resuming. One whose state can't be read holds, so a failed read never resumes a draft"""
+    as owner/repo#N, triage_state.py's hold_refs rule (a waits-on pair without turn, S-160-23;
+    never prose, and never the draft itself), its states read only when one is named; None when
+    every one is closed or merged, or none is named. Only a comment by an OWNER, MEMBER, or
+    COLLABORATOR or the bot_login holds (D-16, #2534): an outsider's comment never keeps a draft
+    from resuming. One whose state can't be read holds, so a failed read never resumes a draft"""
     owner, _, name = repo.partition("/")
-    nodes = [{"body": body} for author, association, body in comments if TRIAGE.trusted(author, association, bot_login)]
+    nodes = [{"body": c.body} for c in comments if TRIAGE.trusted(c.login, c.association, bot_login)]
     refs = set(TRIAGE.hold_refs({"number": number, "comments": {"nodes": nodes}}, (owner, name)))
     if not refs:
         return None
@@ -4426,11 +4292,11 @@ def intake_reads(
     closed one, save a fork's with trusted_only: one batched read, not one read each (#842).
     queue_of reads the land window's queue from the open pull requests (spec 056, land_queue),
     with its PYPI_WAIT row"""
-    prs = json.loads(read(["gh", "pr", "list", "-R", repo, "--json", PR_FIELDS, "-L", "100"]))
+    prs = listed_prs(repo, bot_login, trusted_only, read)
     closed = decided_prs(repo, now, read)
     wanted = [pr for pr in prs if asked(pr) or own_draft(pr, bot_login)] + list(closed)
     numbers = [int(pr["number"]) for pr in wanted if not (trusted_only and pr["isCrossRepository"])]
-    comments = batched_comments(repo, numbers, read)
+    comments = batched_comments(repo, numbers, bot_login, read)
     queue, waits = (None, []) if queue_of is None else queue_of(prs)
     return IntakeReads(prs, closed, comments, queue, waits)
 
@@ -4808,7 +4674,7 @@ def replaced_by(line: str, row: dict[str, Any]) -> int:
 
 def plans_rows(text: str, repo: str, bot_login: str | None = None, trusted_only: bool = False) -> Plans:
     """PLANS from intake_state.py --plans --json's lines: each plan state that needs a session
-    (PLAN_DUE, PLAN_MALFORMED, PLAN_ANSWERED, PLAN_ACCEPTED, PLAN_DONE, PLAN_HOLD_MET,
+    (PLAN_DUE, PLAN_ANSWERED, PLAN_ACCEPTED, PLAN_DONE, PLAN_HOLD_MET,
     PLAN_REPLACED) with its goals (G-n) and plan issues (#N), then spec 106's (S-106-26):
     GOAL_OVERDUE with its goals, GOAL_PROPOSAL_DUE and NEEDS_GOAL with their opportunities, and
     PROJECT_START_DUE, PROJECT_IDLE, and PROJECT_STOP_DUE with their heads. With trusted_only,
@@ -5361,7 +5227,7 @@ NAMED_REF = re.compile(r"(?<![\w.-])[\w.-]+/[\w.-]+#[1-9]\d*\b")  # the item a c
 
 def chain_starts(repo: str, triage: str) -> list[str]:
     """The repo's open issues, as owner/repo#N, from triage_state.py's --json lines; none it
-    reads as UNTRUSTED, whose "Depends on" lines an outsider wrote, and no closed one (a
+    reads as UNTRUSTED, whose holds an outsider wrote, and no closed one (a
     closed VETOED issue's line says "closed": true)"""
     numbers = set()
     for line in triage.splitlines():
@@ -7582,9 +7448,11 @@ DECIDED_STATES = frozenset(r.name for r in TRIAGE.STATES if r.tier == 4 and r.ro
 ASKED = (TRIAGE.DECISION_LABEL, TRIAGE.DECIDED_LABEL)  # tier 4's items; tier 3 reads these pull requests' comments
 COMMENTS_LAST = 100  # comments a batched read takes of each item; one with more is read whole
 COMMENTS_CHUNK = 50  # items one batched comment query reads, so a long list never asks too much of one query
-# the open pull requests' fields gh pr list reads, and --known holds; assignees: whom a person's one waits on
-# (#853); author: whether a draft is the App's own (D-67, #914); body: its Depends on lines (spec 041)
-PR_FIELDS = "number,isDraft,isCrossRepository,labels,headRefOid,assignees,author,body"
+# the open pull requests' fields gh pr list reads; assignees: whom a person's one waits on (#853); author:
+# whether a draft is the App's own (D-67, #914)
+PR_FIELDS = "number,isDraft,isCrossRepository,labels,headRefOid,assignees,author"
+# and what --known holds of each: those, and what it depends on (S-160-23: listed_prs, triage's pull_depends)
+KNOWN_PR_FIELDS = frozenset({*PR_FIELDS.split(","), "depends"})
 
 
 @dataclass(frozen=True)
@@ -7592,7 +7460,8 @@ class Known:
     """What shipmill gate's change check read already (--known FILE), so a tier reads none of
     it again (spec 046): GitHub's default branch, whether a shipmill-hold is open (the gate
     walks only without one, D-15), the open pull requests as `gh pr list --json
-    number,isDraft,isCrossRepository,labels,headRefOid,assignees,author` prints them, the open incidents, and
+    number,isDraft,isCrossRepository,labels,headRefOid,assignees,author` prints them with what each
+    depends on (listed_prs' `depends`, S-160-23), the open incidents, and
     the newest workflow runs, each with its workflow's file name. base_read (spec 079): whether
     tier 2 runs base_red.py, which the gate says from the default head's check rollup and its
     last reading; a file without the key, as a gate before it writes, reads it"""
@@ -7635,8 +7504,8 @@ def known_of(data: object, where: str) -> Known:
             if not isinstance(data[key], list) or not all(isinstance(item, dict) for item in data[key]):
                 raise ValueError(f"{key} must be a list of objects")
         for pr in data["prs"]:
-            if set(pr) != set(PR_FIELDS.split(",")):
-                raise ValueError(f"a pull request needs exactly gh pr list's fields, got {sorted(pr)}")
+            if set(pr) != KNOWN_PR_FIELDS:
+                raise ValueError(f"a pull request needs exactly gh pr list's fields and depends, got {sorted(pr)}")
             if not known_pr(pr):
                 raise ValueError(f"pull request {pr['number']!r} is not as gh pr list prints it")
         for i in data["incidents"]:
@@ -7678,7 +7547,8 @@ def known_pr(pr: dict[str, Any]) -> bool:
         and (author is None or (isinstance(author, dict) and isinstance(author.get("login"), str)))
         and isinstance(pr["isDraft"], bool)
         and isinstance(pr["isCrossRepository"], bool)
-        and isinstance(pr["body"], str)
+        and isinstance(pr["depends"], list)
+        and all(isinstance(r, str) and model.REF.fullmatch(r) is not None for r in pr["depends"])
         and isinstance(pr["labels"], list)
         and all(isinstance(label, dict) and isinstance(label.get("name"), str) for label in pr["labels"])
         and isinstance(pr["assignees"], list)
@@ -7707,30 +7577,25 @@ def split_issues(rows: list[Row], decided: bool) -> list[Row]:
     return split
 
 
-def comment_login(author: dict[str, Any] | None) -> str:
-    """A comment author's login as the REST API shows it: a Bot's with "[bot]", a deleted
-    account's as ghost"""
-    if author is None:
-        return GHOST
-    login = str(author["login"])
-    return f"{login}[bot]" if author.get("__typename") == "Bot" else login
-
-
-def batched_comments(repo: str, numbers: Sequence[int], read: Callable[[list[str]], str] = run) -> dict[int, Comments]:
+def batched_comments(
+    repo: str, numbers: Sequence[int], bot_login: str | None, read: Callable[[list[str]], str] = run
+) -> dict[int, Comments]:
     """Each issue's or pull request's conversation comments, oldest first, in one GraphQL
     query per COMMENTS_CHUNK items (spec 046): the last COMMENTS_LAST of each, and one with
     more read whole with pr_comments. No query without a number"""
     wanted = sorted(set(numbers))
     found: dict[int, Comments] = {}
     for start in range(0, len(wanted), COMMENTS_CHUNK):
-        found.update(comments_chunk(repo, wanted[start : start + COMMENTS_CHUNK], read))
+        found.update(comments_chunk(repo, wanted[start : start + COMMENTS_CHUNK], bot_login, read))
     return found
 
 
-def comments_chunk(repo: str, wanted: list[int], read: Callable[[list[str]], str]) -> dict[int, Comments]:
+def comments_chunk(
+    repo: str, wanted: list[int], bot_login: str | None, read: Callable[[list[str]], str]
+) -> dict[int, Comments]:
     """batched_comments' one query, for at most COMMENTS_CHUNK items"""
     owner, _, name = repo.partition("/")
-    nodes = "nodes { author { __typename login } authorAssociation body createdAt }"
+    nodes = "nodes { author { __typename login } authorAssociation body createdAt databaseId lastEditedAt }"
     fields = f"comments(last: {COMMENTS_LAST}) {{ pageInfo {{ hasPreviousPage }} {nodes} }}"
     parts = " ".join(
         f"n{n}: issueOrPullRequest(number: {n}) {{ ... on Issue {{ {fields} }} ... on PullRequest {{ {fields} }} }}"
@@ -7747,17 +7612,10 @@ def comments_chunk(repo: str, wanted: list[int], read: Callable[[list[str]], str
             raise Refused(f"error: {repo}#{n} is neither an issue nor a pull request")
         comments = item["comments"]
         if comments["pageInfo"]["hasPreviousPage"]:
-            found[n] = pr_comments(repo, n, read)
+            found[n] = pr_comments(repo, n, bot_login, read)
             continue
-        found[n] = [
-            Comment(
-                comment_login(c["author"]),
-                str(c["authorAssociation"]),
-                c["body"] or "",
-                comment_time(c.get("createdAt")),
-            )
-            for c in comments["nodes"]
-        ]
+        read_nodes = [{**c, "body": c["body"] or ""} for c in comments["nodes"]]
+        found[n] = triage.comment_tuples({"comments": {"nodes": read_nodes}}, bot_login)
     return found
 
 
@@ -7766,9 +7624,37 @@ def asked(item: dict[str, Any]) -> bool:
     return any(label["name"] in ASKED for label in item["labels"])
 
 
-def open_prs(repo: str) -> list[dict[str, Any]]:
-    found: list[dict[str, Any]] = json.loads(run(["gh", "pr", "list", "-R", repo, "--json", PR_FIELDS, "-L", "100"]))
-    return found
+def open_prs(repo: str, bot_login: str | None, trusted_only: bool) -> list[dict[str, Any]]:
+    return listed_prs(repo, bot_login, trusted_only)
+
+
+def listed_prs(
+    repo: str, bot_login: str | None, trusted_only: bool, read: Callable[[list[str]], str] = run
+) -> list[dict[str, Any]]:
+    """The open pull requests as gh pr list prints PR_FIELDS, each with what it depends on as
+    --known holds it (S-160-23): its reading's depends= and its waits-on pairs, with trusted_only
+    a trusted author's pair alone, read by triage's pull_depends from one GraphQL query per
+    COMMENTS_CHUNK of them, as owner/repo#N; no query without one"""
+    prs: list[dict[str, Any]] = json.loads(read(["gh", "pr", "list", "-R", repo, "--json", PR_FIELDS, "-L", "100"]))
+    owner, _, name = repo.partition("/")
+    wanted = sorted({int(pr["number"]) for pr in prs})
+    depends: dict[int, list[str]] = {}
+    for start in range(0, len(wanted), COMMENTS_CHUNK):
+        chunk = wanted[start : start + COMMENTS_CHUNK]
+        parts = " ".join(f"n{n}: pullRequest(number: {n}) {{ {TRIAGE.PULL_DEPENDS} }}" for n in chunk)
+        query = f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {parts} }} }}"
+        data = json.loads(
+            read(["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}"])
+        )
+        for n in chunk:
+            node = data["data"]["repository"][f"n{n}"]
+            if node is None:
+                raise Refused(f"error: {repo}#{n} is no pull request GitHub's GraphQL reads")
+            TRIAGE.complete_thread(node, (owner, name), TRIAGE.gh_thread_read(read))  # #2960: its older comments
+            depends[n] = [
+                f"{o}/{r}#{k}" for o, r, k in TRIAGE.pull_depends(node, (owner, name), bot_login, trusted_only)
+            ]
+    return [{**pr, "depends": depends[int(pr["number"])]} for pr in prs]
 
 
 def default_branch(repo: str, known: Known | None) -> str:
@@ -7900,9 +7786,9 @@ def landing_rows(
     requests, and the ones waiting on a decision, whose comments, with those labelled decided
     and the --bot-login's drafts (D-67), are one batched read. The land window and its queue's
     label events are read only with a queued pull request open"""
-    prs = known.prs if known is not None else open_prs(args.repo)
+    prs = known.prs if known is not None else open_prs(args.repo, args.bot_login, args.trusted_only)
     wanted = [int(pr["number"]) for pr in prs if asked(pr) or own_draft(pr, args.bot_login)]
-    comments = batched_comments(args.repo, wanted)
+    comments = batched_comments(args.repo, wanted, args.bot_login)
     land = land_level(args, text, known, now)
     queue, _ = land_queue(args.repo, repo_dir, text, default_branch(args.repo, known), prs, now, args.tool)
     rows = intake(args.repo, 0, "", prs, comments.__getitem__, args.bot_login, args.trusted_only, land, queue=queue)
@@ -7910,18 +7796,23 @@ def landing_rows(
 
 
 def upgrade_issues(repo: str, text: str | None) -> list[Issue]:
-    """The open shipmill-upgrade issues carrying the upgrade's marker, which triage never reads
-    as its work (spec 014); none without a config"""
+    """The open shipmill-upgrade issues an upgrade pair opens, and the unread ones (spec 160 D3),
+    which triage never reads as its work (spec 014); none without a config"""
     if text is None:
         return []
-    return [i for i in fetch_issues(repo, "--label", UPGRADE_LABEL) if upgrade_id(i) is not None]
+    found = fetch_issues(repo, "--label", UPGRADE_LABEL)
+    return [i for i in found if upgrade_id(i) is not None or unread_upgrade(i)]
 
 
 def asked_upgrades(upgrades: list[Issue], level: str) -> list[int]:
     """The upgrade issues labelled needs-decision whose question can wait on a reply, as
     upgrade_rows reads them under [autonomy] upgrade level, so tier 4's NEEDS_DECISION is the
-    full report's"""
-    return [i.number for i in upgrades if TRIAGE.DECISION_LABEL in i.labels and upgrade_open(i, level)]
+    full report's: an unread one is not among them"""
+    return [
+        i.number
+        for i in upgrades
+        if TRIAGE.DECISION_LABEL in i.labels and upgrade_open(i, level) and upgrade_id(i) is not None
+    ]
 
 
 def asked_rows(
@@ -7939,10 +7830,14 @@ def asked_rows(
     upgrades = upgrade_issues(args.repo, text)
     level = "observe" if text is None else config(text, POLICY, args.incident_label).upgrade
     waiting = asked_upgrades(upgrades, level)
-    prs = [pr for pr in (known.prs if known is not None else open_prs(args.repo)) if asked(pr)]
+    prs = [
+        pr
+        for pr in (known.prs if known is not None else open_prs(args.repo, args.bot_login, args.trusted_only))
+        if asked(pr)
+    ]
     closed = decided_prs(args.repo, now)
     numbers = [*waiting, *(int(pr["number"]) for pr in prs), *(int(pr["number"]) for pr in closed)]
-    comments = batched_comments(args.repo, numbers)
+    comments = batched_comments(args.repo, numbers, args.bot_login)
     pending = [n for n in waiting if TRIAGE.waits_on_decision(comments[n], args.bot_login)]
     owned = Upgrades([], pending, frozenset(i.number for i in upgrades))
     directions = triage_directions(triage) if table is not None else frozenset()
@@ -8736,8 +8631,7 @@ def report_read(
     project = pypi_json(package) if package is not None else None
     registered = project is not None
     first = first_upload(project, package) if package is not None and project is not None else None
-    asked: dict[int, None] = {}  # the issues a pre-release fixed, whose requester may have answered a notice
-    for i, tag in enumerate(tags[: args.releases]):
+    for tag in tags[: args.releases]:
         listed = on_pypi(f"{package}/{tag.name[1:]}") if registered else None
         row = publish_row(
             tag,
@@ -8750,11 +8644,6 @@ def report_read(
             runs_on=lambda name: fetch_tag_runs(args.repo, name),
         )
         rows.append(row)
-        if row.state in {"PUBLISHED", "NO_REGISTRY"} and i + 1 < len(tags) and pre_release(tag.name):
-            asked.update((n, None) for n in fixed_issues(args.repo, repo_dir, tags[i + 1].name, tag.name))
-    rows += answers_rows(
-        args.repo, list(asked), now, lambda n: fetch_view(args.repo, n), lambda url: fetch_reactions(args.repo, url)
-    )
 
     table = None
     upgrades = None
@@ -8790,7 +8679,7 @@ def report_read(
             fetch_issues(args.repo, "--label", UPGRADE_LABEL),
             read.upgrade,
             bool(holds),
-            lambda n: pr_comments(args.repo, n),
+            lambda n: pr_comments(args.repo, n, args.bot_login),
             lambda name: declined_prs(args.repo, name),
             args.repo,
             args.bot_login,
@@ -8936,7 +8825,7 @@ def swept_upgrades(sweep: Sweep) -> list[Row]:
         fetch_issues(args.repo, "--label", UPGRADE_LABEL),
         level,
         False,
-        lambda n: pr_comments(args.repo, n),
+        lambda n: pr_comments(args.repo, n, args.bot_login),
         lambda name: declined_prs(args.repo, name),
         args.repo,
         args.bot_login,
@@ -9160,7 +9049,7 @@ def item_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime) -> Ite
     """--item's rows (#1469): the full report's rows less the sections no row item_row keeps
     can come from, each kept one read as report_rows reads it, the independent ones at once,
     and listed in report_rows' order; main keeps the rows item_row reads. Left out, as no row
-    of theirs is an agent's: the repo settings, the milestones, the tags and their requesters,
+    of theirs is an agent's: the repo settings, the milestones, the tags,
     the triage mode, the App, the classes of service, the postmortems, the deployments and
     promotions, the chains, the drift, the active runs, and the host's rows but GATE_IDLE. Left
     out, as their agent's rows never name a #N: BOT_FAILED and OPERATE_FAILED (a run's URL),
@@ -9287,7 +9176,7 @@ def item_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime) -> Ite
                 upgrade_read.result(),
                 read.upgrade,
                 bool(holds),
-                lambda n: pr_comments(args.repo, n),
+                lambda n: pr_comments(args.repo, n, args.bot_login),
                 lambda name: declined_prs(args.repo, name),
                 args.repo,
                 args.bot_login,

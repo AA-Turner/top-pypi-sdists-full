@@ -18,7 +18,7 @@ T = TypeVar("T", bound="MarketplaceFreelancer")
 
 @_attrs_define
 class MarketplaceFreelancer:
-    """s1006 (Q60). A freelancer's public card.
+    """A freelancer's public card.
 
     Attributes:
         slug (str):

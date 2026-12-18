@@ -83,7 +83,7 @@ def init(
 
     Takes the same arguments as :meth:`~probe.sdk.client.client.Client.run`
     (``experiment``, ``question``, ``name``, ``project``, ``source``, ``tags``,
-    …). Pass ``client=`` to reuse a configured one; otherwise a
+    ``notes``, …). Pass ``client=`` to reuse a configured one; otherwise a
     :class:`~probe.sdk.client.client.Client` is built from env / the stored login and
     closed by :func:`finish`.
 
@@ -96,7 +96,9 @@ def init(
     exported ``PROBE_RUN_ID`` and nothing on earth read it, so ``probe exec``
     around a script that also called ``probe.init()`` produced TWO runs -- one
     wrapped with an exit code and no curves, one owned with curves and no exit
-    code -- and neither was the run anyone meant.
+    code -- and neither was the run anyone meant. ``notes=`` (like ``name=``) applies only when
+    this call creates the run; a joined run ignores it with a warning, so every rank or relaunch
+    leaves a person's notes alone.
 
     RECORDS WHAT THE RUN READS AND WRITES (lineage): every file this process
     opens for reading is noted with its hash and sent at ``finish()``, so the

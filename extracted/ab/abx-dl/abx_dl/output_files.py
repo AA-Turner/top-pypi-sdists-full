@@ -9,6 +9,8 @@ import stat
 from pathlib import Path
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from itertools import batched
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +25,10 @@ OUTPUT_FILE_METADATA_SUFFIXES = (".stdout.log", ".stderr.log", ".log", ".pid", "
 EXECUTABLE_BITS = 0o111
 BROKEN_SYMLINK_SUFFIX = ".broken-symlink.txt"
 
+# A remote mount may fetch one object per link. Share a fixed budget across
+# concurrent snapshots rather than multiplying the request count per hook.
+_OUTPUT_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="abx-output")
+
 
 def remove_empty_output_dirs(output_dirs: Iterable[Path]) -> None:
     """Remove empty plugin directories after their hook lifecycle has finished.
@@ -30,17 +36,43 @@ def remove_empty_output_dirs(output_dirs: Iterable[Path]) -> None:
     Discard Finder metadata, then use atomic rmdir without removing captures,
     failed-hook logs, subdirectories, or symlink targets.
     """
-    for output_dir in set(output_dirs):
-        if output_dir.is_symlink():
-            continue
+
+    def inspect_directory(directory: Path) -> tuple[Path, bool, bool]:
+        # A missing .DS_Store can cost a remote lookup per plugin. One shallow
+        # listing also prevents the mount from trying to remove populated prefixes.
         try:
-            (output_dir / ".DS_Store").unlink(missing_ok=True)
-            output_dir.rmdir()
+            if not stat.S_ISDIR(directory.lstat().st_mode):
+                return directory, False, False
+            has_metadata = has_output = False
+            try:
+                listing = os.scandir(directory)
+            except PermissionError:
+                # Search-only directories still allow the original exact operations.
+                return directory, True, True
+            with listing as entries:
+                for entry in entries:
+                    if entry.name == ".DS_Store":
+                        has_metadata = True
+                    else:
+                        has_output = True
+                    if has_metadata and has_output:
+                        break
+            return directory, has_metadata, not has_output
+        except (FileNotFoundError, NotADirectoryError):
+            return directory, False, False
+
+    # Share the inventory pool across captures. Keep rmdir atomic in case a
+    # writer creates a file after the listing.
+    for output_dir, has_metadata, empty in _OUTPUT_READS.map(inspect_directory, set(output_dirs)):
+        try:
+            if has_metadata and not output_dir.is_symlink():
+                (output_dir / ".DS_Store").unlink(missing_ok=True)
+            if empty:
+                output_dir.rmdir()
         except OSError as error:
-            # rclone's NFS mount reports EIO for rmdir on a populated
-            # prefix. Confirm it contains output before treating that as
-            # ENOTEMPTY. Preserve real I/O failures and avoid listing every
-            # plugin directory on mounts that return the normal errno.
+            # An NFS mount reports EIO for rmdir on a populated
+            # prefix. Recheck for a concurrent write before treating that as
+            # ENOTEMPTY so real I/O errors still propagate.
             if error.errno == errno.EIO and error.filename == os.fspath(output_dir):
                 with os.scandir(output_dir) as entries:
                     if next(entries, None) is not None:
@@ -178,6 +210,61 @@ def output_file_from_path(file_path: Path, *, relative_to: Path, size: int | Non
     )
 
 
+def _list_output_dir(directory: Path) -> tuple[list[Path], list[Path]]:
+    paths, children = [], []
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                paths.append(path)
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        children.append(path)
+                except OSError:
+                    continue
+    except OSError:
+        # Match Path.rglob when the running hook removes a directory mid-scan.
+        pass
+    return paths, children
+
+
+def iter_output_paths(output_dir: Path) -> Iterable[Path]:
+    # A FUSE directory listing may need a full object-store round trip. Overlap
+    # independent siblings within the existing metadata pool, never per hook.
+    pending = [output_dir]
+    while pending:
+        batch = pending[-8:]
+        del pending[-8:]
+        results = map(_list_output_dir, batch) if len(batch) == 1 else _OUTPUT_READS.map(_list_output_dir, batch)
+        for paths, children in results:
+            pending.extend(children)
+            yield from paths
+
+
+def _output_metadata(path: Path) -> tuple[Path, os.stat_result | None, Path | None]:
+    try:
+        metadata = path.lstat()
+    except OSError:
+        return path, None, None
+    resolved = None
+    if stat.S_ISLNK(metadata.st_mode):
+        try:
+            resolved = path.resolve(strict=False)
+        except OSError:
+            pass
+    return path, metadata, resolved
+
+
+def _read_output_metadata(paths: Iterable[Path]) -> Iterable[tuple[Path, os.stat_result | None, Path | None]]:
+    # Bound prefetch even for a huge response tree. Keep small receipts on
+    # the calling thread and perform all mutations in the original order.
+    for batch in batched(paths, 32):
+        if len(batch) < 8:
+            yield from map(_output_metadata, batch)
+        else:
+            yield from _OUTPUT_READS.map(_output_metadata, batch)
+
+
 def scan_output_files(
     output_dir: Path,
     file_paths: Iterable[Path] | None = None,
@@ -201,19 +288,18 @@ def scan_output_files(
     except OSError:
         containment_root = containment_root or output_dir
 
-    paths = output_dir.rglob("*") if file_paths is None else file_paths
+    paths = iter_output_paths(output_dir) if file_paths is None else file_paths
     output_files = []
-    for file_path in paths:
-        try:
-            stat_result = file_path.lstat()
-        except OSError:
+    for file_path, stat_result, resolved in _read_output_metadata(paths):
+        if stat_result is None:
             continue
         linked = stat.S_ISLNK(stat_result.st_mode)
         if linked:
             # Only the embedding host can vouch for retained files outside
             # this snapshot. Never traverse directory links or chmod a target.
             if not shared_file or file_path.parent != output_dir or not shared_file(file_path):
-                _neutralize_escaping_symlink(file_path, containment_root)
+                if resolved is not None and not resolved.is_relative_to(containment_root):
+                    _neutralize_escaping_symlink(file_path)
                 continue
             try:
                 stat_result = file_path.stat()
@@ -264,7 +350,7 @@ def scan_output_files(
     return output_files
 
 
-def _neutralize_escaping_symlink(link_path: Path, containment_root: Path) -> None:
+def _neutralize_escaping_symlink(link_path: Path) -> None:
     """Replace a symlink whose target escapes containment_root with a text record.
 
     Symlinks that resolve inside containment_root are left alone. Escaping links
@@ -276,13 +362,6 @@ def _neutralize_escaping_symlink(link_path: Path, containment_root: Path) -> Non
         target = os.readlink(link_path)
     except OSError:
         return
-    try:
-        resolved = link_path.resolve(strict=False)
-    except OSError:
-        return
-    if resolved == containment_root or resolved.is_relative_to(containment_root):
-        return
-
     record_path = link_path.with_name(link_path.name + BROKEN_SYMLINK_SUFFIX)
     try:
         link_path.unlink()

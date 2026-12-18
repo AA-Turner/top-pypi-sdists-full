@@ -18,15 +18,14 @@ T = TypeVar("T", bound="SiteMigrationFitShortfallType0")
 
 @_attrs_define
 class SiteMigrationFitShortfallType0:
-    """P4-044: set only when the move was refused because the site's plan is too small for it (`status_reason`
-    `insufficient_disk` or `insufficient_inodes`), checked before anything is written to the site. `null` on every other
-    job.
+    """Set only when the move was refused because the site's plan is too small for it (`status_reason` `insufficient_disk`
+    or `insufficient_inodes`), checked before anything is written to the site. `null` on every other job.
 
         Attributes:
             resource (SiteMigrationFitShortfallType0Resource):
             unit (SiteMigrationFitShortfallType0Unit): `MB` for `disk`, `files` (files and folders) for `inodes`.
-            needed (int): What the moved site takes
-            free (int): What the site has room for
+            needed (int): What the moved site takes, in `unit`.
+            free (int): What the site has room for, in `unit`.
             plan (None | SiteMigrationFitShortfallType0PlanType0): The cheapest on-sale plan of the site's product line that
                 holds the move, or `null` when none does.
     """

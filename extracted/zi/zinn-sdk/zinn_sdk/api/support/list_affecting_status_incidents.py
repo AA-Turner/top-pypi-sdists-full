@@ -61,12 +61,7 @@ def sync_detailed(
 ) -> Response[Error | ListAffectingStatusIncidentsResponse200]:
     """Open status incidents that affect the caller's own services.
 
-     ⚖️ Owner, 2026-08-24: *"when the ai things check sites and people submit tickets and things, does it
-    count for outages and like tell them this is caused by x outage and we are working on it already no
-    need to submit a ticket type of thing and link them to status to follow for updates when it's
-    resolved."*
-
-    ⭐ Deliberately CHEAP and separate from `POST /v1/tickets/deflect`, which runs live DNS-backed probes
+     ⭐ Deliberately CHEAP and separate from `POST /v1/tickets/deflect`, which runs live DNS-backed probes
     and is therefore behind a button. The requirement is that an open incident is surfaced BEFORE the
     customer writes anything, so this must be able to load with the page: it reads two indexed tables
     and makes no network call.
@@ -104,12 +99,7 @@ def sync(
 ) -> Error | ListAffectingStatusIncidentsResponse200 | None:
     """Open status incidents that affect the caller's own services.
 
-     ⚖️ Owner, 2026-08-24: *"when the ai things check sites and people submit tickets and things, does it
-    count for outages and like tell them this is caused by x outage and we are working on it already no
-    need to submit a ticket type of thing and link them to status to follow for updates when it's
-    resolved."*
-
-    ⭐ Deliberately CHEAP and separate from `POST /v1/tickets/deflect`, which runs live DNS-backed probes
+     ⭐ Deliberately CHEAP and separate from `POST /v1/tickets/deflect`, which runs live DNS-backed probes
     and is therefore behind a button. The requirement is that an open incident is surfaced BEFORE the
     customer writes anything, so this must be able to load with the page: it reads two indexed tables
     and makes no network call.
@@ -143,12 +133,7 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAffectingStatusIncidentsResponse200]:
     """Open status incidents that affect the caller's own services.
 
-     ⚖️ Owner, 2026-08-24: *"when the ai things check sites and people submit tickets and things, does it
-    count for outages and like tell them this is caused by x outage and we are working on it already no
-    need to submit a ticket type of thing and link them to status to follow for updates when it's
-    resolved."*
-
-    ⭐ Deliberately CHEAP and separate from `POST /v1/tickets/deflect`, which runs live DNS-backed probes
+     ⭐ Deliberately CHEAP and separate from `POST /v1/tickets/deflect`, which runs live DNS-backed probes
     and is therefore behind a button. The requirement is that an open incident is surfaced BEFORE the
     customer writes anything, so this must be able to load with the page: it reads two indexed tables
     and makes no network call.
@@ -184,12 +169,7 @@ async def asyncio(
 ) -> Error | ListAffectingStatusIncidentsResponse200 | None:
     """Open status incidents that affect the caller's own services.
 
-     ⚖️ Owner, 2026-08-24: *"when the ai things check sites and people submit tickets and things, does it
-    count for outages and like tell them this is caused by x outage and we are working on it already no
-    need to submit a ticket type of thing and link them to status to follow for updates when it's
-    resolved."*
-
-    ⭐ Deliberately CHEAP and separate from `POST /v1/tickets/deflect`, which runs live DNS-backed probes
+     ⭐ Deliberately CHEAP and separate from `POST /v1/tickets/deflect`, which runs live DNS-backed probes
     and is therefore behind a button. The requirement is that an open incident is surfaced BEFORE the
     customer writes anything, so this must be able to load with the page: it reads two indexed tables
     and makes no network call.

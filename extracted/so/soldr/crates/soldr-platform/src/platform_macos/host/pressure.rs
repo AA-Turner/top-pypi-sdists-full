@@ -3,7 +3,7 @@
 use super::resources::{
     available_physical_memory_bytes, mach_host_port, total_physical_memory_bytes,
 };
-use crate::host::pressure::{CpuTicks, HostPressure, MemoryHeadroom, Pressure};
+use crate::host::pressure::{CpuTicks, HostPressure, MemoryHeadroom, Pressure, StallTotals};
 
 pub(crate) const PRESSURE_SUPPORTED: bool = true;
 
@@ -35,6 +35,31 @@ pub(crate) fn read_cpu_ticks() -> Option<CpuTicks> {
     Some((total, busy))
 }
 
+/// No PSI on this platform (soldr#4902): callers fall back to a fixed deadline.
+/// No PSI on this platform (soldr#4902).
+/// No CFS quota on this platform (soldr#4937).
+pub(crate) fn read_cpu_quota_cpus() -> Option<f64> {
+    None
+}
+
+/// No CFS throttling counters on this platform (soldr#4937).
+pub(crate) fn read_cpu_throttle_counters() -> Option<(u64, u64)> {
+    None
+}
+
+/// No PSI stall counters on this platform (soldr#4997).
+pub(crate) fn read_stall_totals() -> Option<StallTotals> {
+    None
+}
+
+pub(crate) fn read_cpu_pressure() -> Option<Pressure> {
+    None
+}
+
+pub(crate) fn read_memory_pressure() -> Option<Pressure> {
+    None
+}
+
 pub(crate) fn read_memory_headroom() -> MemoryHeadroom {
     MemoryHeadroom {
         available_bytes: available_physical_memory_bytes(),
@@ -57,6 +82,8 @@ pub(crate) fn read_pressure(previous: &mut Option<CpuTicks>) -> Option<HostPress
         available_bytes: headroom.available_bytes,
         effective_memory_limit_bytes: headroom.effective_memory_limit_bytes,
         available_is_cgroup: false,
+        // macOS has no CFS bandwidth control, so no throttled share (#4939).
+        cpu_throttled: None,
     })
 }
 

@@ -2,7 +2,8 @@
 //!
 //! Runs after per-file scanning when the target includes a directory and at least one workspace
 //! rule is active in the catalog. Stores per-file facts and corpus-level results under
-//! `$XDG_CACHE_HOME/xpd/workspace-facts-v2/`.
+//! `$XDG_CACHE_HOME/xpd/workspace-facts-v13/`, keyed by the xpd build
+//! (`check_cache::append_binary_stamp`) so a rebuilt binary never reads facts from older code.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -16,7 +17,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::catalog::Catalog;
 use crate::category::RuleCategory;
-use crate::check_cache::{atomic_write, cache_disabled};
+use crate::check_cache::{append_binary_stamp, atomic_write, cache_disabled};
 use crate::embed::cache_folder;
 use crate::fix_safety::Applicability;
 use crate::pack::{EMBEDDED_RULES_DIGEST, Pack};
@@ -25,14 +26,14 @@ use crate::repo_tree::{self, Tree};
 use crate::report::{Issue, Position, RelatedLocation};
 use crate::rule::Rule;
 use crate::rule_id::RuleId;
-use crate::settings::AllowedDuplicate;
+use crate::settings::UntangleSettings;
 use crate::severity::Severity;
 use crate::source;
 use crate::suppression::FileSuppressions;
 use crate::untangle::{self, WorkspaceFileFacts};
 use crate::zones::{is_generated_content, is_minified_js};
 
-const CACHE_SUBDIR: &str = "workspace-facts-v12";
+const CACHE_SUBDIR: &str = "workspace-facts-v13";
 const MAX_FACT_ENTRIES: usize = 8192;
 
 /// Output of the Stage B workspace pass: emitted issues and suppression directive lines consumed.
@@ -139,11 +140,12 @@ fn file_fact_key(shown: &str, text: &str) -> String {
 fn compute_rules_fingerprint(
     catalog: &Catalog,
     rules: &HashMap<&str, &Rule>,
-    allowed_duplicates: &[AllowedDuplicate],
+    untangle_settings: &UntangleSettings,
 ) -> String {
     let mut names: Vec<&str> = rules.keys().copied().collect();
     names.sort_unstable();
-    let mut allowed: Vec<String> = allowed_duplicates
+    let mut allowed: Vec<String> = untangle_settings
+        .allowed_duplicates
         .iter()
         .map(|entry| {
             let names: Vec<&str> = entry.names.iter().map(String::as_str).collect();
@@ -151,14 +153,16 @@ fn compute_rules_fingerprint(
         })
         .collect();
     allowed.sort_unstable();
-    let raw = format!(
-        "v={}\0d={}\0style={:?}\0rules={}\0allowed={}",
+    let mut raw = format!(
+        "v={}\0d={}\0style={:?}\0rules={}\0allowed={}\0preferred={}\0",
         env!("CARGO_PKG_VERSION"),
         EMBEDDED_RULES_DIGEST,
         catalog.style,
         names.join(","),
-        allowed.join(";")
+        allowed.join(";"),
+        untangle_settings.preferred_helpers.join(",")
     );
+    append_binary_stamp(&mut raw);
     crate::fix_plan::plan::sha256_hex(raw.as_bytes())
 }
 
@@ -203,7 +207,7 @@ pub(crate) fn run(
     catalog: &Catalog,
     files: &[PathBuf],
     sources: &[Option<String>],
-    allowed_duplicates: &[AllowedDuplicate],
+    untangle_settings: &UntangleSettings,
 ) -> Result<WorkspacePass> {
     run_with_parsed(
         root,
@@ -211,7 +215,7 @@ pub(crate) fn run(
         catalog,
         files,
         sources,
-        allowed_duplicates,
+        untangle_settings,
         None,
     )
 }
@@ -223,7 +227,7 @@ pub(crate) fn run_with_parsed(
     catalog: &Catalog,
     files: &[PathBuf],
     sources: &[Option<String>],
-    allowed_duplicates: &[AllowedDuplicate],
+    untangle_settings: &UntangleSettings,
     preparsed: Option<crate::codemod::python_workspace::ParsedPythonWorkspace>,
 ) -> Result<WorkspacePass> {
     if files.is_empty() {
@@ -247,10 +251,10 @@ pub(crate) fn run_with_parsed(
             sources,
             &entries,
             &by_shown,
-            allowed_duplicates,
+            untangle_settings,
         );
     }
-    let rules_fp = compute_rules_fingerprint(catalog, &active_rules, allowed_duplicates);
+    let rules_fp = compute_rules_fingerprint(catalog, &active_rules, untangle_settings);
     let keyed_refs: Vec<(&str, &str)> = entries
         .iter()
         .map(|entry| (entry.shown.as_str(), entry.key.as_str()))
@@ -295,7 +299,7 @@ pub(crate) fn run_with_parsed(
         tree,
         &listing,
         defaults_mode,
-        allowed_duplicates,
+        untangle_settings,
     )?;
     let issue_ctx = WorkspaceIssueCtx {
         root,
@@ -412,7 +416,7 @@ impl InMemoryWorkspaceSession {
         files: &[PathBuf],
         sources: &[Option<String>],
         scope: untangle::WorkspaceScope,
-        allowed_duplicates: &[AllowedDuplicate],
+        untangle_settings: &UntangleSettings,
     ) -> Result<WorkspacePass> {
         if files.is_empty() {
             return Ok(WorkspacePass::default());
@@ -427,6 +431,8 @@ impl InMemoryWorkspaceSession {
         if scope == untangle::WorkspaceScope::FilesOnly {
             if !active_rules.contains_key("default-argument")
                 && !active_rules.contains_key("duplicate-definition")
+                && !active_rules.contains_key("inline-project-helper")
+                && !active_rules.contains_key("inline-exported-expression")
             {
                 return Ok(WorkspacePass::default());
             }
@@ -439,7 +445,7 @@ impl InMemoryWorkspaceSession {
                 sources,
                 &entries,
                 &by_shown,
-                allowed_duplicates,
+                untangle_settings,
             );
         }
         let tree = Tree {
@@ -458,7 +464,7 @@ impl InMemoryWorkspaceSession {
             tree,
             &self.listing,
             defaults_mode,
-            allowed_duplicates,
+            untangle_settings,
         )?;
         let issue_ctx = WorkspaceIssueCtx {
             root: &self.root,
@@ -486,9 +492,9 @@ pub(crate) fn run_in_memory(
     files: &[PathBuf],
     sources: &[Option<String>],
     scope: untangle::WorkspaceScope,
-    allowed_duplicates: &[AllowedDuplicate],
+    untangle_settings: &UntangleSettings,
 ) -> Result<WorkspacePass> {
-    InMemoryWorkspaceSession::new(root)?.run(catalog, files, sources, scope, allowed_duplicates)
+    InMemoryWorkspaceSession::new(root)?.run(catalog, files, sources, scope, untangle_settings)
 }
 
 #[expect(
@@ -504,7 +510,7 @@ fn run_file_local_entries(
     sources: &[Option<String>],
     entries: &[WorkspaceEntry<'_>],
     by_shown: &HashMap<String, usize>,
-    allowed_duplicates: &[AllowedDuplicate],
+    untangle_settings: &UntangleSettings,
 ) -> Result<WorkspacePass> {
     let defaults_mode = if active_rules.contains_key("default-argument") {
         untangle::DefaultArgsMode::Include
@@ -523,8 +529,10 @@ fn run_file_local_entries(
         .collect();
     let diagnostics = if active_rules.contains_key("default-argument")
         || active_rules.contains_key("duplicate-definition")
+        || active_rules.contains_key("inline-project-helper")
+        || active_rules.contains_key("inline-exported-expression")
     {
-        untangle::evaluate_file_local(&local_inputs, defaults_mode, allowed_duplicates)?
+        untangle::evaluate_file_local(&local_inputs, defaults_mode, untangle_settings)?
     } else {
         Vec::new()
     };
@@ -932,14 +940,7 @@ pub(crate) fn lsp_workspace_issues(root: &Path, catalog: &Catalog) -> HashMap<Pa
         .par_iter()
         .map(|path| fs::read_to_string(root.join(path)).ok())
         .collect();
-    let Ok(pass) = run(
-        root,
-        &paths,
-        catalog,
-        &files,
-        &sources,
-        &settings.untangle.allowed_duplicates,
-    ) else {
+    let Ok(pass) = run(root, &paths, catalog, &files, &sources, &settings.untangle) else {
         return by_file;
     };
     for issue in pass.issues {

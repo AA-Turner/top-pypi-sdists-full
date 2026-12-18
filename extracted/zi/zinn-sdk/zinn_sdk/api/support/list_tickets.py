@@ -132,7 +132,7 @@ def sync_detailed(
             an improvement. Every ticket that predates the field is a `problem`. `feature_request`
             (the dashboard's "Request a feature": an integration, a feature, an add-on or a bigger
             size of something we sell) and `bug_report` (the dashboard's "Report a bug") go to the
-            team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner 2026-11-29).
+            team with no AI attempt and reach staff as a labelled notice.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -187,7 +187,7 @@ def sync(
             an improvement. Every ticket that predates the field is a `problem`. `feature_request`
             (the dashboard's "Request a feature": an integration, a feature, an add-on or a bigger
             size of something we sell) and `bug_report` (the dashboard's "Report a bug") go to the
-            team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner 2026-11-29).
+            team with no AI attempt and reach staff as a labelled notice.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -237,7 +237,7 @@ async def asyncio_detailed(
             an improvement. Every ticket that predates the field is a `problem`. `feature_request`
             (the dashboard's "Request a feature": an integration, a feature, an add-on or a bigger
             size of something we sell) and `bug_report` (the dashboard's "Report a bug") go to the
-            team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner 2026-11-29).
+            team with no AI attempt and reach staff as a labelled notice.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -290,7 +290,7 @@ async def asyncio(
             an improvement. Every ticket that predates the field is a `problem`. `feature_request`
             (the dashboard's "Request a feature": an integration, a feature, an add-on or a bigger
             size of something we sell) and `bug_report` (the dashboard's "Report a bug") go to the
-            team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner 2026-11-29).
+            team with no AI attempt and reach staff as a labelled notice.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -10,6 +10,7 @@ from reflex_base.components.component import Component
 from reflex_base.event import EventType, PointerEventInfo
 from reflex_base.utils.imports import ImportDict
 from reflex_base.vars.base import Var
+from reflex_base.vars.function import FunctionStringVar
 from reflex_components_core.core.breakpoints import Breakpoints
 
 LiteralAlign = Literal["start", "center", "end", "baseline", "stretch"]
@@ -432,6 +433,76 @@ class RadixThemesTriggerComponent(RadixThemesComponent):
         on_unmount: EventType[()] | None = None,
         **props,
     ) -> RadixThemesTriggerComponent:
+        """Create a new RadixThemesTriggerComponent instance.
+
+        Args:
+            *children: The children of the component.
+            style: The style of the component.
+            key: A unique key for the component.
+            id: The id for the component.
+            ref: The Var to pass as the ref to the component.
+            class_name: The class name for the component.
+            custom_attrs: Attributes passed directly to the component.
+            on_focus: Fired when the element (or some element inside of it) receives focus. For example, it is called when the user clicks on a text input.
+            on_blur: Fired when focus has left the element (or left some element inside of it). For example, it is called when the user clicks outside of a focused text input.
+            on_click: Fired when the user clicks on an element. For example, it's called when the user clicks on a button.
+            on_context_menu: Fired when the user right-clicks on an element.
+            on_double_click: Fired when the user double-clicks on an element.
+            on_mouse_down: Fired when the user presses a mouse button on an element.
+            on_mouse_enter: Fired when the mouse pointer enters the element.
+            on_mouse_leave: Fired when the mouse pointer leaves the element.
+            on_mouse_move: Fired when the mouse pointer moves over the element.
+            on_mouse_out: Fired when the mouse pointer moves out of the element.
+            on_mouse_over: Fired when the mouse pointer moves onto the element.
+            on_mouse_up: Fired when the user releases a mouse button on an element.
+            on_scroll: Fired when the user scrolls the element.
+            on_scroll_end: Fired when scrolling ends on the element.
+            on_mount: Fired when the component is mounted to the page.
+            on_unmount: Fired when the component is removed from the page. Only called during navigation, not on page refresh.
+            **props: The properties of the component.
+
+        Returns:
+            The new RadixThemesTriggerComponent instance.
+        """
+
+SUBMIT_BEFORE_CLOSE_JS = '\nconst submitFormBeforeClose = (onClick) => (event) => {\n    onClick?.(event);\n    const submitter = event.target.closest("button, input");\n    if (event.nativeEvent.defaultPrevented || submitter?.type !== "submit" || !submitter.form) {\n        return;\n    }\n    let submitted = false;\n    const onSubmit = () => {\n        submitted = true;\n    };\n    // A named form control can shadow any of these methods.\n    const form = submitter.form;\n    EventTarget.prototype.addEventListener.call(form, "submit", onSubmit);\n    try {\n        HTMLFormElement.prototype.requestSubmit.call(form, submitter);\n    } finally {\n        EventTarget.prototype.removeEventListener.call(form, "submit", onSubmit);\n    }\n    if (submitted) {\n        // Warn only for a submission that went through, once per page.\n        if (isDevMode && !globalThis.__reflexWarnedUntypedSubmit && submitter.getAttribute("type")?.toLowerCase() !== "submit") {\n            globalThis.__reflexWarnedUntypedSubmit = true;\n            console.warn(\'DeprecationWarning: A button without a type inside rx.dialog.close or rx.alert_dialog.action submitted its form. This has been deprecated in version 0.12.1: in 0.13.0 the button must have type="submit" to submit its form. Set type="button" on a button that should only close the dialog.\');\n        }\n        // Cancel only the browser\'s own submission, which would find the form\n        // already unmounted. React\'s event keeps defaultPrevented false, so\n        // Radix still closes the overlay.\n        event.nativeEvent.preventDefault();\n    } else if (submitter.getAttribute("type")?.toLowerCase() !== "submit") {\n        // An untyped button may be a Cancel: close without submitting, as in 0.12.0.\n        event.nativeEvent.preventDefault();\n    } else {\n        // Keep an invalid form open with its validation message.\n        event.preventDefault();\n    }\n}\n'
+_SUBMIT_FORM_BEFORE_CLOSE = FunctionStringVar.create("submitFormBeforeClose")
+
+class RadixThemesCloseComponent(RadixThemesTriggerComponent):
+    def add_imports(self) -> ImportDict: ...
+    def add_custom_code(self) -> list[str]: ...
+    @classmethod
+    def create(
+        cls,
+        *children,
+        style: Sequence[Mapping[str, Any]]
+        | Mapping[str, Any]
+        | Var[Mapping[str, Any]]
+        | Breakpoints
+        | None = None,
+        key: Any | None = None,
+        id: Any | None = None,
+        ref: Var | None = None,
+        class_name: Any | None = None,
+        custom_attrs: dict[str, Any | Var] | None = None,
+        on_blur: EventType[()] | None = None,
+        on_click: EventType[()] | EventType[PointerEventInfo] | None = None,
+        on_context_menu: EventType[()] | EventType[PointerEventInfo] | None = None,
+        on_double_click: EventType[()] | EventType[PointerEventInfo] | None = None,
+        on_focus: EventType[()] | None = None,
+        on_mount: EventType[()] | None = None,
+        on_mouse_down: EventType[()] | None = None,
+        on_mouse_enter: EventType[()] | None = None,
+        on_mouse_leave: EventType[()] | None = None,
+        on_mouse_move: EventType[()] | None = None,
+        on_mouse_out: EventType[()] | None = None,
+        on_mouse_over: EventType[()] | None = None,
+        on_mouse_up: EventType[()] | None = None,
+        on_scroll: EventType[()] | None = None,
+        on_scroll_end: EventType[()] | None = None,
+        on_unmount: EventType[()] | None = None,
+        **props,
+    ) -> RadixThemesCloseComponent:
         """Create a new RadixThemesTriggerComponent instance.
 
         Args:

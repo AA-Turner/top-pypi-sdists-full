@@ -8,6 +8,9 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.visibility_rank_history_point_position_basis import VisibilityRankHistoryPointPositionBasis
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.visibility_rank_history_point_positions import VisibilityRankHistoryPointPositions
 
@@ -34,6 +37,11 @@ class VisibilityRankHistoryPoint:
         ai_mode_citing_us (int | None):
         phrases_absent (int): Phrases this run searched to the end and did not find the site for. A run whose positions
             are all null with phrases_absent above zero measured "not in the results", which is a reading, not a gap.
+        position_basis (VisibilityRankHistoryPointPositionBasis | Unset): What this run's positions count. organic is
+            the place among Google's organic results (every run since 2026-12-17). page is a run stored before then, which
+            counted AI Overviews, featured snippets and other result blocks as places, so its positions read equal to or
+            higher than the organic place on the same page. A chart that spans both shows a one-time step at the change that
+            is not a movement.
     """
 
     id: UUID
@@ -50,6 +58,7 @@ class VisibilityRankHistoryPoint:
     ai_mode_seen: int | None
     ai_mode_citing_us: int | None
     phrases_absent: int
+    position_basis: VisibilityRankHistoryPointPositionBasis | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -90,6 +99,10 @@ class VisibilityRankHistoryPoint:
 
         phrases_absent = self.phrases_absent
 
+        position_basis: str | Unset = UNSET
+        if not isinstance(self.position_basis, Unset):
+            position_basis = self.position_basis.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -110,6 +123,8 @@ class VisibilityRankHistoryPoint:
                 "phrases_absent": phrases_absent,
             }
         )
+        if position_basis is not UNSET:
+            field_dict["position_basis"] = position_basis
 
         return field_dict
 
@@ -191,6 +206,13 @@ class VisibilityRankHistoryPoint:
 
         phrases_absent = d.pop("phrases_absent")
 
+        _position_basis = d.pop("position_basis", UNSET)
+        position_basis: VisibilityRankHistoryPointPositionBasis | Unset
+        if isinstance(_position_basis, Unset):
+            position_basis = UNSET
+        else:
+            position_basis = VisibilityRankHistoryPointPositionBasis(_position_basis)
+
         visibility_rank_history_point = cls(
             id=id,
             started_at=started_at,
@@ -206,6 +228,7 @@ class VisibilityRankHistoryPoint:
             ai_mode_seen=ai_mode_seen,
             ai_mode_citing_us=ai_mode_citing_us,
             phrases_absent=phrases_absent,
+            position_basis=position_basis,
         )
 
         visibility_rank_history_point.additional_properties = d

@@ -51,16 +51,15 @@ class Order:
             chosen rail the whole total, so a client must not offer "Pay with balance" for it, nor say the balance covers
             it. Always present on output; orders from before the choice existed read `true`.
         partner (None | str | Unset): The partner whose checkout placed this order (its slug, e.g. `pbn-v1`), or `null`
-            for our own checkout (ANS-029). We are the seller either way; this is the sales channel only, so a client can
-            say where the order was placed.
+            for our own checkout. We are the seller either way; this is the sales channel only, so a client can say where
+            the order was placed.
         partner_stale (bool | Unset): `true` for a partner-placed order still unpaid (`pending_payment` or
-            `payment_failed`) 30 or more days after it was placed (ANS-029). A client shows it as an old partner order the
-            customer may pay or cancel, and must not count it in a "you owe" total or banner. Always `false` for our own
-            checkout.
+            `payment_failed`) 30 or more days after it was placed. A client shows it as an old partner order the customer
+            may pay or cancel, and must not count it in a "you owe" total or banner. Always `false` for our own checkout.
         partner_pay_url (None | str | Unset): The partner's own page where the customer pays this order, as the partner
-            set it with `setPartnerOrderPayUrl` (ANS-029). Present only on a partner-placed order still unpaid
-            (`pending_payment` or `payment_failed`); `null` otherwise or when the partner sent none. A client links it as
-            "Pay on your partner's site".
+            set it with `setPartnerOrderPayUrl`. Present only on a partner-placed order still unpaid (`pending_payment` or
+            `payment_failed`); `null` otherwise or when the partner sent none. A client links it as "Pay on your partner's
+            site".
         coverage (None | PaymentCoverage | Unset): What paying this order buys, said BEFORE the customer pays: the
             subscription period it covers, the periods still owed after it, and whether the services come back. Present only
             on an UNPAID order that pays for subscription time (a renewal, a prepayment or a pay-everything order); `null`
@@ -69,7 +68,7 @@ class Order:
             `payment_failed`) whose latest payment attempt FAILED; `null` otherwise. Says why, so the customer is told
             plainly and offered another card, a retry or another way to pay (row 1108#29).
         renewal (None | OrderRenewalPreview | Unset): When the plan this order buys first renews and what that renewal
-            will charge, if the order were paid now (P6c-025): the card payment step says it beside "Renew automatically".
+            will charge, if the order were paid now: the card payment step says it beside "Renew automatically".
             `amount_minor` is the GROSS renewal (the plan's per-period price, no first-period discount, plus tax at the
             buyer's stored profile), in integer minor units. Present only on an UNPAID order with one recurring hosting plan
             date and currency; `null` otherwise (no plan, a renewal order, or lines that renew apart). Computed on one order

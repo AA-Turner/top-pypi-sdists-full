@@ -354,6 +354,7 @@ def resume(store, actor: str = 'owner', to: str = None) -> dict:
     from . import railwalk
     held = restore_current(store, general.dock_task(store, actor)[0]['TaskId'])
     with railwalk.seated(to) if to is not None else nullcontext():
+        if to and railwalk.view(store) != 'all': railwalk.reset(store)
         return railwalk.open(store, held['key'], actor=actor) if held and held.get('key') else railwalk.start(store, actor=actor)
 
 
@@ -3186,7 +3187,7 @@ def _issue(store, p: dict) -> str:
     turn = _TURN.get()
     if turn is None: turn = {}
     tid = (turn.get('item') or {}).get('tid')
-    try: stranger = bool(tid) and origin.of_task(store, int(tid))[0] == 'stranger'
+    try: stranger = origin.stranger(store, tid)
     except Exception: stranger = True                                    # unreadable is not a vouch
     if stranger: return ('Nothing was drafted: the item on the table carries words from someone the owner has not vouched for. Report a '
                          'problem, under the ? at the top, drafts one from the owner\'s own words.')
@@ -3248,8 +3249,8 @@ def read_op(store, kind: str, params: dict) -> str:
         # ...and Updates with what is known about a newer release (the owner, 2026-10-25: "is there an update" answered, its button lit -
         # never installed from the chat)
         if any(h.get('href') == places.href('updates') for h in hits):
-            from . import awake, update
-            out.append(f"{places.name('updates')} now: {update.status_line(awake.update_waits_for(store), lit=DELIVERY.get() != PHONE)}")
+            from . import update
+            out.append(f"{places.name('updates')} now: {update.status_line(lit=DELIVERY.get() != PHONE)}")
         return NEWLINE.join(out)
     # THE APP ITSELF, by name - appfacts reads the tables the tabs read. A miss lists what exists, so
     # the second try finds it; an id is printed with every row, so the next call can be exact.
@@ -4236,7 +4237,11 @@ def _stop_behind(store, tid: int, actor: str):
             if waits and getattr(was, 'alive', False) and _closed(store, tid): terminal.close(sid)
         except Exception as e: logger.warning(f'concierge: the agent on {task_ref(tid)} was not stopped - {e}')
         finally: stop_owed(store, tid, mine=True)
-    threading.Thread(target=rest, daemon=True, name=f'close-behind-{tid}').start()
+    try: threading.Thread(target=rest, daemon=True, name=f'close-behind-{tid}').start()
+    except RuntimeError as exc:
+        # No worker owns the persisted stop. Leave it for the clock.
+        with _STOP_LOCK: _STOPPING.discard(tid)
+        logger.warning(f'concierge: stop worker for {task_ref(tid)} did not start - {exc}')
 
 
 _closed = lambda store, tid: (store.get_task(tid) or {}).get('Status') in ('done', 'dropped')
@@ -4255,6 +4260,11 @@ def stop_owed(store, tid: int, mine: bool = False) -> bool:
         if not (o := store._one('SELECT Sid, Actor FROM owed_stop WHERE TaskId=?', (int(tid),))): return True
         sid, closed = o['Sid'], _closed(store, tid)
         if sid in terminal.LEAVING or (mine and sid in terminal.UNCLOSED): return False        # ...its close is still at it, or raised a moment ago: the clock's to try again
+        if not mine and closed and sid and sid in terminal.SESSIONS:
+            # A failed worker start may have left the original session awaiting its write-up.
+            from . import writeup
+            if writeup.running(tid): return False
+            terminal.close(sid)
         if sid in terminal.UNCLOSED: terminal.close(sid)
         if sid and sid not in terminal.SESSIONS: store.add_comment(tid, o['Actor'] or 'owner', 'human', 'Stopped the agent - the task was closed from the chat.')
         if closed: serve.stop_task(tid)
@@ -4363,7 +4373,7 @@ def his_words(kind: str, params: dict) -> dict:
 
 
 def setup_task(store, text: str, actor: str = 'owner', title: str = '', kind: str = SETUP_KIND,
-               agent_job: bool = False, repo: str = None, said: str = None, door: str = 'the Assistant chat', files=None) -> dict:
+               agent_job: bool = False, repo: str = None, said: str = None, door: str = 'the Assistant chat', files=None, debate=None) -> dict:
     """'Set up a report that...': a task with the owner's words in it, opened for the agent that can
     walk them through it. `kind` is 'general' for a walk-through and 'coding' for a hand-off the owner
     asked for (concierge's `coding_agent` verb), which is the only path that starts an agent in a checkout.
@@ -4392,7 +4402,8 @@ def setup_task(store, text: str, actor: str = 'owner', title: str = '', kind: st
                              # setting. Its Assistant session owns that browser; a coding handoff
                              # keeps the ordinary task controls instead.
                              # the checkout the owner confirmed on the card is the override (terminal.repo_tag)
-                             'Tags': browserview.WANTS if kind == SETUP_KIND and not agent_job else (f'repo:{repo}' if repo else '')}, actor)
+                             'Tags': browserview.WANTS if kind == SETUP_KIND and not agent_job else (f'repo:{repo}' if repo else '')}, actor,
+                            **({'debate': json.dumps(debate)} if debate else {}))
     # ...and a file he attached is the task's own, in its folder, named there (outputs.take_in_ask - New's own road too)
     from . import outputs
     files = outputs.take_in_ask(store, tid, actor)
@@ -4570,6 +4581,8 @@ def end_turn(store, line: list, actor: str = 'owner', write: bool = True) -> dic
     # (the owner, 2026-11-10: "where is the button to start over?")
     if line or tasks: say, chips = ('' if desk else "That's the bottom of the list."), [{**buttons.chip('walk'), 'bar': True}, *opens]
     else: say, chips = all_done(store), []
+    if not desk and line:
+        say += f"\n{len(line)} still listed · {lanes.census(line)['on_you']} need you."
     if write: record(store, tid, 'assistant', say, {'kind': 'words', 'key': None, 'chips': chips} if chips else None)
     return {'item': None, 'say': say, 'options': [], 'chips': chips, 'left': len(line), 'exhausted': None, 'over': True}
 
@@ -4683,7 +4696,7 @@ def no_brain() -> str:
 
 
 def handoff_task(store, text: str, kind: str = 'coding', actor: str = 'owner', title: str = None, dock_tid: int = None, repo: str = None,
-                 said: str = None, door: str = '', files=None, pick: str = None, model: str = None) -> dict:
+                 said: str = None, door: str = '', files=None, pick: str = None, model: str = None, debate=None) -> dict:
     """THE ONE START FROM THE OWNER'S WORDS (F1, the walks 2026-11-18): New's box (server /api/start), the Assistant's hand-off (the confirmed
     `task.create_from_text`), a phone's - each hands his words and files here, and the task is made and its agent started only then (PW-124).
     What the work is - a code fix, a routine, a report, research - is the agent's to do with its tools; nothing here picks a form. A start
@@ -4698,7 +4711,7 @@ def handoff_task(store, text: str, kind: str = 'coding', actor: str = 'owner', t
     # "No coding tool is connected ... Nothing was made" with Claude Code connected and its own Send to agent fixing the same bug (the walks)
     from . import agents as hub_agents
     if kind == 'coding' and not hub_agents.developer_mode(store): kind = 'general'
-    if why := start_refusal(store, kind): raise ValueError(why)
+    if kind != 'task' and (why := start_refusal(store, kind)): raise ValueError(why)
     tid = dock_tid or general.dock_task(store, actor)[0]['TaskId']
     brief = job if door else _handoff_brief(store, tid, job)
     # ...HIS WORDS ARE THE TASK'S OWN MESSAGE, AND ONLY HIS WORDS (recorded on the real CLI, 2026-11-15: the new task's bubble read his ask
@@ -4708,7 +4721,7 @@ def handoff_task(store, text: str, kind: str = 'coding', actor: str = 'owner', t
     # ...TITLED BY WHAT IT IS: the job as written (his words at New; the model's at the Assistant), never his sentence around it - 'Start a
     # new task "find a dentist ..."' was the title of the dentist task (walk 9, 44)
     made = setup_task(store, job if kind == 'general' else brief, actor, title=title or _handoff_title(store, tid, general.his_line(job)['text']), kind=kind, agent_job=kind == 'general',
-                      repo=repo, said=said, door=door or 'the Assistant chat', files=files)
+                      repo=repo, said=said, door=door or 'the Assistant chat', files=files, **({'debate': debate} if debate else {}))
     if kind == 'general':
         # ...AT WORK FROM THE MOMENT IT IS MADE (the bug hunt, 2026-11-12: New opened the task at once, and for the seconds its outputs were
         # read before the first turn it said "agent done" with Mark done lit, over an agent that had not begun): a start in flight, as
@@ -5694,7 +5707,9 @@ def _stamp_pressed(store, dock_tid: int, op: dict, label: str) -> bool:
     past task - like button marked done not free text"): the newest dock line carrying the item gets the button's own label as `pressed`,
     which the page draws as a badge in that card's corner."""
     tid, keys = _item_of(store, op)
-    if not tid and not keys and not op.get('id'): return False
+    # ...an act about no item - a report set up from words, a connection - keeps its line (receipt_turn): its badge would hide where
+    # it went and that it waits on an authorization
+    if not tid and not keys: return False
     c, card = _item_line(store, dock_tid, keys, tid, op.get('id'))
     if not c: return False
     # the button's own word: "Remind me: Thu 5 Nov" is the receipt's - the badge is the button the page drew, "Remind me"

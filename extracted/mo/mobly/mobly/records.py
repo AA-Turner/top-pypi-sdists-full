@@ -13,12 +13,9 @@
 # limitations under the License.
 """This module has classes for test result collection, and test result output."""
 
-import collections
 import copy
 import enum
 import functools
-import io
-import logging
 import threading
 import time
 import traceback
@@ -98,6 +95,10 @@ class TestSummaryEntryType(enum.Enum):
   # This can be added at any point in the test, so do not assume the location
   # of these entries in the summary file.
   USER_DATA = 'UserData'
+  # Information on the execution of a test class, e.g. when the class began
+  # and ended (including setup_class and teardown_class). Dumped once per test
+  # class after the class finishes.
+  TEST_CLASS_INFO = 'TestClassInfo'
 
 
 class TestSummaryWriter:
@@ -148,15 +149,13 @@ class TestSummaryWriter:
     Raises:
       recoreds.Error: An invalid entry type is passed in.
     """
-    new_content = copy.deepcopy(content)
-    new_content['Type'] = entry_type.value
+    # A shallow copy is sufficient: we only add a top-level key and
+    # yaml.safe_dump does not mutate the content.
+    new_content = {**content, 'Type': entry_type.value}
     # Both user code and Mobly code can trigger this dump, hence the lock.
     with self._lock:
-      # For Python3, setting the encoding on yaml.safe_dump does not work
-      # because Python3 file descriptors set an encoding by default, which
-      # PyYAML uses instead of the encoding on yaml.safe_dump. So, the
-      # encoding has to be set on the open call instead.
-      with io.open(self._path, 'a', encoding='utf-8') as f:
+      # PyYAML writes using the stream's encoding, so set it on `open`.
+      with open(self._path, 'a', encoding='utf-8') as f:
         # Use safe_dump here to avoid language-specific tags in final
         # output.
         yaml.safe_dump(
@@ -223,12 +222,65 @@ class ControllerInfoRecord:
     return str(self.to_dict())
 
 
+class TestClassInfoRecord:
+  """A record describing the execution of a test class.
+
+  Captures the wall-clock span of the whole class, including `setup_class`
+  and `teardown_class`, which is not derivable from the individual test
+  records, and the signal that terminated the class early, if any. Times are
+  epoch milliseconds, consistent with `TestResultRecord`.
+  """
+
+  def __init__(self, test_class):
+    self.test_class = test_class
+    self.begin_time = None
+    self.end_time = None
+    self.termination_signal = None
+
+  def class_begin(self):
+    """Marks the beginning of the test class execution."""
+    self.begin_time = utils.get_current_epoch_time()
+
+  def class_end(self, e=None):
+    """Marks the end of the test class execution.
+
+    Args:
+      e: The exception or `TestSignal` that terminated the class early, if any.
+    """
+    self.end_time = utils.get_current_epoch_time()
+    if e is not None:
+      self.termination_signal = ExceptionRecord(e)
+
+  def to_dict(self):
+    signal = self.termination_signal
+    return {
+        TestResultEnums.RECORD_CLASS: self.test_class,
+        TestResultEnums.RECORD_BEGIN_TIME: self.begin_time,
+        TestResultEnums.RECORD_END_TIME: self.end_time,
+        TestResultEnums.RECORD_DETAILS: signal.details if signal else None,
+        TestResultEnums.RECORD_TERMINATION_SIGNAL_TYPE: (
+            signal.type if signal else None
+        ),
+        TestResultEnums.RECORD_STACKTRACE: (
+            signal.stacktrace if signal else None
+        ),
+        TestResultEnums.RECORD_EXTRAS: (
+            copy.deepcopy(signal.extras) if signal else None
+        ),
+    }
+
+  def __repr__(self):
+    return str(self.to_dict())
+
+
 class ExceptionRecord:
   """A record representing exception objects in TestResultRecord.
 
   Attributes:
     exception: Exception object, the original Exception.
     type: string, type name of the exception object.
+    details: string, the `details` of a TestSignal, or the string form of a
+      regular exception.
     stacktrace: string, stacktrace of the Exception.
     extras: optional serializable, this corresponds to the
       `TestSignal.extras` field.
@@ -253,24 +305,10 @@ class ExceptionRecord:
       )
     # Populate fields based on the type of the termination signal.
     if self.is_test_signal:
-      self._set_details(e.details)
+      self.details = str(e.details)
       self.extras = e.extras
     else:
-      self._set_details(e)
-
-  def _set_details(self, content):
-    """Sets the `details` field.
-
-    Args:
-      content: the content to extract details from.
-    """
-    try:
-      self.details = str(content)
-    except UnicodeEncodeError:
-      # We should never hit this in Py3, But if this happens, record
-      # an encoded version of the content for users to handle.
-      logging.error('Unable to decode "%s" in Py3, encoding in utf-8.', content)
-      self.details = content.encode('utf-8')
+      self.details = str(e)
 
   def to_dict(self):
     result = {}
@@ -325,12 +363,11 @@ class TestResultRecord:
     uid: User-defined unique identifier of the test.
     signature: string, unique identifier of a test record, the value is
       generated by Mobly.
-    retry_parent: [DEPRECATED] Use the `parent` field instead.
     parent: tuple[TestResultRecord, TestParentType], set for multiple iterations
       of a test. This is the test result record of the previous iteration.
       Parsers can use this field to construct the chain of execution for each test.
     termination_signal: ExceptionRecord, the main exception of the test.
-    extra_errors: OrderedDict, all exceptions occurred during the entire
+    extra_errors: dict, all exceptions occurred during the entire
       test lifecycle. The order of occurrence is preserved.
     result: TestResultEnum.TEST_RESULT_*, PASS/FAIL/SKIP.
   """
@@ -342,10 +379,9 @@ class TestResultRecord:
     self.end_time = None
     self.uid = None
     self.signature = None
-    self.retry_parent = None
     self.parent = None
     self.termination_signal = None
-    self.extra_errors = collections.OrderedDict()
+    self.extra_errors = {}
     self.result = None
 
   @property
@@ -421,7 +457,8 @@ class TestResultRecord:
     # If no termination signal is provided, use the first exception
     # occurred as the termination signal.
     if not self.termination_signal and self.extra_errors:
-      _, self.termination_signal = self.extra_errors.popitem(last=False)
+      first_position = next(iter(self.extra_errors))
+      self.termination_signal = self.extra_errors.pop(first_position)
 
   def test_pass(self, e=None):
     """To mark the test as passed in this record.
@@ -499,6 +536,24 @@ class TestResultRecord:
     t = utils.epoch_to_human_time(self.begin_time)
     return f'{t} {self.test_name} {self.result}'
 
+  def __deepcopy__(self, memo):
+    """Overrides deepcopy to avoid deep recursion across parent chains."""
+    result = TestResultRecord(self.test_name, self.test_class)
+    memo[id(self)] = result
+    result.begin_time = self.begin_time
+    result.end_time = self.end_time
+    result.uid = self.uid
+    result.signature = self.signature
+    result.parent = (
+        (memo.get(id(self.parent[0]), self.parent[0]), self.parent[1])
+        if self.parent
+        else None
+    )
+    result.termination_signal = copy.deepcopy(self.termination_signal, memo)
+    result.extra_errors = copy.deepcopy(self.extra_errors, memo)
+    result.result = self.result
+    return result
+
   def to_dict(self):
     """Gets a dictionary representating the content of this class.
 
@@ -513,8 +568,11 @@ class TestResultRecord:
     d[TestResultEnums.RECORD_RESULT] = self.result
     d[TestResultEnums.RECORD_UID] = self.uid
     d[TestResultEnums.RECORD_SIGNATURE] = self.signature
+    # Kept for parsers of older summaries; mirrors `Parent` for retries.
     d[TestResultEnums.RECORD_RETRY_PARENT] = (
-        self.retry_parent.signature if self.retry_parent else None
+        self.parent[0].signature
+        if self.parent and self.parent[1] is TestParentType.RETRY
+        else None
     )
     d[TestResultEnums.RECORD_PARENT] = (
         {

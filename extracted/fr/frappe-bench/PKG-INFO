@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: frappe-bench
-Version: 5.31.1
+Version: 5.32.0
 Summary: CLI to manage Multi-tenant deployments for Frappe apps
 Project-URL: Changelog, https://github.com/frappe/bench/releases
 Project-URL: Documentation, https://frappeframework.com/docs/user/en/bench
@@ -18,7 +18,7 @@ Classifier: Operating System :: OS Independent
 Classifier: Topic :: Software Development :: Build Tools
 Classifier: Topic :: Software Development :: User Interfaces
 Classifier: Topic :: System :: Installation/Setup
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Requires-Dist: click~=8.2.0
 Requires-Dist: gitpython~=3.2.1
 Requires-Dist: honcho
@@ -26,8 +26,7 @@ Requires-Dist: jinja2~=3.1.3
 Requires-Dist: python-crontab~=2.6.0
 Requires-Dist: requests~=2.33.0
 Requires-Dist: semantic-version~=2.10.0
-Requires-Dist: setuptools>=83.0.0
-Requires-Dist: tomli; python_version < '3.11'
+Requires-Dist: setuptools>=84.1.0
 Requires-Dist: uv~=0.13.5
 Description-Content-Type: text/markdown
 
@@ -39,7 +38,7 @@ Description-Content-Type: text/markdown
 **CLI to manage Frappe applications**
 
 
-[![Python version](https://img.shields.io/badge/python-%3E=_3.10-green.svg)](https://www.python.org/downloads/)
+[![Python version](https://img.shields.io/badge/python-%3E=_3.11-green.svg)](https://www.python.org/downloads/)
 [![PyPI Version](https://badge.fury.io/py/frappe-bench.svg)](https://pypi.org/project/frappe-bench)
 ![Platform Compatibility](https://img.shields.io/badge/platform-linux%20%7C%20macos-blue)
 

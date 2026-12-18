@@ -51,14 +51,13 @@ class OrderConfig:
         included_domain_tlds (list[str]): Which extensions the free registration may be spent on. An allow-list: empty
             means NO extension is eligible (the engine never reads empty as "any").
         included_domain_intervals (list[OrderConfigIncludedDomainIntervalsItem]): The billing terms on which
-            `included_domains` is actually granted. ⚖️ Owner ruling 2026-11-16 (P1-100): the free first-year domain comes
-            with a YEARLY plan only, so this is `[annual]` when `included_domains` is non-zero and `[]` otherwise. A page
-            showing the monthly term renders "pay yearly and get a free domain" instead of the free-domain branch; a monthly
-            basket line grants no free domain.
+            `included_domains` is actually granted. The free first-year domain comes with a YEARLY plan only, so this is
+            `[annual]` when `included_domains` is non-zero and `[]` otherwise. A page showing the monthly term renders "pay
+            yearly and get a free domain" instead of the free-domain branch; a monthly basket line grants no free domain.
         domain_term_years (list[int]):
         regions (list[OrderRegion]): The data centres a site on this plan may be created in. **Empty is a real answer**
-            — the Footprint-Free line offers no region by owner ruling, because a PBN customer is deliberately not asked
-            where their sites live. Render no section rather than an empty picker.
+            — the Footprint-Free line offers no region because a PBN customer is deliberately not asked where their sites
+            live. Render no section rather than an empty picker.
         spec (list[OrderSpecItem]): The read-only "what is included" panel, ordered for display. Not a filtered allow-
             list: every resolved entitlement appears, so a capability added to the catalogue tomorrow is described without
             anybody editing a client.
@@ -70,10 +69,10 @@ class OrderConfig:
             (hosted-with-us discount included), so the picker shows what the basket charges. Send the chosen `months` as
             `CartLineCreate.prepaid_term_months`. Empty on every other plan: render no picker.
         trial_requires_card (bool | Unset): True when this plan's trial starts only with a verified card on file (NOT
-            charged); a guest basket refuses such a trial (422). ⚖️ 2026-11-20 (NOCARD, DAY-0508): no hosting plan sets it
-            any more. Developer Hosting's trial starts with no card (migration `billing/0131`); its page still sends the
-            visitor to the app's trial start to pick a stack (sign up, start), with no card step. Default: False.
-        hosting_discount_percent (int | Unset): the percent ALREADY taken off every `terms` amount because the signed-in
+            charged); a guest basket refuses such a trial (422). ⚖️ 2026-11-20: no hosting plan sets it any more. Developer
+            Hosting's trial starts with no card (migration `billing/0131`); its page still sends the visitor to the app's
+            trial start to pick a stack (sign up, start), with no card step. Default: False.
+        hosting_discount_percent (int | Unset): The percent ALREADY taken off every `terms` amount because the signed-in
             buyer's org holds a live plan on another line (hosting, SEO Autopilot). Set only on a paid Zinn® Social plan on
             the signed-in route; `0` everywhere else (anonymous, other lines, free plans). The `terms` figures use the
             cart's own integer arithmetic (amount - amount x bps // 10000), so the checkout prints what the order charges.

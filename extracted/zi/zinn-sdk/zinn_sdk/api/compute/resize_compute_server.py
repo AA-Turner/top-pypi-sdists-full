@@ -119,13 +119,13 @@ def sync_detailed(
     `404` for a server that is not the caller's; `422` for a size the provider does not offer, a machine
     that is not `active` — an order still running would have two writers, and a failed or released one
     has nothing to write to — or a shrink below the disk in use; `422`
-    `refusal.compute.accountHoldResize` when the account is on hold (§2.46, checked before anything
-    moves; staff organisations are exempt), or `refusal.compute.accountHoldResizeUnpaid` when paying
-    lifts the hold (its `refusal.action` opens Billing; the plain key's opens Support). A TERM machine's
-    resize that neither Zinn® credit nor a stored method can pay answers `422` `PAYMENT_METHOD_REQUIRED`
-    with `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step,
-    then repeat the same request, which replays the paid order and charges nothing further (P1-089). The
-    MCP `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
+    `refusal.compute.accountHoldResize` when the account is on hold (checked before anything moves,
+    staff organisations are exempt), or `refusal.compute.accountHoldResizeUnpaid` when paying lifts the
+    hold (its `refusal.action` opens Billing; the plain key's opens Support). A TERM machine's resize
+    that neither Zinn® credit nor a stored method can pay answers `422` `PAYMENT_METHOD_REQUIRED` with
+    `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step, then
+    repeat the same request, which replays the paid order and charges nothing further. The MCP
+    `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
     `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was.
 
     Args:
@@ -181,13 +181,13 @@ def sync(
     `404` for a server that is not the caller's; `422` for a size the provider does not offer, a machine
     that is not `active` — an order still running would have two writers, and a failed or released one
     has nothing to write to — or a shrink below the disk in use; `422`
-    `refusal.compute.accountHoldResize` when the account is on hold (§2.46, checked before anything
-    moves; staff organisations are exempt), or `refusal.compute.accountHoldResizeUnpaid` when paying
-    lifts the hold (its `refusal.action` opens Billing; the plain key's opens Support). A TERM machine's
-    resize that neither Zinn® credit nor a stored method can pay answers `422` `PAYMENT_METHOD_REQUIRED`
-    with `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step,
-    then repeat the same request, which replays the paid order and charges nothing further (P1-089). The
-    MCP `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
+    `refusal.compute.accountHoldResize` when the account is on hold (checked before anything moves,
+    staff organisations are exempt), or `refusal.compute.accountHoldResizeUnpaid` when paying lifts the
+    hold (its `refusal.action` opens Billing; the plain key's opens Support). A TERM machine's resize
+    that neither Zinn® credit nor a stored method can pay answers `422` `PAYMENT_METHOD_REQUIRED` with
+    `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step, then
+    repeat the same request, which replays the paid order and charges nothing further. The MCP
+    `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
     `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was.
 
     Args:
@@ -238,13 +238,13 @@ async def asyncio_detailed(
     `404` for a server that is not the caller's; `422` for a size the provider does not offer, a machine
     that is not `active` — an order still running would have two writers, and a failed or released one
     has nothing to write to — or a shrink below the disk in use; `422`
-    `refusal.compute.accountHoldResize` when the account is on hold (§2.46, checked before anything
-    moves; staff organisations are exempt), or `refusal.compute.accountHoldResizeUnpaid` when paying
-    lifts the hold (its `refusal.action` opens Billing; the plain key's opens Support). A TERM machine's
-    resize that neither Zinn® credit nor a stored method can pay answers `422` `PAYMENT_METHOD_REQUIRED`
-    with `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step,
-    then repeat the same request, which replays the paid order and charges nothing further (P1-089). The
-    MCP `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
+    `refusal.compute.accountHoldResize` when the account is on hold (checked before anything moves,
+    staff organisations are exempt), or `refusal.compute.accountHoldResizeUnpaid` when paying lifts the
+    hold (its `refusal.action` opens Billing; the plain key's opens Support). A TERM machine's resize
+    that neither Zinn® credit nor a stored method can pay answers `422` `PAYMENT_METHOD_REQUIRED` with
+    `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step, then
+    repeat the same request, which replays the paid order and charges nothing further. The MCP
+    `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
     `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was.
 
     Args:
@@ -298,13 +298,13 @@ async def asyncio(
     `404` for a server that is not the caller's; `422` for a size the provider does not offer, a machine
     that is not `active` — an order still running would have two writers, and a failed or released one
     has nothing to write to — or a shrink below the disk in use; `422`
-    `refusal.compute.accountHoldResize` when the account is on hold (§2.46, checked before anything
-    moves; staff organisations are exempt), or `refusal.compute.accountHoldResizeUnpaid` when paying
-    lifts the hold (its `refusal.action` opens Billing; the plain key's opens Support). A TERM machine's
-    resize that neither Zinn® credit nor a stored method can pay answers `422` `PAYMENT_METHOD_REQUIRED`
-    with `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step,
-    then repeat the same request, which replays the paid order and charges nothing further (P1-089). The
-    MCP `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
+    `refusal.compute.accountHoldResize` when the account is on hold (checked before anything moves,
+    staff organisations are exempt), or `refusal.compute.accountHoldResizeUnpaid` when paying lifts the
+    hold (its `refusal.action` opens Billing; the plain key's opens Support). A TERM machine's resize
+    that neither Zinn® credit nor a stored method can pay answers `422` `PAYMENT_METHOD_REQUIRED` with
+    `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step, then
+    repeat the same request, which replays the paid order and charges nothing further. The MCP
+    `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
     `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was.
 
     Args:

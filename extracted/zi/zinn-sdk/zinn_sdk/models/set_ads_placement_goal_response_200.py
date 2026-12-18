@@ -17,7 +17,7 @@ T = TypeVar("T", bound="SetAdsPlacementGoalResponse200")
 class SetAdsPlacementGoalResponse200:
     """
     Attributes:
-        data (AdsPlacementGoal): One campaign's top-of-page goal and the daily audit's latest reading of it (za-187).
+        data (AdsPlacementGoal): One campaign's top-of-page goal and the daily audit's latest reading of it.
     """
 
     data: AdsPlacementGoal

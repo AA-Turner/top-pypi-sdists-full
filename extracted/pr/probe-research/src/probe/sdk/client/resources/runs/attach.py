@@ -42,6 +42,7 @@ class RunAttachMixin:
         write_epoch: int | None = None,
         writer: dict | None = None,
         is_producer: bool = False,
+        is_token_alone: bool = False,
     ) -> Run:
         """A live handle on an EXISTING run row (or id) in this process.
 
@@ -60,16 +61,18 @@ class RunAttachMixin:
         that reaches its run after the created-sweep -- a queued Slurm job, a
         Modal cold start -- would otherwise beat forever into nothing and never
         learn it. See :meth:`_reopen_for_attach` for which verdicts it will
-        reopen and, more importantly, which it refuses.
+        reopen and, more importantly, which it refuses. ``is_token_alone`` (D15): the job holds a per-run token and
+        no launcher's PROBE_RUN_ID, so it never reopens a run whose dead attempt attached. A handle whose attach
+        reopened the run says how it had ended (`Run._reopened_from`).
 
         ``is_producer`` (RL samples): this process writes the run's data as a
         `rank` writer that is no torch rank, so its lease declares no world
         size (review C4: closure would wait on every slot of one)."""
         self._mark_run_process()
         data = self.get_run(run) if isinstance(run, str) else run
-        armed_by_attach = False
+        armed_by_attach, reopened_from = False, None
         if reopen_if_dead:
-            data = self._reopen_for_attach(data, session_id=session_id)
+            data = self._reopen_for_attach(data, session_id=session_id, is_token_alone=is_token_alone)
             # A reopen MINTS a new generation, and that generation is the only
             # one the server will accept writes under. The caller's
             # `write_epoch` (PROBE_RUN_EPOCH, exported by the launcher BEFORE
@@ -80,6 +83,7 @@ class RunAttachMixin:
             if reopened_epoch is not None:
                 write_epoch = int(reopened_epoch)
             data = dict(data)
+            reopened_from = data.pop("_reopened_from", None)
             reopened_last_step = data.pop("_resume_last_step", None)
             if resume_from_step is None and reopened_last_step is not None:
                 # A requeued job restarting from an older checkpoint must drop
@@ -115,6 +119,8 @@ class RunAttachMixin:
         handle = self._wrap_run(
             data, heartbeat=heartbeat, attached=attached, session_id=session_id, lease=lease
         )
+        if reopened_from is not None:
+            handle._reopened_from = reopened_from
         if lease is not None:
             # The lease is registered SYNCHRONOUSLY, before this process writes
             # anything (review of the 2.8 design, MED-6); the beat also stamps

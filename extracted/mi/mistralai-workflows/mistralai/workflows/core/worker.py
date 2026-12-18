@@ -5,7 +5,7 @@ import signal
 import threading
 import time
 import warnings
-from contextlib import ExitStack, asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import timedelta
 from http import HTTPStatus
@@ -36,7 +36,6 @@ from temporalio.converter import (
 )
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.worker import PollerBehaviorSimpleMaximum, Worker, WorkerDeploymentConfig
-from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 
 from mistralai.workflows.client import translate_model
 from mistralai.workflows.core._events.event_context import EventContext
@@ -78,7 +77,7 @@ from mistralai.workflows.core.execution.sticky_session.get_sticky_worker_session
 from mistralai.workflows.core.execution.sticky_session.sticky_worker_session import StickyWorkerSession
 from mistralai.workflows.core.logging import extract_error_context
 from mistralai.workflows.core.sandbox import (
-    get_sandbox_restrictions,
+    get_workflow_runner,
     log_if_sandbox_restriction_error,
 )
 from mistralai.workflows.core.temporal.activity_offloading_interceptor import (
@@ -105,6 +104,12 @@ from mistralai.workflows.core.tracing._temporal_tracing_interceptor import (
 from mistralai.workflows.core.tracing.init_tracing import init_tracing
 from mistralai.workflows.core.utils.health_server import HealthServer
 from mistralai.workflows.core.worker_client import get_worker_client, share_worker_client
+from mistralai.workflows.core.worker_health.gc_schedule import keep_full_collections_out_of_activations
+from mistralai.workflows.core.worker_health.slow_activations import (
+    ActivationExecutor,
+    activations,
+    observe_activations,
+)
 from mistralai.workflows.core.worker_polls import (
     WorkerConfig as WorkerConfig,
 )
@@ -520,7 +525,7 @@ def _create_temporal_workers(
             "workflow_failure_exception_types": [Exception]
             if config.worker.dangerously_force_fail_workflow_on_error
             else [],
-            "workflow_runner": SandboxedWorkflowRunner(restrictions=get_sandbox_restrictions()),
+            "workflow_runner": get_workflow_runner(temporal_client.data_converter),
             "interceptors": plugin_interceptors,
             "max_concurrent_activities": config.worker.max_concurrent_activities,
             "max_cached_workflows": config.worker.max_cached_workflows,
@@ -528,6 +533,12 @@ def _create_temporal_workers(
         }
         if config.worker.max_concurrent_workflow_tasks is not None:
             worker_kwargs["max_concurrent_workflow_tasks"] = config.worker.max_concurrent_workflow_tasks
+        if _observes_workflow_activations(config.worker):
+            # temporalio's own default pool, but counting each activation from its handoff. temporalio shuts down
+            # only the pools it made.
+            workflow_task_executor = ActivationExecutor(max_workers=config.worker.max_concurrent_workflow_tasks or 500)
+            workflow_config_registrations.callback(workflow_task_executor.shutdown, wait=False)
+            worker_kwargs["workflow_task_executor"] = workflow_task_executor
         worker_kwargs["workflow_task_poller_behavior"] = PollerBehaviorSimpleMaximum(
             maximum=config.worker.max_workflow_task_pollers
         )
@@ -982,6 +993,24 @@ async def _stop_workers_when_requested(
         stop_task.cancel()
 
 
+def _observes_workflow_activations(worker_config: WorkerSettings) -> bool:
+    return (
+        worker_config.experimental_log_slow_workflow_activations
+        or worker_config.experimental_schedule_full_garbage_collections
+    )
+
+
+def _observe_workflow_activations(worker_config: WorkerSettings, tg: asyncio.TaskGroup) -> asyncio.Task[None] | None:
+    """Start the slow-activation lines and the full garbage collection schedule the config asks for, and return the
+    schedule's task, if any."""
+    if not _observes_workflow_activations(worker_config):
+        return None
+    observe_activations(log_slow=worker_config.experimental_log_slow_workflow_activations)
+    if not worker_config.experimental_schedule_full_garbage_collections:
+        return None
+    return tg.create_task(keep_full_collections_out_of_activations(activations=activations))
+
+
 async def _run_worker(
     workflows: List[ClassType],
     config: AppConfig | None = None,
@@ -1042,6 +1071,18 @@ async def _run_worker_with_config(
             headers=get_deployment_headers(),
         )
 
+        # Its own client: the cross-origin guard only sends credentials to the client's own server URL.
+        events_client = (
+            get_worker_client(
+                base_url=config.worker.events_server_url,
+                timeout=config.http.timeout,
+                token_provider=token_provider,
+                headers=get_deployment_headers(),
+            )
+            if config.worker.events_server_url
+            else None
+        )
+
         # Initialize OpenTelemetry tracing for the worker component
         meter_provider, tracer_provider, logger_provider, runtime_metrics_meter_provider = init_tracing(
             "worker", deployment_name=deployment_name, worker_name=worker_name
@@ -1063,7 +1104,10 @@ async def _run_worker_with_config(
             ExecutionRegistrationInterceptor(),
             EventInterceptor(),
             ActivityInOutOffloadingInterceptor(
-                offloader=FieldsOffloader(offloading_config=config.worker.activity_attributes_offloading)
+                offloader=FieldsOffloader(
+                    offloading_config=config.worker.activity_attributes_offloading,
+                    encryption_config=config.worker.temporal_payload_encryption,
+                )
             ),
             *get_span_recording_interceptors(),
         ]
@@ -1128,10 +1172,11 @@ async def _run_worker_with_config(
                 "Use a different DEPLOYMENT_NAME or set ALLOW_MULTIPLE_WORKERS=True."
             )
         set_worker_registrations(build_worker_registrations(workflow_definitions, response.workflow_registration_refs))
-        event_route_publisher = EventRoutePublisher(worker_client)
+        event_route_publisher = EventRoutePublisher(worker_client, events_client=events_client)
         async with (
             worker_client,
             heartbeat_client,
+            events_client if events_client is not None else nullcontext(),
             share_worker_client(worker_client),
             asyncio.TaskGroup() as tg,
             dependency_injector.with_dependencies(),
@@ -1216,6 +1261,7 @@ async def _run_worker_with_config(
             # A SIGTERM during startup skips polling. The cleanup below still runs, so run_worker returns None.
             polled_workers = workers
             health_server = None
+            full_collections_task = None
             if stop_requested is not None and stop_requested.is_set():
                 logger.info("SIGTERM received during startup, the worker does not start polling")
                 polled_workers = []
@@ -1228,6 +1274,7 @@ async def _run_worker_with_config(
                 )
                 if config.worker.health_server_port:
                     health_server = HealthServer(config.worker.health_server_host, config.worker.health_server_port)
+                full_collections_task = _observe_workflow_activations(config.worker, tg)
             async with _stop_workers_when_requested(stop_requested, polled_workers, health_server):
                 workers_and_health_server = (
                     polled_workers + [health_server] if health_server is not None else polled_workers
@@ -1245,6 +1292,8 @@ async def _run_worker_with_config(
                     if graph_upload_task:
                         graph_upload_task.cancel()
                     token_refresh_task.cancel()
+                    if full_collections_task:
+                        full_collections_task.cancel()
                     try:
                         await register_task
                     except asyncio.CancelledError:
@@ -1263,6 +1312,11 @@ async def _run_worker_with_config(
                         await token_refresh_task
                     except asyncio.CancelledError:
                         pass
+                    if full_collections_task:
+                        try:
+                            await full_collections_task
+                        except asyncio.CancelledError:
+                            pass
                     # Stop the workers first (core stops emitting), then final-drain the pump so teardown metrics
                     # are captured before the provider is shut down.
                     # Wait only for workers still running: one whose run() was cancelled during its shutdown never

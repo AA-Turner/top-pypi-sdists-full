@@ -33,15 +33,13 @@ class SiteSubdomainList:
             can_create (bool): `permitted`, **and** the effective ceiling has room.
             used (int | Unset): How much of `limit` is already spent, when that is **not** `data.length`.
 
-                ⚖️ Present only on our own fleet, where a subdomain consumes one of the plan's `max_sites` slots (owner ruling
-                2026-09-01) — so what fills the ceiling is the customer's **sites as well as their subdomains**. ⛔ A client that
-                renders *"2 of 25 used"* from `data.length` there would tell a customer with 24 sites and 2 subdomains that they
-                have 23 spare, on the same screen whose create button correctly refuses them. Absent means count the rows.
-                Example: 7.
+                ⚖️ Present only on our own fleet, where a subdomain consumes one of the plan's `max_sites` slots — so what fills
+                the ceiling is the customer's **sites as well as their subdomains**. ⛔ A client that renders *"2 of 25 used"*
+                from `data.length` there would tell a customer with 24 sites and 2 subdomains that they have 23 spare, on the
+                same screen whose create button correctly refuses them. Absent means count the rows. Example: 7.
             counts (SiteSubdomainListCounts | Unset): What `used` counts, sent with it. `site_slots` on Footprint-Free and
                 PBN (a subdomain uses one of the plan's site slots); `subdomains` on mainstream, where the ceiling is the
-                package's subdomain allowance plus any bought `subdomains_10` packs (owner ruling 2026-11-05, 1105#32 B).
-                Example: subdomains.
+                package's subdomain allowance plus any bought `subdomains_10` packs (1105#32 B). Example: subdomains.
             create_refusal (SiteSubdomainListCreateRefusal | Unset): Present only when NO create can succeed whatever name
                 is typed: own-fleet subdomains on a site still on its temporary preview address (every name the panel composes
                 lands under the preview domain, which cannot carry subdomains). A `refusal.*` `key` plus its `params`, so the

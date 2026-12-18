@@ -9,6 +9,7 @@
 
 use crate::cargo_front_door;
 use crate::cargo_front_door::porcelain_lint::{self, StepOutcome};
+use crate::core::CommandEnvExt as _;
 use crate::core::SoldrError;
 use crate::lint_steps::{
     cargo_step_command, describe_command, spawn_guarded, target_arg_value, PlannedStep,
@@ -49,20 +50,29 @@ pub(crate) enum WaveMode<'a> {
     Attestation(&'a mut [AttestationChild]),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AttestationTree {
-    Stable,
-    Nightly,
-}
-
-fn attestation_tree(step: &PlannedStep) -> Option<AttestationTree> {
+/// The Cargo target directory a step locks, or `None` when it locks none.
+///
+/// Attestation runs a step only while no active step locks the same directory
+/// (soldr#4777). Cross-target steps get the same disjoint
+/// `lint-targets/<subcommand>-<target>` directory the standard wave assigns,
+/// host Dylint builds under `<base>/dylint`, and host Clippy keeps `<base>`.
+/// Scheduling follows the directory, not the compiler: once Clippy and Dylint
+/// share one pinned nightly, a toolchain label can no longer tell them apart.
+fn target_lock(step: &PlannedStep, base_target_dir: &Path) -> Option<PathBuf> {
     let PlannedStep::Cargo { args, .. } = step else {
         return None;
     };
     match cargo_front_door::first_cargo_subcommand(args) {
         Some("fmt") => None,
-        Some("dylint") => Some(AttestationTree::Nightly),
-        _ => Some(AttestationTree::Stable),
+        subcommand => Some(
+            disjoint_target_dir(base_target_dir, args).unwrap_or_else(|| {
+                if subcommand == Some("dylint") {
+                    base_target_dir.join("dylint")
+                } else {
+                    base_target_dir.to_path_buf()
+                }
+            }),
+        ),
     }
 }
 
@@ -93,7 +103,8 @@ pub(crate) fn resolve_lint_parallelism(wave_len: usize) -> usize {
     if wave_len <= 1 {
         return wave_len;
     }
-    if let Some(explicit) = std::env::var(LINT_PARALLELISM_ENV)
+    if let Some(explicit) = crate::core::EnvKey::SoldrLintParallelism
+        .var()
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
         .filter(|&value| value > 0)
@@ -115,27 +126,23 @@ pub(crate) fn compute_lint_parallelism(
     if wave_len <= 1 || cpus < 4 {
         return wave_len.min(1);
     }
-    let cpu_cap = (cpus.saturating_add(1) / 3).clamp(2, 6);
+    // soldr#4778: drop the static `min(6, (cpus + 1) / 3)` worker cap so all
+    // ready lint checks can launch concurrently while `soldr-daemon` IPC
+    // admission (`Capacity` + PSI + `UnitMemoryHistory` + `HostSlotPool`)
+    // governs CPU and memory, keeping only the 4 GiB-per-worker memory floor.
     let mem_cap = match available_mem_bytes {
         Some(bytes) => usize::try_from((bytes / (4 * GIB)).max(1)).unwrap_or(usize::MAX),
         None => 2,
     };
-    cpu_cap.min(mem_cap).min(wave_len).max(1)
-}
-
-/// Per-child `CARGO_BUILD_JOBS` when `concurrency > 1` and the caller did not
-/// pin `CARGO_BUILD_JOBS`. Slight oversubscription (1.5x / K) keeps cores busy
-/// across serial proc-macro/zccache IPC phases without spawning K * CPUs rustcs.
-pub(crate) fn per_step_build_jobs(cpus: usize, concurrency: usize) -> usize {
-    if concurrency <= 1 {
-        return cpus.max(1);
-    }
-    ((cpus.saturating_mul(3) / 2) / concurrency).clamp(2, cpus.max(2))
+    mem_cap.min(wave_len).max(1)
 }
 
 /// Resolve the workspace's base target directory without spawning `cargo metadata`.
 pub(crate) fn find_base_target_dir(cwd: &Path) -> PathBuf {
-    if let Some(explicit) = std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()) {
+    if let Some(explicit) = crate::core::EnvKey::CargoTargetDir
+        .get_os()
+        .filter(|v| !v.is_empty())
+    {
         let path = PathBuf::from(explicit);
         return if path.is_absolute() {
             path
@@ -250,8 +257,6 @@ struct WaveLaunchContext<'a> {
     cache_enabled: bool,
     trust_inherited_soldr_env: bool,
     concurrency: usize,
-    inherited_jobs: bool,
-    step_jobs: usize,
     verbose_progress: bool,
 }
 
@@ -264,14 +269,20 @@ fn spawn_wave_step(
     let label = step.label();
     let args = match step {
         PlannedStep::Cargo { args, .. } => args.as_slice(),
-        PlannedStep::Extra(_) | PlannedStep::Python(_) => &[],
+        PlannedStep::Extra(_) | PlannedStep::Python(_) | PlannedStep::Check(_) => &[],
     };
     let mut standard_command;
     let command = if let Some(child) = attestation {
         if matches!(step, PlannedStep::Cargo { .. }) {
-            child
-                .command
-                .env("SOLDR_ATTEST_KEY_FILE", child.key_file.path())
+            if let Some(target_dir) = disjoint_target_dir(ctx.base_target_dir, args) {
+                child
+                    .command
+                    .env_key(crate::core::EnvKey::CargoTargetDir, target_dir);
+            }
+            child.command.env_key(
+                crate::core::EnvKey::SoldrAttestKeyFile,
+                child.key_file.path(),
+            )
         } else {
             &mut child.command
         }
@@ -283,11 +294,11 @@ fn spawn_wave_step(
             ctx.trust_inherited_soldr_env,
         );
         if let Some(target_dir) = disjoint_target_dir(ctx.base_target_dir, args) {
-            standard_command.env("CARGO_TARGET_DIR", target_dir);
+            standard_command.env_key(crate::core::EnvKey::CargoTargetDir, target_dir);
         }
-        if !ctx.inherited_jobs && ctx.concurrency > 1 {
-            standard_command.env("CARGO_BUILD_JOBS", ctx.step_jobs.to_string());
-        }
+        // soldr#4778: do not slice `CARGO_BUILD_JOBS` per step; any caller
+        // `CARGO_BUILD_JOBS` is inherited verbatim, and otherwise
+        // `soldr-daemon` IPC admission governs compiler concurrency.
         &mut standard_command
     };
     let command_line = describe_command(command);
@@ -345,19 +356,24 @@ pub(crate) fn run_parallel_wave(
     let verbose_progress = matches!(mode, WaveMode::Standard(true));
     let concurrency = concurrency.max(1);
     let base_target_dir = find_base_target_dir(cwd);
-    let cpus = std::thread::available_parallelism()
-        .map(std::num::NonZeroUsize::get)
-        .unwrap_or(2);
     let ctx = WaveLaunchContext {
         soldr,
         base_target_dir: &base_target_dir,
         cache_enabled,
         trust_inherited_soldr_env,
         concurrency,
-        inherited_jobs: std::env::var_os("CARGO_BUILD_JOBS").is_some_and(|v| !v.is_empty()),
-        step_jobs: per_step_build_jobs(cpus, concurrency),
         verbose_progress,
     };
+
+    // soldr#4838: one provisioning pass for the whole wave, so the per-target
+    // `soldr prepare` children below only find the toolchain and targets
+    // already present. The attestation callers run the same pass themselves.
+    if !attesting {
+        crate::lint_steps::provision_before_fanout(
+            wave.iter()
+                .filter_map(|step| crate::lint_steps::cargo_step_args(step)),
+        )?;
+    }
 
     std::thread::scope(|scope| {
         let mut preparations = HashMap::new();
@@ -367,7 +383,7 @@ pub(crate) fn run_parallel_wave(
             .map(|(index, step)| {
                 let target = match step {
                     PlannedStep::Cargo { args, .. } => target_arg_value(args),
-                    PlannedStep::Extra(_) | PlannedStep::Python(_) => None,
+                    PlannedStep::Extra(_) | PlannedStep::Python(_) | PlannedStep::Check(_) => None,
                 }
                 .filter(|target| target != crate::pyo3_detect::host_triple())
                 .filter(|_| !attesting && !crate::core::flag("CARGO_NET_OFFLINE"));
@@ -431,7 +447,7 @@ fn start_target_prep<'scope, 'env>(
         // resolves its own features and target-scoped compiler environment.
         let mut command = Command::new(soldr);
         command.args(["prepare", "--target", &target]);
-        command.env(soldr_core::self_relocate::SELF_SPAWN_EDGE_ENV_VAR, "1");
+        command.env_key(crate::core::EnvKey::SoldrInternalSelfSpawnEdge, "1");
         porcelain_lint::scrub_child_env(&mut command);
         let output =
             crate::platform::wait::output_for(&mut command, crate::platform::wait::WHOLE_COMMAND);
@@ -504,10 +520,11 @@ where
                 let (index, target) = &pending[position];
                 let index = *index;
                 if attesting
-                    && attestation_tree(wave[index]).is_some_and(|tree| {
-                        active
-                            .iter()
-                            .any(|child| attestation_tree(wave[child.index]) == Some(tree))
+                    && target_lock(wave[index], ctx.base_target_dir).is_some_and(|lock| {
+                        active.iter().any(|child| {
+                            target_lock(wave[child.index], ctx.base_target_dir).as_ref()
+                                == Some(&lock)
+                        })
                     })
                 {
                     position += 1;
@@ -603,7 +620,11 @@ fn read_output_file(mut file: File) -> Vec<u8> {
 fn cancel_active_siblings(active: &mut Vec<RunningStep>) {
     for running in active.iter_mut() {
         let _ = cargo_front_door::kill_cargo_process_tree(&mut running.child);
-        let _ = crate::platform::wait::wait_for(&mut running.child, crate::platform::wait::PROBE);
+        if let Err(err) =
+            crate::platform::wait::wait_for(&mut running.child, crate::platform::wait::PROBE)
+        {
+            eprintln!("soldr: sibling lint step reap failed: {err}");
+        }
     }
     active.clear();
 }

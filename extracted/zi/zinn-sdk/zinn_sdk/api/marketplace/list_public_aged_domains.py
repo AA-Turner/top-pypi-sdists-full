@@ -134,15 +134,15 @@ def sync_detailed(
 ) -> Response[AgedDomainPublicPage]:
     """The aged domains on sale, filtered, sorted and paged, every row masked (public).
 
-     MKTDOMAINS (owner 2026-11-02) — what zinndigital.com/marketplace/domains renders: the same stock,
-    filters and sort as `listAgedDomains`, for a visitor who is not signed in. ⛔ No domain is NAMED —
-    each row carries `masked_domain` and the `id` the app's detail page (`getAgedDomain`, signed in)
-    opens; that page runs the live check and the checkout. `q` matches the description only and
-    `sort=domain` falls back to `-dr`, so the name cannot be recovered a letter at a time. Filters: `q`,
-    `tld`, `language`, `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`,
-    `added_year` and `price` (USD), flags `indexed`, `wiki`, `gnews` (`1`); `sort` as `listAgedDomains`
-    except `domain`; `per_page` 24, 48 or 96. Prices are the supplier list price with no markup (owner
-    D55), integer USD minor units. Cached 5 minutes per query, facets 15 minutes; no authentication.
+     What zinndigital.com/marketplace/domains renders: the same stock, filters and sort as
+    `listAgedDomains`, for a visitor who is not signed in. ⛔ No domain is NAMED — each row carries
+    `masked_domain` and the `id` the app's detail page (`getAgedDomain`, signed in) opens; that page
+    runs the live check and the checkout. `q` matches the description only and `sort=domain` falls back
+    to `-dr`, so the name cannot be recovered a letter at a time. Filters: `q`, `tld`, `language`,
+    `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `added_year` and `price`
+    (USD), flags `indexed`, `wiki`, `gnews` (`1`); `sort` as `listAgedDomains` except `domain`;
+    `per_page` 24, 48 or 96. Prices are the supplier list price with no markup, integer USD minor units.
+    Cached 5 minutes per query, facets 15 minutes; no authentication.
 
     Args:
         q (str | Unset):
@@ -219,15 +219,15 @@ def sync(
 ) -> AgedDomainPublicPage | None:
     """The aged domains on sale, filtered, sorted and paged, every row masked (public).
 
-     MKTDOMAINS (owner 2026-11-02) — what zinndigital.com/marketplace/domains renders: the same stock,
-    filters and sort as `listAgedDomains`, for a visitor who is not signed in. ⛔ No domain is NAMED —
-    each row carries `masked_domain` and the `id` the app's detail page (`getAgedDomain`, signed in)
-    opens; that page runs the live check and the checkout. `q` matches the description only and
-    `sort=domain` falls back to `-dr`, so the name cannot be recovered a letter at a time. Filters: `q`,
-    `tld`, `language`, `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`,
-    `added_year` and `price` (USD), flags `indexed`, `wiki`, `gnews` (`1`); `sort` as `listAgedDomains`
-    except `domain`; `per_page` 24, 48 or 96. Prices are the supplier list price with no markup (owner
-    D55), integer USD minor units. Cached 5 minutes per query, facets 15 minutes; no authentication.
+     What zinndigital.com/marketplace/domains renders: the same stock, filters and sort as
+    `listAgedDomains`, for a visitor who is not signed in. ⛔ No domain is NAMED — each row carries
+    `masked_domain` and the `id` the app's detail page (`getAgedDomain`, signed in) opens; that page
+    runs the live check and the checkout. `q` matches the description only and `sort=domain` falls back
+    to `-dr`, so the name cannot be recovered a letter at a time. Filters: `q`, `tld`, `language`,
+    `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `added_year` and `price`
+    (USD), flags `indexed`, `wiki`, `gnews` (`1`); `sort` as `listAgedDomains` except `domain`;
+    `per_page` 24, 48 or 96. Prices are the supplier list price with no markup, integer USD minor units.
+    Cached 5 minutes per query, facets 15 minutes; no authentication.
 
     Args:
         q (str | Unset):
@@ -299,15 +299,15 @@ async def asyncio_detailed(
 ) -> Response[AgedDomainPublicPage]:
     """The aged domains on sale, filtered, sorted and paged, every row masked (public).
 
-     MKTDOMAINS (owner 2026-11-02) — what zinndigital.com/marketplace/domains renders: the same stock,
-    filters and sort as `listAgedDomains`, for a visitor who is not signed in. ⛔ No domain is NAMED —
-    each row carries `masked_domain` and the `id` the app's detail page (`getAgedDomain`, signed in)
-    opens; that page runs the live check and the checkout. `q` matches the description only and
-    `sort=domain` falls back to `-dr`, so the name cannot be recovered a letter at a time. Filters: `q`,
-    `tld`, `language`, `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`,
-    `added_year` and `price` (USD), flags `indexed`, `wiki`, `gnews` (`1`); `sort` as `listAgedDomains`
-    except `domain`; `per_page` 24, 48 or 96. Prices are the supplier list price with no markup (owner
-    D55), integer USD minor units. Cached 5 minutes per query, facets 15 minutes; no authentication.
+     What zinndigital.com/marketplace/domains renders: the same stock, filters and sort as
+    `listAgedDomains`, for a visitor who is not signed in. ⛔ No domain is NAMED — each row carries
+    `masked_domain` and the `id` the app's detail page (`getAgedDomain`, signed in) opens; that page
+    runs the live check and the checkout. `q` matches the description only and `sort=domain` falls back
+    to `-dr`, so the name cannot be recovered a letter at a time. Filters: `q`, `tld`, `language`,
+    `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `added_year` and `price`
+    (USD), flags `indexed`, `wiki`, `gnews` (`1`); `sort` as `listAgedDomains` except `domain`;
+    `per_page` 24, 48 or 96. Prices are the supplier list price with no markup, integer USD minor units.
+    Cached 5 minutes per query, facets 15 minutes; no authentication.
 
     Args:
         q (str | Unset):
@@ -382,15 +382,15 @@ async def asyncio(
 ) -> AgedDomainPublicPage | None:
     """The aged domains on sale, filtered, sorted and paged, every row masked (public).
 
-     MKTDOMAINS (owner 2026-11-02) — what zinndigital.com/marketplace/domains renders: the same stock,
-    filters and sort as `listAgedDomains`, for a visitor who is not signed in. ⛔ No domain is NAMED —
-    each row carries `masked_domain` and the `id` the app's detail page (`getAgedDomain`, signed in)
-    opens; that page runs the live check and the checkout. `q` matches the description only and
-    `sort=domain` falls back to `-dr`, so the name cannot be recovered a letter at a time. Filters: `q`,
-    `tld`, `language`, `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`,
-    `added_year` and `price` (USD), flags `indexed`, `wiki`, `gnews` (`1`); `sort` as `listAgedDomains`
-    except `domain`; `per_page` 24, 48 or 96. Prices are the supplier list price with no markup (owner
-    D55), integer USD minor units. Cached 5 minutes per query, facets 15 minutes; no authentication.
+     What zinndigital.com/marketplace/domains renders: the same stock, filters and sort as
+    `listAgedDomains`, for a visitor who is not signed in. ⛔ No domain is NAMED — each row carries
+    `masked_domain` and the `id` the app's detail page (`getAgedDomain`, signed in) opens; that page
+    runs the live check and the checkout. `q` matches the description only and `sort=domain` falls back
+    to `-dr`, so the name cannot be recovered a letter at a time. Filters: `q`, `tld`, `language`,
+    `category`, `min_`/`max_` for `dr`, `da`, `tf`, `cf`, `rd`, `uniques`, `added_year` and `price`
+    (USD), flags `indexed`, `wiki`, `gnews` (`1`); `sort` as `listAgedDomains` except `domain`;
+    `per_page` 24, 48 or 96. Prices are the supplier list price with no markup, integer USD minor units.
+    Cached 5 minutes per query, facets 15 minutes; no authentication.
 
     Args:
         q (str | Unset):

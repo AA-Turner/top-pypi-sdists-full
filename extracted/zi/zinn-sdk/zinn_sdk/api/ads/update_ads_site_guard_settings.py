@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsSiteGuardSettingsBody,
 ) -> Response[Error | UpdateAdsSiteGuardSettingsResponse200]:
-    """Hosting-aware ads — the switch and thresholds (za-207).
+    """Hosting-aware ads — the switch and thresholds.
 
      Gated on `ads.manage`; audit action `ads.site_guard_settings` (before/after). A partial update of
     the customer's own values; `reset: true` restores every recommended value. Every guard of the
@@ -128,7 +128,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UpdateAdsSiteGuardSettingsBody,
 ) -> Error | UpdateAdsSiteGuardSettingsResponse200 | None:
-    """Hosting-aware ads — the switch and thresholds (za-207).
+    """Hosting-aware ads — the switch and thresholds.
 
      Gated on `ads.manage`; audit action `ads.site_guard_settings` (before/after). A partial update of
     the customer's own values; `reset: true` restores every recommended value. Every guard of the
@@ -160,7 +160,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsSiteGuardSettingsBody,
 ) -> Response[Error | UpdateAdsSiteGuardSettingsResponse200]:
-    """Hosting-aware ads — the switch and thresholds (za-207).
+    """Hosting-aware ads — the switch and thresholds.
 
      Gated on `ads.manage`; audit action `ads.site_guard_settings` (before/after). A partial update of
     the customer's own values; `reset: true` restores every recommended value. Every guard of the
@@ -195,7 +195,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UpdateAdsSiteGuardSettingsBody,
 ) -> Error | UpdateAdsSiteGuardSettingsResponse200 | None:
-    """Hosting-aware ads — the switch and thresholds (za-207).
+    """Hosting-aware ads — the switch and thresholds.
 
      Gated on `ads.manage`; audit action `ads.site_guard_settings` (before/after). A partial update of
     the customer's own values; `reset: true` restores every recommended value. Every guard of the

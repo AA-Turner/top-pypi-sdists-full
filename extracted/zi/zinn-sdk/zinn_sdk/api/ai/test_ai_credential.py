@@ -79,9 +79,9 @@ def sync_detailed(
     """Test a stored AI provider key now.
 
      Runs a **real, tiny completion with our own prompts and tool format** on the key — not the free
-    authentication probe. ⚖️ The owner's requirement, verbatim: *"it must test it works with our system
-    and prompts."* Authenticating and *working with our prompts* are different claims, and a screen
-    showing only the first as a green tick is a control that cannot see the failure it exists to catch.
+    authentication probe. ⚖️ The verbatim: *"it must test it works with our system and prompts."*
+    Authenticating and *working with our prompts* are different claims, and a screen showing only the
+    first as a green tick is a control that cannot see the failure it exists to catch.
 
     Costs a fraction of a cent on the customer's own key, which is why it is only ever run on save,
     weekly, or when a person presses the button. Requires `billing.payment.manage`.
@@ -117,9 +117,9 @@ def sync(
     """Test a stored AI provider key now.
 
      Runs a **real, tiny completion with our own prompts and tool format** on the key — not the free
-    authentication probe. ⚖️ The owner's requirement, verbatim: *"it must test it works with our system
-    and prompts."* Authenticating and *working with our prompts* are different claims, and a screen
-    showing only the first as a green tick is a control that cannot see the failure it exists to catch.
+    authentication probe. ⚖️ The verbatim: *"it must test it works with our system and prompts."*
+    Authenticating and *working with our prompts* are different claims, and a screen showing only the
+    first as a green tick is a control that cannot see the failure it exists to catch.
 
     Costs a fraction of a cent on the customer's own key, which is why it is only ever run on save,
     weekly, or when a person presses the button. Requires `billing.payment.manage`.
@@ -150,9 +150,9 @@ async def asyncio_detailed(
     """Test a stored AI provider key now.
 
      Runs a **real, tiny completion with our own prompts and tool format** on the key — not the free
-    authentication probe. ⚖️ The owner's requirement, verbatim: *"it must test it works with our system
-    and prompts."* Authenticating and *working with our prompts* are different claims, and a screen
-    showing only the first as a green tick is a control that cannot see the failure it exists to catch.
+    authentication probe. ⚖️ The verbatim: *"it must test it works with our system and prompts."*
+    Authenticating and *working with our prompts* are different claims, and a screen showing only the
+    first as a green tick is a control that cannot see the failure it exists to catch.
 
     Costs a fraction of a cent on the customer's own key, which is why it is only ever run on save,
     weekly, or when a person presses the button. Requires `billing.payment.manage`.
@@ -186,9 +186,9 @@ async def asyncio(
     """Test a stored AI provider key now.
 
      Runs a **real, tiny completion with our own prompts and tool format** on the key — not the free
-    authentication probe. ⚖️ The owner's requirement, verbatim: *"it must test it works with our system
-    and prompts."* Authenticating and *working with our prompts* are different claims, and a screen
-    showing only the first as a green tick is a control that cannot see the failure it exists to catch.
+    authentication probe. ⚖️ The verbatim: *"it must test it works with our system and prompts."*
+    Authenticating and *working with our prompts* are different claims, and a screen showing only the
+    first as a green tick is a control that cannot see the failure it exists to catch.
 
     Costs a fraction of a cent on the customer's own key, which is why it is only ever run on save,
     weekly, or when a person presses the button. Requires `billing.payment.manage`.

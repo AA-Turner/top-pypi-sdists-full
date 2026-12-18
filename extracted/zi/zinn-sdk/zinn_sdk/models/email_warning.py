@@ -13,10 +13,9 @@ T = TypeVar("T", bound="EmailWarning")
 
 @_attrs_define
 class EmailWarning:
-    """MAILQUOTA (owner ruling 2026-11-11): the address is a REAL mailbox that cannot take mail right now, so messages we
-    send it may bounce. Never a refusal: the buyer is told and carries on or changes the address. `code` is
-    `mailbox_full`; `provider` names the mailbox provider ("Gmail", "Outlook") or is empty when it is not one we
-    recognise.
+    """The address is a REAL mailbox that cannot take mail right now, so messages we send it may bounce. Never a refusal:
+    the buyer is told and carries on or changes the address. `code` is `mailbox_full`; `provider` names the mailbox
+    provider ("Gmail", "Outlook") or is empty when it is not one we recognise.
 
         Attributes:
             code (EmailWarningCode):

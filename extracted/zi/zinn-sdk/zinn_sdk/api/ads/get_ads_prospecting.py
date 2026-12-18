@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsProspectingInfoEnvelope | Error]:
-    """The Prospecting template's choices - business types, starter negatives, budget (za-158).
+    """The Prospecting template's choices - business types, starter negatives, budget.
 
      Gated on `ads.view`. On the caller's own connection. The intents (category, problem, paid-competitor
     alternative, brand), the match types every keyword starts on (EXACT and PHRASE), each business type
@@ -111,7 +111,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsProspectingInfoEnvelope | Error | None:
-    """The Prospecting template's choices - business types, starter negatives, budget (za-158).
+    """The Prospecting template's choices - business types, starter negatives, budget.
 
      Gated on `ads.view`. On the caller's own connection. The intents (category, problem, paid-competitor
     alternative, brand), the match types every keyword starts on (EXACT and PHRASE), each business type
@@ -141,7 +141,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsProspectingInfoEnvelope | Error]:
-    """The Prospecting template's choices - business types, starter negatives, budget (za-158).
+    """The Prospecting template's choices - business types, starter negatives, budget.
 
      Gated on `ads.view`. On the caller's own connection. The intents (category, problem, paid-competitor
     alternative, brand), the match types every keyword starts on (EXACT and PHRASE), each business type
@@ -174,7 +174,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsProspectingInfoEnvelope | Error | None:
-    """The Prospecting template's choices - business types, starter negatives, budget (za-158).
+    """The Prospecting template's choices - business types, starter negatives, budget.
 
      Gated on `ads.view`. On the caller's own connection. The intents (category, problem, paid-competitor
     alternative, brand), the match types every keyword starts on (EXACT and PHRASE), each business type

@@ -72,8 +72,8 @@ def sync_detailed(
 ) -> Response[AiReadinessReport | Error]:
     """Check how ready any public address is for AI agents (free).
 
-     The free AI agent readiness checker (P7-255). Fetches the home page, robots.txt, llms files, sitemap
-    and MCP descriptor of the address (SSRF-fenced, our published user agent, the target's robots rules
+     The free AI agent readiness checker. Fetches the home page, robots.txt, llms files, sitemap and MCP
+    descriptor of the address (SSRF-fenced, our published user agent, the target's robots rules
     honoured) and returns the versioned report. Check, score and findings are free. Refusals come back
     as 422 with one stable key in `url`: bad_address, private_address, robots_disallow. Cached per
     address for an hour. Anonymous.
@@ -107,8 +107,8 @@ def sync(
 ) -> AiReadinessReport | Error | None:
     """Check how ready any public address is for AI agents (free).
 
-     The free AI agent readiness checker (P7-255). Fetches the home page, robots.txt, llms files, sitemap
-    and MCP descriptor of the address (SSRF-fenced, our published user agent, the target's robots rules
+     The free AI agent readiness checker. Fetches the home page, robots.txt, llms files, sitemap and MCP
+    descriptor of the address (SSRF-fenced, our published user agent, the target's robots rules
     honoured) and returns the versioned report. Check, score and findings are free. Refusals come back
     as 422 with one stable key in `url`: bad_address, private_address, robots_disallow. Cached per
     address for an hour. Anonymous.
@@ -137,8 +137,8 @@ async def asyncio_detailed(
 ) -> Response[AiReadinessReport | Error]:
     """Check how ready any public address is for AI agents (free).
 
-     The free AI agent readiness checker (P7-255). Fetches the home page, robots.txt, llms files, sitemap
-    and MCP descriptor of the address (SSRF-fenced, our published user agent, the target's robots rules
+     The free AI agent readiness checker. Fetches the home page, robots.txt, llms files, sitemap and MCP
+    descriptor of the address (SSRF-fenced, our published user agent, the target's robots rules
     honoured) and returns the versioned report. Check, score and findings are free. Refusals come back
     as 422 with one stable key in `url`: bad_address, private_address, robots_disallow. Cached per
     address for an hour. Anonymous.
@@ -170,8 +170,8 @@ async def asyncio(
 ) -> AiReadinessReport | Error | None:
     """Check how ready any public address is for AI agents (free).
 
-     The free AI agent readiness checker (P7-255). Fetches the home page, robots.txt, llms files, sitemap
-    and MCP descriptor of the address (SSRF-fenced, our published user agent, the target's robots rules
+     The free AI agent readiness checker. Fetches the home page, robots.txt, llms files, sitemap and MCP
+    descriptor of the address (SSRF-fenced, our published user agent, the target's robots rules
     honoured) and returns the versioned report. Check, score and findings are free. Refusals come back
     as 422 with one stable key in `url`: bad_address, private_address, robots_disallow. Cached per
     address for an hour. Anonymous.

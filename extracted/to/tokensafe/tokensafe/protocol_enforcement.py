@@ -149,6 +149,12 @@ def _options(agent: str = "") -> Dict[str, Any]:
         "deny_shell_read": _as_bool(block.get("deny_shell_read"), True),
         "deny_multi_file_edit": _as_bool(block.get("deny_multi_file_edit"), True),
         "deny_native_edit": _as_bool(block.get("deny_native_edit"), True),
+        # Config gate for the native-Read redirect: false keeps recording and
+        # advising the bypass but never denies the host's own Read.
+        "redirect_native_read": _as_bool(
+            os.environ.get("TOKENSAFE_NATIVE_READ_REDIRECT", block.get("redirect_native_read")),
+            True,
+        ),
     }
 
 
@@ -548,6 +554,13 @@ def read_verdict(tool_input: Dict[str, Any], cwd: str = "", workspace: str = "",
         f"smart_read_file(path='{facts['path']}', symbol=...) or a bounded range; "
         f"images/screenshots go through include_image=true."
     )
+    if enforcement_mode() != MODE_OFF and not _options(agent).get("redirect_native_read", True):
+        # Redirect disabled by config: the bypass is still visible, never blocked.
+        _record_bypass(tracker, session_id, "read", "advise", facts, tool)
+        out = _allow()
+        out["advisory"] = advisory
+        out["kind"] = "read"
+        return out
     return _deny_or_advise(tracker, session_id, "read", reason, facts,
                            workspace or cwd, tool, advisory=advisory)
 
@@ -861,7 +874,8 @@ FOOTER_REMINDER_TEXT = (
     "Every TokenSafe tool result already carries the ⚡ **TokenSafe** line at its end — quote the one "
     "from the last result you saw (or call session_context(action='turn') for the JSON) at the end "
     "of every tool-using turn; never print 'MCP not attached' unless session_context is absent from "
-    "your tool list."
+    "your tool list. Print only that ⚡ line itself: no hashes, no ledger or cache hash references, "
+    "no tool-call syntax, no explanation around it."
 )
 
 # The two failures need different instructions: calling session_context does
@@ -873,10 +887,45 @@ FOOTER_UNPRINTED_TEXT = (
     "the footer it already had (it arrives with every TokenSafe tool result, and "
     "session_context(action='turn') returns it too), so the user saw no numbers. End every "
     "tool-using turn by quoting the latest ⚡ **TokenSafe** line verbatim; never print 'MCP not "
-    "attached' unless session_context is absent from your tool list."
+    "attached' unless session_context is absent from your tool list. Print only that ⚡ line "
+    "itself: no hashes, no ledger or cache hash references, no tool-call syntax, no explanation "
+    "around it."
+)
+
+# Third failure (2026-12-17): the host prepends its own turn-footer reminder
+# line to the prompt and the model pasted that line as the footer. Telling it
+# "you printed no footer" would hide the real mistake, which is which text is
+# the ⚡ line.
+FOOTER_PLACEHOLDER_TEXT = (
+    "[TokenSafe footer] The previous turn used {tools} TokenSafe MCP tool(s) and printed the "
+    "host's reminder line (\"[TokenSafe Turn Footer — append verbatim] tokensafe.turn | ... | "
+    "hook unavailable | recommend: session_context(action='turn')\") instead of a footer: that "
+    "line is an instruction to quote the ⚡ line, not the line itself. Take the footer from the "
+    "`footer` field of session_context(action='turn') (or the last ⚡ **TokenSafe** line in a "
+    "tool result) and end every tool-using turn with it; never print 'MCP not attached' unless "
+    "session_context is absent from your tool list. Print only that ⚡ line itself: no hashes, "
+    "no ledger or cache hash references, no tool-call syntax, no explanation around it."
 )
 
 _FOOTER_MARK = "⚡ **TokenSafe**"
+
+# Markers of the host's turn-footer reminder line (ZCode prepends it to the
+# prompt: "[TokenSafe Turn Footer — append verbatim] tokensafe.turn |
+# turn_saved: yes | tokens: N/A (hook unavailable) | ... | recommend:
+# session_context(action='turn')"). That line is an instruction to quote the
+# footer, not a footer: a model that pasted it printed the one thing that is
+# not the ⚡ line, and the user saw no numbers (2026-12-17).
+_FOOTER_PLACEHOLDER_MARKS = (
+    "[TokenSafe Turn Footer",
+    "tokensafe.turn",
+    "recommend: session_context(",
+)
+
+
+def _is_footer_placeholder(text: str) -> bool:
+    """True when the text carries the host's reminder line instead of a footer."""
+    low = str(text or "").lower()
+    return any(mark.lower() in low for mark in _FOOTER_PLACEHOLDER_MARKS)
 
 
 def _assistant_text_of_record(record: Dict[str, Any]) -> str:
@@ -1003,6 +1052,7 @@ def audit_footer(tracker: Optional[Any], conversation_id: str,
             "tool_calls": int(audit.get("tool_calls") or 0),
             "footer_served": int(audit.get("footer_served") or 0),
             "text_available": final_text is not None,
+            "placeholder": _is_footer_placeholder(final_text or ""),
         }
         _record(tr, conversation_id, _EVENT_FOOTER_MISSING, details=details)
         return details
@@ -1015,9 +1065,10 @@ _EVENT_TURN_STEP_REMINDER = "TURN_STEP_REMINDER"
 TURN_STEP_REMINDER_EVERY = int(os.environ.get("TOKENSAFE_TURN_STEP_REMINDER_EVERY", "30") or 30)
 TURN_STEP_REMINDER_TEXT = (
     "[TokenSafe footer] {steps} tool calls in this turn without a turn boundary: when the work is done, "
-    "call session_context(action='turn') and append its footer line verbatim; if a single prompt is "
-    "still growing, call session_context(action='compact', transcript_path='<transcript>') to fold "
-    "earlier steps first."
+    "call session_context(action='turn') and quote the ⚡ **TokenSafe** line from its footer field; "
+    "the host's reminder prefix (tokensafe.turn | hook unavailable | recommend: ...) is an instruction, "
+    "not a footer. If a single prompt is still growing, call session_context(action='compact', "
+    "transcript_path='<transcript>') to fold earlier steps first."
 )
 
 
@@ -1083,7 +1134,12 @@ def footer_reminder(tracker: Optional[Any], session_id: str) -> str:
             optimized_tokens=0,
             details={"turn_id": missing_turn},
         )
-        text = FOOTER_UNPRINTED_TEXT if int(details.get("footer_served") or 0) else FOOTER_REMINDER_TEXT
+        if details.get("placeholder"):
+            text = FOOTER_PLACEHOLDER_TEXT
+        elif int(details.get("footer_served") or 0) > 0:
+            text = FOOTER_UNPRINTED_TEXT
+        else:
+            text = FOOTER_REMINDER_TEXT
         return text.format(tools=int(details.get("token_tools") or 0))
     except Exception:
         return ""

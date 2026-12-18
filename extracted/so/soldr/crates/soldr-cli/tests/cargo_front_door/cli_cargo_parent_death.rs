@@ -2,6 +2,7 @@
 //! survive a killed Soldr parent (Linux), and catchable signals must reach cargo.
 
 use crate::common::*;
+use soldr_cli::core::CommandEnvExt as _;
 use soldr_platform::process::{inspect, test_child};
 use std::time::{Duration, Instant};
 use test_child::TestSignal;
@@ -17,6 +18,30 @@ impl Drop for Cleanup {
     }
 }
 
+/// The fake Cargo's shell body: record its pid, announce readiness, then
+/// either exec `sleep` (for SIGKILL) or trap the catchable signal. A
+/// non-ignoring run also starts a descendant that ignores TERM/INT.
+fn fake_cargo_body(signal: TestSignal, ignore: bool) -> String {
+    // `wait` returns as soon as a trapped signal arrives, so the handler runs
+    // immediately instead of after a foreground `sleep` finishes.
+    let script = if signal == TestSignal::Kill {
+        // exec keeps the recorded pid and the kernel parent-death setting.
+        "echo $$ > \"$CARGO_LIFETIME_PID\"; echo lifetime-ready; exec sleep 60".to_string()
+    } else {
+        let action = if ignore { ":" } else { "exit 0" };
+        // Append (`>>`, O_APPEND) rather than truncating (`>`): records every
+        // forwarded signal without risking an O_TRUNC window if a second signal
+        // arrives before SIGKILL, and lets the test assert single-delivery
+        // escalation (soldr#5007).
+        format!("trap 'echo TERM >> \"$CARGO_LIFETIME_FORWARDED\"; {action}' TERM; trap 'echo INT >> \"$CARGO_LIFETIME_FORWARDED\"; {action}' INT; echo $$ > \"$CARGO_LIFETIME_PID\"; echo lifetime-ready; while :; do sleep 60 & wait $!; done")
+    };
+    if signal != TestSignal::Kill && !ignore {
+        format!("sh -c 'trap \"\" TERM INT; echo $$ > \"$CARGO_LIFETIME_DESCENDANT\"; echo descendant-ready; exec sleep 60' &\n{script}")
+    } else {
+        script
+    }
+}
+
 fn run_signal_case(signal: TestSignal, debug: bool, ignore: bool) {
     let root = unique_temp_dir("cargo-parent-death");
     let workspace = root.join("workspace");
@@ -25,20 +50,7 @@ fn run_signal_case(signal: TestSignal, debug: bool, ignore: bool) {
     let descendant_file = root.join("descendant.pid");
     let forwarded = root.join("forwarded");
     let (cargo, rustc, _) = install_fake_toolchain(&root.join("tools.log"));
-    // `wait` returns as soon as a trapped signal arrives, so the handler runs
-    // immediately instead of after a foreground `sleep` finishes.
-    let script = if signal == TestSignal::Kill {
-        // exec keeps the recorded pid and the kernel parent-death setting.
-        "echo $$ > \"$CARGO_LIFETIME_PID\"; echo lifetime-ready; exec sleep 60".to_string()
-    } else {
-        let action = if ignore { ":" } else { "exit 0" };
-        format!("trap 'echo TERM > \"$CARGO_LIFETIME_FORWARDED\"; {action}' TERM; trap 'echo INT > \"$CARGO_LIFETIME_FORWARDED\"; {action}' INT; echo $$ > \"$CARGO_LIFETIME_PID\"; echo lifetime-ready; while :; do sleep 60 & wait $!; done")
-    };
-    let script = if signal != TestSignal::Kill && !ignore {
-        format!("sh -c 'trap \"\" TERM INT; echo $$ > \"$CARGO_LIFETIME_DESCENDANT\"; echo descendant-ready; exec sleep 60' &\n{script}")
-    } else {
-        script
-    };
+    let script = fake_cargo_body(signal, ignore);
     write_fake_script(&cargo, &format!("#!/bin/sh\ncase \"$1\" in --version) echo 'cargo 1.0.0-test'; exit 0;; metadata) echo '{{}}'; exit 0;; esac\n{script}\n"));
     let mut command = isolated_soldr_command();
     command
@@ -46,18 +58,24 @@ fn run_signal_case(signal: TestSignal, debug: bool, ignore: bool) {
         .current_dir(&workspace)
         // ci-test keeps its stages in one group. This fixture exercises Cargo
         // in a separate group owned by the nested Soldr process.
-        .env_remove("SOLDR_INTERNAL_INHERIT_PROCESS_GROUP")
+        .env_remove_key(soldr_cli::core::EnvKey::SoldrInternalInheritProcessGroup)
         // The uncached Cargo child does not use a broker. Keep broker image
         // staging out of the fake child's readiness deadline.
-        .env("SOLDR_BROKER_AUTOSPAWN", "0")
-        .env("SOLDR_TEST_CARGO_BIN", &cargo)
-        .env("SOLDR_TEST_RUSTC_BIN", &rustc)
-        .env("SOLDR_CACHE_DIR", root.join("cache"))
-        .env("CARGO_TARGET_DIR", root.join("target"))
-        .env("CARGO_LIFETIME_PID", &pid_file)
-        .env("CARGO_LIFETIME_DESCENDANT", &descendant_file)
-        .env("CARGO_LIFETIME_FORWARDED", &forwarded)
-        .env("SOLDR_DEBUG_TRACE", if debug { "1" } else { "0" });
+        .env_key(soldr_cli::core::EnvKey::SoldrBrokerAutospawn, "0")
+        .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, &cargo)
+        .env_key(soldr_cli::core::EnvKey::SoldrTestRustcBin, &rustc)
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
+        .env_key(soldr_cli::core::EnvKey::CargoTargetDir, root.join("target"))
+        .env_key(soldr_cli::core::EnvKey::CargoLifetimePid, &pid_file)
+        .env_key(
+            soldr_cli::core::EnvKey::CargoLifetimeDescendant,
+            &descendant_file,
+        )
+        .env_key(soldr_cli::core::EnvKey::CargoLifetimeForwarded, &forwarded)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrDebugTrace,
+            if debug { "1" } else { "0" },
+        );
     let mut child = crate::common::tracked_child::spawn_tracked(&mut command).expect("spawn soldr");
     let mut cleanup = Cleanup(vec![child.pid()]);
     assert!(
@@ -115,11 +133,12 @@ fn run_signal_case(signal: TestSignal, debug: bool, ignore: bool) {
         } else {
             "TERM"
         };
+        let raw = std::fs::read_to_string(forwarded).expect("forwarded signal");
+        let delivered: Vec<&str> = raw.lines().collect();
         assert_eq!(
-            std::fs::read_to_string(forwarded)
-                .expect("forwarded signal")
-                .trim(),
-            expected
+            delivered,
+            vec![expected],
+            "expected exactly one forwarded {expected} before escalation (debug={debug}, ignore={ignore}), got {raw:?}"
         );
     }
 }
@@ -145,4 +164,5 @@ fn cargo_receives_termination_and_interrupt_and_ignoring_child_is_killed() {
     run_signal_case(TestSignal::Terminate, true, false);
     run_signal_case(TestSignal::Interrupt, true, false);
     run_signal_case(TestSignal::Terminate, false, true);
+    run_signal_case(TestSignal::Terminate, true, true);
 }

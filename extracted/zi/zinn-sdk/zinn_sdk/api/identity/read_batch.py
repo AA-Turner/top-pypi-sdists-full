@@ -85,7 +85,7 @@ def sync_detailed(
     authentication, permissions, throttles and tenant scope apply and nothing is cached or shared. Only
     a fixed list of shell read paths is accepted; any other path refuses the whole batch with 422, and
     the client then sends each call on its own. An entry's own 401/403/404/5xx comes back as that
-    entry's status (P1-055).
+    entry's status.
 
     Args:
         u (list[str]):
@@ -122,7 +122,7 @@ def sync(
     authentication, permissions, throttles and tenant scope apply and nothing is cached or shared. Only
     a fixed list of shell read paths is accepted; any other path refuses the whole batch with 422, and
     the client then sends each call on its own. An entry's own 401/403/404/5xx comes back as that
-    entry's status (P1-055).
+    entry's status.
 
     Args:
         u (list[str]):
@@ -154,7 +154,7 @@ async def asyncio_detailed(
     authentication, permissions, throttles and tenant scope apply and nothing is cached or shared. Only
     a fixed list of shell read paths is accepted; any other path refuses the whole batch with 422, and
     the client then sends each call on its own. An entry's own 401/403/404/5xx comes back as that
-    entry's status (P1-055).
+    entry's status.
 
     Args:
         u (list[str]):
@@ -189,7 +189,7 @@ async def asyncio(
     authentication, permissions, throttles and tenant scope apply and nothing is cached or shared. Only
     a fixed list of shell read paths is accepted; any other path refuses the whole batch with 422, and
     the client then sends each call on its own. An entry's own 401/403/404/5xx comes back as that
-    entry's status (P1-055).
+    entry's status.
 
     Args:
         u (list[str]):

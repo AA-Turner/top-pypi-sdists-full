@@ -18,6 +18,7 @@ from pathlib import Path
 
 from dreamscale.codec_feed import start_camera_feed
 from dreamscale.hardware.rig import RigFault
+from dreamscale.policy.capture import capture_negotiated, start_capture
 from dreamscale.policy.deployment import (
     follows_session_contract as _follows_deployment_session,
 )
@@ -395,6 +396,7 @@ class AttendedTaskRunner:
                 adjustment_notified = True
 
         previous_state_hook = getattr(self.rig, "on_state", None)
+        capture = None
         try:
             if preview:
                 if not self._fresh_compute:
@@ -515,7 +517,21 @@ class AttendedTaskRunner:
             # A camera codec that codes frames as they arrive gets each new frame now, not when
             # the observation is taken (t16_latency_v1 LP); None for every other session.
             feed = start_camera_feed(self.rig, self.policy)
+            state_hook = getattr(self.rig, "on_state", None)
             try:
+                # A session that records rollouts or streams live video taps the cameras'
+                # capture processes for this task; None for every other session, and for one
+                # whose capture could not start (it never raises).
+                capture = start_capture(self.rig, self.policy, instruction)
+                if capture is not None:
+                    hooks = capture.hooks(hooks)
+
+                    def record_capture_state(state):
+                        if state_hook is not None:
+                            state_hook(state)
+                        capture.measured(state)
+
+                    self.rig.on_state = record_capture_state
                 if self.mode == "sync":
                     return await run_sync(
                         policy=self.policy, instruction=instruction, observe=self.observe,
@@ -536,6 +552,8 @@ class AttendedTaskRunner:
             finally:
                 if feed is not None:
                     feed.stop()
+                if capture is not None:
+                    self.rig.on_state = state_hook
         except BaseException as exc:
             failure = exc
             raise
@@ -553,6 +571,16 @@ class AttendedTaskRunner:
                     if held
                     else f"{arm.title()}: hold UNCONFIRMED. Use hardware E-stop and reconnect."
                 )
+            if capture is not None:
+                # Only after the hold, and without waiting: the cameras finish their last
+                # recorded window in the background (closing them waits for it, bounded).
+                try:
+                    await asyncio.to_thread(capture.stop)
+                except BaseException as exc:
+                    # The session still closes; capture never fails the task itself.
+                    self.print_fn(f"Capture stop failed: {type(exc).__name__}.")
+                    if not isinstance(exc, Exception):
+                        cleanup_error = cleanup_error or exc
             if preview and failure is None and (not holds or not all(holds.values())):
                 cleanup_error = cleanup_error or RigFault(
                     "Prediction check ended without confirmed holds; session closed."
@@ -772,6 +800,14 @@ class AttendedTaskRunner:
         if self.end_effector_adapter is not None:
             policy = self.end_effector_adapter.bind(policy, self.rig)
         self.policy = policy
+
+    def ensure_capture_cameras(self):
+        """This task's session records or streams cameras that an earlier session's opened
+        without capture's taps: the rig reopens them with the taps, before anything moves."""
+        enable = getattr(self.rig, "enable_capture", None)
+        if callable(enable) and capture_negotiated(self.policy) and not enable():
+            self.print_fn("Cameras could not be opened for recording or live video; this task "
+                          "runs without either.")
 
     async def start_calibration(self, instruction):
         """Measure network timing in the background; the arms hold still meanwhile."""
@@ -1032,6 +1068,10 @@ async def interactive_tasks(
                     open_rig = None
                     if interrupted.is_set():  # Ctrl+C while connecting: stop before homing
                         return "exit"
+                else:
+                    await asyncio.to_thread(runner.ensure_capture_cameras)
+                    if interrupted.is_set():  # Ctrl+C while the cameras reopened
+                        return "exit"
                 chunk = await runner.preview(instruction)
                 for line in embodiment.preview_lines(
                     runner.preview_actions(chunk.actions), runner.rig.read_hold_action(),
@@ -1121,14 +1161,22 @@ def run_attended(
         rig = make_rig()
         lifecycle = AttendedLifecycle(rig, print_fn=print_fn, ready=False, arms=arms)
 
-        def open_rig(rig=rig, lifecycle=lifecycle):
-            # Bounded: startup unwinds every constructor before closing each controller
-            # that connected. The task loop calls it after its confirm (the first motion).
-            rig.open(attended=True)
-            lifecycle.opened()
-
         try:
             runner = make_runner(rig, lifecycle)
+
+            def open_rig(rig=rig, lifecycle=lifecycle, runner=runner):
+                # Bounded: startup unwinds every constructor before closing each controller
+                # that connected. The task loop calls it after its confirm (the first motion),
+                # once the task's session is open: its cameras get capture's taps only when that
+                # session records or streams them.
+                if callable(getattr(rig, "capture_sources", None)) and capture_negotiated(
+                    runner.policy
+                ):
+                    rig.open(attended=True, capture=True)
+                else:
+                    rig.open(attended=True)
+                lifecycle.opened()
+
             outcome = asyncio.run(
                 interactive_tasks(
                     runner,

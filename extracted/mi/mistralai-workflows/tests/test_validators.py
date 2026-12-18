@@ -1,3 +1,7 @@
+import functools
+import gc
+import types
+import weakref
 from typing import Any, Optional
 
 import pytest
@@ -76,6 +80,74 @@ class TestGetFunctionSignatureTypeHints:
         assert "text" in params
         assert params["text"] is str
         assert return_type is str
+
+
+class TestSignatureAnalysisIsReused:
+    def test_repeated_checks_give_the_same_answers(self) -> None:
+        async def fn(params: ParamsModel, retries: int = 3) -> ResultModel:
+            return ResultModel(message="ok")
+
+        for _ in range(3):
+            assert get_function_signature_type_hints(fn, is_method=False) == (
+                {"params": ParamsModel, "retries": int},
+                ResultModel,
+                False,
+            )
+            raise_if_function_has_invalid_usage(fn, (ParamsModel(name="a"),), {})
+            raise_if_function_has_invalid_return_type(fn, ResultModel(message="ok"))
+            with pytest.raises(WorkflowsException, match="missing required parameter"):
+                raise_if_function_has_invalid_usage(fn, (), {})
+            with pytest.raises(WorkflowsException, match="return type validation failed"):
+                raise_if_function_has_invalid_return_type(fn, "not a result")
+
+    def test_as_method_and_as_function_are_analyzed_apart(self) -> None:
+        async def handler(self: Any, params: ParamsModel) -> None:
+            return None
+
+        assert get_function_signature_type_hints(handler, is_method=True)[0] == {"params": ParamsModel}
+        assert get_function_signature_type_hints(handler, is_method=False)[0] == {
+            "self": Any,
+            "params": ParamsModel,
+        }
+
+    def test_a_wrapper_with_another_signature_is_analyzed_on_its_own(self) -> None:
+        async def inner(params: ParamsModel) -> ResultModel:
+            return ResultModel(message="ok")
+
+        get_function_signature_type_hints(inner, is_method=False)
+
+        @functools.wraps(inner)
+        async def outer(params: ParamsModel, extra: int) -> ResultModel:
+            return await inner(params)
+
+        del outer.__wrapped__
+        outer.__annotations__ = {"params": ParamsModel, "extra": int, "return": ResultModel}
+
+        assert get_function_signature_type_hints(outer, is_method=False)[0] == {"params": ParamsModel, "extra": int}
+        with pytest.raises(WorkflowsException, match="missing required parameter: 'extra'"):
+            raise_if_function_has_invalid_usage(outer, (ParamsModel(name="a"),), {})
+
+
+class TestSignatureAnalysisDoesNotOutliveItsFunction:
+    def test_a_dropped_module_is_freed(self) -> None:
+        # The sandbox re-imports workflow modules for every run: a run's analysis must not keep its module alive.
+        module = types.ModuleType("dropped_workflow_module")
+        exec(
+            "from pydantic import BaseModel\n"
+            "class Result(BaseModel):\n"
+            "    value: int\n"
+            "async def step(count: int) -> Result:\n"
+            "    return Result(value=count)\n",
+            module.__dict__,
+        )
+        raise_if_function_has_invalid_usage(module.step, (1,), {})
+        raise_if_function_has_invalid_return_type(module.step, module.Result(value=1))
+        step = weakref.ref(module.step)
+
+        del module
+        gc.collect()
+
+        assert step() is None
 
 
 class TestRaiseIfFunctionHasInvalidSignature:

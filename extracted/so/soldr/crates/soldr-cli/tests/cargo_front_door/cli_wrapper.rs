@@ -1,6 +1,7 @@
 #![allow(unused_imports)]
 
 use crate::common;
+use soldr_cli::core::CommandEnvExt as _;
 
 use crate::common::*;
 use serde_json::Value;
@@ -11,6 +12,37 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+/// Route the compile through a newer Soldr: a global `soldr` on PATH that the
+/// manifest prefers (`forward == "global"`), or a versioned install selected
+/// with `--as`.
+fn configure_forwarding(
+    command: &mut Command,
+    forward: &str,
+    project: &std::path::Path,
+    poison: &std::path::Path,
+    cache: &std::path::Path,
+) {
+    let script = format!("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'soldr 999.0.0'; exit 0; fi\nexec '{}' \"$@\"\n", common::soldr_bin().display());
+    if forward == "global" {
+        write_fake_script(&poison.join("soldr"), &script);
+        let mut manifest = fs::OpenOptions::new()
+            .append(true)
+            .open(project.join("Cargo.toml"))
+            .unwrap();
+        writeln!(
+            manifest,
+            "\n[package.metadata.soldr]\nprefer_newer_global = true"
+        )
+        .unwrap();
+        command.env_remove_key(soldr_cli::core::EnvKey::SoldrNoGlobalDelegation);
+    } else {
+        let bin = cache.join("bin/soldr-99.0.0");
+        fs::create_dir_all(&bin).unwrap();
+        write_fake_script(&bin.join("soldr"), &script);
+        command.args(["--as", "99.0.0"]);
+    }
+}
 
 fn cached_named_compiler_ignores_daemon_path(tool: &str, callback: bool, forward: Option<&str>) {
     // Unix executable lookup can select a same-named shim from PATH. The
@@ -43,14 +75,18 @@ fn cached_named_compiler_ignores_daemon_path(tool: &str, callback: bool, forward
     let _broker = BrokerHomeGuard::new(&cache, &home);
     let configure = |command: &mut Command| {
         command
-            .env("SOLDR_CACHE_DIR", &cache)
-            .env("HOME", &home)
-            .env("USERPROFILE", &home)
-            .env("PATH", prepend_to_path(&poison))
-            .env("SOLDR_CACHE_ENABLED", "1")
-            .env("SOLDR_AUTO_GC_DISABLED", "1")
-            .env(
-                format!("SOLDR_REAL_{}", tool.replace('-', "_").to_ascii_uppercase()),
+            .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, &cache)
+            .env_key(soldr_cli::core::EnvKey::Home, &home)
+            .env_key(soldr_cli::core::EnvKey::Userprofile, &home)
+            .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(&poison))
+            .env_key(soldr_cli::core::EnvKey::SoldrCacheEnabled, "1")
+            .env_key(soldr_cli::core::EnvKey::SoldrAutoGcDisabled, "1")
+            .env_key(
+                match tool {
+                    "rustc" => soldr_cli::core::EnvKey::SoldrRealRustc,
+                    "clippy-driver" => soldr_cli::core::EnvKey::SoldrRealClippyDriver,
+                    other => panic!("unexpected compiler {other}"),
+                },
                 &real,
             );
     };
@@ -65,34 +101,16 @@ fn cached_named_compiler_ignores_daemon_path(tool: &str, callback: bool, forward
             source.display(), fixture.path().display(),
         ));
         command
-            .env("SOLDR_REAL_CARGO", cargo)
+            .env_key(soldr_cli::core::EnvKey::SoldrRealCargo, cargo)
             .args(["cargo", "build"]);
     } else {
         command
-            .env("RUSTC_WRAPPER", common::soldr_bin())
-            .env_remove("RUSTC_WORKSPACE_WRAPPER")
-            .env_remove("SOLDR_EFFECTIVE_RUSTC_WRAPPER")
-            .env_remove("SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN");
+            .env_key(soldr_cli::core::EnvKey::RustcWrapper, common::soldr_bin())
+            .env_remove_key(soldr_cli::core::EnvKey::RustcWorkspaceWrapper)
+            .env_remove_key(soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapper)
+            .env_remove_key(soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapperOrigin);
         if let Some(forward) = forward {
-            let script = format!("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'soldr 999.0.0'; exit 0; fi\nexec '{}' \"$@\"\n", common::soldr_bin().display());
-            if forward == "global" {
-                write_fake_script(&poison.join("soldr"), &script);
-                let mut manifest = fs::OpenOptions::new()
-                    .append(true)
-                    .open(fixture.path().join("Cargo.toml"))
-                    .unwrap();
-                writeln!(
-                    manifest,
-                    "\n[package.metadata.soldr]\nprefer_newer_global = true"
-                )
-                .unwrap();
-                command.env_remove(soldr_cli::global_upgrade::GLOBAL_DELEGATION_DISABLE_ENV_VAR);
-            } else {
-                let bin = cache.join("bin/soldr-99.0.0");
-                fs::create_dir_all(&bin).unwrap();
-                write_fake_script(&bin.join("soldr"), &script);
-                command.args(["--as", "99.0.0"]);
-            }
+            configure_forwarding(&mut command, forward, fixture.path(), &poison, &cache);
         }
         command
             .arg(tool)
@@ -144,12 +162,15 @@ fn cold_native_clippy_driver_bootstraps_broker() {
 fn rustup_resolution_failure_reports_raw_error_and_ci_guidance() {
     let output = Command::new(common::soldr_bin())
         .args(["--no-cache", "rustc", "--version"])
-        .env("RUSTUP_TOOLCHAIN", "soldr-ci-missing-toolchain")
+        .env_key(
+            soldr_cli::core::EnvKey::RustupToolchain,
+            "soldr-ci-missing-toolchain",
+        )
         // soldr#3195: the Nextest wrapper sets RUSTUP_AUTO_INSTALL=0 for every
         // test, which changes the wording rustup uses for a missing toolchain.
         // This test asserts on rustup's default wording, and its toolchain name
         // is not a real channel, so re-enabling auto-install cannot download.
-        .env("RUSTUP_AUTO_INSTALL", "1")
+        .env_key(soldr_cli::core::EnvKey::RustupAutoInstall, "1")
         .output()
         .expect("failed to run soldr --no-cache rustc --version with invalid RUSTUP_TOOLCHAIN");
 
@@ -218,12 +239,19 @@ fn cargo_front_door_forces_msvc_target_even_with_polluted_path() {
             fixture.display()
         );
     }
-    let output = Command::new(common::soldr_bin())
+    let mut cmd = Command::new(common::soldr_bin());
+    // Isolate from catalogue/cmake/linker fetches and outer relocation markers
+    // so Windows ARM64 runners do not burn the 120s budget on unrelated probes.
+    common::scrub_outer_soldr_env(&mut cmd);
+    let output = cmd
         .args(["--no-cache", "cargo", "build"])
         .current_dir(&fixture)
-        .env("PATH", prepend_to_path(&fake_tools))
-        .env("CARGO_TARGET_DIR", &target_dir)
-        .env("SOLDR_CACHE_DIR", unique_temp_dir("msvc-cache-root"))
+        .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(&fake_tools))
+        .env_key(soldr_cli::core::EnvKey::CargoTargetDir, &target_dir)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrCacheDir,
+            unique_temp_dir("msvc-cache-root"),
+        )
         .output()
         .expect("failed to run soldr cargo build");
 
@@ -274,9 +302,9 @@ fn wrapper_mode_stdin_source_propagates_nonzero_exit_code() {
     let rustc = rustup_which("rustc");
     let out_dir = unique_temp_dir("wrapper-stdin-exit");
 
-    // A source that is valid Rust but uses an unstable feature gate.
-    // On stable rustc this must fail with E0554 (exit != 0).
-    let probe_source = b"#![allow(stable_features)]\n#![feature(rustc_attrs)]\n";
+    // A source that fails on every compiler, stable or nightly. (A feature
+    // gate stopped failing when the pin moved to a dated nightly, soldr#4777.)
+    let probe_source = b"compile_error!(\"soldr wrapper exit-code probe\");\n";
 
     // Invoke soldr as RUSTC_WRAPPER: soldr <rustc-path> - <flags...>
     // Disable the cache to avoid a zccache binary being required.
@@ -289,7 +317,7 @@ fn wrapper_mode_stdin_source_propagates_nonzero_exit_code() {
             "--out-dir",
             out_dir.to_str().expect("non-UTF-8 temp dir"),
         ])
-        .env("SOLDR_CACHE_ENABLED", "0")
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheEnabled, "0")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

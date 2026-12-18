@@ -14,9 +14,9 @@ T = TypeVar("T", bound="UptimeEscalation")
 
 @_attrs_define
 class UptimeEscalation:
-    """ANS-123 slice 4 (owner Q115): when an outage on this monitor has lasted `after_minutes`, the listed notification
-    destinations are told ONCE, on top of the ordinary down alert. Destinations are re-checked when it is sent: one
-    deleted, unverified or muted for the `sites` topic since is not sent to.
+    """When an outage on this monitor has lasted `after_minutes`, the listed notification destinations are told ONCE, on
+    top of the ordinary down alert. Destinations are re-checked when it is sent: one deleted, unverified or muted for
+    the `sites` topic since is not sent to.
 
         Attributes:
             after_minutes (int):

@@ -1,1 +1,0 @@
-import{n as e}from"./splatFileLoader-DNbImUHt.js";export{e as gaussianSplattingPixelShaderWGSL};

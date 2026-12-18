@@ -1,11 +1,12 @@
 """`dreamscale data-sharing`: your organization shares its inference data on a model family, for
-the family's lower price (DSL-616).
+the family's lower price.
 
 `status` lists each family that offers it, its prices and whether your organization shares.
 `on [FAMILY]` shows the family's terms and starts sharing once you accept them (`--accept-terms`
 accepts without asking); `off [FAMILY]` stops. FAMILY may be left out while only one family
-offers sharing. The dashboard's Settings › Data sharing switches the same record. A robot
-session reads it when it starts: switching never changes a session already running.
+offers sharing. The dashboard's Settings › Data sharing switches the same record. Turning
+sharing on applies to sessions started afterward; turning it off stops rollout recording and
+uploads on running sessions as well.
 """
 
 from __future__ import annotations
@@ -56,6 +57,13 @@ def _line(family: dict[str, Any]) -> str:
     return f"{family['family']}: {state} ({price})"
 
 
+def _records(family: dict[str, Any]) -> str:
+    """What a session records while the family is shared, as the control plane lists it."""
+    return "While sharing, each session records: " + ", ".join(
+        str(item).replace("_", " ") for item in family["records"]
+    ) + "."
+
+
 def _pick(families: list[dict[str, Any]], family: str | None, verb: str) -> dict[str, Any]:
     if family is None:
         if len(families) == 1:
@@ -91,6 +99,8 @@ def run_status(
         print_fn("No model family offers data sharing to your organization.")
     for family in families:
         print_fn(_line(family))
+        if family.get("records"):
+            print_fn(f"  {_records(family)}")
     return status
 
 
@@ -119,6 +129,9 @@ def run_on(
         print_fn(_line(chosen))
         return status
     print_fn(chosen["terms"])
+    if chosen.get("records"):
+        print_fn("")
+        print_fn(_records(chosen))
     print_fn("")
     if not accept_terms:
         if not (sys.stdin.isatty() if interactive is None else interactive):
@@ -147,7 +160,7 @@ def run_off(
     client_factory: Callable[..., Any] | None = None,
     print_fn: Callable[[str], None] = print,
 ) -> dict[str, Any]:
-    """Stop sharing on ``family``: sessions started from now on aren't shared."""
+    """Stop sharing on ``family``: new sessions aren't shared and active recordings stop."""
     status = _call(client_factory, "data_sharing_status")
     chosen = _pick(status.get("families") or [], family, "off")
     if not chosen.get("sharing"):
@@ -155,5 +168,7 @@ def run_off(
         return status
     status = _call(client_factory, "stop_data_sharing", chosen["family"])
     now = _pick(status.get("families") or [], chosen["family"], "off")
-    print_fn(f"✓ {_line(now)}. Sessions started from now on aren't shared.")
+    print_fn(
+        f"✓ {_line(now)}. New sessions aren't shared, and active rollout recordings will stop."
+    )
     return status

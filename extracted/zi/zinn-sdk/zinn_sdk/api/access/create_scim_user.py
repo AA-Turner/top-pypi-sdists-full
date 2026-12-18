@@ -87,11 +87,11 @@ def sync_detailed(
 ) -> Response[Error | ScimError | ScimUser]:
     """Provision a person.
 
-     ⛔ `userName` must be a work e-mail on a domain the org VERIFIED (DAY-1022); anything else is a 400
+     ⛔ `userName` must be a work e-mail on a domain the org VERIFIED; anything else is a 400
     `invalidValue`, so one org can never provision another org's people. An existing account with that
     address becomes a `read_only` member at once (audit `org.member.scim_provisioned`, actor
     `system:scim`); a person with no account yet joins at their first sign-in through the company
-    provider (DAY-1023). 409 `uniqueness` when the address is already provisioned.
+    provider. 409 `uniqueness` when the address is already provisioned.
 
     Args:
         body (ScimUser):
@@ -123,11 +123,11 @@ def sync(
 ) -> Error | ScimError | ScimUser | None:
     """Provision a person.
 
-     ⛔ `userName` must be a work e-mail on a domain the org VERIFIED (DAY-1022); anything else is a 400
+     ⛔ `userName` must be a work e-mail on a domain the org VERIFIED; anything else is a 400
     `invalidValue`, so one org can never provision another org's people. An existing account with that
     address becomes a `read_only` member at once (audit `org.member.scim_provisioned`, actor
     `system:scim`); a person with no account yet joins at their first sign-in through the company
-    provider (DAY-1023). 409 `uniqueness` when the address is already provisioned.
+    provider. 409 `uniqueness` when the address is already provisioned.
 
     Args:
         body (ScimUser):
@@ -154,11 +154,11 @@ async def asyncio_detailed(
 ) -> Response[Error | ScimError | ScimUser]:
     """Provision a person.
 
-     ⛔ `userName` must be a work e-mail on a domain the org VERIFIED (DAY-1022); anything else is a 400
+     ⛔ `userName` must be a work e-mail on a domain the org VERIFIED; anything else is a 400
     `invalidValue`, so one org can never provision another org's people. An existing account with that
     address becomes a `read_only` member at once (audit `org.member.scim_provisioned`, actor
     `system:scim`); a person with no account yet joins at their first sign-in through the company
-    provider (DAY-1023). 409 `uniqueness` when the address is already provisioned.
+    provider. 409 `uniqueness` when the address is already provisioned.
 
     Args:
         body (ScimUser):
@@ -188,11 +188,11 @@ async def asyncio(
 ) -> Error | ScimError | ScimUser | None:
     """Provision a person.
 
-     ⛔ `userName` must be a work e-mail on a domain the org VERIFIED (DAY-1022); anything else is a 400
+     ⛔ `userName` must be a work e-mail on a domain the org VERIFIED; anything else is a 400
     `invalidValue`, so one org can never provision another org's people. An existing account with that
     address becomes a `read_only` member at once (audit `org.member.scim_provisioned`, actor
     `system:scim`); a person with no account yet joins at their first sign-in through the company
-    provider (DAY-1023). 409 `uniqueness` when the address is already provisioned.
+    provider. 409 `uniqueness` when the address is already provisioned.
 
     Args:
         body (ScimUser):

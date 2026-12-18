@@ -353,7 +353,24 @@ class DocAiClient:
             api_subscription_key="YOUR_API_SUBSCRIPTION_KEY",
         )
         client.doc_ai.split(
-            request={},
+            request={
+                "config": {
+                    "classify_segments": True,
+                    "categories": [
+                        {
+                            "type": "Bank statement",
+                            "description": "A monthly account statement.",
+                            "identifier_key": "account number",
+                        },
+                        {
+                            "type": "Invoice",
+                            "description": "A supplier invoice.",
+                            "identifier_key": "invoice number",
+                        },
+                        {"type": "PAN card"},
+                    ],
+                }
+            },
         )
         """
         _response = self._raw_client.split(
@@ -887,7 +904,24 @@ class AsyncDocAiClient:
 
         async def main() -> None:
             await client.doc_ai.split(
-                request={},
+                request={
+                    "config": {
+                        "classify_segments": True,
+                        "categories": [
+                            {
+                                "type": "Bank statement",
+                                "description": "A monthly account statement.",
+                                "identifier_key": "account number",
+                            },
+                            {
+                                "type": "Invoice",
+                                "description": "A supplier invoice.",
+                                "identifier_key": "invoice number",
+                            },
+                            {"type": "PAN card"},
+                        ],
+                    }
+                },
             )
 
 

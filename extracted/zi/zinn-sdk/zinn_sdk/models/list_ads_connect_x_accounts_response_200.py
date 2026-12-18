@@ -21,8 +21,8 @@ class ListAdsConnectXAccountsResponse200:
     """
     Attributes:
         data (list[AdsGrantAccount]):
-        failure (None | Unset | VendorFailure): Why the list is empty when X REFUSED it (the §2.57 class, never the raw
-            vendor text). `null` when X answered.
+        failure (None | Unset | VendorFailure): Why the list is empty when X REFUSED it (the class, never the raw vendor
+            text). `null` when X answered.
     """
 
     data: list[AdsGrantAccount]

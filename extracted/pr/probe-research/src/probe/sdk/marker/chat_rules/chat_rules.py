@@ -99,7 +99,7 @@ RULES_LEAD = "Probe's rules for this chat, in force while Probe is on or read he
 RULES_PART_OF = " (part {n} of {of}{more})"
 RULES_MORE = "; the rest comes with your next steps"
 RULES_REST = " (the rest)"
-#: Above the team's lines (previews, decisions off) when they come alone (a rules file holds the rest): one line...
+#: Above the team's lines (decisions off or back) when they come alone (a rules file holds the rest): one line...
 ONE_MORE_RULE_LEAD = "One more Probe rule for this chat:"
 #: ...or both.
 MORE_RULES_LEAD = "More Probe rules for this chat:"
@@ -168,9 +168,6 @@ TEAM_FEATURES_FILENAME = "team-features.json"
 TEAM_FEATURES_KEEP_S = 30 * 24 * 3600.0
 #: Entries kept, newest first: run-scoped SDK tokens each add one, and every prompt hook parses the file.
 TEAM_FEATURES_MAX_ENTRIES = 16
-#: The team switch (`PROJECT_PREVIEWS_FEATURE` in sdk/client/resources/projects/panes.py).
-PROJECT_PREVIEWS_FEATURE = "project_previews"
-PREVIEWS_RULES_LINE = "Previews: after `probe project create`, write its preview (`write-preview`)."
 #: The team switch for decisions (the daemon's `bite.DECISIONS_FEATURE`, the server's `team_features.DECISIONS`).
 DECISIONS_FEATURE = "decisions"
 #: Added while the cache says the team has decisions off (D1), to the rules of a chat whose agent records Probe
@@ -200,6 +197,9 @@ DECISIONS_BACK_RULES_LINE = (
 #: (`_get_decisions_key`): a change of it owes the rules again, so learning the team's switch, or the agent gaining
 #: writes, after delivery sends the off line (B2c, B2d), and a fresh answer that they are on sends the correction.
 DECISIONS_OFF_KEY = "+decisions-off"
+#: The stored rules kind of the team's lines alone (`<sid>.rules` `kind`), named when a previews line was one of
+#: them. Kept as is after previews went (delete-all-panes T5): a new name would owe every live chat its rules again.
+TEAM_LINES_KIND = "previews"
 DECISIONS_BACK_KEY = "+decisions-back"
 
 
@@ -236,16 +236,13 @@ def save_team_features(base_url: str, token: str, features: "frozenset[str] | li
         newest = sorted(entries, key=lambda key: _finite(entries[key].get("at")) or 0.0, reverse=True)
         entries = {key: entries[key] for key in newest[:TEAM_FEATURES_MAX_ENTRIES]}
         return _publish_atomically(get_team_features_path(), json.dumps(entries, sort_keys=True) + "\n")
-    except Exception:  # noqa: BLE001 -- a cache miss only costs the next chat its previews line
+    except Exception:  # noqa: BLE001 -- a cache miss only costs the next chat its decisions line
         return False
 
 
 def _get_active_credentials() -> "list[tuple[str, str]]":
     """The chat's server and credentials: the active context's key and daemon key, and PROBE_TOKEN when set."""
-    data = _read_config()
-    contexts = data.get("contexts")
-    row = contexts.get(data.get("current_context") or "default") if isinstance(contexts, dict) else data
-    row = row if isinstance(row, dict) else {}
+    row = get_active_context()
     url = row.get("base_url")
     base = url if isinstance(url, str) and url.strip() else DEFAULT_SERVER
     pairs = [(base, row.get(name)) for name in ("token", "companion_token")]
@@ -258,21 +255,6 @@ def _get_env_token() -> str:
     """PROBE_TOKEN as the CLI reads it (`settings.read_env_token`): stripped, as a Secret from a file keeps its
     newline, so the cache key matches the one the CLI wrote; "" when unset or blank."""
     return (os.environ.get("PROBE_TOKEN") or "").strip()
-
-
-def has_project_previews() -> bool:
-    """Does the cache say the active context's team has previews on? A missing entry says no."""
-    try:
-        entries = _load_team_features_file()
-        keys = [get_team_features_key(base, token) for base, token in _get_active_credentials()]
-    except Exception:  # noqa: BLE001 -- the rules still go out, without the line
-        return False
-    for key in keys:
-        entry = entries.get(key)
-        features = entry.get("features") if isinstance(entry, dict) else None
-        if isinstance(features, list) and PROJECT_PREVIEWS_FEATURE in features:
-            return True
-    return False
 
 
 def _get_cli_credentials() -> "list[tuple[str, str]]":
@@ -363,18 +345,14 @@ def _get_decisions_key(saved_kind: "str | None", held: "str | None", base: str, 
 
 
 def _get_team_lines(decisions_key: str = "") -> str:
-    """The rules lines the team's switches add (the cache): previews on, and the decisions line `decisions_key`
-    names (`_get_decisions_key`)."""
-    lines = [PREVIEWS_RULES_LINE] if has_project_previews() else []
-    if decisions_key == DECISIONS_OFF_KEY:
-        lines.append(DECISIONS_OFF_RULES_LINE)
-    elif decisions_key == DECISIONS_BACK_KEY:
-        lines.append(DECISIONS_BACK_RULES_LINE)
-    return "".join("\n" + line + "\n" for line in lines)
+    """The rules lines the team's switches add (the cache): the decisions line `decisions_key` names
+    (`_get_decisions_key`)."""
+    line = {DECISIONS_OFF_KEY: DECISIONS_OFF_RULES_LINE, DECISIONS_BACK_KEY: DECISIONS_BACK_RULES_LINE}.get(decisions_key)
+    return "\n" + line + "\n" if line else ""
 
 
 def get_team_note_room() -> int:
-    """Characters the note may take beside the rules and its heading, the team's lines (previews, decisions off)
+    """Characters the note may take beside the rules and its heading, the team's line (decisions off or back)
     always counted: whether it fits never hangs on the team's switches, so its health (`team_note.render`)
     agrees with chats."""
     heading = "\n" + TEAM_NOTE_CONTEXT.format(document=get_team_note_document(), note="")
@@ -382,7 +360,7 @@ def get_team_note_room() -> int:
         len(get_inline_rules(is_read_only=is_read_only, has_bridge=has_bridge))
         for is_read_only in (False, True) for has_bridge in (False, True)))
     decisions_line = max(len(DECISIONS_OFF_RULES_LINE), len(DECISIONS_BACK_RULES_LINE))
-    team_lines = len("\n" + PREVIEWS_RULES_LINE + "\n") + len("\n\n") + decisions_line
+    team_lines = len("\n\n") + decisions_line
     return RULES_MAX_CHARS - longest - team_lines - len(heading)
 
 
@@ -413,8 +391,8 @@ def _get_rules_body(kind: str, has_bridge: bool) -> str:
 
 
 def make_rules_text(session_id: "str | None" = None, state: "str | None" = None, *, has_bridge: bool = True) -> str:
-    """The rules and the team note, as a chat that is on or read gets them; the previews line only for a team
-    with previews on (`has_project_previews`), the decisions line only for one with decisions off
+    """The rules and the team note, as a chat that is on or read gets them; the decisions line only for a team
+    with decisions off
     (`has_decisions_off`), in a chat whose agent records (DECISIONS_LINE_KINDS). The rules follow the chat's
     state (`_get_rules_kind`), so an inline or daemonless chat never gets `probe ask`; without a session, the
     daemon's. `has_bridge`: as `get_inline_rules`."""
@@ -488,7 +466,7 @@ def _get_progress_for_kind(
 ) -> "tuple[int, int | None]":
     """Reset delivery progress whenever the active rules variant changed (e.g. daemon <-> inline), or the
     decisions line it carries did (`_get_decisions_key`): a part index counts only in the text it was cut from."""
-    effective = saved_kind if saved_kind is not None else ("daemon" if is_by_hook else "previews")
+    effective = saved_kind if saved_kind is not None else ("daemon" if is_by_hook else TEAM_LINES_KIND)
     if effective != kind:
         return 0, None
     return index, total
@@ -499,7 +477,7 @@ def take_owed_rules(session_id: str, state: "str | None", instruction: "Path | s
                     inline_bridge: "Callable[[], bool] | None" = None) -> "str | None":
     """The next part of the rules and the team note this chat's context lacks, marked given; None when none is
     owed (off, or all given) or the part needs more than `room` characters. An agent that keeps the rules in
-    its file (no `hook` stamp) is owed only the team's lines (`_get_team_lines`: previews on, decisions off;
+    its file (no `hook` stamp) is owed only the team's lines (`_get_team_lines`: decisions off or back;
     F7: a file cannot say which account a chat runs as). `is_whole`: every part left at once (the switch's answer, which
     no hook cap cuts). `inline_bridge`: asked only when an inline chat is owed a part, does this machine's CLI
     have the read bridge (`get_inline_rules`)? A hook asks the CLI; None is the CLI itself, which has it."""
@@ -507,9 +485,8 @@ def take_owed_rules(session_id: str, state: "str | None", instruction: "Path | s
         return None
     is_by_hook = has_hook_stamp(instruction)
     rules_kind = _get_rules_kind(session_id, state)
-    # "previews": the stored kind of the team's lines alone, named before the decisions line joined them. The key
-    # says which decisions line rides along (`_get_decisions_key`), so a change of it owes the rules again.
-    base = rules_kind if is_by_hook else "previews"
+    # The key says which decisions line rides along (`_get_decisions_key`), so a change of it owes the rules again.
+    base = rules_kind if is_by_hook else TEAM_LINES_KIND
     given = _load_given_rules_state(session_id)
     index, total, saved_kind = given["next"], given["of"], given["kind"]
     decisions_key = _get_decisions_key(saved_kind, given["held"], base, rules_kind, state, session_id)

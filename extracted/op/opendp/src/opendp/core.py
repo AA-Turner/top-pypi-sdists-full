@@ -86,16 +86,6 @@ def _error_free(
     lib_function.restype = ctypes.c_bool
 
     output = c_to_py(lib_function(c_this))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_error_free',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -122,16 +112,6 @@ def _function_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_function_free',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -158,16 +138,6 @@ def _measurement_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_measurement_free',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -194,16 +164,6 @@ def _odometer_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_odometer_free',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -230,16 +190,6 @@ def _transformation_free(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_void_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': '_transformation_free',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -306,16 +256,6 @@ def function_eval(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this, c_arg, c_TI), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'function_eval',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this, 'arg': arg, 'TI': TI
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -349,16 +289,6 @@ def measurement_check(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_measurement, c_distance_in, c_distance_out), BoolPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'measurement_check',
-            '__module__': 'core',
-            '__kwargs__': {
-                'measurement': measurement, 'distance_in': distance_in, 'distance_out': distance_out
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -421,16 +351,6 @@ def measurement_input_carrier_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'measurement_input_carrier_type',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -457,16 +377,6 @@ def measurement_input_distance_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'measurement_input_distance_type',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -568,16 +478,6 @@ def measurement_invoke(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this, c_arg), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'measurement_invoke',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this, 'arg': arg
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -607,16 +507,6 @@ def measurement_map(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_measurement, c_distance_in), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'measurement_map',
-            '__module__': 'core',
-            '__kwargs__': {
-                'measurement': measurement, 'distance_in': distance_in
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -643,16 +533,6 @@ def measurement_output_distance_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'measurement_output_distance_type',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -702,7 +582,7 @@ def new_function(
 
     Required features: `contrib`, `honest-but-curious`
 
-    [new_function in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/core/struct.Function.html)
+    [new_function in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/core/struct.Function.html)
 
     **Why honest-but-curious?:**
 
@@ -795,16 +675,6 @@ def new_queryable(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_transition, c_Q, c_A), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'new_queryable',
-            '__module__': 'core',
-            '__kwargs__': {
-                'transition': transition, 'Q': Q, 'A': A
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -831,16 +701,6 @@ def odometer_input_carrier_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'odometer_input_carrier_type',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -942,16 +802,6 @@ def odometer_invoke(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this, c_arg), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'odometer_invoke',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this, 'arg': arg
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1016,16 +866,6 @@ def odometer_queryable_invoke(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_queryable, c_query), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'odometer_queryable_invoke',
-            '__module__': 'core',
-            '__kwargs__': {
-                'queryable': queryable, 'query': query
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1051,16 +891,6 @@ def odometer_queryable_invoke_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'odometer_queryable_invoke_type',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1089,16 +919,6 @@ def odometer_queryable_privacy_loss(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_queryable, c_d_in), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'odometer_queryable_privacy_loss',
-            '__module__': 'core',
-            '__kwargs__': {
-                'queryable': queryable, 'd_in': d_in
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1124,16 +944,6 @@ def odometer_queryable_privacy_loss_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'odometer_queryable_privacy_loss_type',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1162,16 +972,6 @@ def queryable_eval(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_queryable, c_query), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'queryable_eval',
-            '__module__': 'core',
-            '__kwargs__': {
-                'queryable': queryable, 'query': query
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1197,16 +997,6 @@ def queryable_query_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'queryable_query_type',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1240,16 +1030,6 @@ def transformation_check(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_transformation, c_distance_in, c_distance_out), BoolPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'transformation_check',
-            '__module__': 'core',
-            '__kwargs__': {
-                'transformation': transformation, 'distance_in': distance_in, 'distance_out': distance_out
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1312,16 +1092,6 @@ def transformation_input_carrier_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'transformation_input_carrier_type',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1348,16 +1118,6 @@ def transformation_input_distance_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'transformation_input_distance_type',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1459,16 +1219,6 @@ def transformation_invoke(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this, c_arg), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'transformation_invoke',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this, 'arg': arg
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1498,16 +1248,6 @@ def transformation_map(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_transformation, c_distance_in), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'transformation_map',
-            '__module__': 'core',
-            '__kwargs__': {
-                'transformation': transformation, 'distance_in': distance_in
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -1534,16 +1274,6 @@ def transformation_output_distance_type(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_this), ctypes.c_char_p))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'transformation_output_distance_type',
-            '__module__': 'core',
-            '__kwargs__': {
-                'this': this
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 

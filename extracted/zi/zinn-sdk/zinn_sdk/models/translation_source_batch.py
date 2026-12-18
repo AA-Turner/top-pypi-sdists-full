@@ -21,7 +21,7 @@ T = TypeVar("T", bound="TranslationSourceBatch")
 class TranslationSourceBatch:
     """A batch must register something, retire something, or both. A body with neither `items` nor a prune is a `422`: it
     would otherwise answer `200` with an empty result list, which is a reassuring success for a request that did nothing
-    and is indistinguishable from a batch whose items were lost in transit (§2.44).
+    and is indistinguishable from a batch whose items were lost in transit.
 
         Attributes:
             items (list[TranslationSourceItem] | Unset): The source fields to register. Capped at 500 per request (200 until

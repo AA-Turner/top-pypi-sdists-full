@@ -1761,6 +1761,8 @@ class SQLiteStore:
             # only the assistant's own urgent - any other write of Priority clears it (update_task)
             for col in ('AskedWatchAt', 'AskedNudgedAt', 'DueAt', 'DueSaid', 'DueRaised'):
                 if col not in tcols: self.cx.execute(f'ALTER TABLE task ADD COLUMN {col} TEXT')
+            # Only New sets this at creation. Ordinary task updates cannot opt in another reader.
+            if 'AgentPair' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN AgentPair TEXT')
             # a GOAL is a task with a done-when sentence and a date; its boxes may point at child tasks, which carry the
             # parent (spec 2026-10-12, goals as tasks). Derived everywhere from DoneWhen - no kind, no second object.
             if 'DoneWhen' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN DoneWhen TEXT')
@@ -2085,6 +2087,7 @@ class SQLiteStore:
                          ('typesafe', 'TypeSafe Jev (decisions only)'),
                          ('mssql', 'Microsoft SQL Server'),
                          ('telegram', 'Telegram'), ('whatsapp', 'WhatsApp'),
+                         ('teams_bot', 'Teams assistant bot'), ('slack_bot', 'Slack assistant bot'),
                          ('linkedin', 'LinkedIn'),
                          ('treg', 'treg (agent tools)'), ('monid', 'Monid (agent tools)'),
                          ('reason_network', 'Reason Network'),
@@ -2842,7 +2845,7 @@ class SQLiteStore:
             pass
 
     # tasks
-    def create_task(self, fields, actor, numbered=True):
+    def create_task(self, fields, actor, numbered=True, *, debate=None):
         # TaskId is a rowid, and SQLite hands a DELETED one straight back to the next insert.
         # TQ-0034 was three different tasks in one morning: a refund thread at 08:19 (with a
         # live agent on it), deleted at 10:11, the id reused twice more by lunchtime - and the
@@ -2857,7 +2860,8 @@ class SQLiteStore:
         fields = {**_shown_title(fields), 'Priority': level(fields.get('Priority')), **({'Files': files_json(fields['Files'])} if 'Files' in fields else {})}
         with self.idlock:
             tid = self._insert('task', {**fields, 'Goal': _goal(fields), 'TaskId': self._next_task_id() if numbered else self._next_internal_id()},
-                                TASK_COLS + ('TaskId', 'Goal'), {'CreatedBy': actor, 'CreatedAt': _now()})
+                                TASK_COLS + ('TaskId', 'Goal'), {'CreatedBy': actor, 'CreatedAt': _now(),
+                                **({'AgentPair': debate} if debate else {})})
         # ...his ask on the record (ledger.his_line): the files New attached to it, the addresses he gave in it
         if fields.get('Files') or (fields.get('OriginBase') == 'owner' and '@' in str(fields.get('Summary') or '')):
             from . import ledger
@@ -6869,6 +6873,20 @@ class SQLiteStore:
     def his_words_back(self, rid):
         "His own ask for other words (Redraft, a rewrite he asked for) takes the ones he typed back: the draft written for it stands in the box."
         if his_words(rv := self.get_review(rid)): self.hold_review_edit(rid, {**his_edit(rv), 'text': None})
+    def review_execution(self, row, result, error=None) -> bool:
+        """Only the executor holding this exact approval receipt may advance it."""
+        receipt = json.loads(row['FinalText'])
+        if (receipt.get('result') or {}).get('execution') not in ('released', 'running'): return False
+        receipt['result'] = result
+        with self.lock:
+            cur = self.cx.execute("UPDATE review SET FinalText=?,Status=?,ActError=?,DecideNote=? "
+                                  "WHERE ReviewId=? AND Kind='action' AND Status='approved' AND FinalText=?",
+                                  (json.dumps(receipt), 'superseded' if error else 'approved', error,
+                                   'failed' if error else row.get('DecideNote'), row['ReviewId'], row['FinalText']))
+            self.cx.commit(); self._writes += 1
+        if cur.rowcount: self._review_changed(row['ReviewId'])
+        return bool(cur.rowcount)
+
     def review_result(self, rid, final, post=None) -> bool:
         "What came of an act already pressed (cardqueue.done): its FinalText, its status as it was - and, in that write, where its post stands now (`post`)."
         with self.lock:
@@ -7721,10 +7739,11 @@ class SQLiteStore:
     def github_for(self, repo=None, with_secret=False):
         """The GitHub card that reaches `repo` - the one its source row belongs to - else the default card. Two
         accounts (a personal one and an org's) are two cards, and the first card's token cannot see the second's repos."""
-        src = next((s for s in self.list_sources(active_only=False) if s.get('Channel') == 'github' and s.get('ConnectorId')
-                    and str(s.get('Address') or '').lower() == str(repo or '').lower()), None) if repo else None
-        c = self.get_connector(src['ConnectorId'], with_secret) if src else None
-        return c if c and c.get('Type') == 'github' else self.get_connector_by_type('github', with_secret)
+        from . import githubroute
+        route = githubroute.resolve(self, repo)
+        if route.reason: return None
+        if route.selected: return self.get_connector(route.selected, with_secret)
+        return self.get_connector_by_type('github', with_secret)
 
     def owner(self) -> dict:
         """Who this hub belongs to, from one setting. Falls back to whatever SOUL.md says so an

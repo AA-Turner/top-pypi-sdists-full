@@ -20,6 +20,7 @@ from shipmill.cli import main
 from shipmill.gate import state_dir
 from shipmill.gitrepo import Git
 
+from . import questions, verdicts
 from .conftest import guarded_home
 from .test_agent_marker import sent
 from .test_app import APP_ID, BOT_PATH, REPO, FakeApi, FakeSigner, key_file
@@ -174,23 +175,22 @@ def test_s038_4_the_gates_helpers_and_app_check_are_as_before(tmp_path: Path, co
 def issues() -> list[dict[str, object]]:
     """One issue for each state a repo's triage reads most: NEW, NEEDS_PR, TRIAGED, BLOCKED,
     POSTPONED, and NEEDS_DECISION"""
-    question = {
-        **comment("<!-- shipmill:needs-decision -->\n@amy which way?"),
-        "author": {"__typename": "Bot", "login": "demo-agent"},
-        "authorAssociation": "NONE",
-    }
-    postpone = {  # a postpone counts only from a trusted author (D-16, #1766)
-        **comment("Triage: **postponed to 1.1**."),
-        "author": {"__typename": "User", "login": "amy"},
-        "authorAssociation": "OWNER",
-    }
+
+    def app(body: str) -> dict[str, object]:
+        """D-62: shipmill's own comment, by the App the --bot-login names"""
+        return {**comment(body), "author": {"__typename": "Bot", "login": "demo-agent"}, "authorAssociation": "NONE"}
+
     return [
         open_issue(1),
-        open_issue(2, [comment("Triage: **implement**. I'll link the PR here.")]),
-        open_issue(3, [comment("Triage: **needs a decision**. Which default?")]),
-        open_issue(4, [comment("Triage: **implement**.")], labels=("blocked",)),
-        open_issue(5, [postpone], labels=("postponed",)),
-        open_issue(6, [comment("Triage: **implement**."), question], labels=("needs-decision",)),
+        open_issue(2, [app(verdicts.verdict("implement", ". I'll link the PR here."))]),
+        open_issue(3, [app(verdicts.verdict("needs a decision", ". Which default?"))]),
+        open_issue(4, [app(verdicts.verdict("implement", "."))], labels=("blocked",)),
+        open_issue(5, [app(verdicts.verdict("postponed", "."))], labels=("postponed",)),
+        open_issue(
+            6,
+            [app(verdicts.verdict("implement", ".")), app(questions.question("which way?", to="amy"))],
+            labels=("needs-decision",),
+        ),
     ]
 
 

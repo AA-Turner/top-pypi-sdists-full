@@ -42,15 +42,15 @@ class BulkJobItem:
             label a retry control; do not re-derive the rule from `status`.
         file (BulkJobItemFile | None): For a `find_file` or `delete_file` item that succeeded: the file's size and last
             modified time. `null` for every other item, and for a file item written before these facts were recorded.
-        before_value (None | str | Unset): P3-155: the site's own value of the setting (a PHP version, `on`/`off`, a
-            host, a site mode) read immediately before this job changed it; `null` when none was recorded. "Undo this job"
-            puts each site back to its own value.
+        before_value (None | str | Unset): The site's own value of the setting (a PHP version, `on`/`off`, a host, a
+            site mode) read immediately before this job changed it; `null` when none was recorded. "Undo this job" puts each
+            site back to its own value.
         row (int | None | Unset): `site_create` (Add many sites) only: the row's line in the uploaded file, the header
             being line 1, so the report says "line 14" in the customer's own terms. `null` for every other operation. Until
             the row's site exists, `site_id` is a placeholder.
         refusal (None | Refusal | Unset): A refused row's own keyed reason, rendered by the client in the reader's
             language: for `site_create` the one-site create path's refusal (domain taken, no site slot, product line not
-            allowed); since P6e-021 also any site action whose one-site control refused with a key (e.g.
+            allowed); also any site action whose one-site control refused with a key (e.g.
             `refusal.edge.siteUsesSharedPreview` for a security change on a shared preview address). `null` otherwise. The
             row's create payload is never echoed.
     """

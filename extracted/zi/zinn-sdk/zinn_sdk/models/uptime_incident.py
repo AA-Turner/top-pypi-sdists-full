@@ -32,11 +32,11 @@ class UptimeIncident:
         confirmed_by (list[str] | Unset): Which vantage points agreed the address was unreachable, e.g. `edge:FRA`.
             Stored rather than inferred, so an incident opened on a single vantage is visibly weaker evidence than one two
             locations agreed on.
-        escalated_at (datetime.datetime | None | Unset): ANS-123 slice 4: when this outage was escalated to the
-            monitor's escalation destinations; null if it never was. An outage escalates at most once.
-        story (UptimeIncidentStory | Unset): P7-259: the plain account of this outage, built only from recorded facts.
-            Each step is `{code, at, params}`; the client renders the sentence for `code` in the customer's language. No
-            supplier is ever named (vantages are a count).
+        escalated_at (datetime.datetime | None | Unset): When this outage was escalated to the monitor's escalation
+            destinations; null if it never was. An outage escalates at most once.
+        story (UptimeIncidentStory | Unset): The plain account of this outage, built only from recorded facts. Each step
+            is `{code, at, params}`; the client renders the sentence for `code` in the customer's language. No supplier is
+            ever named (vantages are a count).
     """
 
     id: UUID

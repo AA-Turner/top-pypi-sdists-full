@@ -29,21 +29,21 @@ class PaymentOptions:
                 present, because an unreadable provider registry must not be reported as "nothing is enabled".
             charge_currencies (PaymentOptionsChargeCurrencies | Unset): The ISO currency each offered rail CHARGES in, keyed
                 by provider code. Equal to the purchase currency for a card rail; `USD` for a rail that cannot present it
-                (PayPal outside its currencies) and always `USD` for crypto (owner ruling 2026-11-08). The price stays in the
-                purchase currency; the screen shows the USD figure with the local amount as "≈". Example: {'stripe': 'UZS',
-                'paypal': 'USD', 'nowpayments': 'USD'}.
+                (PayPal outside its currencies) and always `USD` for crypto. The price stays in the purchase currency; the
+                screen shows the USD figure with the local amount as "≈". Example: {'stripe': 'UZS', 'paypal': 'USD',
+                'nowpayments': 'USD'}.
             usd_rate (None | str | Unset): Decimal string: one major unit of the purchase currency in USD, at today's stored
                 rate. Present only when some rail charges USD for a non-USD purchase; `null` when none does or no rate is stored
                 (the screen then names the currency without an amount, and the charge refuses before any money moves). The rate
                 actually charged is recorded on the payment and stamped on the invoice. Example: 0.0000785.
-            top_up_and_pay (None | OrderTopUpOfferType0 | Unset): `getOrderPaymentOptions` only (DAY-0842). The credit a
-                saved card would add so account credit pays this whole order (`topUpAndPayOrder`); `null` when not offered
-                (settled, credit already covers it, a reseller's client, or the card rail cannot pay it).
-            crypto_usd (None | PaymentOptionsCryptoUsdType0 | Unset): `getOrderPaymentOptions` only (owner 2026-11-18:
-                crypto is USD only at checkout). `null` when crypto is not offered for this order or the order is already USD.
-                Otherwise either the EXACT USD quote a crypto payment would charge (`available: true`), which the customer
-                confirms by sending `total_minor` as `payOrder.expected_usd_total_minor`, or `available: false` with why this
-                order cannot be switched to USD (crypto stays offered; the screen shows `message`).
+            top_up_and_pay (None | OrderTopUpOfferType0 | Unset): `getOrderPaymentOptions` only. The credit a saved card
+                would add so account credit pays this whole order (`topUpAndPayOrder`); `null` when not offered (settled, credit
+                already covers it, a reseller's client, or the card rail cannot pay it).
+            crypto_usd (None | PaymentOptionsCryptoUsdType0 | Unset): `getOrderPaymentOptions` only (crypto is USD only at
+                checkout). `null` when crypto is not offered for this order or the order is already USD. Otherwise either the
+                EXACT USD quote a crypto payment would charge (`available: true`), which the customer confirms by sending
+                `total_minor` as `payOrder.expected_usd_total_minor`, or `available: false` with why this order cannot be
+                switched to USD (crypto stays offered; the screen shows `message`).
             pay_refusal (None | PaymentOptionsPayRefusalType0 | Unset): `getOrderPaymentOptions` only. Why `payOrder` would
                 refuse this order BEFORE any gateway is chosen, so the pay screen says so up front instead of collecting a card
                 first: today `refusal.commerce.orderDomainAlreadyHosted` (the order would host a domain the organization already

@@ -31,6 +31,11 @@ class DocAiSplitSegmentParams(typing_extensions.TypedDict):
     The matched category, or `null` when classification was not requested or no category fits.
     """
 
+    identifier: typing_extensions.NotRequired[str]
+    """
+    The value named by the matched category's `identifier_key`, read from this child document, e.g. `"INV-2041"`. `null` when the category sets no `identifier_key`.
+    """
+
     classification_status: typing_extensions.NotRequired[str]
     """
     `not_requested`, `matched` or `unknown`.

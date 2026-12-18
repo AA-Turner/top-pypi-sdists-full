@@ -92,9 +92,9 @@ def sync_detailed(
 ) -> Response[Error | VisibilityRankHistory]:
     """Every rank-tracking run over a period, as chart points.
 
-     Every finished rank run for a watched domain, newest first, over any period (P5-053), reduced to
-    what a chart or a CSV row needs: the run's counters and one position per tracked phrase. A failed or
-    still-running run is not a point. A `null` position is a gap (not ranked, or paid for and not yet
+     Every finished rank run for a watched domain, newest first, over any period, reduced to what a chart
+    or a CSV row needs: the run's counters and one position per tracked phrase. A failed or still-
+    running run is not a point. A `null` position is a gap (not ranked, or paid for and not yet
     collected), never zero.
 
     Paged: when `next_before` is not null, pass it as `before` (with the same `since`) for the next
@@ -136,9 +136,9 @@ def sync(
 ) -> Error | VisibilityRankHistory | None:
     """Every rank-tracking run over a period, as chart points.
 
-     Every finished rank run for a watched domain, newest first, over any period (P5-053), reduced to
-    what a chart or a CSV row needs: the run's counters and one position per tracked phrase. A failed or
-    still-running run is not a point. A `null` position is a gap (not ranked, or paid for and not yet
+     Every finished rank run for a watched domain, newest first, over any period, reduced to what a chart
+    or a CSV row needs: the run's counters and one position per tracked phrase. A failed or still-
+    running run is not a point. A `null` position is a gap (not ranked, or paid for and not yet
     collected), never zero.
 
     Paged: when `next_before` is not null, pass it as `before` (with the same `since`) for the next
@@ -175,9 +175,9 @@ async def asyncio_detailed(
 ) -> Response[Error | VisibilityRankHistory]:
     """Every rank-tracking run over a period, as chart points.
 
-     Every finished rank run for a watched domain, newest first, over any period (P5-053), reduced to
-    what a chart or a CSV row needs: the run's counters and one position per tracked phrase. A failed or
-    still-running run is not a point. A `null` position is a gap (not ranked, or paid for and not yet
+     Every finished rank run for a watched domain, newest first, over any period, reduced to what a chart
+    or a CSV row needs: the run's counters and one position per tracked phrase. A failed or still-
+    running run is not a point. A `null` position is a gap (not ranked, or paid for and not yet
     collected), never zero.
 
     Paged: when `next_before` is not null, pass it as `before` (with the same `since`) for the next
@@ -217,9 +217,9 @@ async def asyncio(
 ) -> Error | VisibilityRankHistory | None:
     """Every rank-tracking run over a period, as chart points.
 
-     Every finished rank run for a watched domain, newest first, over any period (P5-053), reduced to
-    what a chart or a CSV row needs: the run's counters and one position per tracked phrase. A failed or
-    still-running run is not a point. A `null` position is a gap (not ranked, or paid for and not yet
+     Every finished rank run for a watched domain, newest first, over any period, reduced to what a chart
+    or a CSV row needs: the run's counters and one position per tracked phrase. A failed or still-
+    running run is not a point. A `null` position is a gap (not ranked, or paid for and not yet
     collected), never zero.
 
     Paged: when `next_before` is not null, pass it as `before` (with the same `since`) for the next

@@ -19,8 +19,8 @@ class BulkJobCounts:
         unsupported (int):  Example: 2.
         skipped (int):  Example: 0.
         failed (int):  Example: 1.
-        paused (int): Held by Pause, not changed yet (P3-147). Example: 0.
-        cancelled (int): Never reached: the job was stopped (P3-147). Example: 0.
+        paused (int): Held by Pause, not changed yet. Example: 0.
+        cancelled (int): Never reached: the job was stopped. Example: 0.
     """
 
     total: int

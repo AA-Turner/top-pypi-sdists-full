@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | StopAdsGeoHoldoutResponse200]:
-    """End a running geo hold-out now (za-202).
+    """End a running geo hold-out now.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_stop`. Starts the hold-out change's Undo in
     Temporal (the country serves again); the test is then reported `inconclusive` / `endedEarly`. `422
@@ -120,7 +120,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | StopAdsGeoHoldoutResponse200 | None:
-    """End a running geo hold-out now (za-202).
+    """End a running geo hold-out now.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_stop`. Starts the hold-out change's Undo in
     Temporal (the country serves again); the test is then reported `inconclusive` / `endedEarly`. `422
@@ -151,7 +151,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | StopAdsGeoHoldoutResponse200]:
-    """End a running geo hold-out now (za-202).
+    """End a running geo hold-out now.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_stop`. Starts the hold-out change's Undo in
     Temporal (the country serves again); the test is then reported `inconclusive` / `endedEarly`. `422
@@ -185,7 +185,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | StopAdsGeoHoldoutResponse200 | None:
-    """End a running geo hold-out now (za-202).
+    """End a running geo hold-out now.
 
      Gated on `ads.manage`; audit action `ads.geo_holdout_stop`. Starts the hold-out change's Undo in
     Temporal (the country serves again); the test is then reported `inconclusive` / `endedEarly`. `422

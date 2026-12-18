@@ -93,11 +93,11 @@ def sync_detailed(
 
      Your logo, as an image file. Requires `reseller.manage`.
 
-    ⚖️ **Uploaded, never linked** — owner ruling 2026-09-01. We store the image ourselves and serve it
-    from `GET /v1/branding/logo/{sha256}`, and that is what makes it possible to print it on your
-    invoices: an invoice is rendered offline from a frozen copy of the document and cannot fetch
-    anything, so a link to your own web server could never appear on one. It would also mean a document
-    that changes if your site goes down.
+    ⚖️ **Uploaded, never linked** — We store the image ourselves and serve it from `GET
+    /v1/branding/logo/{sha256}`, and that is what makes it possible to print it on your invoices: an
+    invoice is rendered offline from a frozen copy of the document and cannot fetch anything, so a link
+    to your own web server could never appear on one. It would also mean a document that changes if your
+    site goes down.
 
     Send the file as the `logo` part of a `multipart/form-data` request. PNG, JPEG, WebP and GIF, up to
     256 KB and 4000 px on a side. ⛔ SVG is refused: it can carry scripts and remote references.
@@ -140,11 +140,11 @@ def sync(
 
      Your logo, as an image file. Requires `reseller.manage`.
 
-    ⚖️ **Uploaded, never linked** — owner ruling 2026-09-01. We store the image ourselves and serve it
-    from `GET /v1/branding/logo/{sha256}`, and that is what makes it possible to print it on your
-    invoices: an invoice is rendered offline from a frozen copy of the document and cannot fetch
-    anything, so a link to your own web server could never appear on one. It would also mean a document
-    that changes if your site goes down.
+    ⚖️ **Uploaded, never linked** — We store the image ourselves and serve it from `GET
+    /v1/branding/logo/{sha256}`, and that is what makes it possible to print it on your invoices: an
+    invoice is rendered offline from a frozen copy of the document and cannot fetch anything, so a link
+    to your own web server could never appear on one. It would also mean a document that changes if your
+    site goes down.
 
     Send the file as the `logo` part of a `multipart/form-data` request. PNG, JPEG, WebP and GIF, up to
     256 KB and 4000 px on a side. ⛔ SVG is refused: it can carry scripts and remote references.
@@ -182,11 +182,11 @@ async def asyncio_detailed(
 
      Your logo, as an image file. Requires `reseller.manage`.
 
-    ⚖️ **Uploaded, never linked** — owner ruling 2026-09-01. We store the image ourselves and serve it
-    from `GET /v1/branding/logo/{sha256}`, and that is what makes it possible to print it on your
-    invoices: an invoice is rendered offline from a frozen copy of the document and cannot fetch
-    anything, so a link to your own web server could never appear on one. It would also mean a document
-    that changes if your site goes down.
+    ⚖️ **Uploaded, never linked** — We store the image ourselves and serve it from `GET
+    /v1/branding/logo/{sha256}`, and that is what makes it possible to print it on your invoices: an
+    invoice is rendered offline from a frozen copy of the document and cannot fetch anything, so a link
+    to your own web server could never appear on one. It would also mean a document that changes if your
+    site goes down.
 
     Send the file as the `logo` part of a `multipart/form-data` request. PNG, JPEG, WebP and GIF, up to
     256 KB and 4000 px on a side. ⛔ SVG is refused: it can carry scripts and remote references.
@@ -227,11 +227,11 @@ async def asyncio(
 
      Your logo, as an image file. Requires `reseller.manage`.
 
-    ⚖️ **Uploaded, never linked** — owner ruling 2026-09-01. We store the image ourselves and serve it
-    from `GET /v1/branding/logo/{sha256}`, and that is what makes it possible to print it on your
-    invoices: an invoice is rendered offline from a frozen copy of the document and cannot fetch
-    anything, so a link to your own web server could never appear on one. It would also mean a document
-    that changes if your site goes down.
+    ⚖️ **Uploaded, never linked** — We store the image ourselves and serve it from `GET
+    /v1/branding/logo/{sha256}`, and that is what makes it possible to print it on your invoices: an
+    invoice is rendered offline from a frozen copy of the document and cannot fetch anything, so a link
+    to your own web server could never appear on one. It would also mean a document that changes if your
+    site goes down.
 
     Send the file as the `logo` part of a `multipart/form-data` request. PNG, JPEG, WebP and GIF, up to
     256 KB and 4000 px on a side. ⛔ SVG is refused: it can carry scripts and remote references.

@@ -38,6 +38,26 @@ fn application_tag_rejects_some_that_would_read_as_none<T: Serialize>(payload: T
     );
 }
 
+// https://yaml.org/spec/1.2.2/#1032-tag-resolution
+#[test_case("!", None; "non-specific tag requires a string")]
+#[test_case("tag:yaml.org,2002:str", None; "string tag cannot represent None")]
+#[test_case("tag:yaml.org,2002:null", Some("null"); "null tag cannot represent Some")]
+fn core_tags_must_preserve_the_optional_payload(tag: &str, payload: Option<&str>) {
+    let value = Tagged {
+        tag: tag.into(),
+        value: payload,
+    };
+    assert!(to_string(&value).is_err());
+}
+
+#[test]
+fn null_tag_can_represent_none() {
+    roundtrip(&Tagged {
+        tag: "tag:yaml.org,2002:null".into(),
+        value: None::<String>,
+    });
+}
+
 #[test_case("!", Some("null".to_owned()); "non-specific tag")]
 #[test_case("tag:yaml.org,2002:str", Some("null".to_owned()); "string tag")]
 #[test_case("!Text", Text("null".into()); "newtype without option")]
@@ -181,8 +201,7 @@ fn long_tuple_variant_names_use_explicit_keys() {
 #[test]
 fn shared_policy_fixtures() {
     use astral_yaml_serde::{
-        CollectionStyle, ListIndentation, QuotingStyle, SerializationPolicy, Value,
-        to_string_with_policy,
+        CollectionStyle, EmitOptions, ListIndentation, QuotingStyle, Value, to_string_with_options,
     };
 
     type Cases = BTreeMap<String, BTreeMap<String, String>>;
@@ -205,12 +224,12 @@ fn shared_policy_fixtures() {
                 (ListIndentation::Default, "default"),
                 (ListIndentation::MatchParent, "match_parent"),
             ] {
-                let policy = SerializationPolicy {
+                let options = EmitOptions {
                     collection_style,
                     quoting_style,
                     list_indentation,
                 };
-                let yaml = to_string_with_policy(&fixture.input, policy).unwrap();
+                let yaml = to_string_with_options(&fixture.input, options).unwrap();
                 assert_eq!(yaml, cases[quoting][indent]);
                 assert_eq!(from_str::<Value>(&yaml).unwrap(), fixture.input);
             }

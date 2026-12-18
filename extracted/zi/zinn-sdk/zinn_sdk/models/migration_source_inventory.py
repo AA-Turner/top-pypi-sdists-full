@@ -41,11 +41,11 @@ class MigrationSourceInventory:
             `ftp_login_cannot_reach_mysql` (no site address or no database config to look for).
         mailboxes_without_passwords (list[str]): The addresses no usable password was supplied for. The form points at
             exactly these rows; a create with any of them present is refused with `mailbox_passwords_required`.
-        sites (list[MigrationSourceInventorySitesItem] | Unset): P4-050: the sites in the account for a whole-account
-            import (`POST /v1/migrations/account-imports`), main site first. Parked domains and an addon's hidden subdomain
-            are listed as `aliases` of the site whose files they serve. Empty when the panel has one site per sign-in.
-        cron_jobs (list[MigrationSourceCronJob] | Unset): P4-049: the source's scheduled tasks and what the move does
-            with each. Empty means "none" only when `unavailable` has no `site_migration:cron` key (`cron_list_refused`,
+        sites (list[MigrationSourceInventorySitesItem] | Unset): The sites in the account for a whole-account import
+            (`POST /v1/migrations/account-imports`), main site first. Parked domains and an addon's hidden subdomain are
+            listed as `aliases` of the site whose files they serve. Empty when the panel has one site per sign-in.
+        cron_jobs (list[MigrationSourceCronJob] | Unset): The source's scheduled tasks and what the move does with each.
+            Empty means "none" only when `unavailable` has no `site_migration:cron` key (`cron_list_refused`,
             `cron_not_listed_by_panel`).
     """
 

@@ -125,11 +125,10 @@ def sync_detailed(
     `archive_url_invalid`, `archive_checksum_invalid`, `replace_site_not_replaceable`,
     `move_already_running`, `idempotency_key_required`, `moves_not_open`, `no_capacity`, `dns_invalid`,
     `not_linked`. There is **no size limit**: room is made for a large archive, and the move is slower,
-    never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07): the site
-    lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no mail) until
-    the customer upgrades or frees a slot, when it unfreezes by itself within about ten minutes (the
-    quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's sites, sites
-    + 9)`.
+    never refused. ⚖️ **A full plan does not refuse a move**: the site lands past the plan's site limit
+    and is **frozen** (served, but read-only, no cron, no mail) until the customer upgrades or frees a
+    slot, when it unfreezes by itself within about ten minutes (the quota sweep). `no_free_slot` is
+    returned only past the hard cap of `max(10 × the plan's sites, sites + 9)`.
 
     **DNS (contract v2).** `dns` says where the zone is held and who changes it: with `auto_switch:
     true` YOU repoint the record when the move reaches `step: ready_to_switch` (then call go-live);
@@ -200,11 +199,10 @@ def sync(
     `archive_url_invalid`, `archive_checksum_invalid`, `replace_site_not_replaceable`,
     `move_already_running`, `idempotency_key_required`, `moves_not_open`, `no_capacity`, `dns_invalid`,
     `not_linked`. There is **no size limit**: room is made for a large archive, and the move is slower,
-    never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07): the site
-    lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no mail) until
-    the customer upgrades or frees a slot, when it unfreezes by itself within about ten minutes (the
-    quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's sites, sites
-    + 9)`.
+    never refused. ⚖️ **A full plan does not refuse a move**: the site lands past the plan's site limit
+    and is **frozen** (served, but read-only, no cron, no mail) until the customer upgrades or frees a
+    slot, when it unfreezes by itself within about ten minutes (the quota sweep). `no_free_slot` is
+    returned only past the hard cap of `max(10 × the plan's sites, sites + 9)`.
 
     **DNS (contract v2).** `dns` says where the zone is held and who changes it: with `auto_switch:
     true` YOU repoint the record when the move reaches `step: ready_to_switch` (then call go-live);
@@ -270,11 +268,10 @@ async def asyncio_detailed(
     `archive_url_invalid`, `archive_checksum_invalid`, `replace_site_not_replaceable`,
     `move_already_running`, `idempotency_key_required`, `moves_not_open`, `no_capacity`, `dns_invalid`,
     `not_linked`. There is **no size limit**: room is made for a large archive, and the move is slower,
-    never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07): the site
-    lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no mail) until
-    the customer upgrades or frees a slot, when it unfreezes by itself within about ten minutes (the
-    quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's sites, sites
-    + 9)`.
+    never refused. ⚖️ **A full plan does not refuse a move**: the site lands past the plan's site limit
+    and is **frozen** (served, but read-only, no cron, no mail) until the customer upgrades or frees a
+    slot, when it unfreezes by itself within about ten minutes (the quota sweep). `no_free_slot` is
+    returned only past the hard cap of `max(10 × the plan's sites, sites + 9)`.
 
     **DNS (contract v2).** `dns` says where the zone is held and who changes it: with `auto_switch:
     true` YOU repoint the record when the move reaches `step: ready_to_switch` (then call go-live);
@@ -343,11 +340,10 @@ async def asyncio(
     `archive_url_invalid`, `archive_checksum_invalid`, `replace_site_not_replaceable`,
     `move_already_running`, `idempotency_key_required`, `moves_not_open`, `no_capacity`, `dns_invalid`,
     `not_linked`. There is **no size limit**: room is made for a large archive, and the move is slower,
-    never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07): the site
-    lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no mail) until
-    the customer upgrades or frees a slot, when it unfreezes by itself within about ten minutes (the
-    quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's sites, sites
-    + 9)`.
+    never refused. ⚖️ **A full plan does not refuse a move**: the site lands past the plan's site limit
+    and is **frozen** (served, but read-only, no cron, no mail) until the customer upgrades or frees a
+    slot, when it unfreezes by itself within about ten minutes (the quota sweep). `no_free_slot` is
+    returned only past the hard cap of `max(10 × the plan's sites, sites + 9)`.
 
     **DNS (contract v2).** `dns` says where the zone is held and who changes it: with `auto_switch:
     true` YOU repoint the record when the move reaches `step: ready_to_switch` (then call go-live);

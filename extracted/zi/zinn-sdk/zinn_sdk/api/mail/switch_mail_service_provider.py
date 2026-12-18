@@ -113,8 +113,8 @@ def sync_detailed(
     a brief period in which both could receive, which is the harmless failure.
 
     `confirm_fqdn` — the domain typed back — is **required when the switch destroys mailboxes we run**,
-    and ignored otherwise. Owner ruling 2026-08-14: type the domain, no grace period. The mailboxes and
-    their contents are gone at the vendor the moment this runs.
+    and ignored otherwise. Type the domain, no grace period. The mailboxes and their contents are gone
+    at the vendor the moment this runs.
 
     ⛔ `422`, writing nothing and changing nothing, when the domain's DNS is managed by an external app
     (`dns_managed_externally` on the platform domain).
@@ -169,8 +169,8 @@ def sync(
     a brief period in which both could receive, which is the harmless failure.
 
     `confirm_fqdn` — the domain typed back — is **required when the switch destroys mailboxes we run**,
-    and ignored otherwise. Owner ruling 2026-08-14: type the domain, no grace period. The mailboxes and
-    their contents are gone at the vendor the moment this runs.
+    and ignored otherwise. Type the domain, no grace period. The mailboxes and their contents are gone
+    at the vendor the moment this runs.
 
     ⛔ `422`, writing nothing and changing nothing, when the domain's DNS is managed by an external app
     (`dns_managed_externally` on the platform domain).
@@ -220,8 +220,8 @@ async def asyncio_detailed(
     a brief period in which both could receive, which is the harmless failure.
 
     `confirm_fqdn` — the domain typed back — is **required when the switch destroys mailboxes we run**,
-    and ignored otherwise. Owner ruling 2026-08-14: type the domain, no grace period. The mailboxes and
-    their contents are gone at the vendor the moment this runs.
+    and ignored otherwise. Type the domain, no grace period. The mailboxes and their contents are gone
+    at the vendor the moment this runs.
 
     ⛔ `422`, writing nothing and changing nothing, when the domain's DNS is managed by an external app
     (`dns_managed_externally` on the platform domain).
@@ -274,8 +274,8 @@ async def asyncio(
     a brief period in which both could receive, which is the harmless failure.
 
     `confirm_fqdn` — the domain typed back — is **required when the switch destroys mailboxes we run**,
-    and ignored otherwise. Owner ruling 2026-08-14: type the domain, no grace period. The mailboxes and
-    their contents are gone at the vendor the moment this runs.
+    and ignored otherwise. Type the domain, no grace period. The mailboxes and their contents are gone
+    at the vendor the moment this runs.
 
     ⛔ `422`, writing nothing and changing nothing, when the domain's DNS is managed by an external app
     (`dns_managed_externally` on the platform domain).

@@ -8,6 +8,7 @@
 //! the derivation cannot account for is a reason not to skip, never a
 //! reason to guess.
 
+use crate::core::{CommandEnvExt as _, EnvKey};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -24,31 +25,6 @@ const BASE_INPUTS: &[&str] = &[
     "**/.cargo/config.toml",
     "**/rust-toolchain",
     "**/rust-toolchain.toml",
-];
-
-/// Environment that can change any Rust check. A trailing `*` is a prefix.
-const BASE_ENV: &[&str] = &[
-    "RUSTFLAGS",
-    "CARGO_ENCODED_RUSTFLAGS",
-    "RUSTDOCFLAGS",
-    "CARGO_ENCODED_RUSTDOCFLAGS",
-    "RUSTUP_TOOLCHAIN",
-    "RUSTC_BOOTSTRAP",
-    "CARGO_BUILD_*",
-    "CARGO_TARGET_*",
-    "CARGO_PROFILE_*",
-    "CARGO_UNSTABLE_*",
-    "CMAKE_*",
-    "SOLDR_GNU_LINUX_*",
-    "SOLDR_MUSL_LINUX_*",
-];
-
-/// Prefix-matched variables that only move output or scheduling.
-const ENV_NOISE: &[&str] = &[
-    "CARGO_TARGET_DIR",
-    "CARGO_BUILD_JOBS",
-    "CARGO_BUILD_TARGET_DIR",
-    "CARGO_BUILD_INCREMENTAL",
 ];
 
 /// A derived key and the inputs that produced it.
@@ -68,6 +44,9 @@ pub struct Derivation {
     /// The selected environment the key used, so a later re-key can derive
     /// it outside the step that set it (soldr#3907).
     pub env: BTreeMap<String, String>,
+    /// Swept-prefix env vars that matched no explicit policy row and were
+    /// keyed after path normalization (soldr#4952).
+    pub unclassified_env: Vec<String>,
 }
 
 /// The git view of the checkout a key is derived from.
@@ -105,7 +84,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         .arg("-C")
         .arg(dir)
         .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0");
+        .env_key(crate::core::EnvKey::GitOptionalLocks, "0");
     let output = probe(&mut command, "verdict git probe")?;
     if !output.status.success() {
         return Err(format!("`git {}` failed", args.join(" ")));
@@ -316,65 +295,36 @@ fn leaves_repo(path: &Path) -> bool {
 
 /// Drop flags that change only presentation or scheduling. Everything after
 /// `--` is the tool's own argv and is kept verbatim.
+///
+/// `--test-threads` (nextest) only schedules tests (soldr#4637): `soldr
+/// ci-test` chooses it from live memory each run, so keying on it meant the
+/// stage never replayed. A test whose result depends on the count is flaky;
+/// keying on it would hide that, not protect against it.
 pub fn normalize_args(args: &[String]) -> Vec<String> {
-    const WITH_VALUE: &[&str] = &["--color", "-j", "--jobs", "--target-dir"];
-    const FLAGS: &[&str] = &["-q", "--quiet", "-v", "-vv", "--verbose", "--timings"];
-    let mut out = Vec::with_capacity(args.len());
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--" {
-            out.push(arg.clone());
-            out.extend(iter.cloned());
-            break;
-        }
-        if WITH_VALUE.contains(&arg.as_str()) {
-            iter.next();
-            continue;
-        }
-        let noisy_eq = WITH_VALUE.iter().any(|flag| {
-            arg.strip_prefix(flag)
-                .is_some_and(|rest| rest.starts_with('='))
-        });
-        let short_jobs =
-            arg.len() > 2 && arg.starts_with("-j") && arg[2..].bytes().all(|b| b.is_ascii_digit());
-        if noisy_eq || short_jobs || FLAGS.contains(&arg.as_str()) || arg.starts_with("--timings=")
-        {
-            continue;
-        }
-        out.push(arg.clone());
-    }
-    out
+    super::policy::normalize_args(args)
 }
 
-fn env_selected(name: &str, patterns: &[&str]) -> bool {
-    patterns
-        .iter()
-        .any(|pattern| match pattern.strip_suffix('*') {
-            Some(prefix) => name.starts_with(prefix),
-            None => name == *pattern,
-        })
-}
-
-/// The selected variables, from `recorded` when re-keying a logged run,
-/// else from this process.
-fn env_component(
+/// The selected variables (and any unclassified swept-prefix variables),
+/// from `recorded` when re-keying a logged run, else from this process.
+pub(super) fn env_component_with_roots(
     profile: &Profile,
     recorded: Option<&BTreeMap<String, String>>,
-) -> BTreeMap<String, String> {
-    let patterns: Vec<&str> = BASE_ENV
-        .iter()
-        .copied()
-        .chain(profile.env.iter().map(String::as_str))
-        .collect();
+    roots: &super::policy::PathRoots,
+) -> super::policy::SelectedEnv {
     let all: Vec<(String, String)> = match recorded {
         Some(env) => env.clone().into_iter().collect(),
-        None => std::env::vars_os()
+        None => crate::core::snapshot_vars_os()
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())))
             .collect(),
     };
-    all.into_iter()
-        .filter(|(k, _)| env_selected(k, &patterns) && !ENV_NOISE.contains(&k.as_str()))
-        .collect()
+    super::policy::select_env(profile, all, roots)
+}
+
+pub(super) fn env_component(
+    profile: &Profile,
+    recorded: Option<&BTreeMap<String, String>>,
+) -> BTreeMap<String, String> {
+    env_component_with_roots(profile, recorded, &super::policy::PathRoots::default()).values
 }
 
 /// `nightly-2026-05-28`, `1.89.0`, `1.89.0-x86_64-unknown-linux-gnu`.
@@ -470,9 +420,8 @@ fn identity_components(profile: &Profile, cwd: &Path) -> Result<Vec<(String, Str
     Ok(out)
 }
 
-/// Run an identity probe. A probe starting with `cargo` goes through this
-/// soldr's own front door so it resolves the same tool the check will.
-fn run_probe(probe_line: &str, cwd: &Path) -> Result<String, String> {
+/// The command for an identity probe line.
+pub(super) fn probe_command(probe_line: &str, cwd: &Path) -> Result<std::process::Command, String> {
     let words: Vec<&str> = probe_line.split_whitespace().collect();
     let (program, rest) = words
         .split_first()
@@ -480,7 +429,12 @@ fn run_probe(probe_line: &str, cwd: &Path) -> Result<String, String> {
     let mut command = if *program == "cargo" {
         let exe = std::env::current_exe().map_err(|err| err.to_string())?;
         let mut command = std::process::Command::new(exe);
-        command.arg("cargo");
+        // soldr#4637: a self-spawn carrying no sanctioned edge is rejected by
+        // the re-entrancy guard, so the probe failed and the nextest adapter
+        // never gated. The one-hop self-spawn edge is consumed by the child.
+        command
+            .arg("cargo")
+            .env_key(EnvKey::SoldrInternalSelfSpawnEdge, "1");
         command
     } else {
         std::process::Command::new(program)
@@ -488,8 +442,15 @@ fn run_probe(probe_line: &str, cwd: &Path) -> Result<String, String> {
     command
         .args(rest)
         .current_dir(cwd)
-        .env(super::MODE_ENV, "off")
+        .env_key(crate::core::EnvKey::SoldrVerdicts, "off")
         .stdin(std::process::Stdio::null());
+    Ok(command)
+}
+
+/// Run an identity probe. A probe starting with `cargo` goes through this
+/// soldr's own front door so it resolves the same tool the check will.
+fn run_probe(probe_line: &str, cwd: &Path) -> Result<String, String> {
+    let mut command = probe_command(probe_line, cwd)?;
     let output = probe(&mut command, "verdict identity probe")?;
     if !output.status.success() {
         return Err(format!("identity probe `{probe_line}` failed"));
@@ -499,7 +460,8 @@ fn run_probe(probe_line: &str, cwd: &Path) -> Result<String, String> {
 
 /// User-level cargo configuration also feeds every build.
 fn cargo_home_config() -> String {
-    let home = std::env::var_os("CARGO_HOME")
+    let home = crate::core::toolchain_homes::ToolchainEnv::from_process()
+        .cargo_home
         .map(PathBuf::from)
         .or_else(|| crate::core::home_dir().ok().map(|h| h.join(".cargo")));
     let Some(home) = home else {
@@ -634,6 +596,7 @@ struct Common {
     entries: Vec<Entry>,
     dirty: usize,
     env: BTreeMap<String, String>,
+    unclassified_env: Vec<String>,
 }
 
 fn common(
@@ -657,7 +620,10 @@ fn common(
     }
     let selection = Selection::new(snapshot, request.profile, request.config)?;
     let (entries, dirty) = input_entries(snapshot, &selection)?;
-    let env = env_component(request.profile, request.env);
+    let path_roots = super::policy::PathRoots::discover(&root);
+    let selected_env = env_component_with_roots(request.profile, request.env, &path_roots);
+    let env = selected_env.values;
+    let unclassified_env = selected_env.unclassified;
     let toolchain = toolchain_identity(&root, &cwd, request.args, &env)?;
     let normalized_args = normalize_args(args);
     let cwd_rel = cwd_relative(&root, &cwd)?;
@@ -689,6 +655,7 @@ fn common(
         entries,
         dirty,
         env,
+        unclassified_env,
     })
 }
 
@@ -718,6 +685,7 @@ pub fn derive(request: &KeyRequest<'_>, snapshot: &Snapshot) -> Result<Derivatio
         dirty: common.dirty,
         components: common.components,
         env: common.env,
+        unclassified_env: common.unclassified_env,
     })
 }
 

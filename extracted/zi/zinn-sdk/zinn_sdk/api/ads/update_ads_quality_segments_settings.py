@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsQualitySegmentsSettingsBody,
 ) -> Response[Error | UpdateAdsQualitySegmentsSettingsResponse200]:
-    """The mode and the customer's own thresholds for quality by segment (za-156).
+    """The mode and the customer's own thresholds for quality by segment.
 
      Gated on `ads.manage`; audit action `ads.quality_segments_settings` (before and after). `mode`:
     `off` (not read), `suggest` (every proposal waits for approval; recommended), `auto` (sent through
@@ -129,7 +129,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UpdateAdsQualitySegmentsSettingsBody,
 ) -> Error | UpdateAdsQualitySegmentsSettingsResponse200 | None:
-    """The mode and the customer's own thresholds for quality by segment (za-156).
+    """The mode and the customer's own thresholds for quality by segment.
 
      Gated on `ads.manage`; audit action `ads.quality_segments_settings` (before and after). `mode`:
     `off` (not read), `suggest` (every proposal waits for approval; recommended), `auto` (sent through
@@ -162,7 +162,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UpdateAdsQualitySegmentsSettingsBody,
 ) -> Response[Error | UpdateAdsQualitySegmentsSettingsResponse200]:
-    """The mode and the customer's own thresholds for quality by segment (za-156).
+    """The mode and the customer's own thresholds for quality by segment.
 
      Gated on `ads.manage`; audit action `ads.quality_segments_settings` (before and after). `mode`:
     `off` (not read), `suggest` (every proposal waits for approval; recommended), `auto` (sent through
@@ -198,7 +198,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UpdateAdsQualitySegmentsSettingsBody,
 ) -> Error | UpdateAdsQualitySegmentsSettingsResponse200 | None:
-    """The mode and the customer's own thresholds for quality by segment (za-156).
+    """The mode and the customer's own thresholds for quality by segment.
 
      Gated on `ads.manage`; audit action `ads.quality_segments_settings` (before and after). `mode`:
     `off` (not read), `suggest` (every proposal waits for approval; recommended), `auto` (sent through

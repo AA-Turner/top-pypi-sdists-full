@@ -87,8 +87,8 @@ def sync_detailed(
     paused Sponsored Products campaign with its state and its daily budget (micros of the profile
     currency; `null` when the campaign's budget is not a daily one). `step_pct` is the most one change
     may move a budget or a bid. Refusals (`422`): `amazonOnly`, `amazonReadFailed` (carries
-    `error.failure`, §2.57: `provider_outage` with Amazon Ads' status board, `our_fault` for our own
-    4xx), `needsReconnect`.
+    `error.failure`,: `provider_outage` with Amazon Ads' status board, `our_fault` for our own 4xx),
+    `needsReconnect`.
 
     Args:
         connection_id (UUID):
@@ -123,8 +123,8 @@ def sync(
     paused Sponsored Products campaign with its state and its daily budget (micros of the profile
     currency; `null` when the campaign's budget is not a daily one). `step_pct` is the most one change
     may move a budget or a bid. Refusals (`422`): `amazonOnly`, `amazonReadFailed` (carries
-    `error.failure`, §2.57: `provider_outage` with Amazon Ads' status board, `our_fault` for our own
-    4xx), `needsReconnect`.
+    `error.failure`,: `provider_outage` with Amazon Ads' status board, `our_fault` for our own 4xx),
+    `needsReconnect`.
 
     Args:
         connection_id (UUID):
@@ -154,8 +154,8 @@ async def asyncio_detailed(
     paused Sponsored Products campaign with its state and its daily budget (micros of the profile
     currency; `null` when the campaign's budget is not a daily one). `step_pct` is the most one change
     may move a budget or a bid. Refusals (`422`): `amazonOnly`, `amazonReadFailed` (carries
-    `error.failure`, §2.57: `provider_outage` with Amazon Ads' status board, `our_fault` for our own
-    4xx), `needsReconnect`.
+    `error.failure`,: `provider_outage` with Amazon Ads' status board, `our_fault` for our own 4xx),
+    `needsReconnect`.
 
     Args:
         connection_id (UUID):
@@ -188,8 +188,8 @@ async def asyncio(
     paused Sponsored Products campaign with its state and its daily budget (micros of the profile
     currency; `null` when the campaign's budget is not a daily one). `step_pct` is the most one change
     may move a budget or a bid. Refusals (`422`): `amazonOnly`, `amazonReadFailed` (carries
-    `error.failure`, §2.57: `provider_outage` with Amazon Ads' status board, `our_fault` for our own
-    4xx), `needsReconnect`.
+    `error.failure`,: `provider_outage` with Amazon Ads' status board, `our_fault` for our own 4xx),
+    `needsReconnect`.
 
     Args:
         connection_id (UUID):

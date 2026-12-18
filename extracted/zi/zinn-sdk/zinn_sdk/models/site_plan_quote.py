@@ -11,8 +11,8 @@ T = TypeVar("T", bound="SitePlanQuote")
 
 @_attrs_define
 class SitePlanQuote:
-    """What a plan change costs, to the minor unit. ⛔ Every field is an integer in minor units (§2.8) — never a float,
-    never a formatted string. `total_minor` is what will be taken and `credit_minor` is what will be returned as account
+    """What a plan change costs, to the minor unit. ⛔ Every field is an integer in minor units — never a float, never a
+    formatted string. `total_minor` is what will be taken and `credit_minor` is what will be returned as account
     balance; **at most one of them is ever non-zero**. They are reported separately rather than as one signed number
     because a screen that renders a negative total as a charge is a screen that took money for a refund.
 

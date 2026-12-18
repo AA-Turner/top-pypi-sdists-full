@@ -25,7 +25,7 @@ class AdsBriefUnlaunchItemsItem:
             campaign), `paused`. Not yet done: `pending`, `in_flight` (being applied), `pausing` (its pause waits for
             approval), `pause_rejected`, `pause_failed` (asking again proposes it again). A preview also shows `will_cancel`
             and `will_pause`.
-        pause_change_id (str | Unset): The approve-first pause change
+        pause_change_id (str | Unset): The approve-first pause change, or empty.
     """
 
     change_id: UUID

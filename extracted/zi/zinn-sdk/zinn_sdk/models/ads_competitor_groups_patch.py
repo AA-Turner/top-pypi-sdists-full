@@ -18,16 +18,15 @@ T = TypeVar("T", bound="AdsCompetitorGroupsPatch")
 class AdsCompetitorGroupsPatch:
     """
     Attributes:
-        block_free_hosts (bool | None | Unset): za-71: block searches for a free host. null = Recommended (on).
-        block_off_market (bool | None | Unset): za-71: block a local brand searched outside its market. null =
-            Recommended (on).
+        block_free_hosts (bool | None | Unset): Block searches for a free host. null = Recommended (on).
+        block_off_market (bool | None | Unset): Block a local brand searched outside its market. null = Recommended
+            (on).
         min_impressions (int | None | Unset):
         min_clicks (int | None | Unset):
         lookback_days (int | None | Unset):
         max_keywords (int | None | Unset):
-        rivals (AdsCompetitorGroupsPatchRivals | Unset): za-73: add or dismiss competitors found on the account, by name
-            (from `found_rivals`). An unknown name or value refuses the whole request (competitorGroupsInvalid, field
-            `rivals`).
+        rivals (AdsCompetitorGroupsPatchRivals | Unset): Add or dismiss competitors found on the account, by name (from
+            `found_rivals`). An unknown name or value refuses the whole request (competitorGroupsInvalid, field `rivals`).
     """
 
     block_free_hosts: bool | None | Unset = UNSET

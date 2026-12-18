@@ -1,5 +1,5 @@
 use crate::{
-    metrics::{InsertDeleteDistance, L0PInfDistance, L2Distance},
+    metrics::{L0PInfDistance, L2Distance, SymmetricDistance},
     transformations::test_helper::get_test_data,
 };
 
@@ -14,7 +14,7 @@ fn test_select_make_sum_expr() -> Fallible<()> {
     let t_sum: Transformation<_, _, _, L2Distance<f64>> = col("const_1f64")
         .clip(lit(0), lit(1))
         .sum()
-        .make_stable(expr_domain, L0PInfDistance(InsertDeleteDistance))?;
+        .make_stable(expr_domain, L0PInfDistance(SymmetricDistance))?;
     let expr_res = t_sum.invoke(&lf.logical_plan)?.expr;
     // dtype in clip changes
     assert_eq!(expr_res, col("const_1f64").clip(lit(0.), lit(1.)).sum());
@@ -36,7 +36,7 @@ fn test_grouped_make_sum_expr() -> Fallible<()> {
         .clip(lit(0), lit(1))
         .sum()
         .clone()
-        .make_stable(expr_domain, L0PInfDistance(InsertDeleteDistance))?;
+        .make_stable(expr_domain, L0PInfDistance(SymmetricDistance))?;
     let expr_res = t_sum.invoke(&lf.logical_plan)?.expr;
 
     let df_actual = lf
@@ -86,11 +86,27 @@ fn test_overflow_sum_expr() -> Fallible<()> {
         .clip(lit(0), lit(u32::MAX))
         .sum()
         .clone()
-        .make_stable(expr_domain, L0PInfDistance(InsertDeleteDistance))
+        .make_stable(expr_domain, L0PInfDistance(SymmetricDistance))
         .map(|_: Transformation<_, _, _, L2Distance<f64>>| ())
         .unwrap_err();
 
     assert_eq!(err.variant, ErrorVariant::MakeTransformation);
+    Ok(())
+}
+
+#[test]
+fn test_float_accumulator_keeps_sequential_analysis() -> Fallible<()> {
+    let n = 16;
+    let expected = round_up::<f64>(sum_relaxation(n, n - 1, 1f64)?)?;
+    assert_eq!(<f64 as Accumulator>::relaxation(n, -1., 1.)?, expected);
+    let expected = round_up::<f32>(sum_relaxation(n, n - 1, 1f32)?)?;
+    assert_eq!(<f32 as Accumulator>::relaxation(n, -1., 1.)?, expected);
+    assert!(<f32 as Accumulator>::relaxation((1 << 24) + 1, -1., 1.).is_err());
+    assert_eq!(
+        <f64 as Accumulator>::relaxation(1, -f64::MAX, f64::MAX)?,
+        0.
+    );
+    assert!(<f64 as Accumulator>::relaxation(2, -f64::MAX, f64::MAX).is_err());
     Ok(())
 }
 

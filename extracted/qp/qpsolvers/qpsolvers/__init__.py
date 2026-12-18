@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 #
 # SPDX-License-Identifier: LGPL-3.0-or-later
-# Copyright 2016-2022 Stéphane Caron and the qpsolvers contributors
 
 """Quadratic programming solvers in Python with a unified API."""
 
@@ -48,7 +47,7 @@ from .solvers import (
 )
 from .utils import print_matrix_vector
 
-__version__ = "4.13.0"
+__version__ = "4.14.0"
 
 __all__ = [
     "ActiveSet",

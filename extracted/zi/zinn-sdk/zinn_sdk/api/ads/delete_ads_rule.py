@@ -73,7 +73,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Delete a rule and its schedule (za-196).
+    """Delete a rule and its schedule.
 
      Gated on `ads.manage`; audit action `ads.rule_delete`. The rule stops and its schedule is removed;
     its run log and the changes it made stay, each with its own 30-day Undo.
@@ -108,7 +108,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Delete a rule and its schedule (za-196).
+    """Delete a rule and its schedule.
 
      Gated on `ads.manage`; audit action `ads.rule_delete`. The rule stops and its schedule is removed;
     its run log and the changes it made stay, each with its own 30-day Undo.
@@ -138,7 +138,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Delete a rule and its schedule (za-196).
+    """Delete a rule and its schedule.
 
      Gated on `ads.manage`; audit action `ads.rule_delete`. The rule stops and its schedule is removed;
     its run log and the changes it made stay, each with its own 30-day Undo.
@@ -171,7 +171,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Delete a rule and its schedule (za-196).
+    """Delete a rule and its schedule.
 
      Gated on `ads.manage`; audit action `ads.rule_delete`. The rule stops and its schedule is removed;
     its run log and the changes it made stay, each with its own 30-day Undo.

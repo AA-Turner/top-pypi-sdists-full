@@ -61,7 +61,7 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """A visitor on one of our sites clicked a plugin-store checkout or a free download.
 
-     the beacon our product sites send (`navigator.sendBeacon`, so the body may arrive as `text/plain`;
+     The beacon our product sites send (`navigator.sendBeacon`, so the body may arrive as `text/plain`;
     it is read as JSON either way, at most 8 KiB). The engine records the click so the store's sale,
     which happens on a checkout we cannot tag, can be joined back to the advert and site that produced
     it. Kept: the store product and plan named by `href` (a store checkout, a free download on
@@ -73,7 +73,7 @@ def sync_detailed(
     throttled per source address (`plugin_click`).
 
     Args:
-        body (PluginClick): what the plugin sites' click beacon sends.
+        body (PluginClick): What the plugin sites' click beacon sends.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -101,7 +101,7 @@ def sync(
 ) -> Any | Error | None:
     """A visitor on one of our sites clicked a plugin-store checkout or a free download.
 
-     the beacon our product sites send (`navigator.sendBeacon`, so the body may arrive as `text/plain`;
+     The beacon our product sites send (`navigator.sendBeacon`, so the body may arrive as `text/plain`;
     it is read as JSON either way, at most 8 KiB). The engine records the click so the store's sale,
     which happens on a checkout we cannot tag, can be joined back to the advert and site that produced
     it. Kept: the store product and plan named by `href` (a store checkout, a free download on
@@ -113,7 +113,7 @@ def sync(
     throttled per source address (`plugin_click`).
 
     Args:
-        body (PluginClick): what the plugin sites' click beacon sends.
+        body (PluginClick): What the plugin sites' click beacon sends.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -136,7 +136,7 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """A visitor on one of our sites clicked a plugin-store checkout or a free download.
 
-     the beacon our product sites send (`navigator.sendBeacon`, so the body may arrive as `text/plain`;
+     The beacon our product sites send (`navigator.sendBeacon`, so the body may arrive as `text/plain`;
     it is read as JSON either way, at most 8 KiB). The engine records the click so the store's sale,
     which happens on a checkout we cannot tag, can be joined back to the advert and site that produced
     it. Kept: the store product and plan named by `href` (a store checkout, a free download on
@@ -148,7 +148,7 @@ async def asyncio_detailed(
     throttled per source address (`plugin_click`).
 
     Args:
-        body (PluginClick): what the plugin sites' click beacon sends.
+        body (PluginClick): What the plugin sites' click beacon sends.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -174,7 +174,7 @@ async def asyncio(
 ) -> Any | Error | None:
     """A visitor on one of our sites clicked a plugin-store checkout or a free download.
 
-     the beacon our product sites send (`navigator.sendBeacon`, so the body may arrive as `text/plain`;
+     The beacon our product sites send (`navigator.sendBeacon`, so the body may arrive as `text/plain`;
     it is read as JSON either way, at most 8 KiB). The engine records the click so the store's sale,
     which happens on a checkout we cannot tag, can be joined back to the advert and site that produced
     it. Kept: the store product and plan named by `href` (a store checkout, a free download on
@@ -186,7 +186,7 @@ async def asyncio(
     throttled per source address (`plugin_click`).
 
     Args:
-        body (PluginClick): what the plugin sites' click beacon sends.
+        body (PluginClick): What the plugin sites' click beacon sends.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

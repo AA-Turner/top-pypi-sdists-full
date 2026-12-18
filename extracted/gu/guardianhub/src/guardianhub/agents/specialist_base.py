@@ -1159,7 +1159,8 @@ class SovereignSpecialistBase:
         """
         After a mission closes: read the scores on its Langfuse trace (the evaluators configured in
         Langfuse score it asynchronously, source EVAL; SDK phase/step scores are source API) and record
-        them as the ledger row lifecycle.evaluation. payload: {tenant_id, session_id}. Never fails.
+        them as the ledger row lifecycle.evaluation. payload: {tenant_id, session_id, late?, previous_count?}:
+        a late read rewrites the row only when it finds more evaluator scores than previous_count. Never fails.
         """
         from . import observability as obs
         from .mission_ledger import MissionLedgerClient, ledger_enabled
@@ -1172,7 +1173,10 @@ class SovereignSpecialistBase:
         summary = (", ".join(f"{s['name']} {s.get('value') if s.get('value') is not None else s.get('string_value')}"
                              for s in evals) or "no evaluator scores yet")
         summary = f"{len(evals)} evaluator score(s): {summary}; {len(failed_checks)} RED step check(s)"
-        if ledger_enabled() and session_id and tenant_id:
+        traced = obs._client(tenant_id) is not None
+        late = bool(payload.get("late"))
+        write = not late or len(evals) > int(payload.get("previous_count") or 0)
+        if write and ledger_enabled() and session_id and tenant_id:
             try:
                 await MissionLedgerClient(tenant_id).put_step(
                     session_id, "lifecycle.evaluation", status="COMPLETED", attained=True,
@@ -1182,8 +1186,10 @@ class SovereignSpecialistBase:
                           "sdk_scores": sdk})
             except Exception as e:
                 logger.warning(f"⚠️ [EVAL] ledger row not written: {e}")
-        logger.info(f"📏 [EVAL] {session_id}: {summary}")
-        return {"evaluator_scores": evals, "sdk_score_count": len(sdk), "summary": summary}
+        logger.info(f"📏 [EVAL] {session_id}{' (late read)' if late else ''}: {summary}"
+                    + ("" if write else "; no new evaluator scores, ledger row kept"))
+        return {"evaluator_scores": evals, "sdk_score_count": len(sdk), "summary": summary, "traced": traced,
+                "written": write}
 
     # ------------------------------------------------------------------ mission ledger
     # SpecialistMissionWorkflow opens/closes the mission through these (workflows can't do I/O).
@@ -1273,6 +1279,32 @@ class SovereignSpecialistBase:
             existing_obs=[],
             logger=logger
         )
+
+    @activity.defn(name="post_mission_events")
+    async def post_mission_events(self, arg: dict) -> dict:
+        """Cards from the workflow onto the mission's timeline (Sutram POST /api/v1/mission/{id}/events): the
+        runtime RISK_REVIEW gate and its decision (workflows/runtime_gates.py). Best effort, never raises."""
+        from .mission_stream import post_events
+        ok = await post_events(arg.get("session_id"), arg.get("tenant_id"), arg.get("events") or [],
+                               base_url=arg.get("base_url"))
+        return {"posted": bool(ok)}
+
+    @activity.defn(name="record_mission_scores")
+    async def record_mission_scores(self, arg: dict) -> dict:
+        """Scores from the workflow onto the mission's Langfuse trace (the runtime gates' decisions,
+        workflows/runtime_gates.py). arg: {session_id, tenant_id, scores: [{name, value, data_type, comment,
+        metadata}]}. Best effort, never raises."""
+        from . import observability as obs
+        session_id, tenant_id = arg.get("session_id"), arg.get("tenant_id")
+        written = 0
+        for s in arg.get("scores") or []:
+            if not isinstance(s, dict) or not s.get("name") or s.get("value") is None:
+                continue
+            obs.score(session_id, s["name"], s["value"], comment=s.get("comment"), data_type=s.get("data_type"),
+                      metadata=s.get("metadata"), tenant_id=tenant_id)
+            written += 1
+        obs.flush(tenant_id)
+        return {"scores": written}
 
     # Inside guardianhub_sdk/agents/specialist_base.py
     @activity.defn(name="transmit_proposal_ready_notification")

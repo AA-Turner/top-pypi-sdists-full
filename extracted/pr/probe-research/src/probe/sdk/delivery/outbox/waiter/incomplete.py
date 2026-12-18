@@ -136,7 +136,7 @@ def _describe_refusals(result: WaitResult) -> str:
         if text not in reasons:
             reasons.append(text)
     return (
-        f"run {result.run_ref}: the server accepted {points:,} point(s) and then did not store them "
+        f"run {result.run_ref}: the server did not store {points:,} point(s) "
         f"({'; '.join(reasons)}). {_NEXT[WaitOutcome.DATA_REFUSED].format(run=result.run_ref)}."
     )
 
@@ -145,9 +145,13 @@ def _get_newer_service_advice() -> str:
     """How to get a Probe service that reads newer writes: the CLI's update where this machine has a
     CLI install; on a pip-only box, the package in the environment that started the older service."""
     try:
+        from probe.foundation.service_api import paths
         from probe.foundation.service_api.start import get_cli_python
+        from probe.sdk.delivery.sink import run_on_home
 
-        has_cli = get_cli_python() is not None
+        # The CLI's record and interpreter are in the home: one that stopped answering never holds a close's message
+        # (cluster smoke S6, `finish()`'s settle); unanswered, the CLI's advice. Keyed by the folder it reads.
+        has_cli = run_on_home(lambda: get_cli_python() is not None, True, paths.runtime_path().parent)
     except Exception:  # noqa: BLE001 -- unknown: the CLI's advice
         has_cli = True
     if has_cli:

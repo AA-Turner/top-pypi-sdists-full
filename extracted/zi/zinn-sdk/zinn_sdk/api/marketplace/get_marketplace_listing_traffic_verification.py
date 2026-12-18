@@ -68,7 +68,7 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceTrafficVerification]:
     """The GA4 verified-traffic connection on your listing.
 
-     `not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
+     `Not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
     listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
     Vault.
 
@@ -101,7 +101,7 @@ def sync(
 ) -> Error | MarketplaceTrafficVerification | None:
     """The GA4 verified-traffic connection on your listing.
 
-     `not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
+     `Not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
     listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
     Vault.
 
@@ -129,7 +129,7 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceTrafficVerification]:
     """The GA4 verified-traffic connection on your listing.
 
-     `not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
+     `Not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
     listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
     Vault.
 
@@ -160,7 +160,7 @@ async def asyncio(
 ) -> Error | MarketplaceTrafficVerification | None:
     """The GA4 verified-traffic connection on your listing.
 
-     `not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
+     `Not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
     listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
     Vault.
 

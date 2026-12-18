@@ -68,7 +68,7 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceListingDealRoom]:
     """Your business listing's deal-room choice (NDA, hidden identity) and who has signed.
 
-     `available` is false while the switch is off or the listing is not a business for sale (websites,
+     `Available` is false while the switch is off or the listing is not a business for sale (websites,
     Shopify stores, Amazon FBA, Etsy shops, domains). `signatures` lists the buyer organisations that
     signed this listing's NDA. Your own listing only.
 
@@ -101,7 +101,7 @@ def sync(
 ) -> Error | MarketplaceListingDealRoom | None:
     """Your business listing's deal-room choice (NDA, hidden identity) and who has signed.
 
-     `available` is false while the switch is off or the listing is not a business for sale (websites,
+     `Available` is false while the switch is off or the listing is not a business for sale (websites,
     Shopify stores, Amazon FBA, Etsy shops, domains). `signatures` lists the buyer organisations that
     signed this listing's NDA. Your own listing only.
 
@@ -129,7 +129,7 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceListingDealRoom]:
     """Your business listing's deal-room choice (NDA, hidden identity) and who has signed.
 
-     `available` is false while the switch is off or the listing is not a business for sale (websites,
+     `Available` is false while the switch is off or the listing is not a business for sale (websites,
     Shopify stores, Amazon FBA, Etsy shops, domains). `signatures` lists the buyer organisations that
     signed this listing's NDA. Your own listing only.
 
@@ -160,7 +160,7 @@ async def asyncio(
 ) -> Error | MarketplaceListingDealRoom | None:
     """Your business listing's deal-room choice (NDA, hidden identity) and who has signed.
 
-     `available` is false while the switch is off or the listing is not a business for sale (websites,
+     `Available` is false while the switch is off or the listing is not a business for sale (websites,
     Shopify stores, Amazon FBA, Etsy shops, domains). `signatures` lists the buyer organisations that
     signed this listing's NDA. Your own listing only.
 

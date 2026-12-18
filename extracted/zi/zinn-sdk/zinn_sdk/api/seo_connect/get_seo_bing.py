@@ -62,8 +62,8 @@ def sync_detailed(
 ) -> Response[Error | SeoBingLink]:
     """Whether the site's own Bing Webmaster account is connected. Free.
 
-     The connected site's link to its owner's own Bing Webmaster Tools account (DAY-0178): the verified
-    Bing site it reads and since when. The key itself is never returned. Needs `seo.read`.
+     The connected site's link to its owner's own Bing Webmaster Tools account: the verified Bing site it
+    reads and since when. The key itself is never returned. Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -88,8 +88,8 @@ def sync(
 ) -> Error | SeoBingLink | None:
     """Whether the site's own Bing Webmaster account is connected. Free.
 
-     The connected site's link to its owner's own Bing Webmaster Tools account (DAY-0178): the verified
-    Bing site it reads and since when. The key itself is never returned. Needs `seo.read`.
+     The connected site's link to its owner's own Bing Webmaster Tools account: the verified Bing site it
+    reads and since when. The key itself is never returned. Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -110,8 +110,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SeoBingLink]:
     """Whether the site's own Bing Webmaster account is connected. Free.
 
-     The connected site's link to its owner's own Bing Webmaster Tools account (DAY-0178): the verified
-    Bing site it reads and since when. The key itself is never returned. Needs `seo.read`.
+     The connected site's link to its owner's own Bing Webmaster Tools account: the verified Bing site it
+    reads and since when. The key itself is never returned. Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,8 +134,8 @@ async def asyncio(
 ) -> Error | SeoBingLink | None:
     """Whether the site's own Bing Webmaster account is connected. Free.
 
-     The connected site's link to its owner's own Bing Webmaster Tools account (DAY-0178): the verified
-    Bing site it reads and since when. The key itself is never returned. Needs `seo.read`.
+     The connected site's link to its owner's own Bing Webmaster Tools account: the verified Bing site it
+    reads and since when. The key itself is never returned. Needs `seo.read`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

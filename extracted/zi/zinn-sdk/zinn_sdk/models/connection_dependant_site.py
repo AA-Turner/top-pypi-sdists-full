@@ -15,7 +15,7 @@ class ConnectionDependantSite:
     """
     Attributes:
         site_id (UUID):
-        name (str): The site's name
+        name (str): The site's name, or its domain when unnamed.
         domain (str):
         footprint_free (bool): A footprint-free site always has a CDN, so it blocks a CDN disconnect.
     """

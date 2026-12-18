@@ -213,6 +213,7 @@ class RunsMixin:
         stage: str | None = None,
         hidden: bool | None = None,
         email_alerts: bool | None = None,
+        notes: str | None = None,
         **run_kw,
     ) -> Run:
         """Open a run — full resolution/creation/``on_conflict`` semantics in
@@ -229,7 +230,10 @@ class RunsMixin:
         keeps a new run out of the dashboard's run lists and ``email_alerts=False`` emails no one about it (its agent
         still hears); both are set only when this call creates the run, never on a resume. ``key_metrics``
         (``[kind:]key`` names, at most 12) pins those metrics for this run type in the project unless a person saved
-        its list; it needs ``run_type`` (else one warning and nothing is pinned). ``hw=True`` (or ``PROBE_HW=1``) also
+        its list; it needs ``run_type`` (else one warning and nothing is pinned). ``notes`` is free text a later
+        reader needs (a caveat: "the eval set overlaps train"); it is sent only when this call creates the run: a
+        resume keeps the run's notes, and a join of ``PROBE_RUN_ID`` ignores it with a warning, so ranks and
+        relaunches never overwrite a person's. ``hw=True`` (or ``PROBE_HW=1``) also
         starts the opt-in hardware collector when this process is the
         node-local leader. Best-effort by contract: a broken collector never
         touches the run (agent/src/probe/sdk/hardware/DESIGN.md). ``snapshot``
@@ -323,6 +327,7 @@ class RunsMixin:
                 **({"parent_run_id": parent_run_id} if parent_run_id is not None else {}),
                 **({"parent_relation": parent_relation} if parent_relation is not None else {}),
                 **({"started_at": started_at} if started_at is not None else {}),
+                **({"notes": notes} if notes is not None else {}),
                 **run_kw,
             ),
         )
@@ -335,7 +340,9 @@ class RunsMixin:
         # The run is open. What follows is best-effort capture, never part of
         # opening it, so it is carved out of `probe.init()`'s retry budget.
         with without_patience():
-            handle._hw_monitor = hw_integration.maybe_start(self, handle, hw)
+            # A hand-off launcher is not the work: its job samples its own machine when it joins (unless hw=True).
+            hw_flag = False if hw is None and run_kw.get("awaiting_attach") else hw
+            handle._hw_monitor = hw_integration.maybe_start(self, handle, hw_flag)
             # Read capture is on by default only through `probe.init()`, where the
             # process IS the run's work. Here it is an explicit opt-in: a CLI or a
             # service opening runs on someone's behalf must not record its own

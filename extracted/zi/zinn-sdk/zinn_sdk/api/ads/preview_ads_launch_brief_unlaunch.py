@@ -73,9 +73,8 @@ def sync_detailed(
 ) -> Response[AdsBriefUnlaunch | Error]:
     """What Unlaunch would pause or cancel now (nothing is written).
 
-     Gated on `ads.view` (za-317). Each launched change and campaign with the state Unlaunch would move
-    it to (`will_cancel`, `will_pause`, `in_flight`, …). Once an Unlaunch has started, its recorded
-    progress.
+     Gated on `ads.view`. Each launched change and campaign with the state Unlaunch would move it to
+    (`will_cancel`, `will_pause`, `in_flight`, …). Once an Unlaunch has started, its recorded progress.
 
     Args:
         brief_id (UUID):
@@ -106,9 +105,8 @@ def sync(
 ) -> AdsBriefUnlaunch | Error | None:
     """What Unlaunch would pause or cancel now (nothing is written).
 
-     Gated on `ads.view` (za-317). Each launched change and campaign with the state Unlaunch would move
-    it to (`will_cancel`, `will_pause`, `in_flight`, …). Once an Unlaunch has started, its recorded
-    progress.
+     Gated on `ads.view`. Each launched change and campaign with the state Unlaunch would move it to
+    (`will_cancel`, `will_pause`, `in_flight`, …). Once an Unlaunch has started, its recorded progress.
 
     Args:
         brief_id (UUID):
@@ -134,9 +132,8 @@ async def asyncio_detailed(
 ) -> Response[AdsBriefUnlaunch | Error]:
     """What Unlaunch would pause or cancel now (nothing is written).
 
-     Gated on `ads.view` (za-317). Each launched change and campaign with the state Unlaunch would move
-    it to (`will_cancel`, `will_pause`, `in_flight`, …). Once an Unlaunch has started, its recorded
-    progress.
+     Gated on `ads.view`. Each launched change and campaign with the state Unlaunch would move it to
+    (`will_cancel`, `will_pause`, `in_flight`, …). Once an Unlaunch has started, its recorded progress.
 
     Args:
         brief_id (UUID):
@@ -165,9 +162,8 @@ async def asyncio(
 ) -> AdsBriefUnlaunch | Error | None:
     """What Unlaunch would pause or cancel now (nothing is written).
 
-     Gated on `ads.view` (za-317). Each launched change and campaign with the state Unlaunch would move
-    it to (`will_cancel`, `will_pause`, `in_flight`, …). Once an Unlaunch has started, its recorded
-    progress.
+     Gated on `ads.view`. Each launched change and campaign with the state Unlaunch would move it to
+    (`will_cancel`, `will_pause`, `in_flight`, …). Once an Unlaunch has started, its recorded progress.
 
     Args:
         brief_id (UUID):

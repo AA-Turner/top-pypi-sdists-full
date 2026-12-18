@@ -39,6 +39,8 @@ class Rollout:
     retry_of: str | None = None
     #: A train try's step: the one its group's first try began under (`RolloutSchedule`); None for eval or unknown.
     scheduled_step: int | None = None
+    #: The task key its start named (`LiveRollouts._send_start`), stamped on the samples it returns.
+    task_key: str | None = None
     #: Model calls made (Miles' `post` of a `/generate`), sends of them (a retried send counts again: the next request
     #: id is `probe:{process}:{key}:{requests}`), and tokens generated.
     calls: int = 0

@@ -85,7 +85,7 @@ def sync_detailed(
     client: AuthenticatedClient,
     body: CreateSitePortalLinkBody,
 ) -> Response[ClientPortalLink | Error]:
-    """A read-only page for the client, no login (zs-421).
+    """A read-only page for the client, no login.
 
      Zinn® SEO stage P12. Same as `createClientPortalLink` for this site's client. Needs `seo.run`.
 
@@ -116,7 +116,7 @@ def sync(
     client: AuthenticatedClient,
     body: CreateSitePortalLinkBody,
 ) -> ClientPortalLink | Error | None:
-    """A read-only page for the client, no login (zs-421).
+    """A read-only page for the client, no login.
 
      Zinn® SEO stage P12. Same as `createClientPortalLink` for this site's client. Needs `seo.run`.
 
@@ -142,7 +142,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient,
     body: CreateSitePortalLinkBody,
 ) -> Response[ClientPortalLink | Error]:
-    """A read-only page for the client, no login (zs-421).
+    """A read-only page for the client, no login.
 
      Zinn® SEO stage P12. Same as `createClientPortalLink` for this site's client. Needs `seo.run`.
 
@@ -171,7 +171,7 @@ async def asyncio(
     client: AuthenticatedClient,
     body: CreateSitePortalLinkBody,
 ) -> ClientPortalLink | Error | None:
-    """A read-only page for the client, no login (zs-421).
+    """A read-only page for the client, no login.
 
      Zinn® SEO stage P12. Same as `createClientPortalLink` for this site's client. Needs `seo.run`.
 

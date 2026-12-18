@@ -21,9 +21,9 @@ class SiteRestoreRequest:
             database together. `files` restores only the site's files and leaves the database as it is now; `database`
             restores only the database and leaves every file as it is now. A partial restore is refused with 422 for a site
             that can only be restored whole (an externally hosted site), and `database` is refused with 422 for a backup
-            recorded as having no database. `network_site` (ANS-060) restores ONE sub-site of a WordPress multisite network,
-            named by `network_blog_id`: only its own tables and its `wp-content/uploads/sites/<id>` folder. The network's
-            users and every other sub-site are left as they are now. Default: SiteRestoreRequestScope.EVERYTHING.
+            recorded as having no database. `network_site` restores ONE sub-site of a WordPress multisite network, named by
+            `network_blog_id`: only its own tables and its `wp-content/uploads/sites/<id>` folder. The network's users and
+            every other sub-site are left as they are now. Default: SiteRestoreRequestScope.EVERYTHING.
         network_blog_id (int | Unset): With scope `network_site`: the sub-site's blog id, as `GET
             /v1/sites/{siteId}/wordpress/network/sites` lists it. Refused with 422 when missing, when it is the main site
             (1, which is a whole-site restore), when the site is not a network, or when the network has no live sub-site

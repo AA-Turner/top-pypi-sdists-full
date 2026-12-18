@@ -38,11 +38,11 @@ def accuracy_to_discrete_gaussian_scale(
 ):
     r"""Convert a desired `accuracy` (tolerance) into a discrete gaussian noise scale at a statistical significance level `alpha`.
 
-    [accuracy_to_discrete_gaussian_scale in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/accuracy/fn.accuracy_to_discrete_gaussian_scale.html)
+    [accuracy_to_discrete_gaussian_scale in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/accuracy/fn.accuracy_to_discrete_gaussian_scale.html)
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/accuracy/accuracy_to_discrete_gaussian_scale.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/accuracy/accuracy_to_discrete_gaussian_scale.pdf)
 
     .. end-markdown
 
@@ -68,16 +68,6 @@ def accuracy_to_discrete_gaussian_scale(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_accuracy, c_alpha, c_T), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'accuracy_to_discrete_gaussian_scale',
-            '__module__': 'accuracy',
-            '__kwargs__': {
-                'accuracy': accuracy, 'alpha': alpha, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -88,11 +78,11 @@ def accuracy_to_discrete_laplacian_scale(
 ):
     r"""Convert a desired `accuracy` (tolerance) into a discrete Laplacian noise scale at a statistical significance level `alpha`.
 
-    [accuracy_to_discrete_laplacian_scale in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/accuracy/fn.accuracy_to_discrete_laplacian_scale.html)
+    [accuracy_to_discrete_laplacian_scale in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/accuracy/fn.accuracy_to_discrete_laplacian_scale.html)
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/accuracy/accuracy_to_discrete_laplacian_scale.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/accuracy/accuracy_to_discrete_laplacian_scale.pdf)
 
     .. end-markdown
 
@@ -119,16 +109,6 @@ def accuracy_to_discrete_laplacian_scale(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_accuracy, c_alpha, c_T), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'accuracy_to_discrete_laplacian_scale',
-            '__module__': 'accuracy',
-            '__kwargs__': {
-                'accuracy': accuracy, 'alpha': alpha, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -139,7 +119,7 @@ def accuracy_to_gaussian_scale(
 ):
     r"""Convert a desired `accuracy` (tolerance) into a gaussian noise scale at a statistical significance level `alpha`.
 
-    [accuracy_to_gaussian_scale in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/accuracy/fn.accuracy_to_gaussian_scale.html)
+    [accuracy_to_gaussian_scale in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/accuracy/fn.accuracy_to_gaussian_scale.html)
 
     .. end-markdown
 
@@ -165,16 +145,6 @@ def accuracy_to_gaussian_scale(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_accuracy, c_alpha, c_T), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'accuracy_to_gaussian_scale',
-            '__module__': 'accuracy',
-            '__kwargs__': {
-                'accuracy': accuracy, 'alpha': alpha, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -185,7 +155,7 @@ def accuracy_to_laplacian_scale(
 ):
     r"""Convert a desired `accuracy` (tolerance) into a Laplacian noise scale at a statistical significance level `alpha`.
 
-    [accuracy_to_laplacian_scale in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/accuracy/fn.accuracy_to_laplacian_scale.html)
+    [accuracy_to_laplacian_scale in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/accuracy/fn.accuracy_to_laplacian_scale.html)
 
     .. end-markdown
 
@@ -212,16 +182,6 @@ def accuracy_to_laplacian_scale(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_accuracy, c_alpha, c_T), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'accuracy_to_laplacian_scale',
-            '__module__': 'accuracy',
-            '__kwargs__': {
-                'accuracy': accuracy, 'alpha': alpha, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -232,11 +192,11 @@ def discrete_gaussian_scale_to_accuracy(
 ):
     r"""Convert a discrete gaussian scale into an accuracy estimate (tolerance) at a statistical significance level `alpha`.
 
-    [discrete_gaussian_scale_to_accuracy in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/accuracy/fn.discrete_gaussian_scale_to_accuracy.html)
+    [discrete_gaussian_scale_to_accuracy in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/accuracy/fn.discrete_gaussian_scale_to_accuracy.html)
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/accuracy/discrete_gaussian_scale_to_accuracy.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/accuracy/discrete_gaussian_scale_to_accuracy.pdf)
 
     .. end-markdown
 
@@ -262,16 +222,6 @@ def discrete_gaussian_scale_to_accuracy(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_scale, c_alpha, c_T), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'discrete_gaussian_scale_to_accuracy',
-            '__module__': 'accuracy',
-            '__kwargs__': {
-                'scale': scale, 'alpha': alpha, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -288,11 +238,11 @@ def discrete_laplacian_scale_to_accuracy(
     This function returns a float accuracy.
     You can take the floor without affecting the coverage probability.
 
-    [discrete_laplacian_scale_to_accuracy in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/accuracy/fn.discrete_laplacian_scale_to_accuracy.html)
+    [discrete_laplacian_scale_to_accuracy in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/accuracy/fn.discrete_laplacian_scale_to_accuracy.html)
 
     **Proof Definition:**
 
-    [(Proof Document)](https://docs.opendp.org/en/v0.16.0/proofs/rust/src/accuracy/discrete_laplacian_scale_to_accuracy.pdf)
+    [(Proof Document)](https://docs.opendp.org/en/v0.17.0/proofs/rust/src/accuracy/discrete_laplacian_scale_to_accuracy.pdf)
 
     .. end-markdown
 
@@ -318,16 +268,6 @@ def discrete_laplacian_scale_to_accuracy(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_scale, c_alpha, c_T), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'discrete_laplacian_scale_to_accuracy',
-            '__module__': 'accuracy',
-            '__kwargs__': {
-                'scale': scale, 'alpha': alpha, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -338,7 +278,7 @@ def gaussian_scale_to_accuracy(
 ):
     r"""Convert a gaussian scale into an accuracy estimate (tolerance) at a statistical significance level `alpha`.
 
-    [gaussian_scale_to_accuracy in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/accuracy/fn.gaussian_scale_to_accuracy.html)
+    [gaussian_scale_to_accuracy in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/accuracy/fn.gaussian_scale_to_accuracy.html)
 
     .. end-markdown
 
@@ -364,16 +304,6 @@ def gaussian_scale_to_accuracy(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_scale, c_alpha, c_T), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'gaussian_scale_to_accuracy',
-            '__module__': 'accuracy',
-            '__kwargs__': {
-                'scale': scale, 'alpha': alpha, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -384,7 +314,7 @@ def laplacian_scale_to_accuracy(
 ):
     r"""Convert a Laplacian scale into an accuracy estimate (tolerance) at a statistical significance level `alpha`.
 
-    [laplacian_scale_to_accuracy in Rust documentation.](https://docs.rs/opendp/0.16.0/opendp/accuracy/fn.laplacian_scale_to_accuracy.html)
+    [laplacian_scale_to_accuracy in Rust documentation.](https://docs.rs/opendp/0.17.0/opendp/accuracy/fn.laplacian_scale_to_accuracy.html)
 
     .. end-markdown
 
@@ -410,16 +340,6 @@ def laplacian_scale_to_accuracy(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_scale, c_alpha, c_T), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'laplacian_scale_to_accuracy',
-            '__module__': 'accuracy',
-            '__kwargs__': {
-                'scale': scale, 'alpha': alpha, 'T': T
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output
 
 
@@ -452,10 +372,10 @@ def summarize_polars_measurement(
         >>> import opendp.prelude as dp
         >>> import polars as pl
         >>> dp.enable_features("contrib")
-        ... 
+        ...
         >>> lf = pl.LazyFrame(schema={"A": pl.Int32, "B": pl.String})
         >>> lf_domain = dp.lazyframe_domain([
-        ...     dp.series_domain("A", dp.atom_domain(T="i32")), 
+        ...     dp.series_domain("A", dp.atom_domain(T="i32")),
         ...     dp.series_domain("B", dp.atom_domain(T=str))
         ... ])
         >>> lf_domain = dp.with_margin(lf_domain, dp.polars.Margin(by=[], max_length=1000))
@@ -508,14 +428,4 @@ def summarize_polars_measurement(
     lib_function.restype = FfiResult
 
     output = c_to_py(unwrap(lib_function(c_measurement, c_alpha), AnyObjectPtr))
-    try:
-        output.__opendp_dict__ = {
-            '__function__': 'summarize_polars_measurement',
-            '__module__': 'accuracy',
-            '__kwargs__': {
-                'measurement': measurement, 'alpha': alpha
-            },
-        }
-    except AttributeError:  # pragma: no cover
-        pass
     return output

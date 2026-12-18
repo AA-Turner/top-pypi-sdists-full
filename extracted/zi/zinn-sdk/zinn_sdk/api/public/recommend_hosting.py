@@ -81,9 +81,9 @@ def sync_detailed(
 ) -> Response[Error | RecommendHostingResponse200]:
     """Recommend hosting from the guided form's answers, with the reasoning.
 
-     Owner, 2026-09-09: *"maybe we also need some smart hosting finder, where they can complete a form
-    type thing to choose what they need like cms, if for pbn, and some other questions and then we
-    recommend them the hosting they need with options on it etc"*.
+     *"Maybe we also need some smart hosting finder, where they can complete a form type thing to choose
+    what they need like cms, if for pbn, and some other questions and then we recommend them the hosting
+    they need with options on it etc"*.
 
     **Computed from entitlements, never from a mapping.** A hardcoded `{"wordpress": "some_plan"}` table
     is right on the day it is written and wrong the first time a plan is renamed, repriced or retired —
@@ -140,9 +140,9 @@ def sync(
 ) -> Error | RecommendHostingResponse200 | None:
     """Recommend hosting from the guided form's answers, with the reasoning.
 
-     Owner, 2026-09-09: *"maybe we also need some smart hosting finder, where they can complete a form
-    type thing to choose what they need like cms, if for pbn, and some other questions and then we
-    recommend them the hosting they need with options on it etc"*.
+     *"Maybe we also need some smart hosting finder, where they can complete a form type thing to choose
+    what they need like cms, if for pbn, and some other questions and then we recommend them the hosting
+    they need with options on it etc"*.
 
     **Computed from entitlements, never from a mapping.** A hardcoded `{"wordpress": "some_plan"}` table
     is right on the day it is written and wrong the first time a plan is renamed, repriced or retired —
@@ -194,9 +194,9 @@ async def asyncio_detailed(
 ) -> Response[Error | RecommendHostingResponse200]:
     """Recommend hosting from the guided form's answers, with the reasoning.
 
-     Owner, 2026-09-09: *"maybe we also need some smart hosting finder, where they can complete a form
-    type thing to choose what they need like cms, if for pbn, and some other questions and then we
-    recommend them the hosting they need with options on it etc"*.
+     *"Maybe we also need some smart hosting finder, where they can complete a form type thing to choose
+    what they need like cms, if for pbn, and some other questions and then we recommend them the hosting
+    they need with options on it etc"*.
 
     **Computed from entitlements, never from a mapping.** A hardcoded `{"wordpress": "some_plan"}` table
     is right on the day it is written and wrong the first time a plan is renamed, repriced or retired —
@@ -251,9 +251,9 @@ async def asyncio(
 ) -> Error | RecommendHostingResponse200 | None:
     """Recommend hosting from the guided form's answers, with the reasoning.
 
-     Owner, 2026-09-09: *"maybe we also need some smart hosting finder, where they can complete a form
-    type thing to choose what they need like cms, if for pbn, and some other questions and then we
-    recommend them the hosting they need with options on it etc"*.
+     *"Maybe we also need some smart hosting finder, where they can complete a form type thing to choose
+    what they need like cms, if for pbn, and some other questions and then we recommend them the hosting
+    they need with options on it etc"*.
 
     **Computed from entitlements, never from a mapping.** A hardcoded `{"wordpress": "some_plan"}` table
     is right on the day it is written and wrong the first time a plan is renamed, repriced or retired —

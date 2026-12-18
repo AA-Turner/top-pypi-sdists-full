@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ripser
-Version: 0.7.0
+Version: 0.7.1
 Summary: A Lean Persistent Homology Library for Python
 Author-email: Chris Tralie <chris.tralie@gmail.com>, Nathaniel Saul <nat@riverasaul.com>
 Maintainer-email: Chris Tralie <chris.tralie@gmail.com>, Nathaniel Saul <nat@riverasaul.com>, Michael Catanzaro <catanzaromj@pm.me>
@@ -21,7 +21,6 @@ Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python
 Description-Content-Type: text/markdown
 License-File: LICENSE.txt
-Requires-Dist: Cython
 Requires-Dist: numpy
 Requires-Dist: persim
 Requires-Dist: scipy
@@ -87,9 +86,9 @@ repository. From within the cloned repository, execute `pip install .` to build
 locally, or `pip install -e .` for a local,
 [editable](https://setuptools.pypa.io/en/latest/userguide/development_mode.html)
 build. Either of the above two commands will install all required dependencies.
-Explicitly, the dependencies of `ripser.py` are
+Building needs Cython 3.1 or newer, which pip fetches automatically. Explicitly,
+the runtime dependencies of `ripser.py` are
 
-- Cython,
 - numpy,
 - scipy,
 - scikit-learn,

@@ -73,14 +73,14 @@ def sync_detailed(
 ) -> Response[Error | IncludedDomainRelease]:
     """Show a free domain's 12-month stay term and its release price.
 
-     A domain claimed free with a yearly plan stays with us for 12 months from the claim (owner ruling
-    A012, P1-102). This read shows the date and the release price, the domain's normal first-year price
-    in integer minor units, BEFORE anything is paid. `included: false` means the domain was never
-    claimed free and is never held. Cancelling the plan or turning its renewal off never deletes or
-    suspends the domain: it keeps working and simply cannot move to another registrar until the date,
-    unless the release price is paid. After the 12 months it moves freely at no cost. The same term
-    binds a domain transferred in free (P6d-035, `source: transfer`): leaving within 12 months of the
-    transfer first repays the transfer fee we covered. Requires `sites.view`.
+     A domain claimed free with a yearly plan stays with us for 12 months from the claim. This read shows
+    the date and the release price, the domain's normal first-year price in integer minor units, BEFORE
+    anything is paid. `included: false` means the domain was never claimed free and is never held.
+    Cancelling the plan or turning its renewal off never deletes or suspends the domain: it keeps
+    working and simply cannot move to another registrar until the date, unless the release price is
+    paid. After the 12 months it moves freely at no cost. The same term binds a domain transferred in
+    free (`source: transfer`): leaving within 12 months of the transfer first repays the transfer fee we
+    covered. Requires `sites.view`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -112,14 +112,14 @@ def sync(
 ) -> Error | IncludedDomainRelease | None:
     """Show a free domain's 12-month stay term and its release price.
 
-     A domain claimed free with a yearly plan stays with us for 12 months from the claim (owner ruling
-    A012, P1-102). This read shows the date and the release price, the domain's normal first-year price
-    in integer minor units, BEFORE anything is paid. `included: false` means the domain was never
-    claimed free and is never held. Cancelling the plan or turning its renewal off never deletes or
-    suspends the domain: it keeps working and simply cannot move to another registrar until the date,
-    unless the release price is paid. After the 12 months it moves freely at no cost. The same term
-    binds a domain transferred in free (P6d-035, `source: transfer`): leaving within 12 months of the
-    transfer first repays the transfer fee we covered. Requires `sites.view`.
+     A domain claimed free with a yearly plan stays with us for 12 months from the claim. This read shows
+    the date and the release price, the domain's normal first-year price in integer minor units, BEFORE
+    anything is paid. `included: false` means the domain was never claimed free and is never held.
+    Cancelling the plan or turning its renewal off never deletes or suspends the domain: it keeps
+    working and simply cannot move to another registrar until the date, unless the release price is
+    paid. After the 12 months it moves freely at no cost. The same term binds a domain transferred in
+    free (`source: transfer`): leaving within 12 months of the transfer first repays the transfer fee we
+    covered. Requires `sites.view`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -146,14 +146,14 @@ async def asyncio_detailed(
 ) -> Response[Error | IncludedDomainRelease]:
     """Show a free domain's 12-month stay term and its release price.
 
-     A domain claimed free with a yearly plan stays with us for 12 months from the claim (owner ruling
-    A012, P1-102). This read shows the date and the release price, the domain's normal first-year price
-    in integer minor units, BEFORE anything is paid. `included: false` means the domain was never
-    claimed free and is never held. Cancelling the plan or turning its renewal off never deletes or
-    suspends the domain: it keeps working and simply cannot move to another registrar until the date,
-    unless the release price is paid. After the 12 months it moves freely at no cost. The same term
-    binds a domain transferred in free (P6d-035, `source: transfer`): leaving within 12 months of the
-    transfer first repays the transfer fee we covered. Requires `sites.view`.
+     A domain claimed free with a yearly plan stays with us for 12 months from the claim. This read shows
+    the date and the release price, the domain's normal first-year price in integer minor units, BEFORE
+    anything is paid. `included: false` means the domain was never claimed free and is never held.
+    Cancelling the plan or turning its renewal off never deletes or suspends the domain: it keeps
+    working and simply cannot move to another registrar until the date, unless the release price is
+    paid. After the 12 months it moves freely at no cost. The same term binds a domain transferred in
+    free (`source: transfer`): leaving within 12 months of the transfer first repays the transfer fee we
+    covered. Requires `sites.view`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -183,14 +183,14 @@ async def asyncio(
 ) -> Error | IncludedDomainRelease | None:
     """Show a free domain's 12-month stay term and its release price.
 
-     A domain claimed free with a yearly plan stays with us for 12 months from the claim (owner ruling
-    A012, P1-102). This read shows the date and the release price, the domain's normal first-year price
-    in integer minor units, BEFORE anything is paid. `included: false` means the domain was never
-    claimed free and is never held. Cancelling the plan or turning its renewal off never deletes or
-    suspends the domain: it keeps working and simply cannot move to another registrar until the date,
-    unless the release price is paid. After the 12 months it moves freely at no cost. The same term
-    binds a domain transferred in free (P6d-035, `source: transfer`): leaving within 12 months of the
-    transfer first repays the transfer fee we covered. Requires `sites.view`.
+     A domain claimed free with a yearly plan stays with us for 12 months from the claim. This read shows
+    the date and the release price, the domain's normal first-year price in integer minor units, BEFORE
+    anything is paid. `included: false` means the domain was never claimed free and is never held.
+    Cancelling the plan or turning its renewal off never deletes or suspends the domain: it keeps
+    working and simply cannot move to another registrar until the date, unless the release price is
+    paid. After the 12 months it moves freely at no cost. The same term binds a domain transferred in
+    free (`source: transfer`): leaving within 12 months of the transfer first repays the transfer fee we
+    covered. Requires `sites.view`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

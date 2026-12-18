@@ -9,6 +9,7 @@
 //!   0 rustc invocations for the dependency)
 //! - `cook_gc::cook_evict_pass` deletes `cook/unpacked/<sha>/` alongside `<sha>.tar.zst`
 
+use soldr_cli::core::CommandEnvExt as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,10 +19,10 @@ use soldr_cli::cache_lib::cook_archive::{
     cook_cache_dir, ensure_unpacked_cook_base, hydrate_via_unpacked_reflink, pack_cook_archive,
     unpacked_dir_for_sha,
 };
+use soldr_cli::cache_lib::cook_db_path;
 use soldr_cli::cache_lib::cook_gc::cook_evict_pass;
 use soldr_cli::cache_lib::cook_index::{self, CookEntry, CookKey};
 use soldr_cli::cache_lib::reflink_tree::PublishOutcome;
-use soldr_cli::cache_lib::state_db_path;
 use soldr_cli::core::{CookConfig, SoldrPaths};
 
 use crate::common::{self, unique_temp_dir};
@@ -30,7 +31,8 @@ const CHECKSUM: &str =
     r#"{"files":{},"package":"0000000000000000000000000000000000000000000000000000000000000000"}"#;
 
 fn cargo_bin() -> PathBuf {
-    std::env::var_os("CARGO")
+    soldr_cli::core::EnvKey::Cargo
+        .get_os()
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("cargo"))
 }
@@ -111,16 +113,26 @@ fn copy_dir_all(src: &Path, dst: &Path) {
     }
 }
 
+/// The compiled build script under `<debug>/build`, in either Cargo layout:
+/// the legacy `build/<pkg>-<hash>/build-script-build` or the build-dir layout
+/// (`build/<pkg>/<hash>/out/build_script_build`) newer nightlies emit.
 fn find_build_script_binary(debug_dir: &Path) -> Option<PathBuf> {
-    let build_dir = debug_dir.join("build");
-    for entry in fs::read_dir(build_dir).ok()?.flatten() {
-        let candidate = entry.path().join("build-script-build");
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        let candidate_exe = entry.path().join("build-script-build.exe");
-        if candidate_exe.is_file() {
-            return Some(candidate_exe);
+    const NAMES: [&str; 4] = [
+        "build-script-build",
+        "build-script-build.exe",
+        "build_script_build",
+        "build_script_build.exe",
+    ];
+    let mut pending = vec![debug_dir.join("build")];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir).ok()?.flatten() {
+            let path = entry.path();
+            let file_type = entry.file_type().ok()?;
+            if file_type.is_dir() {
+                pending.push(path);
+            } else if file_type.is_file() && NAMES.iter().any(|name| entry.file_name() == *name) {
+                return Some(path);
+            }
         }
     }
     None
@@ -168,7 +180,7 @@ fn assert_cook_gc_evicts_unpacked_base(
     tarball_path: &Path,
     unpacked_dir: &Path,
 ) {
-    let db = state_db_path(paths);
+    let db = cook_db_path(paths);
     let key = CookKey {
         recipe_hash: [0x11; 32],
         target_triple: "x86_64-unknown-linux-gnu".into(),
@@ -222,11 +234,11 @@ fn cross_worktree_plane2_cook_hydrate_reflink_e2e_and_gc() {
     let out_a = Command::new(cargo_bin())
         .args(["check", "--offline", "-p", "cooked-dep"])
         .current_dir(&wt_a)
-        .env("CARGO_HOME", &cargo_home)
-        .env("COOK_HYDRATE_BUILD_RS_MARKER", &marker_a)
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("RUSTC_WRAPPER")
-        .env_remove(soldr_cli::reentrancy_guard::IN_SOLDR_PID_ENV)
+        .env_key(soldr_cli::core::EnvKey::CargoHome, &cargo_home)
+        .env_key(soldr_cli::core::EnvKey::CookHydrateBuildRsMarker, &marker_a)
+        .env_remove_key(soldr_cli::core::EnvKey::CargoTargetDir)
+        .env_remove_key(soldr_cli::core::EnvKey::RustcWrapper)
+        .env_remove_key(soldr_cli::core::EnvKey::InSoldrPid)
         .output()
         .expect("cargo check wt-a");
     assert!(
@@ -287,14 +299,14 @@ fn cross_worktree_plane2_cook_hydrate_reflink_e2e_and_gc() {
             "cooked-dep",
         ])
         .current_dir(&wt_b)
-        .env("CARGO_HOME", &cargo_home)
-        .env("CARGO_TERM_COLOR", "never")
-        .env("COOK_HYDRATE_BUILD_RS_MARKER", &marker_b)
-        .env_remove("CLICOLOR_FORCE")
-        .env_remove("FORCE_COLOR")
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("RUSTC_WRAPPER")
-        .env_remove(soldr_cli::reentrancy_guard::IN_SOLDR_PID_ENV)
+        .env_key(soldr_cli::core::EnvKey::CargoHome, &cargo_home)
+        .env_key(soldr_cli::core::EnvKey::CargoTermColor, "never")
+        .env_key(soldr_cli::core::EnvKey::CookHydrateBuildRsMarker, &marker_b)
+        .env_remove_key(soldr_cli::core::EnvKey::ClicolorForce)
+        .env_remove_key(soldr_cli::core::EnvKey::ForceColor)
+        .env_remove_key(soldr_cli::core::EnvKey::CargoTargetDir)
+        .env_remove_key(soldr_cli::core::EnvKey::RustcWrapper)
+        .env_remove_key(soldr_cli::core::EnvKey::InSoldrPid)
         .output()
         .expect("cargo check wt-b");
     let stderr_b = String::from_utf8_lossy(&out_b.stderr);

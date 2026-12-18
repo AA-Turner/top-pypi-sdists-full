@@ -20,7 +20,7 @@ class OrgDomainClaimCheck:
     """
     Attributes:
         result (OrgDomainClaimCheckResult):
-        claim (OrgDomainClaim): One org domain claim and the record that proves it (DAY-1022).
+        claim (OrgDomainClaim): One org domain claim and the record that proves it.
     """
 
     result: OrgDomainClaimCheckResult

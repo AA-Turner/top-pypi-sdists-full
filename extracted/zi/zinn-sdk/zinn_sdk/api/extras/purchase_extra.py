@@ -103,21 +103,21 @@ def sync_detailed(
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
 
-    **AI credit packs on a direct account (ONE wallet, owner ruling 2026-12-06).** An `ai_credits` pack
-    for an account that buys straight from Zinn® (not a reseller's client, not a reseller) is a wallet
-    top-up: `POST /v1/wallet/top-ups` with `ai_pack`. Here it is refused with a 422
-    `refusal.extras.aiPackViaWallet` (`details[0].code` `USE_WALLET_TOP_UP`) and nothing is charged.
-    `GET /v1/ai/credits` says which path an account uses (`state.buys_via_wallet`).
+    **AI credit packs on a direct account.** An `ai_credits` pack for an account that buys straight from
+    Zinn® (not a reseller's client, not a reseller) is a wallet top-up: `POST /v1/wallet/top-ups` with
+    `ai_pack`. Here it is refused with a 422 `refusal.extras.aiPackViaWallet` (`details[0].code`
+    `USE_WALLET_TOP_UP`) and nothing is charged. `GET /v1/ai/credits` says which path an account uses
+    (`state.buys_via_wallet`).
 
-    **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
-    `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
-    any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
-    `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
-    the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
-    is listed in `GET /v1/extras` only while its launch switch offers it to the caller. **ANS-292:** a
-    site on our premium network buys the premium network packs (`extra_bandwidth_premium_100gb`,
-    `_300gb`, `_1tb`) and every other site the three above; the wrong family is refused
-    (`premiumNetworkOnly`, `usePremiumNetworkPack`).
+    **Extra bandwidth.** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and `extra_bandwidth_1tb` are
+    monthly packs for ONE website and need `site_id`. The door refuses, before any charge, with a keyed
+    refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`, `notYours`, `onTrial`,
+    `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to the site's monthly
+    bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it is listed in `GET
+    /v1/extras` only while its launch switch offers it to the caller. **:** a site on our premium
+    network buys the premium network packs (`extra_bandwidth_premium_100gb`, `_300gb`, `_1tb`) and every
+    other site the three above; the wrong family is refused (`premiumNetworkOnly`,
+    `usePremiumNetworkPack`).
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
@@ -139,9 +139,9 @@ def sync_detailed(
     method and the credit in the one checkout panel before money moves. A repeat within 24 hours returns
     the SAME order. A $0 extra is not held and answers `201` as before.
 
-    **WordPress-only add-ons (P3-110c).** AI Update Guard, Site Translation, database maintenance and
-    AccelerateWP run only on WordPress. Bought with a `site_id` whose site does not run WordPress
-    (static, PHP, Node.js, any other application), the request is refused `422` with the refusal key
+    **WordPress-only add-ons.** AI Update Guard, Site Translation, database maintenance and AccelerateWP
+    run only on WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP,
+    Node.js, any other application), the request is refused `422` with the refusal key
     `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
     refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
 
@@ -182,21 +182,21 @@ def sync(
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
 
-    **AI credit packs on a direct account (ONE wallet, owner ruling 2026-12-06).** An `ai_credits` pack
-    for an account that buys straight from Zinn® (not a reseller's client, not a reseller) is a wallet
-    top-up: `POST /v1/wallet/top-ups` with `ai_pack`. Here it is refused with a 422
-    `refusal.extras.aiPackViaWallet` (`details[0].code` `USE_WALLET_TOP_UP`) and nothing is charged.
-    `GET /v1/ai/credits` says which path an account uses (`state.buys_via_wallet`).
+    **AI credit packs on a direct account.** An `ai_credits` pack for an account that buys straight from
+    Zinn® (not a reseller's client, not a reseller) is a wallet top-up: `POST /v1/wallet/top-ups` with
+    `ai_pack`. Here it is refused with a 422 `refusal.extras.aiPackViaWallet` (`details[0].code`
+    `USE_WALLET_TOP_UP`) and nothing is charged. `GET /v1/ai/credits` says which path an account uses
+    (`state.buys_via_wallet`).
 
-    **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
-    `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
-    any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
-    `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
-    the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
-    is listed in `GET /v1/extras` only while its launch switch offers it to the caller. **ANS-292:** a
-    site on our premium network buys the premium network packs (`extra_bandwidth_premium_100gb`,
-    `_300gb`, `_1tb`) and every other site the three above; the wrong family is refused
-    (`premiumNetworkOnly`, `usePremiumNetworkPack`).
+    **Extra bandwidth.** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and `extra_bandwidth_1tb` are
+    monthly packs for ONE website and need `site_id`. The door refuses, before any charge, with a keyed
+    refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`, `notYours`, `onTrial`,
+    `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to the site's monthly
+    bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it is listed in `GET
+    /v1/extras` only while its launch switch offers it to the caller. **:** a site on our premium
+    network buys the premium network packs (`extra_bandwidth_premium_100gb`, `_300gb`, `_1tb`) and every
+    other site the three above; the wrong family is refused (`premiumNetworkOnly`,
+    `usePremiumNetworkPack`).
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
@@ -218,9 +218,9 @@ def sync(
     method and the credit in the one checkout panel before money moves. A repeat within 24 hours returns
     the SAME order. A $0 extra is not held and answers `201` as before.
 
-    **WordPress-only add-ons (P3-110c).** AI Update Guard, Site Translation, database maintenance and
-    AccelerateWP run only on WordPress. Bought with a `site_id` whose site does not run WordPress
-    (static, PHP, Node.js, any other application), the request is refused `422` with the refusal key
+    **WordPress-only add-ons.** AI Update Guard, Site Translation, database maintenance and AccelerateWP
+    run only on WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP,
+    Node.js, any other application), the request is refused `422` with the refusal key
     `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
     refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
 
@@ -256,21 +256,21 @@ async def asyncio_detailed(
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
 
-    **AI credit packs on a direct account (ONE wallet, owner ruling 2026-12-06).** An `ai_credits` pack
-    for an account that buys straight from Zinn® (not a reseller's client, not a reseller) is a wallet
-    top-up: `POST /v1/wallet/top-ups` with `ai_pack`. Here it is refused with a 422
-    `refusal.extras.aiPackViaWallet` (`details[0].code` `USE_WALLET_TOP_UP`) and nothing is charged.
-    `GET /v1/ai/credits` says which path an account uses (`state.buys_via_wallet`).
+    **AI credit packs on a direct account.** An `ai_credits` pack for an account that buys straight from
+    Zinn® (not a reseller's client, not a reseller) is a wallet top-up: `POST /v1/wallet/top-ups` with
+    `ai_pack`. Here it is refused with a 422 `refusal.extras.aiPackViaWallet` (`details[0].code`
+    `USE_WALLET_TOP_UP`) and nothing is charged. `GET /v1/ai/credits` says which path an account uses
+    (`state.buys_via_wallet`).
 
-    **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
-    `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
-    any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
-    `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
-    the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
-    is listed in `GET /v1/extras` only while its launch switch offers it to the caller. **ANS-292:** a
-    site on our premium network buys the premium network packs (`extra_bandwidth_premium_100gb`,
-    `_300gb`, `_1tb`) and every other site the three above; the wrong family is refused
-    (`premiumNetworkOnly`, `usePremiumNetworkPack`).
+    **Extra bandwidth.** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and `extra_bandwidth_1tb` are
+    monthly packs for ONE website and need `site_id`. The door refuses, before any charge, with a keyed
+    refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`, `notYours`, `onTrial`,
+    `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to the site's monthly
+    bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it is listed in `GET
+    /v1/extras` only while its launch switch offers it to the caller. **:** a site on our premium
+    network buys the premium network packs (`extra_bandwidth_premium_100gb`, `_300gb`, `_1tb`) and every
+    other site the three above; the wrong family is refused (`premiumNetworkOnly`,
+    `usePremiumNetworkPack`).
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
@@ -292,9 +292,9 @@ async def asyncio_detailed(
     method and the credit in the one checkout panel before money moves. A repeat within 24 hours returns
     the SAME order. A $0 extra is not held and answers `201` as before.
 
-    **WordPress-only add-ons (P3-110c).** AI Update Guard, Site Translation, database maintenance and
-    AccelerateWP run only on WordPress. Bought with a `site_id` whose site does not run WordPress
-    (static, PHP, Node.js, any other application), the request is refused `422` with the refusal key
+    **WordPress-only add-ons.** AI Update Guard, Site Translation, database maintenance and AccelerateWP
+    run only on WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP,
+    Node.js, any other application), the request is refused `422` with the refusal key
     `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
     refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
 
@@ -333,21 +333,21 @@ async def asyncio(
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
 
-    **AI credit packs on a direct account (ONE wallet, owner ruling 2026-12-06).** An `ai_credits` pack
-    for an account that buys straight from Zinn® (not a reseller's client, not a reseller) is a wallet
-    top-up: `POST /v1/wallet/top-ups` with `ai_pack`. Here it is refused with a 422
-    `refusal.extras.aiPackViaWallet` (`details[0].code` `USE_WALLET_TOP_UP`) and nothing is charged.
-    `GET /v1/ai/credits` says which path an account uses (`state.buys_via_wallet`).
+    **AI credit packs on a direct account.** An `ai_credits` pack for an account that buys straight from
+    Zinn® (not a reseller's client, not a reseller) is a wallet top-up: `POST /v1/wallet/top-ups` with
+    `ai_pack`. Here it is refused with a 422 `refusal.extras.aiPackViaWallet` (`details[0].code`
+    `USE_WALLET_TOP_UP`) and nothing is charged. `GET /v1/ai/credits` says which path an account uses
+    (`state.buys_via_wallet`).
 
-    **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
-    `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
-    any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
-    `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
-    the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
-    is listed in `GET /v1/extras` only while its launch switch offers it to the caller. **ANS-292:** a
-    site on our premium network buys the premium network packs (`extra_bandwidth_premium_100gb`,
-    `_300gb`, `_1tb`) and every other site the three above; the wrong family is refused
-    (`premiumNetworkOnly`, `usePremiumNetworkPack`).
+    **Extra bandwidth.** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and `extra_bandwidth_1tb` are
+    monthly packs for ONE website and need `site_id`. The door refuses, before any charge, with a keyed
+    refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`, `notYours`, `onTrial`,
+    `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to the site's monthly
+    bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it is listed in `GET
+    /v1/extras` only while its launch switch offers it to the caller. **:** a site on our premium
+    network buys the premium network packs (`extra_bandwidth_premium_100gb`, `_300gb`, `_1tb`) and every
+    other site the three above; the wrong family is refused (`premiumNetworkOnly`,
+    `usePremiumNetworkPack`).
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
@@ -369,9 +369,9 @@ async def asyncio(
     method and the credit in the one checkout panel before money moves. A repeat within 24 hours returns
     the SAME order. A $0 extra is not held and answers `201` as before.
 
-    **WordPress-only add-ons (P3-110c).** AI Update Guard, Site Translation, database maintenance and
-    AccelerateWP run only on WordPress. Bought with a `site_id` whose site does not run WordPress
-    (static, PHP, Node.js, any other application), the request is refused `422` with the refusal key
+    **WordPress-only add-ons.** AI Update Guard, Site Translation, database maintenance and AccelerateWP
+    run only on WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP,
+    Node.js, any other application), the request is refused `422` with the refusal key
     `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
     refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
 

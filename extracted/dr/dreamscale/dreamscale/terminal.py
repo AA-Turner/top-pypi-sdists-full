@@ -398,6 +398,8 @@ def _transport_label(
 ) -> str | None:
     if transport_mode in ("quic", "quic_punch"):
         return "QUIC"
+    if transport_mode == "livelink":
+        return "QUIC (live link)"
     if transport_mode == "relay":
         return "HTTPS fallback" if fallback_reason else "HTTPS relay"
     if transport_mode == "wss_tunnel":

@@ -43,6 +43,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from flwr.supercore.constant import SPACE_ID_PATTERN
 from flwr.supercore.state.schema.types import UInt64, UTCDateTime
 from flwr.supercore.typing import JSONValue
 
@@ -287,10 +288,32 @@ class Space(FlwrBase):
     """Represent a Space keyed by its immutable @owner/slug ID."""
 
     __tablename__ = "space"
+    # Canonical slugs make the existing primary key sufficient for uniqueness.
+    __table_args__ = (
+        CheckConstraint(
+            column("id").collate("C").regexp_match(SPACE_ID_PATTERN),
+            name="ck_space_id_format",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     title: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str | None] = mapped_column(String, nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    simulation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    # Capabilities describe what the Space supports independently of user permissions.
+    can_invite_members: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    can_add_supernodes: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    can_archive: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
 
 
 SpaceParticipantTable = Table(

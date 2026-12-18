@@ -1,8 +1,9 @@
 use opendp_derive::{bootstrap, proven};
 
 use crate::{
+    combinators::CompositionMeasure,
     core::{
-        Domain, Function, Measure, Measurement, Metric, MetricSpace, Odometer, OdometerAnswer,
+        Domain, Function, Measurement, Metric, MetricSpace, Odometer, OdometerAnswer,
         OdometerQuery, OdometerQueryable, PrivacyMap,
     },
     error::Fallible,
@@ -38,6 +39,9 @@ mod ffi;
 /// to reject any query that would increase the total privacy loss
 /// above the privacy guarantee of the mechanism.
 ///
+/// An invocation that returns an error may still have consumed privacy budget.
+/// Its error is subject to the same budget check as a successful answer.
+///
 /// # Citations
 /// * [RRUV21 Privacy Odometers and Filters: Pay-as-you-Go Composition](https://arxiv.org/abs/1605.08294v1)
 /// * [HSTVVXZ23 Concurrent Composition for Interactive Differential Privacy with Adaptive Privacy-Loss Parameters](https://arxiv.org/abs/2309.05901)
@@ -54,7 +58,7 @@ mod ffi;
 pub fn make_privacy_filter<
     DI: 'static + Domain,
     MI: 'static + Metric,
-    MO: 'static + Measure,
+    MO: 'static + CompositionMeasure,
     Q: 'static,
     A: 'static,
 >(
@@ -67,6 +71,12 @@ where
     MO::Distance: Clone + ProductOrd + Debug,
     (DI, MI): MetricSpace,
 {
+    // Negative or NaN budgets can cancel privacy loss in a parent composition.
+    let zero = odometer.output_measure.compose(vec![])?;
+    if !d_out.total_ge(&zero)? {
+        return fallible!(MakeMeasurement, "d_out must be nonnegative: {:?}", d_out);
+    }
+
     let continuation_rule = new_continuation_rule::<Q, A, _, _>(d_in.clone(), d_out.clone());
     Measurement::new(
         odometer.input_domain.clone(),
@@ -114,7 +124,9 @@ where
                 );
             };
 
-            let answer = queryable.eval_query(query)?;
+            // Do not expose even an error until its privacy loss has been checked:
+            // postprocessing may have failed after an internal private release.
+            let answer = queryable.eval_query(query);
 
             let OdometerAnswer::<A, AB>::PrivacyLoss(pending_d_out) =
                 queryable.eval_poly(&OdometerQuery::<Q, QB>::PrivacyLoss(d_in.clone()))?
@@ -132,7 +144,7 @@ where
                 );
             }
 
-            Ok(answer)
+            answer
         }))
     })
 }

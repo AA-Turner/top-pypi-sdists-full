@@ -72,6 +72,10 @@ def _parse_response(
         response_413 = cast(Any, None)
         return response_413
 
+    if response.status_code == 503:
+        response_503 = cast(Any, None)
+        return response_503
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -108,12 +112,13 @@ def sync_detailed(
     send: the one shared suppression list (address or domain), legal/complaint desks (held always),
     never-mailable verdicts and customers of any project are `refused` with a reason; a person another
     brand mailed inside 28 days is queued with `not_before` = the other brand's FIRST mail + 28 days;
-    its follow-ups never extend it (owner rule, all projects). The other POOL of the same project
-    (`zh_jobs` vs `zh_launch`) holds the row the same way, from that pool's first mail. A `zh_launch`
-    row with no country refuses the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A
-    `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered `steps` and
-    `unsubscribe_url` and is sent verbatim. Nothing is sent before the owner approves the exact copy. At
-    most 5000 rows.
+    its follow-ups never extend it (all projects). The other POOL of the same project (`zh_jobs` vs
+    `zh_launch`) holds the row the same way, from that pool's first mail. A row with no country is never
+    refused for it: a blank `zh_launch` country is judged per lead by its ccTLD, and an unknown country
+    is sent. A `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered
+    `steps` and `unsubscribe_url` and is sent verbatim. Nothing is sent before the exact copy is
+    approved. At most 1000 rows a call; the whole call is ONE transaction, so a `503 BUSY` holds none of
+    it and the SAME rows are retried after `Retry-After`.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -162,12 +167,13 @@ def sync(
     send: the one shared suppression list (address or domain), legal/complaint desks (held always),
     never-mailable verdicts and customers of any project are `refused` with a reason; a person another
     brand mailed inside 28 days is queued with `not_before` = the other brand's FIRST mail + 28 days;
-    its follow-ups never extend it (owner rule, all projects). The other POOL of the same project
-    (`zh_jobs` vs `zh_launch`) holds the row the same way, from that pool's first mail. A `zh_launch`
-    row with no country refuses the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A
-    `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered `steps` and
-    `unsubscribe_url` and is sent verbatim. Nothing is sent before the owner approves the exact copy. At
-    most 5000 rows.
+    its follow-ups never extend it (all projects). The other POOL of the same project (`zh_jobs` vs
+    `zh_launch`) holds the row the same way, from that pool's first mail. A row with no country is never
+    refused for it: a blank `zh_launch` country is judged per lead by its ccTLD, and an unknown country
+    is sent. A `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered
+    `steps` and `unsubscribe_url` and is sent verbatim. Nothing is sent before the exact copy is
+    approved. At most 1000 rows a call; the whole call is ONE transaction, so a `503 BUSY` holds none of
+    it and the SAME rows are retried after `Retry-After`.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -211,12 +217,13 @@ async def asyncio_detailed(
     send: the one shared suppression list (address or domain), legal/complaint desks (held always),
     never-mailable verdicts and customers of any project are `refused` with a reason; a person another
     brand mailed inside 28 days is queued with `not_before` = the other brand's FIRST mail + 28 days;
-    its follow-ups never extend it (owner rule, all projects). The other POOL of the same project
-    (`zh_jobs` vs `zh_launch`) holds the row the same way, from that pool's first mail. A `zh_launch`
-    row with no country refuses the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A
-    `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered `steps` and
-    `unsubscribe_url` and is sent verbatim. Nothing is sent before the owner approves the exact copy. At
-    most 5000 rows.
+    its follow-ups never extend it (all projects). The other POOL of the same project (`zh_jobs` vs
+    `zh_launch`) holds the row the same way, from that pool's first mail. A row with no country is never
+    refused for it: a blank `zh_launch` country is judged per lead by its ccTLD, and an unknown country
+    is sent. A `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered
+    `steps` and `unsubscribe_url` and is sent verbatim. Nothing is sent before the exact copy is
+    approved. At most 1000 rows a call; the whole call is ONE transaction, so a `503 BUSY` holds none of
+    it and the SAME rows are retried after `Retry-After`.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -263,12 +270,13 @@ async def asyncio(
     send: the one shared suppression list (address or domain), legal/complaint desks (held always),
     never-mailable verdicts and customers of any project are `refused` with a reason; a person another
     brand mailed inside 28 days is queued with `not_before` = the other brand's FIRST mail + 28 days;
-    its follow-ups never extend it (owner rule, all projects). The other POOL of the same project
-    (`zh_jobs` vs `zh_launch`) holds the row the same way, from that pool's first mail. A `zh_launch`
-    row with no country refuses the whole call with 400 `COUNTRY_REQUIRED` naming the request_ids. A
-    `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered `steps` and
-    `unsubscribe_url` and is sent verbatim. Nothing is sent before the owner approves the exact copy. At
-    most 5000 rows.
+    its follow-ups never extend it (all projects). The other POOL of the same project (`zh_jobs` vs
+    `zh_launch`) holds the row the same way, from that pool's first mail. A row with no country is never
+    refused for it: a blank `zh_launch` country is judged per lead by its ccTLD, and an unknown country
+    is sent. A `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered
+    `steps` and `unsubscribe_url` and is sent verbatim. Nothing is sent before the exact copy is
+    approved. At most 1000 rows a call; the whole call is ONE transaction, so a `503 BUSY` holds none of
+    it and the SAME rows are retried after `Retry-After`.
 
     Args:
         project (PostLeadStoreShareOutboundProject):

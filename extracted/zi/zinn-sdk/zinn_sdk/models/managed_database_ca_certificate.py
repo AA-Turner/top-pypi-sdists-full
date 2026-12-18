@@ -25,7 +25,7 @@ class ManagedDatabaseCaCertificate:
             verify_full_ready (bool): True when this server already presents a certificate signed by this CA. False for a
                 server still on the operator's certificate (built before 2026-11-27) until it is moved over.
             filename (str):  Example: zinn-managed-db-ca.crt.
-            pem (str): The CA certificate
+            pem (str): The CA certificate, PEM-encoded.
             subject (str):
             fingerprint_sha256 (str): SHA-256 fingerprint of the DER certificate, colon-separated hex.
             not_after (datetime.datetime):

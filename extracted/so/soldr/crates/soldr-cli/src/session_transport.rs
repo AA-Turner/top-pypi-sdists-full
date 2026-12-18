@@ -31,8 +31,10 @@ use running_process::broker::protocol_v2::{session_frame, SessionEnvVar};
 use running_process::broker::session_codec::try_decode_session_frame;
 
 mod failure;
+mod relay_probe;
 mod setup;
 use failure::connection_failure_error;
+use relay_probe::RelayProbe;
 use setup::{establish_session, HandoffTimeout};
 
 static NEXT_BROKER_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
@@ -62,14 +64,11 @@ pub(crate) struct ReadyRoute {
 
 /// Broker-unreachable errors return immediately; an existing broker gets the
 /// bounded `BrokerDeadlines::route_ceiling` window to launch or reconnect the
-/// requested daemon partition. Its default is 120 seconds and it is configured
-/// by `SOLDR_ROUTE_ACQUIRE_CEILING_MS`.
+/// requested daemon partition. The default is 15 seconds off fleet and 120
+/// seconds on fleet, configurable via `SOLDR_ROUTE_ACQUIRE_CEILING_MS`.
 /// Mandatory SESSION compile hot path: relay client → broker → daemon.
-/// A missing broker fails immediately; an existing broker gets the bounded
-/// route-acquisition ceiling to provide the requested route. Every terminal
-/// infrastructure error is hard because there is no legacy acquisition path.
 pub fn session_hot_path(rustc_argv: &[String]) -> SessionHotPathOutcome {
-    let service_name = match crate::daemon::backend_handle_adoption::broker_service_name() {
+    let service_name = match crate::foreign_generation_owner::resolve_session_service_name() {
         Ok(service_name) => service_name,
         Err(err) => {
             return SessionHotPathOutcome::HardFail(io::Error::other(format!(
@@ -174,7 +173,10 @@ fn is_connection_failure(err: &SessionError) -> bool {
     if err.broker_unreachable {
         return true;
     }
-    let reply_timeout = err.source.to_string().contains("reply did not complete");
+    let reply_timeout = err
+        .source
+        .get_ref()
+        .is_some_and(|cause| cause.is::<failure::CompileReplyTimeout>());
     !reply_timeout
         && matches!(
             err.source.kind(),
@@ -347,7 +349,7 @@ struct SessionCompileOutcome {
 /// (soldr#4519 P1.3) so unrelated shell/CI variables are not serialized over
 /// SESSION IPC on every compiler invocation.
 fn collect_session_compile_env() -> Vec<SessionEnvVar> {
-    let mut env: Vec<SessionEnvVar> = std::env::vars()
+    let mut env: Vec<SessionEnvVar> = crate::core::snapshot_vars()
         .map(|(key, value)| SessionEnvVar { key, value })
         .collect();
     crate::dylint_library_cache::apply_compile_root(&mut env);
@@ -411,9 +413,11 @@ async fn run_session_compile_async(
     cwd: String,
     env: Vec<SessionEnvVar>,
 ) -> Result<SessionCompileOutcome, SessionError> {
+    let route_ceiling = crate::broker_deadlines::BrokerDeadlines::from_env().route_ceiling;
     let setup_timeout = session_setup_timeout(
-        crate::broker_deadlines::BrokerDeadlines::from_env().route_ceiling,
-        std::env::var(CONNECTION_LIVENESS_DEADLINE_ENV)
+        route_ceiling,
+        crate::core::EnvKey::SoldrConnectDeadlineSecs
+            .var()
             .ok()
             .as_deref(),
     );
@@ -429,8 +433,13 @@ async fn run_session_compile_async(
             return Err(SessionError::pre_output(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!(
-                    "SESSION setup did not complete within {}ms",
-                    setup_timeout.as_millis()
+                    "broker SESSION setup did not complete within {}ms ({}); raise the deadline if the broker is busy",
+                    setup_timeout.as_millis(),
+                    if setup_timeout < route_ceiling {
+                        CONNECTION_LIVENESS_DEADLINE_ENV
+                    } else {
+                        crate::core::EnvKey::SoldrRouteAcquireCeilingMs.name()
+                    }
                 ),
             )))
         }
@@ -440,7 +449,7 @@ async fn run_session_compile_async(
     probe.on_request_sent();
     let reply_timeout = crate::daemon::client::compile_reply_timeout();
     let pump = pump_session_output_with_timeout(&mut stream, reply_timeout, &mut probe);
-    crate::compile_stall_watch::await_compile_reply(pump)
+    crate::compile_stall_watch::await_compile_reply_for_service(service_name, rustc_argv, pump)
         .await
         .map_err(SessionError::pre_output)?
 }
@@ -516,7 +525,6 @@ where
     .await
 }
 
-#[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
 async fn read_negotiated_with_deadlines<S>(
     stream: &mut S,
     expected_request_id: u64,
@@ -525,10 +533,37 @@ async fn read_negotiated_with_deadlines<S>(
 where
     S: kernal_api::rt::tokio::io::AsyncRead + Unpin,
 {
+    let watch = crate::broker_deadlines::StallWatch::start();
+    read_negotiated_with_pressure(
+        stream,
+        expected_request_id,
+        deadlines,
+        || watch.mark(),
+        || watch.reading(),
+    )
+    .await
+}
+
+#[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
+async fn read_negotiated_with_pressure<S>(
+    stream: &mut S,
+    expected_request_id: u64,
+    deadlines: crate::broker_deadlines::BrokerDeadlines,
+    mark: impl Fn(),
+    pressure: impl Fn() -> crate::broker_deadlines::PressureReading,
+) -> io::Result<ReadyRoute>
+where
+    S: kernal_api::rt::tokio::io::AsyncRead + Unpin,
+{
     use prost::Message as _;
     let started = kernal_api::rt::tokio::time::Instant::now();
     let route_ceiling = started + deadlines.route_ceiling;
-    let mut response_deadline = started + deadlines.first_response;
+    let mut first_response_limit = deadlines.first_response;
+    let mut response_deadline = started + first_response_limit;
+    // soldr#4997: when the broker's last frame arrived, and whether this
+    // silence has already been granted its one bounded grace.
+    let mut last_frame_at = started;
+    let mut silence_extended = false;
     let mut pending_handoff: Option<(Vec<u8>, u64, ReadyRoute)> = None;
     let mut last_progress: Option<crate::broker_server::RouteProgress> = None;
     let mut buf: Vec<u8> = Vec::new();
@@ -573,8 +608,10 @@ where
                     );
                 }
                 last_progress = Some(progress);
-                response_deadline =
-                    kernal_api::rt::tokio::time::Instant::now() + deadlines.progress_silence;
+                last_frame_at = kernal_api::rt::tokio::time::Instant::now();
+                silence_extended = false;
+                mark();
+                response_deadline = last_frame_at + deadlines.progress_silence;
                 continue;
             }
             if FrameKind::try_from(frame.kind) == Ok(FrameKind::Event)
@@ -703,11 +740,53 @@ where
             }
             Ok(Ok(n)) => n,
             Err(_) => {
+                // soldr#4902: a broker the kernel is throttling is slow, not
+                // dead. Grant one longer first-response budget, and say so.
+                let stretch = (pending_handoff.is_none()
+                    && last_progress.is_none()
+                    && deadline == response_deadline
+                    && first_response_limit == deadlines.first_response)
+                    .then(|| {
+                        crate::broker_deadlines::stretch_first_response(
+                            &deadlines,
+                            pressure(),
+                            &context(),
+                        )
+                    })
+                    .flatten();
+                if let Some(extended) = stretch {
+                    first_response_limit = extended;
+                    response_deadline = started + extended;
+                    continue;
+                }
+                // soldr#4997: a broker that already answered and then went
+                // quiet is stalled, not absent. One bounded grace per silence.
+                let grace = (pending_handoff.is_none()
+                    && last_progress.is_some()
+                    && !silence_extended
+                    && deadline == response_deadline)
+                    .then(|| {
+                        crate::broker_deadlines::stretch_progress_silence(
+                            &deadlines,
+                            pressure(),
+                            &context(),
+                        )
+                    })
+                    .flatten();
+                if let Some(total) = grace {
+                    silence_extended = true;
+                    response_deadline = last_frame_at + total;
+                    continue;
+                }
                 let reason = crate::broker_deadlines::handshake_timeout_reason(
                     pending_handoff.is_some(),
                     deadline == route_ceiling,
-                    response_deadline == started + deadlines.first_response,
-                    deadline - started,
+                    last_progress.is_none(),
+                    if last_progress.is_some() {
+                        deadline - last_frame_at
+                    } else {
+                        deadline - started
+                    },
                 );
                 let message = format!("{reason} ({})", context());
                 eprintln!("soldr: {message}");
@@ -755,11 +834,7 @@ where
             broker_unreachable: false,
             source: io::Error::new(
                 io::ErrorKind::TimedOut,
-                format!(
-                    "SESSION compile reply did not complete within {}s; adjust {} only while diagnosing",
-                    reply_timeout.as_secs_f64(),
-                    crate::daemon::client::REPLY_TIMEOUT_ENV
-                ),
+                failure::CompileReplyTimeout(reply_timeout),
             ),
         }),
     }
@@ -855,94 +930,6 @@ where
     }
 }
 
-/// Per-invocation relay timing under `SOLDR_PROFILE_STARTUP` (soldr#3800).
-/// Disabled probes do nothing per frame beyond one branch. It only observes
-/// the bytes the pump already forwards; it never alters them.
-struct RelayProbe {
-    enabled: bool,
-    crate_name: String,
-    base: Instant,
-    req_sent: Option<Instant>,
-    req_sent_unix_ms: u128,
-    first_frame_ms: Option<u128>,
-    metadata_frame_ms: Option<u128>,
-}
-
-impl RelayProbe {
-    fn new(rustc_argv: &[String]) -> Self {
-        if !crate::startup_profile::profiling_enabled() {
-            return Self::disabled();
-        }
-        Self {
-            enabled: true,
-            crate_name: crate::startup_profile::crate_name_from_args(rustc_argv)
-                .unwrap_or_default()
-                .to_string(),
-            base: crate::startup_profile::process_start(),
-            req_sent: None,
-            req_sent_unix_ms: 0,
-            first_frame_ms: None,
-            metadata_frame_ms: None,
-        }
-    }
-
-    fn disabled() -> Self {
-        Self {
-            enabled: false,
-            crate_name: String::new(),
-            base: Instant::now(),
-            req_sent: None,
-            req_sent_unix_ms: 0,
-            first_frame_ms: None,
-            metadata_frame_ms: None,
-        }
-    }
-
-    fn ms_since_base(&self, at: Instant) -> u128 {
-        at.saturating_duration_since(self.base).as_millis()
-    }
-
-    fn on_request_sent(&mut self) {
-        if self.enabled {
-            self.req_sent = Some(Instant::now());
-            self.req_sent_unix_ms = crate::startup_profile::unix_ms_now();
-        }
-    }
-
-    fn on_frame(&mut self) {
-        if self.enabled && self.first_frame_ms.is_none() {
-            self.first_frame_ms = Some(self.ms_since_base(Instant::now()));
-        }
-    }
-
-    fn on_output(&mut self, bytes: &[u8]) {
-        if self.enabled
-            && self.metadata_frame_ms.is_none()
-            && crate::startup_profile::contains_metadata_emit(bytes)
-        {
-            self.metadata_frame_ms = Some(self.ms_since_base(Instant::now()));
-        }
-    }
-
-    fn on_exit(&self) {
-        if !self.enabled {
-            return;
-        }
-        let timings = crate::startup_profile::CompileRelayTimings {
-            crate_name: self.crate_name.clone(),
-            req_sent_ms: self.req_sent.map_or(0, |t| self.ms_since_base(t)),
-            first_frame_ms: self.first_frame_ms,
-            metadata_frame_ms: self.metadata_frame_ms,
-            exit_ms: self.ms_since_base(Instant::now()),
-            req_sent_unix_ms: self.req_sent_unix_ms,
-            exit_unix_ms: crate::startup_profile::unix_ms_now(),
-        };
-        crate::startup_profile::emit_line(&crate::startup_profile::format_compile_relay_line(
-            &timings,
-        ));
-    }
-}
-
 #[cfg(test)]
 #[path = "session_transport_tests.rs"]
 mod tests;
@@ -951,7 +938,8 @@ mod tests;
 pub(crate) fn compile_liveness_deadline() -> std::time::Duration {
     session_setup_timeout(
         std::time::Duration::from_secs(30),
-        std::env::var(CONNECTION_LIVENESS_DEADLINE_ENV)
+        crate::core::EnvKey::SoldrConnectDeadlineSecs
+            .var()
             .ok()
             .as_deref(),
     )

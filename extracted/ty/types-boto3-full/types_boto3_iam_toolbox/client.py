@@ -9,10 +9,10 @@ Usage::
 
     ```python
     from boto3.session import Session
-    from types_boto3_iam_toolbox.client import IAMToolboxPreviewClient
+    from types_boto3_iam_toolbox.client import IAMToolboxClient
 
     session = Session()
-    client: IAMToolboxPreviewClient = session.client("iam-toolbox")
+    client: IAMToolboxClient = session.client("iam-toolbox")
     ```
 """
 
@@ -32,6 +32,8 @@ from .type_defs import (
     GetRequestAuthorizationDetailsOutputTypeDef,
     GetRequestAuthorizationPolicyInputTypeDef,
     GetRequestAuthorizationPolicyOutputTypeDef,
+    TestRequestAuthorizationPoliciesInputTypeDef,
+    TestRequestAuthorizationPoliciesOutputTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -40,7 +42,7 @@ else:
     from typing_extensions import Literal, Unpack
 
 
-__all__ = ("IAMToolboxPreviewClient",)
+__all__ = ("IAMToolboxClient",)
 
 
 class Exceptions(BaseClientExceptions):
@@ -51,9 +53,9 @@ class Exceptions(BaseClientExceptions):
     ValidationException: type[BotocoreClientError]
 
 
-class IAMToolboxPreviewClient(BaseClient):
+class IAMToolboxClient(BaseClient):
     """
-    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iam-toolbox.html#IAMToolboxPreview.Client)
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iam-toolbox.html#IAMToolbox.Client)
     [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_iam_toolbox/client/)
     """
 
@@ -62,9 +64,9 @@ class IAMToolboxPreviewClient(BaseClient):
     @property
     def exceptions(self) -> Exceptions:
         """
-        IAMToolboxPreviewClient exceptions.
+        IAMToolboxClient exceptions.
 
-        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iam-toolbox.html#IAMToolboxPreview.Client)
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iam-toolbox.html#IAMToolbox.Client)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_iam_toolbox/client/#exceptions)
         """
 
@@ -104,6 +106,17 @@ class IAMToolboxPreviewClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iam-toolbox/client/get_request_authorization_policy.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_iam_toolbox/client/#get_request_authorization_policy)
+        """
+
+    def test_request_authorization_policies(
+        self, **kwargs: Unpack[TestRequestAuthorizationPoliciesInputTypeDef]
+    ) -> TestRequestAuthorizationPoliciesOutputTypeDef:
+        """
+        Re-evaluates a copy of a captured authorization request after replacing one or
+        more policies that were evaluated for the request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iam-toolbox/client/test_request_authorization_policies.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_iam_toolbox/client/#test_request_authorization_policies)
         """
 
     def get_paginator(  # type: ignore[override]

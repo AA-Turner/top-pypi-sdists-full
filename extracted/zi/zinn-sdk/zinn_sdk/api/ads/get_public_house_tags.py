@@ -50,12 +50,12 @@ def sync_detailed(
 ) -> Response[GetPublicHouseTagsResponse200]:
     """The ad networks our own public sites load (public, cached).
 
-     TRACK-ALWAYS (owner 2026-11-08): our own public sites load only the advertising tags of networks we
-    use. `networks` lists every platform with an ACTIVE house ad connection (sorted); `tags` is the
-    platform tracking hub's public tag id per hub network (`ga4`, `google_ads`, `microsoft_uet`,
-    `meta_pixel`, `pinterest_tag`, …). A network in `networks` with no id in `tags` loads only where the
-    site carries its own id. Every value is public by nature (page source). Answered from a one-minute
-    cache; the public site reads it server-side every five minutes, never per page view.
+     Our own public sites load only the advertising tags of networks we use. `networks` lists every
+    platform with an ACTIVE house ad connection (sorted); `tags` is the platform tracking hub's public
+    tag id per hub network (`ga4`, `google_ads`, `microsoft_uet`, `meta_pixel`, `pinterest_tag`, …). A
+    network in `networks` with no id in `tags` loads only where the site carries its own id. Every value
+    is public by nature (page source). Answered from a one-minute cache; the public site reads it
+    server-side every five minutes, never per page view.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -80,12 +80,12 @@ def sync(
 ) -> GetPublicHouseTagsResponse200 | None:
     """The ad networks our own public sites load (public, cached).
 
-     TRACK-ALWAYS (owner 2026-11-08): our own public sites load only the advertising tags of networks we
-    use. `networks` lists every platform with an ACTIVE house ad connection (sorted); `tags` is the
-    platform tracking hub's public tag id per hub network (`ga4`, `google_ads`, `microsoft_uet`,
-    `meta_pixel`, `pinterest_tag`, …). A network in `networks` with no id in `tags` loads only where the
-    site carries its own id. Every value is public by nature (page source). Answered from a one-minute
-    cache; the public site reads it server-side every five minutes, never per page view.
+     Our own public sites load only the advertising tags of networks we use. `networks` lists every
+    platform with an ACTIVE house ad connection (sorted); `tags` is the platform tracking hub's public
+    tag id per hub network (`ga4`, `google_ads`, `microsoft_uet`, `meta_pixel`, `pinterest_tag`, …). A
+    network in `networks` with no id in `tags` loads only where the site carries its own id. Every value
+    is public by nature (page source). Answered from a one-minute cache; the public site reads it
+    server-side every five minutes, never per page view.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -106,12 +106,12 @@ async def asyncio_detailed(
 ) -> Response[GetPublicHouseTagsResponse200]:
     """The ad networks our own public sites load (public, cached).
 
-     TRACK-ALWAYS (owner 2026-11-08): our own public sites load only the advertising tags of networks we
-    use. `networks` lists every platform with an ACTIVE house ad connection (sorted); `tags` is the
-    platform tracking hub's public tag id per hub network (`ga4`, `google_ads`, `microsoft_uet`,
-    `meta_pixel`, `pinterest_tag`, …). A network in `networks` with no id in `tags` loads only where the
-    site carries its own id. Every value is public by nature (page source). Answered from a one-minute
-    cache; the public site reads it server-side every five minutes, never per page view.
+     Our own public sites load only the advertising tags of networks we use. `networks` lists every
+    platform with an ACTIVE house ad connection (sorted); `tags` is the platform tracking hub's public
+    tag id per hub network (`ga4`, `google_ads`, `microsoft_uet`, `meta_pixel`, `pinterest_tag`, …). A
+    network in `networks` with no id in `tags` loads only where the site carries its own id. Every value
+    is public by nature (page source). Answered from a one-minute cache; the public site reads it
+    server-side every five minutes, never per page view.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,12 +134,12 @@ async def asyncio(
 ) -> GetPublicHouseTagsResponse200 | None:
     """The ad networks our own public sites load (public, cached).
 
-     TRACK-ALWAYS (owner 2026-11-08): our own public sites load only the advertising tags of networks we
-    use. `networks` lists every platform with an ACTIVE house ad connection (sorted); `tags` is the
-    platform tracking hub's public tag id per hub network (`ga4`, `google_ads`, `microsoft_uet`,
-    `meta_pixel`, `pinterest_tag`, …). A network in `networks` with no id in `tags` loads only where the
-    site carries its own id. Every value is public by nature (page source). Answered from a one-minute
-    cache; the public site reads it server-side every five minutes, never per page view.
+     Our own public sites load only the advertising tags of networks we use. `networks` lists every
+    platform with an ACTIVE house ad connection (sorted); `tags` is the platform tracking hub's public
+    tag id per hub network (`ga4`, `google_ads`, `microsoft_uet`, `meta_pixel`, `pinterest_tag`, …). A
+    network in `networks` with no id in `tags` loads only where the site carries its own id. Every value
+    is public by nature (page source). Answered from a one-minute cache; the public site reads it
+    server-side every five minutes, never per page view.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

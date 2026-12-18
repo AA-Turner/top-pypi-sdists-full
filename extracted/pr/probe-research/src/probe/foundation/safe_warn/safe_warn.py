@@ -6,6 +6,7 @@ Stdlib-only, importing nothing else from the package at load (the enqueue path).
 from __future__ import annotations
 
 import contextlib
+import linecache
 import os
 import sys
 import threading
@@ -19,9 +20,15 @@ _STOPS = (KeyboardInterrupt, SystemExit)
 #: which the hooks vendor stdlib-only; tests/test_sign_in_hint_sync.py keeps the two equal.
 SIGN_IN_HINT = f"run `{AGENT_COMMAND} sign-in --json`"
 
+#: How long a warning waits for the source of the line it names (`_hold_source_line`), then prints without it.
+SOURCE_WAIT_S = 0.2
+
 _thread = threading.local()
 #: Code of wrappers a warning's ``stacklevel`` reaches past, as if absent: the SDK guard's (`skip_frames_of`).
 _WRAPPER_CODE: set = set()
+#: Files whose source a reader still waits on -> the stand-in listed for them meanwhile (None before it is listed).
+_reading: dict[str, tuple | None] = {}
+_source_lock = threading.Lock()
 
 
 @contextlib.contextmanager
@@ -54,11 +61,79 @@ def warn(message: str, *, stacklevel: int = 2) -> None:
         if not streams_allowed():
             _write_fd2(message, stacklevel + 1)
             return
-        warnings.warn(message, stacklevel=stacklevel + 1)
+        temporary = _hold_source_line(stacklevel + 1)
+        try:
+            warnings.warn(message, stacklevel=stacklevel + 1)
+        finally:
+            if temporary is not None:
+                _drop_stand_in(*temporary)
     except _STOPS:
         raise
     except BaseException:  # noqa: BLE001 -- a diagnostic may never be fatal
         pass
+
+
+def _hold_source_line(stacklevel: int) -> tuple[str, tuple] | None:
+    """The warning prints its line's source, read from its file (`linecache`): read here on a thread of its own, one
+    a file, waited for SOURCE_WAIT_S at most. A file not read in time (a venv on a home that stopped answering,
+    cluster smoke S6) is listed empty until its reader ends, so warnings print without the line and never hold the
+    caller (a job's `finish()`). With no thread to read with (the interpreter exiting), listed empty for this one
+    warning: that stand-in, for the caller to drop; else None."""
+    try:
+        filename = sys._getframe(stacklevel).f_code.co_filename  # warnings.warn's level, counted from `warn`
+    except ValueError:
+        return None
+    entry = linecache.cache.get(filename)
+    if (entry is not None and len(entry) != 1) or (filename.startswith("<") and filename.endswith(">")):
+        return None  # read (a 1-item entry is lazy: it reads the file on use), or never a file
+    with _source_lock:
+        if filename in _reading:  # its reader still waits: listed empty again (a `clearcache` dropped it)
+            _reading[filename] = _list_stand_in(filename)
+            return None
+        _reading[filename] = None
+    reader = threading.Thread(target=_read_lines, args=(filename,), name="probe-warning-source", daemon=True)
+    try:
+        reader.start()
+    except RuntimeError:
+        with _source_lock:
+            _reading.pop(filename, None)
+        stand_in = _list_stand_in(filename)
+        return None if stand_in is None else (filename, stand_in)
+    reader.join(SOURCE_WAIT_S)
+    with _source_lock:
+        if filename in _reading:  # not read yet: its reader drops the stand-in once it ends
+            _reading[filename] = _list_stand_in(filename)
+    return None
+
+
+def _read_lines(filename: str) -> None:
+    """`_hold_source_line`'s reader: the file into `linecache`, then its stand-in dropped (read, or still unread)."""
+    try:
+        linecache.getlines(filename)
+    except Exception:  # noqa: BLE001 -- unread: the next warning tries again
+        pass
+    finally:
+        with _source_lock:
+            stand_in = _reading.pop(filename, None)
+        if stand_in is not None:
+            _drop_stand_in(filename, stand_in)
+
+
+def _list_stand_in(filename: str) -> tuple | None:
+    """`filename` listed empty in `linecache` unless read meanwhile: the stand-in, or None. No modification time:
+    `checkcache` never looks at the file for it."""
+    stand_in = (0, None, [], filename)
+    entry = linecache.cache.get(filename)
+    if entry is not None and len(entry) != 1:
+        return None
+    linecache.cache[filename] = stand_in
+    return stand_in
+
+
+def _drop_stand_in(filename: str, stand_in: tuple) -> None:
+    if linecache.cache.get(filename) is stand_in:
+        with contextlib.suppress(KeyError):
+            del linecache.cache[filename]
 
 
 def skip_frames_of(code: object) -> None:

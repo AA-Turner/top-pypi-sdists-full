@@ -19,12 +19,12 @@ T = TypeVar("T", bound="AdsCampaignLadderAdditionalProperty")
 class AdsCampaignLadderAdditionalProperty:
     """
     Attributes:
-        business_type (AdsBusinessType | Unset): BUILDL2 (za-153) — the kind of business the account sells for; it
-            decides which conversion action is each signal-ladder stage's signal by default (by Google's conversion-action
-            category) and how long the truth (stage 3) takes to arrive. `""` = not chosen (every category is read). Changes
-            what is measured, never what is written.
-        signals (AdsLadderSignals | Unset): BUILDL2 (za-153) — the customer's own choice of signal per stage: `"1"`
-            (sign-up / lead), `"2"` (activation / qualified), `"3"` (paid) → conversion action resource names
+        business_type (AdsBusinessType | Unset): The kind of business the account sells for; it decides which conversion
+            action is each signal-ladder stage's signal by default (by Google's conversion-action category) and how long the
+            truth (stage 3) takes to arrive. `""` = not chosen (every category is read). Changes what is measured, never
+            what is written.
+        signals (AdsLadderSignals | Unset): The customer's own choice of signal per stage: `"1"` (sign-up / lead), `"2"`
+            (activation / qualified), `"3"` (paid) → conversion action resource names
             (`customers/<id>/conversionActions/<id>`), at most 50 each, an action on one stage only; a stage left out
             follows the business type. `422 badLadderSetting` otherwise.
     """

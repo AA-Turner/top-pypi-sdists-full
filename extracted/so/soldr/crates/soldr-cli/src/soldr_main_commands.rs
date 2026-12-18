@@ -56,9 +56,9 @@ fn run_separate_clippy_targets(
     }
 
     let can_batch = crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Linux
-        && ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]
+        && [crate::core::EnvKey::Rustflags, crate::core::EnvKey::CargoEncodedRustflags]
             .iter()
-            .all(|name| std::env::var_os(name).is_none());
+            .all(|name| name.get_os().is_none());
     let batchable = |target: &str| {
         can_batch
             && target != crate::pyo3_detect::host_triple()
@@ -70,7 +70,7 @@ fn run_separate_clippy_targets(
 
     // A receipt for a single child cannot prove the whole request.
     const ATTEST_KEY_FILE_ENV: &str = "SOLDR_ATTEST_KEY_FILE";
-    if std::env::var_os(ATTEST_KEY_FILE_ENV).is_some() {
+    if crate::core::EnvKey::SoldrAttestKeyFile.get_os().is_some() {
         return Err(SoldrError::Other(
             "Clippy targets require separate SDK environments; attest them separately".into(),
         ));
@@ -143,8 +143,23 @@ async fn run_toolchain_subcommand(subcommand: ToolchainSubcommand) -> Result<(),
         ToolchainSubcommand::Prepare { target } => exit_with(
             crate::toolchain_prepare::run_toolchain_prepare_for_target(target.as_deref()),
         ),
-        ToolchainSubcommand::Ensure { json, target } => {
-            exit_with(toolchain_ensure::run_toolchain_ensure(json, target).await)
+        ToolchainSubcommand::Ensure {
+            json,
+            target,
+            channel,
+            profile,
+            components,
+            rust_targets,
+            explain,
+            format: _,
+        } => {
+            let overrides = toolchain_ensure::EnsureOverrides {
+                channel,
+                profile,
+                components,
+                rust_targets,
+            };
+            exit_with(toolchain_ensure::run(json, target, overrides, explain).await)
         }
         ToolchainSubcommand::Link {
             shim_dir,
@@ -160,9 +175,41 @@ async fn run_toolchain_subcommand(subcommand: ToolchainSubcommand) -> Result<(),
         ToolchainSubcommand::Doctor { json } => {
             exit_with(toolchain_doctor::run_toolchain_doctor(json))
         }
+        ToolchainSubcommand::Homes { json } => {
+            exit_with(crate::toolchain_homes_cmd::run_toolchain_homes(json))
+        }
         ToolchainSubcommand::Catalogue { json } => {
             exit_with(crate::fetch::manifest_lookup::run_toolchain_catalogue(json).await)
         }
+        ToolchainSubcommand::Assets {
+            json,
+            host,
+            targets,
+            all_targets,
+        } => exit_with(crate::toolchain_assets_cmd::run_assets(
+            json,
+            &host,
+            &targets,
+            all_targets,
+        )),
+        ToolchainSubcommand::Materialize {
+            root,
+            assets,
+            json,
+            host,
+            targets,
+            all_targets,
+        } => exit_with(
+            crate::toolchain_assets_cmd::run_materialize(
+                &root,
+                assets.as_deref(),
+                json,
+                &host,
+                &targets,
+                all_targets,
+            )
+            .await,
+        ),
     }
 }
 
@@ -262,6 +309,20 @@ fn run_status_command(json: bool, cache_enabled: bool) -> Result<(), SoldrError>
             crate::binaries::build_cargo_home(std::env::current_dir().ok().as_deref())
         {
             println!("cargo home: {} (source: {source})", home.display());
+            // soldr#4844: the rustup homes, store, lower and any
+            // configuration problem, as `soldr toolchain homes` reports them.
+            if let Ok(homes) = crate::toolchain_homes_cmd::process_homes_output() {
+                for line in crate::toolchain_homes_cmd::human_lines(&homes) {
+                    if !line.starts_with("cargo home: ") {
+                        println!("{line}");
+                    }
+                }
+            }
+        }
+        if let Ok(paths) = crate::core::SoldrPaths::new() {
+            if let Some(warning) = crate::cook_watchdog_dump::unacked_dump_warning(&paths) {
+                eprintln!("{warning}");
+            }
         }
     }
     Ok(())
@@ -298,6 +359,17 @@ fn run_logs_command(command: Option<LogsSubcommand>) -> Result<(), SoldrError> {
             dry_run,
             json,
         }) => exit_with(crate::logs_retention::run_logs_prune(keep, dry_run, json)),
+        Some(LogsSubcommand::Timings {
+            launch_id,
+            journal,
+            slowest,
+            json,
+        }) => exit_with(crate::logs_timings::run_logs_timings(
+            launch_id.as_deref(),
+            journal.as_deref(),
+            slowest,
+            json,
+        )),
         None => {
             // Bare `soldr logs` with no subcommand: print the help-shaped
             // overview from the issue's design plus follow-up hints.
@@ -399,6 +471,14 @@ async fn run_cache_command(json: bool, command: Option<CacheSubcommand>) -> Resu
         }
         Some(CacheSubcommand::Snapshot(args)) => {
             cache::snapshot::run_cache_snapshot_command(*args, json).await?;
+        }
+        Some(CacheSubcommand::Dag(args)) => cache::dag_cmd::run_cache_dag_command(*args, json)?,
+        Some(CacheSubcommand::Peer(args)) => cache::dag_cmd::run_cache_peer_command(*args, json)?,
+        Some(CacheSubcommand::Materialize(args)) => {
+            cache::dag_cmd::run_cache_materialize_command(*args, json)?;
+        }
+        Some(CacheSubcommand::Audit(args)) => {
+            cache::dag_cmd::run_cache_audit_command(*args, json)?;
         }
         None => {
             let output = cache::collect_cache_output()?;
@@ -621,7 +701,13 @@ fn gc_kind_display_name(kind: GcListKind) -> &'static str {
 async fn run_gc_subcommand(subcommand: GcSubcommand) -> Result<(), SoldrError> {
     match subcommand {
         GcSubcommand::Purge { .. } => unreachable!("run_gc_cli handles `soldr gc purge`"),
-        GcSubcommand::List { json, kind } => gc::run_gc_list_command(json, kind.map(Into::into)),
+        GcSubcommand::List {
+            json,
+            kind,
+            older_than,
+            larger_than,
+        } => gc::run_gc_list_command(json, kind.map(Into::into), &older_than, &larger_than),
+        GcSubcommand::Status { json } => gc::run_gc_status_command(json),
         GcSubcommand::Cargo(args) => gc::run_gc_cargo_command(*args),
         GcSubcommand::Locations { json } => gc::run_gc_locations_command(json),
         GcSubcommand::Sweep(args) => gc::run_gc_sweep_command(*args),
@@ -631,6 +717,11 @@ async fn run_gc_subcommand(subcommand: GcSubcommand) -> Result<(), SoldrError> {
             dry_run,
             json,
         } => gc::run_gc_dedupe_command(paths, dry_run, json),
+        GcSubcommand::Roots {
+            purge,
+            idle_hours,
+            json,
+        } => gc::run_gc_roots_command(purge, idle_hours, json),
         GcSubcommand::Maintain { root, json } => {
             let status = crate::daemon::maintenance::run_manual_root(root)
                 .await

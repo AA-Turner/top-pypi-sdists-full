@@ -153,8 +153,8 @@ class EditsMixin:
         return self.transport.post(f"/v1/runs/{run_id}/edits", body)
 
     def list_edits(self, run_id: str) -> list[dict]:
-        """A run's edits, newest first (History)."""
-        return self.transport.get(f"/v1/runs/{run_id}/edits").get("edits", [])
+        """A run's edits, newest first (History), its renames and new descriptions (`set_display`) included."""
+        return self.transport.get(f"/v1/runs/{run_id}/edits", params={"include": "display"}).get("edits", [])
 
     def get_edit(self, edit_id: str) -> dict:
         return self.transport.get(f"/v1/edits/{edit_id}")

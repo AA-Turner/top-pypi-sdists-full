@@ -15,12 +15,12 @@ class AdsBuildPlan:
     extensions, unallocated_minor. NEGPLAN: each campaign's `negatives` are the negatives it starts with, every one
     replayed against the plan's own keywords; `starter_negatives` lists them as `{text, class, narrowed_from}`
     (`narrowed_from` names the broad word a narrow phrase replaced because the word would have blocked one of the
-    campaign's keywords). za-251: `free` is `{offers_free, free_searches: allowed|blocked}`, the review's "Free
-    searches" line. za-26: `ai` is `{model, funding}` — who paid for the writing (`byo` the organisation's own key,
-    `credits` Zinn® AI credits, `included` the free allowance). za-328: each ad (`ads[lang][set]`) carries `offer`
-    `{kinds, line, refused}` — the offer the page or brief makes (`trial` · `noCard` · `moneyBack`), the ONE unpinned
-    headline that leads with it, and `refused` = `""` | offerMissing | offerRepeated | offerTooLong (a refused ad is not
-    `launchable`; its campaign is `skipped` offerMissing).
+    campaign's keywords).: `free` is `{offers_free, free_searches: allowed|blocked}`, the review's "Free searches"
+    line.: `ai` is `{model, funding}` — who paid for the writing (`byo` the organisation's own key, `credits` Zinn® AI
+    credits, `included` the free allowance).: each ad (`ads[lang][set]`) carries `offer` `{kinds, line, refused}` — the
+    offer the page or brief makes (`trial` · `noCard` · `moneyBack`), the ONE unpinned headline that leads with it, and
+    `refused` = `""` | offerMissing | offerRepeated | offerTooLong (a refused ad is not `launchable`; its campaign is
+    `skipped` offerMissing).
 
     """
 

@@ -92,9 +92,9 @@ def sync_detailed(
 ) -> Response[Error | ListServerCollaboratorsResponse200]:
     """Who this cloud server is shared with.
 
-     Per-server collaborators (DAY-0964): one person's access to ONE cloud server rather than to the
-    whole organisation. Every grant on this server, newest first, pending, live and lapsed alike (a
-    revoked grant is kept for the audit question).
+     Per-server collaborators: one person's access to ONE cloud server rather than to the whole
+    organisation. Every grant on this server, newest first, pending, live and lapsed alike (a revoked
+    grant is kept for the audit question).
 
     ⛔ Gated on `sites.collaborators.manage`, the same owner-only authority as sharing a site: among the
     customer roles only `owner` holds it, because a developer who could share a server could share it
@@ -137,9 +137,9 @@ def sync(
 ) -> Error | ListServerCollaboratorsResponse200 | None:
     """Who this cloud server is shared with.
 
-     Per-server collaborators (DAY-0964): one person's access to ONE cloud server rather than to the
-    whole organisation. Every grant on this server, newest first, pending, live and lapsed alike (a
-    revoked grant is kept for the audit question).
+     Per-server collaborators: one person's access to ONE cloud server rather than to the whole
+    organisation. Every grant on this server, newest first, pending, live and lapsed alike (a revoked
+    grant is kept for the audit question).
 
     ⛔ Gated on `sites.collaborators.manage`, the same owner-only authority as sharing a site: among the
     customer roles only `owner` holds it, because a developer who could share a server could share it
@@ -177,9 +177,9 @@ async def asyncio_detailed(
 ) -> Response[Error | ListServerCollaboratorsResponse200]:
     """Who this cloud server is shared with.
 
-     Per-server collaborators (DAY-0964): one person's access to ONE cloud server rather than to the
-    whole organisation. Every grant on this server, newest first, pending, live and lapsed alike (a
-    revoked grant is kept for the audit question).
+     Per-server collaborators: one person's access to ONE cloud server rather than to the whole
+    organisation. Every grant on this server, newest first, pending, live and lapsed alike (a revoked
+    grant is kept for the audit question).
 
     ⛔ Gated on `sites.collaborators.manage`, the same owner-only authority as sharing a site: among the
     customer roles only `owner` holds it, because a developer who could share a server could share it
@@ -220,9 +220,9 @@ async def asyncio(
 ) -> Error | ListServerCollaboratorsResponse200 | None:
     """Who this cloud server is shared with.
 
-     Per-server collaborators (DAY-0964): one person's access to ONE cloud server rather than to the
-    whole organisation. Every grant on this server, newest first, pending, live and lapsed alike (a
-    revoked grant is kept for the audit question).
+     Per-server collaborators: one person's access to ONE cloud server rather than to the whole
+    organisation. Every grant on this server, newest first, pending, live and lapsed alike (a revoked
+    grant is kept for the audit question).
 
     ⛔ Gated on `sites.collaborators.manage`, the same owner-only authority as sharing a site: among the
     customer roles only `owner` holds it, because a developer who could share a server could share it

@@ -16,14 +16,14 @@ class UptimeAllowance:
     """
     Attributes:
         limit (int): Monitors permitted: free_included + purchased.
-        used (int): Monitors that exist
+        used (int): Monitors that exist, paused ones included.
         purchased (int): Capacity bought as monthly packs.
         free_included (int): Included with every account.
         pack_size (int): Monitors one purchased pack adds.
         check_interval_seconds (int | Unset): How often this organisation's monitors are checked — 60 with any pack, 300
             without. A property of the ORG, not of a monitor.
-        fast_checks_available (bool | Unset): True while the organisation holds a live 50 or 200 monitor pack (owner
-            answer A227), so a monitor's `fast_checks` switch takes effect at no extra cost.
+        fast_checks_available (bool | Unset): True while the organisation holds a live 50 or 200 monitor pack, so a
+            monitor's `fast_checks` switch takes effect at no extra cost.
         fast_check_interval_seconds (int | Unset): The cadence a switched-on monitor gets on a 50 or 200 pack (30).
     """
 

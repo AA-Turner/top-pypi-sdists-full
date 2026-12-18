@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: connectonion
-Version: 1.9.7
+Version: 1.9.8
 Summary: Connect your AI agent to Gmail, a real browser and your files, one command each. The agent CLI harness.
 Project-URL: Homepage, https://github.com/openonion/connectonion
 Project-URL: Documentation, https://docs.connectonion.com
@@ -48,6 +48,7 @@ Requires-Dist: pypdf>=6.21.4
 Requires-Dist: python-docx>=1.1.0
 Requires-Dist: python-dotenv>=1.2.2
 Requires-Dist: python-pptx>=1.0.0
+Requires-Dist: python-socks[asyncio]>=2.4.3
 Requires-Dist: pyyaml>=6.0.0
 Requires-Dist: qrcode>=8.2
 Requires-Dist: questionary>=2.0.0
@@ -236,14 +237,14 @@ Captured with `python scripts/capture_rem_reader.py --readme docs/assets/rem-rea
 - **Keep context in your hands.** Local Markdown pages can be read by you and
   your agents. An approved schedule keeps them current.
 
-### Try co rem · 1.9.7
+### Try co rem · 1.9.8
 
 Start with [the setup guide](https://docs.connectonion.com/rem#start)
 for account setup, source choices and model costs. Daily scheduling currently
 requires **macOS**. Then run:
 
 ```bash
-pip install --upgrade 'connectonion==1.9.7'
+pip install --upgrade 'connectonion==1.9.8'
 # build your map and first pages; approve nightly upkeep when prompted
 co rem init
 # read the local notebook
@@ -441,7 +442,7 @@ opens in place. Replies to people you trust can go on their own through a
 
 ## Project
 
-**Stable 1.9.7** is what `pip install connectonion` installs; previews
+**Stable 1.9.8** is what `pip install connectonion` installs; previews
 remain opt-in ([release channels](docs/releases.md),
 [release notes](https://github.com/openonion/connectonion/releases)).
 Questions go to [Discussions](https://github.com/openonion/connectonion/discussions)

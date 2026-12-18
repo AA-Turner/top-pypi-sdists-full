@@ -14,7 +14,7 @@ T = TypeVar("T", bound="AdsProductTrial")
 
 @_attrs_define
 class AdsProductTrial:
-    """One product's free-trial length (za-100).
+    """One product's free-trial length.
 
     Attributes:
         product_ref (str): The id the product's sales and trials carry (a checkout provider's product / plan id; the

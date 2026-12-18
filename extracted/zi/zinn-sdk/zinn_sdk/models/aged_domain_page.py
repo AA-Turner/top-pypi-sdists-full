@@ -26,7 +26,7 @@ class AgedDomainPage:
         page (int):
         per_page (int):
         facets (AgedDomainPageFacets): EVERY TLD, language and category on sale, each with the number of domains
-            carrying it, sorted A-Z (case-folded). Never truncated (s1014: a 400-value cap cut the 2,281 live categories at
+            carrying it, sorted A-Z (case-folded). Never truncated (: a 400-value cap cut the 2, 281 live categories at
             "Ch"). Cached 15 minutes.
         applied (AgedDomainPageApplied | Unset):
     """

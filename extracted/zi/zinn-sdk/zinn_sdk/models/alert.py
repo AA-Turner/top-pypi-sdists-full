@@ -19,15 +19,15 @@ T = TypeVar("T", bound="Alert")
 @_attrs_define
 class Alert:
     """One open thing this customer should know about. ⛔ Carries a message **key** and parameters, never a rendered
-    sentence — the dashboard catalogue owns the copy in 58 languages (§2.19). Six of the seven sources are DERIVED and
-    have no row of their own, which is why `key` (not an id) is what read state is recorded against.
+    sentence — the dashboard catalogue owns the copy in 58 languages. Six of the seven sources are DERIVED and have no
+    row of their own, which is why `key` (not an id) is what read state is recorded against.
 
         Attributes:
             key (str): Stable across requests for the same open condition. ⛔ Contains no timestamp and no count — one that
                 did would silently un-read itself, and the customer would meet the same alert every day.
-            severity (AlertSeverity): How urgent an alert is, and what the bell's badge counts. ⚖️ Owner ruling 2026-08-26:
-                the badge counts `critical` + `action` only, so a PHP-version announcement can never make the bell look as
-                urgent as a failed payment. `info` items are in the list, below a divider, and are not counted.
+            severity (AlertSeverity): How urgent an alert is, and what the bell's badge counts. The badge counts `critical`
+                + `action` only, so a PHP-version announcement can never make the bell look as urgent as a failed payment.
+                `info` items are in the list, below a divider, and are not counted.
             i18n_key (str): The **whole** catalogue key — `alerts.item.domainExpiring` for a derived alert,
                 `notice.body.upstream_maintenance` for a system notice. ⛔ Whole, not a stem: an earlier version sent the
                 notice's bare key and the bell rendered `upstream_maintenance` at the customer, because the dashboard stores

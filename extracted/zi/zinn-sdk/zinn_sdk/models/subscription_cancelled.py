@@ -50,12 +50,11 @@ class SubscriptionCancelled:
         kind (SubscriptionKind | Unset): What this subscription pays for. `plan` is a hosting (or other) plan; `item`
             bills one machine or managed database bought on its own order line.
 
-            ⚖️ **An org may hold ANY NUMBER of live `plan` subscriptions** — several on the same product line included
-            (owner ruling 2026-09-28, ADR 0036). Buying a plan never cancels another; only an explicit plan change or an
-            order naming `replaces_subscription_id` replaces one. So a client lists every live `plan` row rather than
-            picking one.
-        renew_by_hand (bool | Unset): `true` when auto-renew is off (owner answer A022: *invoice me each period*): the
-            plan is kept and invoiced each period, and no stored card or agreement is charged. Set by `POST
+            ⚖️ **An org may hold ANY NUMBER of live `plan` subscriptions** — several on the same product line included (ADR
+            0036). Buying a plan never cancels another; only an explicit plan change or an order naming
+            `replaces_subscription_id` replaces one. So a client lists every live `plan` row rather than picking one.
+        renew_by_hand (bool | Unset): `true` when auto-renew is off (*invoice me each period*): the plan is kept and
+            invoiced each period, and no stored card or agreement is charged. Set by `POST
             /v1/subscriptions/{subscriptionId}/auto-renew` with `false`.
         billing_rail (SubscriptionBillingRail | Unset): **Which clock decides when this subscription is charged**
             (W41-G, ADR 0029). `engine` is the default and is what ADR 0011 describes: the engine decides money is due,
@@ -65,31 +64,31 @@ class SubscriptionCancelled:
             ⛔ A client must branch on this. `POST /v1/subscriptions/{subscriptionId}/prepay` is refused on the `paypal`
             rail, because extending the engine's period while PayPal went on charging its own schedule would bill the
             customer twice for the same months.
-        payment_method_id (None | Unset | UUID): DAY-0031: the saved card the customer chose to pay this plan (set with
-            `POST /v1/subscriptions/{subscriptionId}/renewal-method`); null = the account's primary card.
+        payment_method_id (None | Unset | UUID): The saved card the customer chose to pay this plan (set with `POST
+            /v1/subscriptions/{subscriptionId}/renewal-method`); null = the account's primary card.
         canceled_at (datetime.datetime | None | Unset):
         updated_at (datetime.datetime | Unset):
         periods_owed (int | Unset): How many whole billing periods must still be paid before this subscription may
-            resume — every missed period **and** the current one (W43-107, owner ruling 2026-09-15). `0` when it is paid
-            through a future date. A payment for one old period never reinstates a subscription that owes several, whichever
-            way it is paid (card, crypto, bank transfer or a staff-applied credit): each renewal order settles one period
-            and the next is issued at once, and the service resumes only when the last one is paid. While this is above
-            zero, `POST /v1/subscriptions/{subscriptionId}/prepay` accepts only `periods >= periods_owed` (pay everything
-            owed) and answers `422` with code `ARREARS_OUTSTANDING` for fewer.
+            resume — every missed period **and** the current one. `0` when it is paid through a future date. A payment for
+            one old period never reinstates a subscription that owes several, whichever way it is paid (card, crypto, bank
+            transfer or a staff-applied credit): each renewal order settles one period and the next is issued at once, and
+            the service resumes only when the last one is paid. While this is above zero, `POST
+            /v1/subscriptions/{subscriptionId}/prepay` accepts only `periods >= periods_owed` (pay everything owed) and
+            answers `422` with code `ARREARS_OUTSTANDING` for fewer.
         arrears (None | SubscriptionArrears | Unset): What is still owed and what the last payment covered; `null` when
             nothing is owed.
         comped (bool | Unset): `true` when staff have comped this subscription indefinitely: it bills nothing, so there
             is nothing to renew or pay in advance (`GET /v1/subscriptions/{subscriptionId}/prepay-quote` answers `422
             NOT_PREPAYABLE`). A client hides "pay in advance" for it — and for a zero-priced plan — instead of asking for a
-            quote it knows will be refused (s1014 DASHBUDGET).
+            quote it knows will be refused.
         included_domains_locked (list[SubscriptionIncludedDomainsLockedItem] | Unset): Domains claimed free with this
-            yearly plan whose 12-month stay is still running (P1-102). Turning renewal off or cancelling never deletes or
-            suspends them: each keeps working and stays with us until `locked_until`; to move one earlier the customer pays
-            `release` (its normal first-year price) from Zinn® credit via `POST /v1/domains/{domainId}/included-release`.
-            Empty when nothing is held.
+            yearly plan whose 12-month stay is still running. Turning renewal off or cancelling never deletes or suspends
+            them: each keeps working and stays with us until `locked_until`; to move one earlier the customer pays `release`
+            (its normal first-year price) from Zinn® credit via `POST /v1/domains/{domainId}/included-release`. Empty when
+            nothing is held.
         sites (SubscriptionSites | Unset): How many sites draw on this plan (every site holding a slot: not failed and
-            not being removed) and the first few of their addresses, ordered by site name (P2-113), so several plans with
-            the same name can be told apart on the plan picker. The list carries at most three; `count` is the full number.
+            not being removed) and the first few of their addresses, ordered by site name, so several plans with the same
+            name can be told apart on the plan picker. The list carries at most three; `count` is the full number.
         free_months (None | SubscriptionFreeMonths | Unset): The free months an automatic offer (STORE3FREE, MOVEIN) put
             on this package, or `null`. A screen says the package is PAID UP until `free_until`, never "unpaid" or "renews
             for 0" (G4).

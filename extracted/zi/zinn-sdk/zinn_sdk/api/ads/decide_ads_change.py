@@ -92,7 +92,7 @@ def sync_detailed(
     request to Google in the background (202); a kill switch, the spend ceiling or the organisation's
     standing can still refuse it (`refused`). When the send meets Google's daily operation allowance the
     change stays `approved` with `summary.deferred_to` (when it is sent — automatically, by the same
-    workflow), never refused. za-326 r3: an approval does not override a network's learning phase — an
+    workflow), never refused. r3: an approval does not override a network's learning phase — an
     automatic change approved while the network says its unit is learning stays `approved` with
     `summary.learning` (`rule`, `network`) and `summary.deferred_to` (when learning is read again), and
     is sent once learning ends. ZA326-FU: the wait stops — the change is `refused` with `error`
@@ -148,7 +148,7 @@ def sync(
     request to Google in the background (202); a kill switch, the spend ceiling or the organisation's
     standing can still refuse it (`refused`). When the send meets Google's daily operation allowance the
     change stays `approved` with `summary.deferred_to` (when it is sent — automatically, by the same
-    workflow), never refused. za-326 r3: an approval does not override a network's learning phase — an
+    workflow), never refused. r3: an approval does not override a network's learning phase — an
     automatic change approved while the network says its unit is learning stays `approved` with
     `summary.learning` (`rule`, `network`) and `summary.deferred_to` (when learning is read again), and
     is sent once learning ends. ZA326-FU: the wait stops — the change is `refused` with `error`
@@ -199,7 +199,7 @@ async def asyncio_detailed(
     request to Google in the background (202); a kill switch, the spend ceiling or the organisation's
     standing can still refuse it (`refused`). When the send meets Google's daily operation allowance the
     change stays `approved` with `summary.deferred_to` (when it is sent — automatically, by the same
-    workflow), never refused. za-326 r3: an approval does not override a network's learning phase — an
+    workflow), never refused. r3: an approval does not override a network's learning phase — an
     automatic change approved while the network says its unit is learning stays `approved` with
     `summary.learning` (`rule`, `network`) and `summary.deferred_to` (when learning is read again), and
     is sent once learning ends. ZA326-FU: the wait stops — the change is `refused` with `error`
@@ -253,7 +253,7 @@ async def asyncio(
     request to Google in the background (202); a kill switch, the spend ceiling or the organisation's
     standing can still refuse it (`refused`). When the send meets Google's daily operation allowance the
     change stays `approved` with `summary.deferred_to` (when it is sent — automatically, by the same
-    workflow), never refused. za-326 r3: an approval does not override a network's learning phase — an
+    workflow), never refused. r3: an approval does not override a network's learning phase — an
     automatic change approved while the network says its unit is learning stays `approved` with
     `summary.learning` (`rule`, `network`) and `summary.deferred_to` (when learning is read again), and
     is sent once learning ends. ZA326-FU: the wait stops — the change is `refused` with `error`

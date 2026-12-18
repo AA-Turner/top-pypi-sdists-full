@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from functools import singledispatch
+from functools import cached_property, singledispatch
 
 from pymc.distributions.distribution import _support_point, support_point
 from pymc.logprob.abstract import MeasurableOp
@@ -42,6 +42,28 @@ class MarginalRV(OpFromGraph, MeasurableOp):
         self.marginalized_dims = marginalized_dims
         self.n_dependent_rvs = n_dependent_rvs
         super().__init__(*args, **kwargs)
+
+    def __eq__(self, other):
+        # OpFromGraph compares inner graphs only. Two marginalized variables with the same
+        # structure would otherwise be merged into one Op and lose one of the names.
+        return (
+            super().__eq__(other)
+            and self.marginalized_name == other.marginalized_name
+            and self.marginalized_dims == other.marginalized_dims
+            and self.n_dependent_rvs == other.n_dependent_rvs
+        )
+
+    # If this is excluded, __hash__ becomes None
+    __hash__ = OpFromGraph.__hash__
+
+    @cached_property
+    def enclosed_marginalized_names(self) -> tuple[str, ...]:
+        """Return the marginalized name followed by the nested marginalized names, outermost first."""
+        names = [self.marginalized_name]
+        for node in self.fgraph.toposort():
+            if isinstance(node.op, MarginalRV):
+                names.extend(node.op.enclosed_marginalized_names)
+        return tuple(names)
 
 
 @_support_point.register(MarginalRV)

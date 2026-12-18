@@ -78,10 +78,10 @@ def sync_detailed(
 ) -> Response[Error | MailDeliverabilityReport]:
     """DMARC results by day, the sending address's blocklist state and the hourly send meter.
 
-     The deliverability report for one mail domain (P4-076). Free with every mailbox plan: no add-on and
-    no entitlement, `mail.view` is the only requirement. `days` holds what the receivers' DMARC
-    aggregate reports said about the domain over the last `window_days` days, as three separate counts
-    (never folded into one pass rate, which would count a spoofer's rejected mail as a success).
+     The deliverability report for one mail domain. Free with every mailbox plan: no add-on and no
+    entitlement, `mail.view` is the only requirement. `days` holds what the receivers' DMARC aggregate
+    reports said about the domain over the last `window_days` days, as three separate counts (never
+    folded into one pass rate, which would count a spoofer's rejected mail as a success).
     `sending_address` is the blocklist reading of the SHARED address this domain's mail leaves from:
     whether it is listed and on which public lists, never which address it is or anything about other
     customers. `sending` is the relay's own delivery outcomes for the current UTC clock hour per
@@ -120,10 +120,10 @@ def sync(
 ) -> Error | MailDeliverabilityReport | None:
     """DMARC results by day, the sending address's blocklist state and the hourly send meter.
 
-     The deliverability report for one mail domain (P4-076). Free with every mailbox plan: no add-on and
-    no entitlement, `mail.view` is the only requirement. `days` holds what the receivers' DMARC
-    aggregate reports said about the domain over the last `window_days` days, as three separate counts
-    (never folded into one pass rate, which would count a spoofer's rejected mail as a success).
+     The deliverability report for one mail domain. Free with every mailbox plan: no add-on and no
+    entitlement, `mail.view` is the only requirement. `days` holds what the receivers' DMARC aggregate
+    reports said about the domain over the last `window_days` days, as three separate counts (never
+    folded into one pass rate, which would count a spoofer's rejected mail as a success).
     `sending_address` is the blocklist reading of the SHARED address this domain's mail leaves from:
     whether it is listed and on which public lists, never which address it is or anything about other
     customers. `sending` is the relay's own delivery outcomes for the current UTC clock hour per
@@ -157,10 +157,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MailDeliverabilityReport]:
     """DMARC results by day, the sending address's blocklist state and the hourly send meter.
 
-     The deliverability report for one mail domain (P4-076). Free with every mailbox plan: no add-on and
-    no entitlement, `mail.view` is the only requirement. `days` holds what the receivers' DMARC
-    aggregate reports said about the domain over the last `window_days` days, as three separate counts
-    (never folded into one pass rate, which would count a spoofer's rejected mail as a success).
+     The deliverability report for one mail domain. Free with every mailbox plan: no add-on and no
+    entitlement, `mail.view` is the only requirement. `days` holds what the receivers' DMARC aggregate
+    reports said about the domain over the last `window_days` days, as three separate counts (never
+    folded into one pass rate, which would count a spoofer's rejected mail as a success).
     `sending_address` is the blocklist reading of the SHARED address this domain's mail leaves from:
     whether it is listed and on which public lists, never which address it is or anything about other
     customers. `sending` is the relay's own delivery outcomes for the current UTC clock hour per
@@ -197,10 +197,10 @@ async def asyncio(
 ) -> Error | MailDeliverabilityReport | None:
     """DMARC results by day, the sending address's blocklist state and the hourly send meter.
 
-     The deliverability report for one mail domain (P4-076). Free with every mailbox plan: no add-on and
-    no entitlement, `mail.view` is the only requirement. `days` holds what the receivers' DMARC
-    aggregate reports said about the domain over the last `window_days` days, as three separate counts
-    (never folded into one pass rate, which would count a spoofer's rejected mail as a success).
+     The deliverability report for one mail domain. Free with every mailbox plan: no add-on and no
+    entitlement, `mail.view` is the only requirement. `days` holds what the receivers' DMARC aggregate
+    reports said about the domain over the last `window_days` days, as three separate counts (never
+    folded into one pass rate, which would count a spoofer's rejected mail as a success).
     `sending_address` is the blocklist reading of the SHARED address this domain's mail leaves from:
     whether it is listed and on which public lists, never which address it is or anything about other
     customers. `sending` is the relay's own delivery outcomes for the current UTC clock hour per

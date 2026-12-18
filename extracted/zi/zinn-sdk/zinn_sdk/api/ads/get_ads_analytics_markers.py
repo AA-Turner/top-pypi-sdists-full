@@ -164,7 +164,7 @@ def sync_detailed(
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsMarkersResponse200]:
     """What happened on each day of the chart - the changes made and the anomalies, each anomaly linked to
-    the changes before it (za-284).
+    the changes before it.
 
      Over the same filters as the other analytics reads. Per bucket of the chart's grain: the changes
     APPLIED to an ad account in scope (an undone change too - it happened, then it was taken back),
@@ -250,7 +250,7 @@ def sync(
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsMarkersResponse200 | None:
     """What happened on each day of the chart - the changes made and the anomalies, each anomaly linked to
-    the changes before it (za-284).
+    the changes before it.
 
      Over the same filters as the other analytics reads. Per bucket of the chart's grain: the changes
     APPLIED to an ad account in scope (an undone change too - it happened, then it was taken back),
@@ -331,7 +331,7 @@ async def asyncio_detailed(
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsMarkersResponse200]:
     """What happened on each day of the chart - the changes made and the anomalies, each anomaly linked to
-    the changes before it (za-284).
+    the changes before it.
 
      Over the same filters as the other analytics reads. Per bucket of the chart's grain: the changes
     APPLIED to an ad account in scope (an undone change too - it happened, then it was taken back),
@@ -415,7 +415,7 @@ async def asyncio(
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsMarkersResponse200 | None:
     """What happened on each day of the chart - the changes made and the anomalies, each anomaly linked to
-    the changes before it (za-284).
+    the changes before it.
 
      Over the same filters as the other analytics reads. Per bucket of the chart's grain: the changes
     APPLIED to an ad account in scope (an undone change too - it happened, then it was taken back),

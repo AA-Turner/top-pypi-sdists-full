@@ -17,7 +17,7 @@ T = TypeVar("T", bound="SiteDomainPointingHolderMixType0")
 @_attrs_define
 class SiteDomainPointingHolderMixType0:
     """Hostnames that publish the parking holder's addresses AND the site's own target, so some visitors get the holder
-    page (s1014 DNSSTATE). Null when none. `POST /v1/domains/{domainId}/dns/holder-rows/remove` deletes the holder rows.
+    page. Null when none. `POST /v1/domains/{domainId}/dns/holder-rows/remove` deletes the holder rows.
 
         Attributes:
             domain_id (UUID):

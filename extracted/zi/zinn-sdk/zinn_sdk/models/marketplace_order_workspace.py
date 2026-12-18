@@ -48,7 +48,7 @@ class MarketplaceOrderWorkspace:
             small lie that turns a dispute into a chargeback.
         waiting_on (MarketplaceOrderWaitingOn): What the order is waiting FOR — the half that makes `turn` actionable.
         is_buyer (bool):
-        listed_gross_minor (int | Unset): the listed USD price. To a buyer `gross_minor`/`currency` are what they were
+        listed_gross_minor (int | Unset): The listed USD price. To a buyer `gross_minor`/`currency` are what they were
             charged (EUR/GBP when converted); to the seller, the listed USD the payable is on.
         listed_currency (str | Unset):
         listing_title (str | Unset):

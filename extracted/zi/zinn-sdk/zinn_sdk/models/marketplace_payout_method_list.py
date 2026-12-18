@@ -18,9 +18,9 @@ T = TypeVar("T", bound="MarketplacePayoutMethodList")
 class MarketplacePayoutMethodList:
     """
     Attributes:
-        paid_as_credit (bool): ⚖️ Owner, 2026-10-25: Zinn® credit is every seller's default, set by us, until they add
-            and confirm PayPal, bank or crypto. `true` = their earnings are paid as Zinn® credit, which can be spent on the
-            platform and never withdrawn as cash.
+        paid_as_credit (bool): Zinn® credit is every seller's default, set by us, until they add and confirm PayPal,
+            bank or crypto. `true` = their earnings are paid as Zinn® credit, which can be spent on the platform and never
+            withdrawn as cash.
         needs_new_method (bool): The seller has a destination we no longer pay to (`unsupported`, e.g. Payoneer) and
             nothing usable instead — the screen asks them to choose one of the three.
         data (list[MarketplacePayoutMethod]):

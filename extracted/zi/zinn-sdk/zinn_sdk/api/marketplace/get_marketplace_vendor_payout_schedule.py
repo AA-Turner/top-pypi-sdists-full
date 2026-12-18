@@ -56,9 +56,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePayoutSchedule]:
     """When the next payout run is, the minimum, and the instant tier.
 
-     Payouts run automatically on Fridays at 10:00 UTC with a US$50 minimum (owner ruling 2026-10-25). A
-    seller in the instant tier — 20+ completed orders and no refund, dispute or chargeback in the last
-    90 days — is paid when each sale completes. Evaluated live.
+     Payouts run automatically on Fridays at 10:00 UTC with a US$50 minimum. A seller in the instant tier
+    — 20+ completed orders and no refund, dispute or chargeback in the last 90 days — is paid when each
+    sale completes. Evaluated live.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -83,9 +83,9 @@ def sync(
 ) -> Error | MarketplacePayoutSchedule | None:
     """When the next payout run is, the minimum, and the instant tier.
 
-     Payouts run automatically on Fridays at 10:00 UTC with a US$50 minimum (owner ruling 2026-10-25). A
-    seller in the instant tier — 20+ completed orders and no refund, dispute or chargeback in the last
-    90 days — is paid when each sale completes. Evaluated live.
+     Payouts run automatically on Fridays at 10:00 UTC with a US$50 minimum. A seller in the instant tier
+    — 20+ completed orders and no refund, dispute or chargeback in the last 90 days — is paid when each
+    sale completes. Evaluated live.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -106,9 +106,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePayoutSchedule]:
     """When the next payout run is, the minimum, and the instant tier.
 
-     Payouts run automatically on Fridays at 10:00 UTC with a US$50 minimum (owner ruling 2026-10-25). A
-    seller in the instant tier — 20+ completed orders and no refund, dispute or chargeback in the last
-    90 days — is paid when each sale completes. Evaluated live.
+     Payouts run automatically on Fridays at 10:00 UTC with a US$50 minimum. A seller in the instant tier
+    — 20+ completed orders and no refund, dispute or chargeback in the last 90 days — is paid when each
+    sale completes. Evaluated live.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -131,9 +131,9 @@ async def asyncio(
 ) -> Error | MarketplacePayoutSchedule | None:
     """When the next payout run is, the minimum, and the instant tier.
 
-     Payouts run automatically on Fridays at 10:00 UTC with a US$50 minimum (owner ruling 2026-10-25). A
-    seller in the instant tier — 20+ completed orders and no refund, dispute or chargeback in the last
-    90 days — is paid when each sale completes. Evaluated live.
+     Payouts run automatically on Fridays at 10:00 UTC with a US$50 minimum. A seller in the instant tier
+    — 20+ completed orders and no refund, dispute or chargeback in the last 90 days — is paid when each
+    sale completes. Evaluated live.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

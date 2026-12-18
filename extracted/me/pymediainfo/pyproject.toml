@@ -1,7 +1,6 @@
 [build-system]
 requires = [
     "pdm-backend",
-    "wheel>=0.42",
 ]
 build-backend = "pdm.backend"
 
@@ -19,18 +18,19 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
 ]
 dynamic = []
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = []
-version = "7.0.1"
+version = "8.0.0"
 
 [project.license]
 text = "MIT"
@@ -42,24 +42,31 @@ tests = [
     "pytest-xdist",
 ]
 docs = [
-    "alabaster",
+    "furo",
     "myst-parser",
-    "setuptools_scm",
     "sphinx",
 ]
 dev = [
     "ipython",
     "mypy>=1.0",
-    "black",
-    "isort",
-    "flake8",
-    "pylint",
+    "pre-commit",
 ]
 
 [project.urls]
 Homepage = "https://github.com/sbraz/pymediainfo"
 Documentation = "https://pymediainfo.readthedocs.io/"
 Bugs = "https://github.com/sbraz/pymediainfo/issues"
+
+[tool.pymediainfo.bundled-library]
+version = "26.12"
+
+[tool.pymediainfo.bundled-library.blake2b]
+"Lambda_arm64.zip" = "3d5fb504590864ace2d3b87973a8ff4743ec651a58ecb14e7b07a5d0261b5864d0758cbbbb249230d6d7a2cd66208f24f9f5f9bcc672ecb79329c83b5fee5f15"
+"Lambda_x86_64.zip" = "39b821176b331f7a724aa99d2b7c7c76644b44305fad5bbd1d26b59975c795dd84da3584bcbc0cda9fd8b116a05e0af8a7c7a44ed2ef60e355df99cca929fce7"
+"Mac_x86_64+arm64.tar.bz2" = "35ece7a000ab1279dfe193ee4303ae4fbd2d619f03325caf6eaff3c48784eeb2da5bd1b0c5f86b8382879b9bc9b58ab9ff229ea43dbdc93181127d2e2d9a49c1"
+"Windows_ARM64_WithoutInstaller.zip" = "2ea6b3a3f0908101e82995962f87916f3dab41bcb72f3ff65ca330560741a344a1c590c6d9ea05f1f056ae7e363bc989be0ab8f6ad8e694c39d6a696ec40bde9"
+"Windows_i386_WithoutInstaller.zip" = "f18beb7c380fa5a92dc24762bbc305d1539b830eac517d10d4f89695c5febb686879fd692fcde516ff35c486d3c5e928c4b026772e2a333a70a6278122b3f043"
+"Windows_x64_WithoutInstaller.zip" = "d8e99923563d516b6d803935adc5286878d736a1d3a223b66c3e149ba5106a21326217d800b20717688582c2ed5f8d35d7d507a2d8c62dec8c81d49dd0f6ed19"
 
 [tool.pdm.version]
 source = "scm"
@@ -68,18 +75,20 @@ source = "scm"
 download_library = [
     "wheel>=0.44",
     "requests",
+    "tomlkit",
 ]
 
 [tool.pdm.build]
 source-includes = [
     "docs/",
+    "examples/",
     "scripts/",
     "tests/",
 ]
 
 [tool.pdm.scripts.types]
 help = "Check type hints"
-cmd = "mypy --install-types --non-interactive --config-file=pyproject.toml {args:src tests}"
+cmd = "mypy --install-types --non-interactive --config-file=pyproject.toml {args:examples src tests scripts}"
 
 [tool.pdm.scripts.docs]
 help = "Build and test documentation"
@@ -98,66 +107,40 @@ cmd = "pytest --cov --cov-report=term-missing --cov-config=pyproject.toml {args:
 
 [tool.pdm.scripts.download_library]
 help = "Download mediainfo library"
-cmd = "python scripts/download_library.py {args:-c --auto}"
+cmd = "python scripts/download_library.py {args}"
 
 [tool.pdm.scripts.clean_library]
 help = "Clean mediainfo library"
 cmd = "python scripts/download_library.py -c"
 
+[tool.pdm.scripts.update_bundled_library]
+help = "Update the bundled MediaInfo version (the latest by default) and its hashes"
+cmd = "python scripts/update_bundled_library.py {args}"
+
 [tool.pdm.scripts.tag_wheel]
-help = "Tag the wheels for a specific platform"
-cmd = "python scripts/tag_pure_wheels.py"
+help = "Tag the pure wheel for a platform and architecture"
+cmd = "python scripts/tag_pure_wheel.py"
 
-[tool.pdm.scripts.build_linux_x86_64]
-help = "Build wheel with bundled library for Linux x86_64"
+[tool.pdm.scripts.build_wheel]
+help = "Build the wheel with the bundled library for a platform and architecture"
 composite = [
-    "download_library -c -p linux -a x86_64",
-    "pdm build -v --no-sdist",
-    "tag_wheel manylinux_2_27_x86_64",
-]
-
-[tool.pdm.scripts.build_linux_arm64]
-help = "Build wheel with bundled library for Linux arm64"
-composite = [
-    "download_library -c -p linux -a arm64",
-    "pdm build -v --no-sdist",
-    "tag_wheel manylinux_2_27_aarch64",
-]
-
-[tool.pdm.scripts.build_win32_x86_64]
-help = "Build wheel with bundled library for Windows x64"
-composite = [
-    "download_library -c -p win32 -a x86_64",
-    "pdm build -v --no-sdist",
-    "tag_wheel win_amd64",
-]
-
-[tool.pdm.scripts.build_win32_i386]
-help = "Build wheel with bundled library for Windows x32"
-composite = [
-    "download_library -c -p win32 -a i386",
-    "pdm build -v --no-sdist",
-    "tag_wheel win32",
-]
-
-[tool.pdm.scripts.build_darwin]
-help = "Build wheel with bundled library for MacOS x86_64 and arm64"
-composite = [
-    "download_library -c -p darwin -a arm64",
-    "pdm build -v --no-sdist",
-    "tag_wheel macosx_10_10_universal2",
+    "download_library -c {args}",
+    "pdm build -v --no-sdist --no-clean",
+    "tag_wheel {args}",
 ]
 
 [tool.pdm.scripts.build_all]
-help = "Build all the wheels with bundled library and the sdist and wheel without library"
+help = "Build the sdist and all the wheels with the bundled library"
 composite = [
-    "build_linux_arm64",
-    "build_linux_x86_64",
-    "build_win32_x86_64",
-    "build_win32_i386",
-    "build_darwin",
     "clean_library",
-    "pdm build",
+    "pdm build -v --no-wheel",
+    "build_wheel -p linux -a arm64",
+    "build_wheel -p linux -a x86_64",
+    "build_wheel -p win32 -a arm64",
+    "build_wheel -p win32 -a x86_64",
+    "build_wheel -p win32 -a i386",
+    "build_wheel -p darwin -a arm64",
+    "clean_library",
 ]
 
 [tool.mypy]
@@ -172,3 +155,44 @@ strict = true
 
 [tool.pytest.ini_options]
 addopts = "-vv -r a"
+
+[tool.coverage.run]
+source_pkgs = [
+    "pymediainfo",
+]
+branch = true
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "ALL",
+]
+extend-select = [
+    "D213",
+]
+ignore = [
+    "CPY001",
+    "D105",
+    "D107",
+    "COM812",
+    "PERF203",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/*" = [
+    "D",
+    "S101",
+    "INP001",
+    "PLR2004",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.typos.default.extend-identifiers]
+WriteableBuffer = "WriteableBuffer"

@@ -797,3 +797,139 @@ fn issue_597_cse_sparse_sheet_over_cap_preservation_and_reader_cache() {
         assert!(wb.engine().formula_parse_diagnostics().is_empty());
     }
 }
+
+fn assert_circ(wb: &Workbook, row: u32, col: u32) {
+    match wb.get_value("Probe", row, col) {
+        Some(LiteralValue::Error(error)) => assert_eq!(
+            error.kind,
+            formualizer_common::ExcelErrorKind::Circ,
+            "expected #CIRC! at r{row}c{col}, got {error:?}"
+        ),
+        other => panic!("expected #CIRC! at r{row}c{col}, got {other:?}"),
+    }
+}
+
+/// Array anchor declaration restores the bulk-loaded formula after discarding
+/// its saved output. That restore is part of the load path, so it must not
+/// apply the interactive edit-time self-reference rejection: a saved
+/// self-referencing array formula loads under the default cycle policy and
+/// evaluates to `#CIRC!` (see `tests/cycle_persistence.rs`).
+#[test]
+fn self_referencing_array_anchors_load_and_evaluate_to_circ() {
+    let cases = [
+        // Single-cell legacy CSE.
+        "<row r=\"1\"><c r=\"A1\"><f t=\"array\" ref=\"A1\">A1+1</f><v>7</v></c></row>",
+        // Single-cell dynamic-array anchor (XLDAPR cell metadata).
+        "<row r=\"1\"><c r=\"A1\" cm=\"1\"><f t=\"array\" ref=\"A1\">A1+1</f><v>7</v></c></row>",
+        // Multi-cell fixed CSE whose anchor reads itself.
+        "<row r=\"1\"><c r=\"A1\"><f t=\"array\" ref=\"A1:B1\">A1+1</f><v>7</v></c><c r=\"B1\"><v>7</v></c></row>",
+    ];
+    for backend in backends() {
+        for deferred in [false, true] {
+            for rows in cases {
+                // Default config: Runtime detection, non-iterative policy.
+                let mut wb = load(package(rows, false), backend, deferred);
+                assert_eq!(
+                    wb.get_formula("Probe", 1, 1).map(|f| f.replace(' ', "")),
+                    Some("=A1+1".to_string()),
+                    "self-referencing anchor formula survives load ({rows})"
+                );
+                wb.evaluate_all().unwrap();
+                assert_circ(&wb, 1, 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn interactive_set_formula_still_rejects_self_reference_after_array_load() {
+    let rows = "<row r=\"1\"><c r=\"A1\"><f t=\"array\" ref=\"A1\">A1+1</f><v>7</v></c></row>";
+    for backend in backends() {
+        let mut wb = load(package(rows, false), backend, false);
+        let error = wb
+            .set_formula("Probe", 3, 3, "=C3+1")
+            .expect_err("interactive self-reference stays rejected under the default policy");
+        assert!(
+            format!("{error:?}").contains("Self-reference"),
+            "unexpected error: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn native_cse_selector_cache_orders_offset_without_publishing_cached_values() {
+    for (saved, expected_replans) in [(3, 0), (4, 1), (0, 1)] {
+        let rows = format!(
+            r#"
+            <row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>OFFSET(A1,D1,0)</f><v>99</v></c>
+            <c r="D1"><f t="array" ref="D1">3</f><v>{saved}</v></c></row>
+            <row r="2"><c r="A2"><f>SUM(A1,1)</f></c></row>
+            <row r="3"><c r="A3"><f>A2+1</f></c></row>
+            <row r="4"><c r="A4"><f>1+A3</f></c></row>"#
+        );
+        let mut config = WorkbookConfig::ephemeral();
+        config.eval.enable_virtual_dep_telemetry = true;
+        let mut workbook = load_config(package(&rows, false), 0, config);
+        assert_eq!(workbook.get_value("Probe", 1, 4), None);
+        workbook.evaluate_all().unwrap();
+        assert_eq!(workbook.get_value("Probe", 1, 4), Some(number(3.0)));
+        assert_eq!(workbook.get_value("Probe", 1, 2), Some(number(4.0)));
+        assert_eq!(
+            workbook
+                .engine()
+                .last_virtual_dep_telemetry()
+                .replan_iterations,
+            expected_replans,
+            "saved selector {saved}"
+        );
+    }
+}
+
+#[test]
+fn explicit_dynamic_anchor_preserves_formula_and_tracks_on_off() {
+    let rows = r#"<row r="1"><c r="A1" t="inlineStr"><is><t>On</t></is></c><c r="B1"><f t="array" ref="B1">IF(A1="On",E2:E3,"")</f><v>99</v></c><c r="C1"><f t="array" ref="C1">E2:E3</f><v>99</v></c></row><row r="2"><c r="E2"><v>7</v></c></row><row r="3"><c r="E3"><v>9</v></c></row>"#;
+    for deferred in [false, true] {
+        let mut config = WorkbookConfig::ephemeral();
+        config.eval.defer_graph_building = deferred;
+        let reader = NativeXlsxAdapter::open_bytes(package(rows, false))
+            .unwrap()
+            .with_dynamic_array_anchors(&[("Probe", 1, 2)]);
+        let mut wb = Workbook::from_reader(reader, LoadStrategy::EagerAll, config).unwrap();
+        let original = wb.get_formula("Probe", 1, 2).unwrap();
+        assert_eq!(
+            original.trim_start_matches('='),
+            r#"IF(A1 = "On", E2:E3, "")"#
+        );
+        for on in [true, false, true] {
+            wb.set_value(
+                "Probe",
+                1,
+                1,
+                LiteralValue::Text(if on { "On" } else { "Off" }.into()),
+            )
+            .unwrap();
+            wb.evaluate_all().unwrap();
+            assert_eq!(wb.get_formula("Probe", 1, 2).as_ref(), Some(&original));
+            assert_eq!(wb.get_formula("Probe", 2, 2), None);
+            if on {
+                assert_eq!(wb.get_value("Probe", 1, 2), Some(number(7.0)));
+                assert_eq!(wb.get_value("Probe", 2, 2), Some(number(9.0)));
+            } else {
+                assert_eq!(
+                    wb.get_value("Probe", 1, 2),
+                    Some(LiteralValue::Text(String::new()))
+                );
+                assert!(matches!(
+                    wb.get_value("Probe", 2, 2),
+                    None | Some(LiteralValue::Empty)
+                ));
+            }
+            // The neighboring unlisted one-cell array keeps its fixed extent.
+            assert_eq!(wb.get_value("Probe", 1, 3), Some(number(7.0)));
+            assert!(matches!(
+                wb.get_value("Probe", 2, 3),
+                None | Some(LiteralValue::Empty)
+            ));
+        }
+    }
+}

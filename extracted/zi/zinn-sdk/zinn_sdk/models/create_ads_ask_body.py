@@ -22,7 +22,7 @@ class CreateAdsAskBody:
         connection_id (UUID | Unset): Narrow to one ad account.
         days (int | Unset):  Default: 30.
         locale (str | Unset): The answer's language, e.g. en, ar.
-        focus_day (datetime.date | Unset): za-285: the chart point (day) the question was asked from.
+        focus_day (datetime.date | Unset): The chart point (day) the question was asked from.
     """
 
     question: str

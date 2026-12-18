@@ -306,7 +306,9 @@ def check(
     allow_high_drop_rate: bool = False,
 ) -> dict[str, Any]:
     """Run the local table data check (Layer 1 integrity + Layer 2 hygiene) on a LeRobot folder
-    and return the JSON report without uploading."""
+    and return the JSON report without uploading. ``allow_high_drop_rate=True`` suppresses
+    only the high-removal tripwire for the dataset and individual tasks (each checked from
+    at least five episodes); the report still includes structural failures and removals."""
     from dreamscale.lerobot_dataset import hardware_check as run_check
     from dreamscale.lerobot_dataset import open_dataset
 

@@ -27,7 +27,7 @@ __all__ = (
     "CheckTypeType",
     "EvaluatedEffectType",
     "GetRequestAuthorizationDetailsPaginatorName",
-    "IAMToolboxPreviewServiceName",
+    "IAMToolboxServiceName",
     "PaginatorName",
     "PolicyTypeType",
     "ResourceServiceName",
@@ -58,7 +58,7 @@ PolicyTypeType = Literal[
     "VPC_ENDPOINT_POLICY",
 ]
 StatementEffectType = Literal["ALLOW", "DENY"]
-IAMToolboxPreviewServiceName = Literal["iam-toolbox"]
+IAMToolboxServiceName = Literal["iam-toolbox"]
 ServiceName = Literal[
     "abuse-signal",
     "accessanalyzer",

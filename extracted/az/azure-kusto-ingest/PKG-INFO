@@ -1,24 +1,24 @@
 Metadata-Version: 2.4
 Name: azure-kusto-ingest
-Version: 6.0.7
+Version: 7.0.0
 Summary: Kusto Ingest Client: ingest data into Azure Data Explorer and Microsoft Fabric Eventhouse
 Keywords: azure,kusto,ingest,data,analytics,azure-data-explorer,adx,kql,eventhouse,fabric,real-time-intelligence
 Author: Microsoft Corporation
 Author-email: Microsoft Corporation <kustalk@microsoft.com>
 License-Expression: MIT
 Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: License :: OSI Approved :: MIT License
-Requires-Dist: azure-kusto-data
+Requires-Dist: azure-kusto-data>=7.0.0
 Requires-Dist: azure-storage-blob>=12.26.0,<13
 Requires-Dist: azure-storage-queue>=12.13.0,<13
 Requires-Dist: tenacity>=9.1.2
 Requires-Dist: pandas>=2.3.1 ; extra == 'pandas'
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Project-URL: Repository, https://github.com/Azure/azure-kusto-python
 Provides-Extra: aio
 Provides-Extra: pandas
@@ -47,7 +47,9 @@ Overview
 --------
 
 *Kusto Python Ingest Client* Library provides the capability to ingest data into Kusto clusters using Python.
-It is Python 3.x compatible and supports data types through familiar Python DB API interface.
+Starting with version 7.0.0, it requires Python 3.10 or later.
+See `the Python 3.9 migration notes <https://github.com/Azure/azure-kusto-python#upgrading-from-python-39>`_.
+It supports data types through familiar Python DB API interface.
 
 It's possible to use the library, for instance, from `Jupyter Notebooks <http://jupyter.org/>`_ which are attached to Spark clusters,
 including, but not exclusively, `Azure Databricks <https://azure.microsoft.com/en-us/services/databricks>`_ instances.

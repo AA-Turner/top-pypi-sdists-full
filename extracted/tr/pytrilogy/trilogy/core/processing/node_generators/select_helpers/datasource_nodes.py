@@ -10,16 +10,14 @@ from trilogy.core.graph_models import (
     is_concept_node,
     node_address,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
+from trilogy.core.models.build.concept import (
     BuildConcept,
-    BuildDatasource,
     BuildGrain,
-    BuildUnionDatasource,
-    BuildWhereClause,
     CanonicalBuildConceptList,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
     _datasource_has_matching_rollup_aggregate,
     _is_rollable_aggregate,
@@ -28,11 +26,9 @@ from trilogy.core.processing.aggregate_rollup import (
     holds_every_kept_row,
     source_rollup_concepts,
 )
-from trilogy.core.processing.condition_utility import (
-    condition_implies,
-    condition_proves_non_null,
-    filter_union_children,
-)
+from trilogy.core.processing.condition_implication import condition_implies
+from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
+from trilogy.core.processing.condition_utility import filter_union_children
 from trilogy.core.processing.join_key_groups import is_join_key_group
 from trilogy.core.processing.node_generators.select_helpers.condition_routing import (
     absence_atoms,

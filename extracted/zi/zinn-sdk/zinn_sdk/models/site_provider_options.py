@@ -36,13 +36,12 @@ class SiteProviderOptions:
         Attributes:
             product_line (str): The product line the answer was computed for (echoed from the query). Example: mainstream.
             cdn (SiteCdnChoice):
-            edge (SiteProviderOptionsEdge): Which CDN and DNS choices this product line has at all (owner rule 2026-11-25).
-                `cdn` is `full` (the free Zinn® edge network on by default once the site has its own domain, Premium CDN, or the
-                customer's own CDN), `byo_only` (the customer's own CDN only; files hosting) or `none`. `dns` is `ours_or_own`
-                (our nameservers or the customer's own DNS), `optional` (our nameservers only if asked; cloud and private cloud)
-                or `none`. `vendor_picker` is true only on Footprint-Free, the one line whose customer names the CDN and DNS
-                vendor; elsewhere `cdn.vendors` and `dns.vendors` are empty and `POST /v1/sites` refuses `cdn_vendor` and
-                `dns_vendor`.
+            edge (SiteProviderOptionsEdge): Which CDN and DNS choices this product line has at all. `cdn` is `full` (the
+                free Zinn® edge network on by default once the site has its own domain, Premium CDN, or the customer's own CDN),
+                `byo_only` (the customer's own CDN only; files hosting) or `none`. `dns` is `ours_or_own` (our nameservers or
+                the customer's own DNS), `optional` (our nameservers only if asked; cloud and private cloud) or `none`.
+                `vendor_picker` is true only on Footprint-Free, the one line whose customer names the CDN and DNS vendor;
+                elsewhere `cdn.vendors` and `dns.vendors` are empty and `POST /v1/sites` refuses `cdn_vendor` and `dns_vendor`.
             dns (SiteDnsChoice):
             stacks (list[StackType]): The `stack_type` values that can actually be provisioned on `stack_target` — those
                 with a published blueprint AND runnable where the plan places the site. The vendor one-click catalogue exists
@@ -73,15 +72,15 @@ class SiteProviderOptions:
 
                 ⛔ This list is about **your own** accounts. Which of our platforms your plan places you on — the fleet, or a
                 resold package — is not in it and is not a choice; see `deploy_target` on `SiteCreate`.
-            labels (SiteProviderOptionsLabels | Unset): P6e-057. `vendor -> customer-facing name` for every CDN and DNS
-                network this answer names (`cdn.vendors`, the DNS pool, `dns.paid`, `dns.registrar_scoped`), from the platform's
-                one name map, so the wizard names a network exactly as the CDN tab, the move targets and the connect form do.
-                DNS networks carry their real name.
+            labels (SiteProviderOptionsLabels | Unset): `Vendor -> customer-facing name` for every CDN and DNS network this
+                answer names (`cdn.vendors`, the DNS pool, `dns.paid`, `dns.registrar_scoped`), from the platform's one name
+                map, so the wizard names a network exactly as the CDN tab, the move targets and the connect form do. DNS
+                networks carry their real name.
             default_stack (str | Unset): The stack the create form opens on for this line when the customer has not chosen
                 one: the line's own product (Node on Developer Hosting, Nextcloud on the Nextcloud line), otherwise the first of
                 `stacks` in display order. Always a member of `stacks`, or empty when `stacks` is empty. Example: wordpress.
             wordpress_install (SiteProviderOptionsWordpressInstall | Unset): What the create wizard's "Advanced" install
-                options may offer (P3-060), from the same rule `POST /v1/sites` validates `wp_locale` and `wp_version` against.
+                options may offer, from the same rule `POST /v1/sites` validates `wp_locale` and `wp_version` against.
     """
 
     product_line: str

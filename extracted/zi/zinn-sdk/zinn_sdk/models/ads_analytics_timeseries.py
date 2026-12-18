@@ -39,9 +39,9 @@ class AdsAnalyticsTimeseries:
         points (list[AdsAnalyticsPoint]):
         previous (list[AdsAnalyticsPoint] | None):
         networks (list[AdsAnalyticsTimeseriesNetworksItem]):
-        unreported_networks (list[str] | Unset): za-283: networks in scope whose figures are NOT in this read because
-            the network does not report the level it reads (a country board or filter reads country figures; X reports no
-            country). Shown as a note, never as zero. Absent on a read cached before za-283's device car.
+        unreported_networks (list[str] | Unset): Networks in scope whose figures are NOT in this read because the
+            network does not report the level it reads (a country board or filter reads country figures; X reports no
+            country). Shown as a note, never as zero. Absent on a read cached before device figures were added.
     """
 
     first_day: datetime.date

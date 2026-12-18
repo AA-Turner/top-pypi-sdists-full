@@ -22,7 +22,6 @@ use crate::project::constants::{
     DEFAULT_TABLE_NAME,
 };
 use crate::row_batches::models::Flatten;
-use sqlload_auth::auth::models::AuthConfig;
 
 /// A loader project: `sqlload.toml` with `[connections]`, `[targets]` and `[sources]`.
 #[derive(Debug, Clone, Deserialize)]
@@ -80,6 +79,9 @@ pub struct ProjectConfig {
     /// The run's memory budget, worked out by the command line before the targets connect; none otherwise.
     #[serde(skip)]
     pub memory: crate::memory_budget::models::RunMemory,
+    /// The server each multi-server Postgres connection settled on in this run, so a load never spreads over several.
+    #[serde(skip)]
+    pub postgres_servers: std::sync::Arc<crate::postgres_source::models::ServerPins>,
 }
 
 /// The lines of a project file's sources, tables and their `unique_key` (see [`crate::project::main::config_lines::config_lines`]).
@@ -156,27 +158,81 @@ pub enum ConnectionConfig {
     Snowflake {
         account: String,
         user: String,
-        auth: AuthConfig,
+        /// How to sign in, as the Snowflake connector names it: `snowflake` (a password, the default), `username_password_mfa`, `snowflake_jwt` (a key pair, which a private key alone implies), `programmatic_access_token`, `oauth`, `oauth_client_credentials` or `oauth_authorization_code`.
+        #[serde(default)]
+        authenticator: Option<String>,
+        /// The user's password, with `authenticator` unset, `snowflake` or `username_password_mfa`. It signs in to read a Snowflake source, not to load a target.
+        #[serde(default)]
+        password: Option<sqlload_auth::auth::models::Secret>,
+        /// A Duo MFA passcode sent with the password.
+        #[serde(default)]
+        passcode: Option<sqlload_auth::auth::models::Secret>,
+        /// The Duo passcode is the end of `password`.
+        #[serde(default)]
+        passcode_in_password: bool,
+        /// With `authenticator = "username_password_mfa"`, cache the MFA token Snowflake returns so later runs skip the push; on unless set to false, as in SQLBuild.
+        #[serde(default)]
+        client_request_mfa_token: Option<bool>,
+        /// The programmatic access token, with `authenticator = "programmatic_access_token"`.
+        #[serde(default)]
+        token: Option<sqlload_auth::auth::models::Secret>,
+        /// The key pair's private key, a PEM file; `~/` is the home folder.
+        #[serde(default)]
+        private_key_file: Option<PathBuf>,
+        /// The passphrase of an encrypted `private_key_file` (PKCS#8).
+        #[serde(default)]
+        private_key_file_pwd: Option<sqlload_auth::auth::models::Secret>,
+        /// The key pair's private key itself, as base64-encoded DER, in place of `private_key_file`.
+        #[serde(default)]
+        private_key: Option<sqlload_auth::auth::models::Secret>,
+        /// The passphrase of an encrypted `private_key` (PKCS#8).
+        #[serde(default)]
+        private_key_passphrase: Option<sqlload_auth::auth::models::Secret>,
+        /// A custom OAuth security integration's client, with `authenticator = "oauth_authorization_code"`; Snowflake's built-in `LOCAL_APPLICATION` when unset.
+        #[serde(default)]
+        oauth_client_id: Option<String>,
+        #[serde(default)]
+        oauth_client_secret: Option<sqlload_auth::auth::models::Secret>,
+        /// The redirect URI a custom integration registered, on 127.0.0.1; a free local port when unset.
+        #[serde(default)]
+        oauth_redirect_uri: Option<String>,
+        /// The token endpoint of `oauth_client_credentials`, such as an identity provider's; Snowflake's own when unset.
+        #[serde(default)]
+        oauth_token_request_url: Option<String>,
+        /// The scope `oauth_client_credentials` asks for; `session:role:ROLE` when unset and the connection names a role.
+        #[serde(default)]
+        oauth_scope: Option<String>,
         #[serde(default)]
         role: Option<String>,
         #[serde(default)]
         warehouse: Option<String>,
-        database: String,
+        /// The database tables load into and sources read from; a target's `database` overrides it, and one of the two must name it.
+        #[serde(default)]
+        database: Option<String>,
         /// Overrides the account URL, for tests.
         #[serde(default)]
         base_url: Option<String>,
         /// How loads get into Snowflake; required (`None` only so that its absence is reported with a fix).
         #[serde(default)]
         load_method: Option<Box<LoadMethod>>,
+        /// Session parameters every session starts with, such as `QUERY_TAG`, as the Snowflake connector's `session_parameters`; through Snowflake's SQL API only those it allows, and none that change how results come back.
+        #[serde(default)]
+        session_parameters: std::collections::BTreeMap<String, serde_json::Value>,
+        /// Seconds each login request may take; 120 when unset.
+        #[serde(default)]
+        login_timeout: Option<u64>,
+        /// Seconds each other request to Snowflake may take; 300 when unset.
+        #[serde(default)]
+        network_timeout: Option<u64>,
     },
     /// A Databricks SQL warehouse with Unity Catalog, reached with OAuth machine-to-machine credentials.
     Databricks {
-        /// The workspace URL, such as `https://dbc-1234.cloud.databricks.com`.
-        host: String,
+        /// The workspace's host name, such as `dbc-1234.cloud.databricks.com`, as its connection details show it.
+        server_hostname: String,
         client_id: String,
         client_secret: sqlload_auth::auth::models::Secret,
-        /// The SQL warehouse statements run on.
-        warehouse_id: String,
+        /// The HTTP path of the SQL warehouse statements run on, such as `/sql/1.0/warehouses/abc123`.
+        http_path: String,
         /// The Unity Catalog catalog tables load into.
         catalog: String,
         /// The managed volume load files are staged in, `catalog.schema.volume`; it must exist, and is needed only when a target loads into the connection.
@@ -194,6 +250,9 @@ pub enum ConnectionConfig {
         /// A service-account key file's JSON text, such as `${ENV:BIGQUERY_KEY}`; without it, Google's application default credentials: the file `GOOGLE_APPLICATION_CREDENTIALS` names, gcloud's login, else the machine's service account.
         #[serde(default)]
         service_account_key: Option<sqlload_auth::auth::models::Secret>,
+        /// A service-account key file to sign in with, read when the connection opens; in place of `service_account_key`.
+        #[serde(default)]
+        credentials_path: Option<PathBuf>,
         /// A service account to act as, with tokens from IAM Credentials, whichever identity signs in.
         #[serde(default)]
         impersonate_service_account: Option<String>,
@@ -211,25 +270,53 @@ pub enum ConnectionConfig {
         /// 8123, or 8443 with `secure = true`, when omitted.
         #[serde(default)]
         port: Option<u16>,
-        #[serde(default = "defaults::clickhouse_user")]
+        /// `username` also names it, as ClickHouse's clients take either.
+        #[serde(default = "defaults::clickhouse_user", alias = "username")]
         user: String,
         #[serde(default)]
         password: Option<sqlload_auth::auth::models::Secret>,
         /// HTTPS instead of HTTP.
         #[serde(default)]
         secure: bool,
+        /// The database unqualified names resolve in, sent with every request; the user's default database when unset.
+        #[serde(default)]
+        database: Option<String>,
+        /// ClickHouse settings every request runs with, by name; none may differ from a setting SQLLoad sends itself.
+        #[serde(default)]
+        settings: std::collections::BTreeMap<String, serde_json::Value>,
+        /// Seconds opening a connection may take; 15 when unset.
+        #[serde(default)]
+        #[schemars(range(min = 1))]
+        connect_timeout: Option<u64>,
+        /// Seconds a request may take to send its statement and read its answer; when unset, 6 hours, as a statement can copy whole partitions.
+        #[serde(default)]
+        #[schemars(range(min = 1))]
+        send_receive_timeout: Option<u64>,
+        /// Whether HTTPS checks the server's certificate and name; `false` accepts any certificate, such as a self-signed one.
+        #[serde(default = "defaults::yes")]
+        verify: bool,
+        /// A URL, `clickhouse://user:password@host:port/database?secure=true`, giving every key above the connection doesn't set.
+        #[serde(default)]
+        dsn: Option<sqlload_auth::auth::models::Secret>,
     },
     Postgres {
+        /// The server's name or address, or a Unix socket folder (starting with `/`), or several, comma-separated, tried in turn as libpq tries them; when unset, the connection's service gives it, else `PGHOST`, else the local server's socket folder (`localhost` on Windows), except through `ssh` or with `hostaddr`.
+        #[schemars(with = "Option<String>")]
         host: String,
+        /// 5432 when unset; one port for every host, or one per host, comma-separated.
         #[serde(default = "defaults::postgres_port")]
-        port: u16,
+        port: crate::postgres_source::models::PostgresPort,
+        /// The user to sign in as; when unset, the connection's service gives it, else `PGUSER`, else the account SQLLoad runs as.
+        #[schemars(with = "Option<String>")]
         user: String,
         #[serde(default)]
         password: Option<sqlload_auth::auth::models::Secret>,
-        database: String,
+        /// The database to connect to; libpq's default, the user's name, when unset.
+        #[serde(default)]
+        dbname: Option<String>,
         /// Whether to use TLS and what to check, as libpq's `sslmode`; `prefer` by default.
         #[serde(default)]
-        sslmode: crate::postgres_source::models::SslMode,
+        sslmode: sqlload_auth::postgres_tls::models::SslMode,
         /// CA certificates (PEM) to trust instead of the built-in public roots.
         #[serde(default)]
         sslrootcert: Option<PathBuf>,
@@ -242,6 +329,48 @@ pub enum ConnectionConfig {
         /// A bastion to reach `host` through, over SSH.
         #[serde(default)]
         ssh: Option<crate::ssh_tunnel::models::SshTunnel>,
+        /// A section of libpq's service file whose keys fill in the ones this connection doesn't set.
+        #[serde(default)]
+        service: Option<String>,
+        /// libpq's password file, read for a password when none is set; `PGPASSFILE`, else `~/.pgpass`, when unset.
+        #[serde(default)]
+        passfile: Option<PathBuf>,
+        /// Seconds to wait for the connection to open, through a bastion too; 30 when unset, which through a bastion starts once its SSH session, with limits of its own, is open; 0 or less waits for ever, and 1 counts as 2, as in libpq.
+        #[serde(default)]
+        connect_timeout: Option<i64>,
+        /// The name the server shows for SQLLoad's sessions; `sqlload` when unset.
+        #[serde(default)]
+        application_name: Option<String>,
+        /// Command-line options for the server, such as `-c statement_timeout=0`; SQLLoad's own settings (`TimeZone=UTC` and `standard_conforming_strings=on`) come after them and win.
+        #[serde(default)]
+        options: Option<String>,
+        /// A role to act as once signed in, as `SET ROLE` would: sent to the server with the session's options, so every session, replication too, runs as it; the user must be a member of it.
+        #[serde(default)]
+        role: Option<String>,
+        /// 1 (the default) sends TCP keepalives; 0 doesn't.
+        #[serde(default)]
+        keepalives: Option<u8>,
+        /// Idle seconds before a keepalive is sent; the system's default when unset or 0.
+        #[serde(default)]
+        keepalives_idle: Option<u64>,
+        /// Seconds between unanswered keepalives; the system's default when unset or 0.
+        #[serde(default)]
+        keepalives_interval: Option<u64>,
+        /// Unanswered keepalives after which the connection counts as dropped; the system's default when unset or 0.
+        #[serde(default)]
+        keepalives_count: Option<u32>,
+        /// Milliseconds sent data may stay unacknowledged before the connection is dropped (Linux).
+        #[serde(default)]
+        tcp_user_timeout: Option<u64>,
+        /// The numeric IP address to reach each host at instead of looking its name up, comma-separated like `host`; `host` still names the server for TLS checks and the password file.
+        #[serde(default)]
+        hostaddr: Option<String>,
+        /// Which kind of server a load must reach among the listed ones, as libpq's `target_session_attrs`; `any` by default.
+        #[serde(default)]
+        target_session_attrs: crate::postgres_source::models::TargetSessionAttrs,
+        /// `random` tries the listed servers in a random order drawn for each load, as libpq's `load_balance_hosts`; `disable` (the default) in their order.
+        #[serde(default)]
+        load_balance_hosts: crate::postgres_source::models::LoadBalanceHosts,
     },
     /// An S3 bucket; credentials come from `AWS_*` environment variables, the shared credentials file (under `profile`, else `AWS_PROFILE`), web identity, or the instance/container role.
     S3 {

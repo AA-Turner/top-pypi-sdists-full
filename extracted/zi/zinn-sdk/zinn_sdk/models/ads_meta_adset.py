@@ -11,7 +11,7 @@ T = TypeVar("T", bound="AdsMetaAdset")
 
 @_attrs_define
 class AdsMetaAdset:
-    """One Meta ad set (METABUILD). Money is micros of `currency` (§2.8).
+    """One Meta ad set (METABUILD). Money is micros of `currency`.
 
     Attributes:
         id (str):

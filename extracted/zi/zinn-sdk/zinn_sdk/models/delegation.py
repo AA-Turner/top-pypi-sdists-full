@@ -79,26 +79,25 @@ class Delegation:
             mail_mismatch (DelegationMailMismatchType1 | None | Unset): Present when the mail our copy of this domain's DNS
                 would serve differs from the mail the domain publishes today — so changing nameservers to `expected` would
                 change where its mail goes. A client must NOT tell the customer to change nameservers while this is set, with
-                ONE exception (P2b-021): `kind: sending` with `has_mx: false` is a sending record (SPF) difference on a domain
-                with no mail server on either side; no mail moves, `dns_advice` may then be `nameservers`, and a client shows
-                the SPF difference as a note beside the instruction instead of a mail-delivery warning. `null` when they agree,
-                when the domain is already delegated to us, or when the published mail has not been measured yet.
-                `zone_mx`/`zone_spf` include a record the customer created, changed or deleted through
-                `/v1/domains/{domainId}/dns/records` (or the `dns_record_*` MCP tools) as soon as that write returns, not after
-                the next reconcile.
+                ONE exception: `kind: sending` with `has_mx: false` is a sending record (SPF) difference on a domain with no
+                mail server on either side; no mail moves, `dns_advice` may then be `nameservers`, and a client shows the SPF
+                difference as a note beside the instruction instead of a mail-delivery warning. `null` when they agree, when the
+                domain is already delegated to us, or when the published mail has not been measured yet. `zone_mx`/`zone_spf`
+                include a record the customer created, changed or deleted through `/v1/domains/{domainId}/dns/records` (or the
+                `dns_record_*` MCP tools) as soon as that write returns, not after the next reconcile.
             dns_advice (DelegationDnsAdvice | Unset): Whether the customer may be told to change this domain's nameservers
                 to `expected` at all (Q464). `keep_dns`: a partner moved the site here and the domain's DNS stays where it is
                 for good, so a client must never ask for, or offer, a nameserver change. `records`: our copy of the zone is not
                 ready to take the domain over (it would move the domain's mail, or it holds no record that would serve the
                 domain), so a client must not ask for a nameserver change yet. `nameservers`: the instruction may be given.
                 Decided by the engine on every read, from local state only.
-            expected_ready (bool | None | Unset): `false` when the nameserver pair we hold for this domain serves no zone
+            expected_ready (bool | None | Unset): `False` when the nameserver pair we hold for this domain serves no zone
                 for it: the DNS provider dropped a zone that was never activated. `expected` is then empty and `dns_advice` is
                 `records`, so a dead pair is never shown. Offer `POST /v1/domains/{domainId}/delegation/fresh-nameservers`
                 instead. `null` when the domain is delegated to us, has no pair, or has not been measured.
-            zone_removed_at (datetime.datetime | None | Unset): Owner order 1107#22. When our DNS zone for this domain was
-                REMOVED because the domain was never delegated to it within the grace period (30 days; the daily `zinn-dns-zone-
-                gc` sweep re-checks the public nameservers right before each delete). `expected_ready` is then `false` and
+            zone_removed_at (datetime.datetime | None | Unset): 1107#22. When our DNS zone for this domain was REMOVED
+                because the domain was never delegated to it within the grace period (30 days; the daily `zinn-dns-zone-gc`
+                sweep re-checks the public nameservers right before each delete). `expected_ready` is then `false` and
                 `expected` empty. Our copy of the zone's records is kept: offer "Regenerate DNS zone", which is `POST
                 /v1/domains/{domainId}/delegation/fresh-nameservers` (it re-creates the zone with those records and answers the
                 new pair). `null` when the zone is live.

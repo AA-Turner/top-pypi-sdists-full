@@ -20,7 +20,7 @@ class PbsLibraryItemInput:
         kind (PbsLibraryItemInputKind | Unset):
         title (str | Unset):
         tags (list[str] | Unset):
-        content (Any | Unset): The design (block markup + styles)
+        content (Any | Unset): The design (block markup + styles), at most 2 MB as JSON.
         images (list[str] | Unset):
         team_id (None | Unset | UUID):
     """

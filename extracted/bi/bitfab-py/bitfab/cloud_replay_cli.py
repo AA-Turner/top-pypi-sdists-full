@@ -10,7 +10,7 @@ from pathlib import Path
 
 from bitfab import cloud_execute
 
-HINT = "Add --cloud to run the same replay on GitHub Actions; bitfab-replay --cloud --help explains it."
+HINT = "Add --cloud to run the same replay on GitHub Actions; bitfab-run-scenarios --cloud --help explains it."
 
 HELPER = Path(__file__).with_name("cloudReplay.mjs")
 

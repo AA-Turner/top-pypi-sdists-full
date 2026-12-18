@@ -14,7 +14,7 @@ T = TypeVar("T", bound="AdsMarketLanguageOfferType0")
 
 @_attrs_define
 class AdsMarketLanguageOfferType0:
-    """The Tranzly offer for a language the site has no version in (za-108).
+    """The Tranzly offer for a language the site has no version in.
 
     Attributes:
         language (str | Unset):

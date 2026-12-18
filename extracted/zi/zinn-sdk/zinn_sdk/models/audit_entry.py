@@ -25,7 +25,7 @@ class AuditEntry:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         actor (str): Who acted — `user:<id>`, `apikey:<id>` or `mcp:<id>`. An organisation's own reader sees every other
             writer (the platform's agent, a staff tool, an automatic job) as `agent:platform` or `system`, never a staff or
-            tool name; staff read it whole (changed 2026-12-02, P2-102). Example: user:0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            tool name; staff read it whole (changed 2026-12-02). Example: user:0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str): Machine-readable action code. Example: apikey.created.
         target (str): What was acted on (e.g. a key prefix); may be empty. A customer reads it empty on an action whose
             target names an internal secret path (`ads.grant_retire`); staff read it whole. Example: EXAMPLEPREFIX00.
@@ -33,12 +33,12 @@ class AuditEntry:
             receives only the keys published for that row's `action`: an action with no published keys answers `{}`, and
             staff-entered free text (a reason, a note) is never included. `action`, `target`, `actor` and `ts` are always
             returned. (Changed 2026-10-11: this object used to be returned unfiltered, which exposed internal staff notes,
-            see the API changelog)
+            see the API changelog.)
         ts (datetime.datetime): When the action was recorded.
         org_id (None | Unset | UUID): The organization the action was taken in; null if that org was since deleted.
         target_name (None | str | Unset): The target's human name when it is a site (its hostname) or a domain (its
             name) that belongs to this row's own organisation; null otherwise. A reader sees "Site example.com" instead of a
-            short id (P2-044, 2026-11-28). Example: example.com.
+            short id (2026-11-28). Example: example.com.
     """
 
     id: UUID

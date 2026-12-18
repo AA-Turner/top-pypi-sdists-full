@@ -24,7 +24,7 @@ class OrgLogForwardingSaved:
         url (None | str):
         enabled (bool):
         status (OrgLogForwardingStatus):
-        include_site_logs (bool | Unset): Also forward every active site's web access and error log lines (DAY-1096).
+        include_site_logs (bool | Unset): Also forward every active site's web access and error log lines.
         transport (None | OrgLogForwardingTransportType1 | OrgLogForwardingTransportType2Type1 |
             OrgLogForwardingTransportType3Type1 | Unset): `https` (signed JSON POSTs) or `syslog` (RFC 5424 over TLS, RFC
             5425 framing).
@@ -35,7 +35,7 @@ class OrgLogForwardingSaved:
         consecutive_failures (int | Unset):
         events_delivered (int | Unset):
         created_at (datetime.datetime | None | Unset):
-        signing_secret (str | Unset): Shown once
+        signing_secret (str | Unset): Shown once, when created or rotated.
     """
 
     configured: bool

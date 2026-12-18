@@ -14,7 +14,7 @@ T = TypeVar("T", bound="WordPressFleetSiteSiteModeType0")
 
 @_attrs_define
 class WordPressFleetSiteSiteModeType0:
-    """P3-136: the site is showing its coming-soon or maintenance page. `null` when live.
+    """The site is showing its coming-soon or maintenance page. `null` when live.
 
     Attributes:
         mode (WordPressFleetSiteSiteModeType0Mode):

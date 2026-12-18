@@ -81,15 +81,15 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsNetworkCampaignsResponse200]:
-    """Any campaign-feed network account's campaigns and spend over the last 30 days (za-54).
+    """Any campaign-feed network account's campaigns and spend over the last 30 days.
 
      Gated on `ads.view`. The same stored reading as `getAdsMetaCampaigns`, for every network whose
     registry row is a campaign feed (`campaign_feed` in `listAdsNetworks`). `reading` is `null` until
-    the first read finishes; a failed read carries `failure` (the §2.57 class). A connection on a
-    network that is not a campaign feed is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13). A
-    network whose report is built asynchronously (Amazon Ads, za-45) stores nothing while the report is
-    being built, so `reading` stays at the previous reading (or `null`); a report Amazon fails is
-    `reportFailed`, and one still not ready after 6 hours is `reportNotReady`.
+    the first read finishes; a failed read carries `failure` (the class). A connection on a network that
+    is not a campaign feed is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13). A network
+    whose report is built asynchronously (Amazon Ads) stores nothing while the report is being built, so
+    `reading` stays at the previous reading (or `null`); a report Amazon fails is `reportFailed`, and
+    one still not ready after 6 hours is `reportNotReady`.
 
     Args:
         connection_id (UUID):
@@ -118,15 +118,15 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsNetworkCampaignsResponse200 | None:
-    """Any campaign-feed network account's campaigns and spend over the last 30 days (za-54).
+    """Any campaign-feed network account's campaigns and spend over the last 30 days.
 
      Gated on `ads.view`. The same stored reading as `getAdsMetaCampaigns`, for every network whose
     registry row is a campaign feed (`campaign_feed` in `listAdsNetworks`). `reading` is `null` until
-    the first read finishes; a failed read carries `failure` (the §2.57 class). A connection on a
-    network that is not a campaign feed is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13). A
-    network whose report is built asynchronously (Amazon Ads, za-45) stores nothing while the report is
-    being built, so `reading` stays at the previous reading (or `null`); a report Amazon fails is
-    `reportFailed`, and one still not ready after 6 hours is `reportNotReady`.
+    the first read finishes; a failed read carries `failure` (the class). A connection on a network that
+    is not a campaign feed is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13). A network
+    whose report is built asynchronously (Amazon Ads) stores nothing while the report is being built, so
+    `reading` stays at the previous reading (or `null`); a report Amazon fails is `reportFailed`, and
+    one still not ready after 6 hours is `reportNotReady`.
 
     Args:
         connection_id (UUID):
@@ -150,15 +150,15 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetAdsNetworkCampaignsResponse200]:
-    """Any campaign-feed network account's campaigns and spend over the last 30 days (za-54).
+    """Any campaign-feed network account's campaigns and spend over the last 30 days.
 
      Gated on `ads.view`. The same stored reading as `getAdsMetaCampaigns`, for every network whose
     registry row is a campaign feed (`campaign_feed` in `listAdsNetworks`). `reading` is `null` until
-    the first read finishes; a failed read carries `failure` (the §2.57 class). A connection on a
-    network that is not a campaign feed is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13). A
-    network whose report is built asynchronously (Amazon Ads, za-45) stores nothing while the report is
-    being built, so `reading` stays at the previous reading (or `null`); a report Amazon fails is
-    `reportFailed`, and one still not ready after 6 hours is `reportNotReady`.
+    the first read finishes; a failed read carries `failure` (the class). A connection on a network that
+    is not a campaign feed is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13). A network
+    whose report is built asynchronously (Amazon Ads) stores nothing while the report is being built, so
+    `reading` stays at the previous reading (or `null`); a report Amazon fails is `reportFailed`, and
+    one still not ready after 6 hours is `reportNotReady`.
 
     Args:
         connection_id (UUID):
@@ -185,15 +185,15 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetAdsNetworkCampaignsResponse200 | None:
-    """Any campaign-feed network account's campaigns and spend over the last 30 days (za-54).
+    """Any campaign-feed network account's campaigns and spend over the last 30 days.
 
      Gated on `ads.view`. The same stored reading as `getAdsMetaCampaigns`, for every network whose
     registry row is a campaign feed (`campaign_feed` in `listAdsNetworks`). `reading` is `null` until
-    the first read finishes; a failed read carries `failure` (the §2.57 class). A connection on a
-    network that is not a campaign feed is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13). A
-    network whose report is built asynchronously (Amazon Ads, za-45) stores nothing while the report is
-    being built, so `reading` stays at the previous reading (or `null`); a report Amazon fails is
-    `reportFailed`, and one still not ready after 6 hours is `reportNotReady`.
+    the first read finishes; a failed read carries `failure` (the class). A connection on a network that
+    is not a campaign feed is a `422` `refusal.adsconnect.campaignsNotOnNetwork` (FIX13). A network
+    whose report is built asynchronously (Amazon Ads) stores nothing while the report is being built, so
+    `reading` stays at the previous reading (or `null`); a report Amazon fails is `reportFailed`, and
+    one still not ready after 6 hours is `reportNotReady`.
 
     Args:
         connection_id (UUID):

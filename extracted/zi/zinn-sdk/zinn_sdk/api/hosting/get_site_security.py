@@ -82,8 +82,8 @@ def sync_detailed(
 
     **This reads a stored projection and never calls the scanner.** The card mounts with the Tools tab
     for every site and polls while a scan is in flight, so a vendor round-trip here would be an un-
-    cached external call in a hot path. A scan is a durable Temporal workflow (§2.9) that writes the row
-    this returns.
+    cached external call in a hot path. A scan is a durable Temporal workflow that writes the row this
+    returns.
 
     `status: clean` with `last_scan_at: null` means **not scanned yet** — one nullable timestamp rather
     than a fourth status. "We could not look" is deliberately distinguishable from "we looked and it is
@@ -98,7 +98,7 @@ def sync_detailed(
     their site might be infected when nothing of the sort is known.
 
     `detections[].path` is always **relative to the document root** — an absolute path would disclose
-    the host account handle and the fleet's filesystem layout (§2.4).
+    the host account handle and the fleet's filesystem layout.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -136,8 +136,8 @@ def sync(
 
     **This reads a stored projection and never calls the scanner.** The card mounts with the Tools tab
     for every site and polls while a scan is in flight, so a vendor round-trip here would be an un-
-    cached external call in a hot path. A scan is a durable Temporal workflow (§2.9) that writes the row
-    this returns.
+    cached external call in a hot path. A scan is a durable Temporal workflow that writes the row this
+    returns.
 
     `status: clean` with `last_scan_at: null` means **not scanned yet** — one nullable timestamp rather
     than a fourth status. "We could not look" is deliberately distinguishable from "we looked and it is
@@ -152,7 +152,7 @@ def sync(
     their site might be infected when nothing of the sort is known.
 
     `detections[].path` is always **relative to the document root** — an absolute path would disclose
-    the host account handle and the fleet's filesystem layout (§2.4).
+    the host account handle and the fleet's filesystem layout.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -185,8 +185,8 @@ async def asyncio_detailed(
 
     **This reads a stored projection and never calls the scanner.** The card mounts with the Tools tab
     for every site and polls while a scan is in flight, so a vendor round-trip here would be an un-
-    cached external call in a hot path. A scan is a durable Temporal workflow (§2.9) that writes the row
-    this returns.
+    cached external call in a hot path. A scan is a durable Temporal workflow that writes the row this
+    returns.
 
     `status: clean` with `last_scan_at: null` means **not scanned yet** — one nullable timestamp rather
     than a fourth status. "We could not look" is deliberately distinguishable from "we looked and it is
@@ -201,7 +201,7 @@ async def asyncio_detailed(
     their site might be infected when nothing of the sort is known.
 
     `detections[].path` is always **relative to the document root** — an absolute path would disclose
-    the host account handle and the fleet's filesystem layout (§2.4).
+    the host account handle and the fleet's filesystem layout.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -237,8 +237,8 @@ async def asyncio(
 
     **This reads a stored projection and never calls the scanner.** The card mounts with the Tools tab
     for every site and polls while a scan is in flight, so a vendor round-trip here would be an un-
-    cached external call in a hot path. A scan is a durable Temporal workflow (§2.9) that writes the row
-    this returns.
+    cached external call in a hot path. A scan is a durable Temporal workflow that writes the row this
+    returns.
 
     `status: clean` with `last_scan_at: null` means **not scanned yet** — one nullable timestamp rather
     than a fourth status. "We could not look" is deliberately distinguishable from "we looked and it is
@@ -253,7 +253,7 @@ async def asyncio(
     their site might be infected when nothing of the sort is known.
 
     `detections[].path` is always **relative to the document root** — an absolute path would disclose
-    the host account handle and the fleet's filesystem layout (§2.4).
+    the host account handle and the fleet's filesystem layout.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

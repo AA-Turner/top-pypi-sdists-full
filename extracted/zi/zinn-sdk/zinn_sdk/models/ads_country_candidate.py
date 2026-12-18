@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AdsCountryCandidate")
 
 @_attrs_define
 class AdsCountryCandidate:
-    """A country that converted in 30 days inside campaigns that are not its own (za-75).
+    """A country that converted in 30 days inside campaigns that are not its own.
 
     Attributes:
         country (str): ISO 3166-1 alpha-2 code.

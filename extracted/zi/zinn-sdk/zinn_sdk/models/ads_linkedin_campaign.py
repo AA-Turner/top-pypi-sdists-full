@@ -11,7 +11,7 @@ T = TypeVar("T", bound="AdsLinkedinCampaign")
 
 @_attrs_define
 class AdsLinkedinCampaign:
-    """One LinkedIn campaign (LIFULL). Money is micros of `currency` (§2.8).
+    """One LinkedIn campaign (LIFULL). Money is micros of `currency`.
 
     Attributes:
         id (str):

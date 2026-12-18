@@ -1,5 +1,6 @@
 //! Keep explicit Rustup runs from resolving subprocesses to an ambient toolchain.
 
+use crate::core::CommandEnvExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -20,12 +21,19 @@ pub(crate) fn prepare_path(command: &mut Command, args: &[String]) -> Result<(),
         // does not turn --install into a request to update an installed channel.
         let mut installer = scoped_manager(command);
         installer.args(["run", "--install", channel, "rustc", "--version"]);
-        let output = run_installer_command_output(
-            &mut installer,
-            &description,
-            "manager-install",
-            InstallerWatchdogConfig::from_env(crate::toolchain::TOOLCHAIN_COMMAND_TIMEOUT_ENV_VAR),
-        )?;
+        // soldr#4836: under the lock of the home this install writes to.
+        let home = crate::toolchain_funnel::command_home(&installer);
+        let output =
+            crate::toolchain_funnel::with_command_home_lock(home, &description, |_guard| {
+                run_installer_command_output(
+                    &mut installer,
+                    &description,
+                    "manager-install",
+                    InstallerWatchdogConfig::from_env(
+                        crate::toolchain::TOOLCHAIN_COMMAND_TIMEOUT_ENV_VAR,
+                    ),
+                )
+            })?;
         if !output.status.success() {
             return Err(SoldrError::Other(format!(
                 "{description} failed ({}): {}",
@@ -80,13 +88,7 @@ fn selected_bin(command: &Command, channel: &str) -> Option<PathBuf> {
 
 fn scoped_manager(command: &Command) -> Command {
     let mut manager = Command::new(command.get_program());
-    for (name, value) in command.get_envs() {
-        if let Some(value) = value {
-            manager.env(name, value);
-        } else {
-            manager.env_remove(name);
-        }
-    }
+    crate::core::env::copy_command_env(command, &mut manager);
     suppress_windows_console_window(&mut manager);
     manager
 }
@@ -102,7 +104,7 @@ fn prepend_bin(command: &mut Command, bin: &Path) -> Result<(), SoldrError> {
         .or_else(crate::core::resolve_cargo_home);
     // Rustup adds Cargo's bin to PATH when it is absent. Add it behind the
     // toolchain ourselves so even an isolated CARGO_HOME cannot shadow it.
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = crate::core::EnvKey::Path.get_os().unwrap_or_default();
     let cargo_bin = cargo_home
         .and_then(|home| std::path::absolute(home).ok())
         .map(|home| home.join("bin"))
@@ -113,6 +115,6 @@ fn prepend_bin(command: &mut Command, bin: &Path) -> Result<(), SoldrError> {
         .chain(old_paths);
     let path = std::env::join_paths(paths)
         .map_err(|error| SoldrError::Other(format!("could not set rustup run PATH: {error}")))?;
-    command.env("PATH", path);
+    command.env_key(crate::core::EnvKey::Path, path);
     Ok(())
 }

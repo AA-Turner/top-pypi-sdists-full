@@ -21,7 +21,7 @@ class PaymentConfig:
         Attributes:
             providers (list[PaymentConfigProvider]):
             stripe_publishable_key (str): Empty when Stripe is not configured. Served here rather than baked into the SPA
-                bundle so the merchant account can be rotated from admin (§2.35). Example: pk_test_51H….
+                bundle so the merchant account can be rotated from admin. Example: pk_test_51H….
             card_capture_available (bool): Whether the dashboard can show a card form. Computed here so "can this customer
                 add a payment method?" has one answer rather than one per client.
             paypal_client_id (str): PayPal's client id, which goes in the JS SDK's script URL — the browser cannot render

@@ -35,11 +35,11 @@ class AdsBuild:
         monthly_budget_minor (int):
         currency (str):
         markets (list[AdsBuildMarket]):
-        languages (list[AdsSiteLanguage]): za-106: the site languages the customer confirmed or overrode; empty = the
-            plan uses what the scan detected (`site.languages`).
+        languages (list[AdsSiteLanguage]): The site languages the customer confirmed or overrode; empty = the plan uses
+            what the scan detected (`site.languages`).
         offer (str):
-        offers_free (bool): za-251 (NEGPLAN): the customer's "This product has a free plan / free listing" tick (default
-            false: "free" searches are blocked from the start).
+        offers_free (bool): The customer's "This product has a free plan / free listing" tick (default false: "free"
+            searches are blocked from the start).
         status (AdsBuildStatus):
         error (AdsBuildError): Empty, or `code` (and for an AI failure `message`, `failure`, `can_buy`).
         created_at (datetime.datetime):
@@ -49,23 +49,23 @@ class AdsBuild:
         launched_at (datetime.datetime | None):
         market_languages (list[AdsMarketLanguage] | Unset): Full reads only. Per market, before any research is paid
             for: can it run (a language the site has and Google serves), where its ads land, and why not —
-            `languageNotOnSite` (with the Tranzly offer, za-108) or `languageNotTargetable` (with `reach_via`, za-113).
-        site (AdsBuildSite | Unset): What the scan read (pages, sentence count, brand, language) and, za-106, every
-            language the site declares (`languages`, each with its address and where it was found) and the translation
-            plugin serving them (`language_plugin`). Full reads only.
+            `languageNotOnSite` (with the Tranzly offer) or `languageNotTargetable` (with `reach_via`).
+        site (AdsBuildSite | Unset): What the scan read (pages, sentence count, brand, language) and, every language the
+            site declares (`languages`, each with its address and where it was found) and the translation plugin serving
+            them (`language_plugin`). Full reads only.
         prefill (AdsBuildPrefill | Unset): The AI's pre-fill (offer, brand, products, sitelinks, callouts). Full reads
-            only. za-328: `offer_seeded` is true when the pre-fill's `offer` seeded an empty brief; a clause of it the
-            customer leaves unchanged backs no offer line unless the page states it.
+            only.: `offer_seeded` is true when the pre-fill's `offer` seeded an empty brief; a clause of it the customer
+            leaves unchanged backs no offer line unless the page states it.
         plan (AdsBuildPlan | Unset): The plan (full reads only): campaigns, ads, dropped_lines, policy, competitors,
             forecast, assumptions, tracking, extensions, unallocated_minor. NEGPLAN: each campaign's `negatives` are the
             negatives it starts with, every one replayed against the plan's own keywords; `starter_negatives` lists them as
             `{text, class, narrowed_from}` (`narrowed_from` names the broad word a narrow phrase replaced because the word
-            would have blocked one of the campaign's keywords). za-251: `free` is `{offers_free, free_searches:
-            allowed|blocked}`, the review's "Free searches" line. za-26: `ai` is `{model, funding}` — who paid for the
-            writing (`byo` the organisation's own key, `credits` Zinn® AI credits, `included` the free allowance). za-328:
-            each ad (`ads[lang][set]`) carries `offer` `{kinds, line, refused}` — the offer the page or brief makes (`trial`
-            · `noCard` · `moneyBack`), the ONE unpinned headline that leads with it, and `refused` = `""` | offerMissing |
-            offerRepeated | offerTooLong (a refused ad is not `launchable`; its campaign is `skipped` offerMissing).
+            would have blocked one of the campaign's keywords).: `free` is `{offers_free, free_searches: allowed|blocked}`,
+            the review's "Free searches" line.: `ai` is `{model, funding}` — who paid for the writing (`byo` the
+            organisation's own key, `credits` Zinn® AI credits, `included` the free allowance).: each ad (`ads[lang][set]`)
+            carries `offer` `{kinds, line, refused}` — the offer the page or brief makes (`trial` · `noCard` · `moneyBack`),
+            the ONE unpinned headline that leads with it, and `refused` = `""` | offerMissing | offerRepeated | offerTooLong
+            (a refused ad is not `launchable`; its campaign is `skipped` offerMissing).
     """
 
     id: UUID

@@ -21,8 +21,10 @@ from ....foundation.remote_settings import remote_settings as device_mark
 from ....foundation.request_identity.request_identity import (
     CLIENT_KIND_HEADER,
     CLIENT_VERSION_HEADER,
+    DEVICE_HEADER,
     client_version_headers,
-    current_client_headers)
+    current_client_headers,
+    get_forwarded_device)
 from ....foundation.request_identity.surface import ATTRIBUTION_HEADER, SURFACE_HEADER, TOOL_HEADER, Surface, current_tool
 from ....foundation.http_logs import setup_query_redaction
 from ....foundation import key_limit
@@ -32,7 +34,7 @@ from ...agent_session import AGENT_SESSION_HEADER
 from ...own_credentials import to_redacted_json
 from .notices import NOTICE_WATCHER
 from .team_key import warn_if_team_default
-from ...settings.settings import Settings
+from ...settings.settings import Settings, stamp_token_device
 from ... import routes
 from ...values import unstorable
 from .protocols import observer
@@ -161,6 +163,7 @@ class Transport(_TransportParts):
         surface: str = Surface.SDK.value,
         client_headers: Mapping[str, str] | None = None,
         attribution: str | None = None,
+        device_headers: Mapping[str, str] | None = None,
     ):
         self.settings = settings
         self.attribution = resolve_attribution(attribution)
@@ -191,8 +194,9 @@ class Transport(_TransportParts):
         # WHICH MACHINE this process runs on, resolved once per transport. Fixed at
         # construction ON PURPOSE, unlike the version identity above: the device file
         # describes the host, and a local process cannot run on two machines. The hosted
-        # MCP must NOT send it and does not reach here with one (see `_device_headers`).
-        self._device_headers = _device_headers_for(surface)
+        # MCP must NOT send it and does not reach here with one (see `_device_headers`). An explicit
+        # `device_headers` wins: the local stdio MCP passes this host's own (F1 D21).
+        self._device_headers = _device_headers_for(surface) if device_headers is None else dict(device_headers)
         #: Whether ``_client`` is ours to rebuild in a forked child (an injected one never is).
         self._has_own_client = client is None
         self._client_pid = os.getpid()
@@ -360,6 +364,13 @@ class Transport(_TransportParts):
                 safe_warn.warn(unstorable.describe(escaped), stacklevel=1)
         return json_body
 
+    def _get_key_limit_headers(self) -> dict[str, str]:
+        """`X-Probe-Key-Limit`: a hosted caller's as it came (`{}` when they sent none), else this process's."""
+        forwarded = key_limit.get_forwarded()
+        if forwarded is not None:
+            return forwarded
+        return key_limit.make_limit_headers(getattr(self.settings, "key_limit", None))
+
     def _build_headers(
         self,
         method: str,
@@ -380,6 +391,10 @@ class Transport(_TransportParts):
         # would attribute every caller's traffic to the server's pod, the bug
         # `client_headers_scope` prevents.
         device_identity = self._device_headers if override is None else {}
+        # Serving a hosted caller: THEIR machine id as they sent it (`{}` for none), never ours (F1 D21).
+        forwarded_device = get_forwarded_device()
+        if forwarded_device is not None:
+            device_identity = forwarded_device
         headers = {
             **client_identity,
             **device_identity,
@@ -388,8 +403,9 @@ class Transport(_TransportParts):
             # (`workspace_limit.py`). Never on `/ingest` (capture is not limited) or
             # `/public/` (no workspace's; naming one needs a credential).
             **({} if path.startswith(("/ingest", "/public/")) else self._workspace_limit_headers()),
-            # The caller's own key limit, forwarded as it came under the hosted MCP (`foundation/key_limit`).
-            **(key_limit.get_forwarded() or {}),
+            # The caller's own key limit, forwarded as it came under the hosted MCP (`foundation/key_limit`);
+            # else this process's own (`Settings.key_limit`). A hosted pod never adds its own to a caller's.
+            **self._get_key_limit_headers(),
         }
         if has_json:
             headers["Content-Type"] = "application/json"
@@ -596,6 +612,8 @@ class Transport(_TransportParts):
             self._auto_mark_tracking(method, path, headers.get(AGENT_SESSION_HEADER))
             if override is None:  # our own identity only (the hosted MCP serves others)
                 self._send_run_note(method, path, headers.get(AGENT_SESSION_HEADER), resp)
+                if headers.get(DEVICE_HEADER):  # accepted from this computer: the stored key's owner (F1 D23)
+                    stamp_token_device(headers.get("Authorization", "").removeprefix("Bearer ") or None)
         return resp
 
     # -- typed helpers ------------------------------------------------------

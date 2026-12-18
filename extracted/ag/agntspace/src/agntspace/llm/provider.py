@@ -33,6 +33,13 @@ from agntspace.llm.base import (
     VisionUnavailableError,
     unparseable_arguments,
 )
+from agntspace.llm.ollama_context import (
+    DEFAULT_POLICY,
+    ContextPolicy,
+    choose_num_ctx,
+    estimate_text_tokens,
+    probe_fit_ceiling,
+)
 from agntspace.llm.ollama_discovery import OLLAMA_BASE, release_other_ollama_models
 from agntspace.llm.progress import notify_llm_progress
 
@@ -886,8 +893,12 @@ class UniversalProvider(LLMProvider):
         vision_unavailable_reason: str = "",
         thinking_config: dict | None = None,
         structured_outputs_config: dict | None = None,
+        ollama_context: ContextPolicy | None = None,
     ) -> None:
         self._model = model
+        # Local context sizing (``models.yaml -> ollama.context``, read by the
+        # factory). No-op for cloud providers.
+        self._ollama_context: ContextPolicy = ollama_context or DEFAULT_POLICY
         self._api_key = api_key
         self._api_base = api_base
         self._fallback_model = fallback_model
@@ -1051,25 +1062,25 @@ class UniversalProvider(LLMProvider):
         return UniversalProvider._OLLAMA_NUM_CTX_BUCKETS[-1]
 
     @staticmethod
-    def _content_text_chars(content: object) -> int:
-        """Characters of prompt text, including multimodal text parts.
+    def _content_texts(content: object) -> list[str]:
+        """Prompt text of one message, including multimodal text parts.
 
         Image payloads are not text. Counting a base64 ``image_url`` would
         pin every vision call at the top context bucket.
         """
         if isinstance(content, str):
-            return len(content)
+            return [content]
         if not isinstance(content, list):
-            return 0
-        total = 0
+            return []
+        texts: list[str] = []
         for part in content:
             if isinstance(part, str):
-                total += len(part)
+                texts.append(part)
             elif isinstance(part, dict):
                 text = part.get("text")
                 if isinstance(text, str):
-                    total += len(text)
-        return total
+                    texts.append(text)
+        return texts
 
     @staticmethod
     def _content_image_count(content: object) -> int:
@@ -1090,6 +1101,8 @@ class UniversalProvider(LLMProvider):
         keep_alive: str | int = "10m",
         think: bool | None = False,
         tools: list[dict] | None = None,
+        policy: ContextPolicy = DEFAULT_POLICY,
+        fit_ceiling: int | None = None,
     ) -> dict:
         """P-α (2026-05-09): unified Ollama-specific kwargs for every public
         LLM call (complete, complete_with_tools, stream).
@@ -1119,30 +1132,53 @@ class UniversalProvider(LLMProvider):
         if not effective_model.startswith("ollama/"):
             return {}
         out: dict = {"keep_alive": keep_alive}
-        # Estimate tokens needed: ~3-4 chars/token for English/Latin scripts.
-        input_chars = 0
+        # Estimate prompt tokens with the measured ratios in
+        # ``models.yaml -> ollama.context`` (see llm/ollama_context.py). The
+        # old flat three characters per token over-counted qwen by 40-57% and
+        # sent an 8,372-token chat prompt with a 32,768 context, which did
+        # not fit the GPU.
+        texts: list[str] = []
         image_count = 0
         for message in msgs:
             content = message.get("content", "")
-            input_chars += UniversalProvider._content_text_chars(content)
+            texts.extend(UniversalProvider._content_texts(content))
             image_count += UniversalProvider._content_image_count(content)
         if tools:
             # Native tools occupy the same context as messages. The module
             # budget alone can exceed 8K tokens before any history is added.
             import json
 
-            input_chars += len(json.dumps(tools, ensure_ascii=False))
-        estimated_tokens = (
-            input_chars // 3
+            texts.append(json.dumps(tools, ensure_ascii=False))
+        prompt_tokens = (
+            sum(estimate_text_tokens(text, policy) for text in texts)
             + image_count * UniversalProvider._OLLAMA_IMAGE_TOKEN_ALLOWANCE
-            + max_tokens
-            + 512
         )
         # ALWAYS set num_ctx (snapped to a stable bucket) — leaving it unset for
         # short prompts and explicit for long ones would itself flip the resident
         # context (unset==4096 vs explicit 8192), triggering the very reload we're
         # avoiding. Pinning every call to a bucket keeps consecutive turns warm.
-        out["num_ctx"] = UniversalProvider._snap_num_ctx(estimated_tokens)
+        choice = choose_num_ctx(
+            prompt_tokens=prompt_tokens,
+            max_tokens=max_tokens,
+            reserve=512,
+            snap=UniversalProvider._snap_num_ctx,
+            ceiling=fit_ceiling,
+            policy=policy,
+        )
+        if choice.capped:
+            log.info(
+                "local context: %s capped at %d tokens to stay on the GPU "
+                "(prompt about %d tokens, reply room %d)",
+                effective_model, choice.num_ctx, prompt_tokens,
+                choice.num_ctx - prompt_tokens - 512,
+            )
+        elif choice.spills:
+            log.warning(
+                "local context: %s needs %d tokens for a prompt of about %d; "
+                "above %d the model does not fit the GPU and runs partly on the CPU",
+                effective_model, choice.num_ctx, prompt_tokens, fit_ceiling,
+            )
+        out["num_ctx"] = choice.num_ctx
         # THINKING OFF by default for local models (2026-09-11).
         #
         # A reasoning model served by Ollama spends its generation budget on a
@@ -1161,6 +1197,41 @@ class UniversalProvider(LLMProvider):
         if think is not None:
             out["think"] = bool(think)
         return out
+
+    async def _ollama_call_kwargs(
+        self,
+        effective_model: str,
+        msgs: list[dict],
+        max_tokens: int,
+        *,
+        keep_alive: str | int,
+        tools: list[dict] | None = None,
+    ) -> dict:
+        """``_ollama_kwargs`` with this provider's context policy and the
+        largest context the model can use without leaving the GPU.
+
+        Every LLM call to Ollama goes through here, so chat, tool rounds and
+        background work size their context the same way.
+        """
+        if not effective_model.startswith("ollama/"):
+            return {}
+        policy = getattr(self, "_ollama_context", DEFAULT_POLICY)
+        ceiling = None
+        if policy.gpu_fit:
+            from agntspace.llm.factory import _gpu_total_vram_mb
+
+            ceiling = await probe_fit_ceiling(
+                effective_model.removeprefix("ollama/"),
+                api_base=self._effective_api_base(effective_model) or OLLAMA_BASE,
+                policy=policy,
+                buckets=self._OLLAMA_NUM_CTX_BUCKETS,
+                gpu_total_mb=_gpu_total_vram_mb,
+            )
+        return self._ollama_kwargs(
+            effective_model, msgs, max_tokens,
+            keep_alive=keep_alive, tools=tools,
+            policy=policy, fit_ceiling=ceiling,
+        )
 
     def _effective_api_base(self, effective_model: str) -> str | None:
         """Return the api_base LiteLLM should use for this specific call.
@@ -1605,7 +1676,7 @@ class UniversalProvider(LLMProvider):
                     "could not free Ollama memory before a vision call",
                     exc_info=True,
                 )
-        extra_kwargs = self._ollama_kwargs(
+        extra_kwargs = await self._ollama_call_kwargs(
             effective_model, msgs, max_tokens,
             keep_alive=keep_alive,
         )
@@ -1742,7 +1813,7 @@ class UniversalProvider(LLMProvider):
             })
 
         # Ollama-specific kwargs (num_ctx + keep_alive) — empty for non-Ollama.
-        extra_kwargs = self._ollama_kwargs(
+        extra_kwargs = await self._ollama_call_kwargs(
             effective_model, msgs, max_tokens,
             keep_alive=self._keep_alive,
             tools=oai_tools,
@@ -1830,7 +1901,7 @@ class UniversalProvider(LLMProvider):
             for t in tools
         ]
 
-        extra_kwargs = self._ollama_kwargs(
+        extra_kwargs = await self._ollama_call_kwargs(
             effective_model, msgs, max_tokens, keep_alive=self._keep_alive,
             tools=oai_tools,
         )
@@ -1985,7 +2056,7 @@ class UniversalProvider(LLMProvider):
         # Ollama-specific kwargs (num_ctx + keep_alive) — empty for non-Ollama.
         # Pre-Sprint-α `stream()` skipped these entirely, silently truncating
         # long Ollama prompts AND missing the keep_alive perf win.
-        extra_kwargs = self._ollama_kwargs(
+        extra_kwargs = await self._ollama_call_kwargs(
             effective_model, msgs, max_tokens,
             keep_alive=self._keep_alive,
         )

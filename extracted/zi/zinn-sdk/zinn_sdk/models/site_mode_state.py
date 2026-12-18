@@ -24,17 +24,17 @@ class SiteModeState:
         retry_after_seconds (int): Maintenance only. Sent as `Retry-After`.
         headline (str):
         message (str):
-        template_key (str): The P3-131 design the page wears; empty for the site's own seeded look.
+        template_key (str): The design the page wears; empty for the site's own seeded look.
         accent_colour (str): `#rrggbb`, or empty for the design's own.
-        logo (str): Inline image data URI
+        logo (str): Inline image data URI, or empty.
         launch_at (datetime.datetime | None): Countdown target (coming soon only).
         layout (list[SiteModeStateLayoutItem]): The order of the page's blocks, top to bottom; empty (the design's own
             order) or each of logo, headline, message, countdown and signup exactly once. A block with nothing to show is
             not drawn. Anything else is a 400.
         pending (bool): Chosen on the create-site form and not yet on the box; it goes up when the site is first live
             (Save applies it at once).
-        capture_signups (bool): The coming-soon page shows an e-mail sign-up form for the site owner's own list
-            (P3-134). A visitor's address is stored only when they tick the unticked consent box.
+        capture_signups (bool): The coming-soon page shows an e-mail sign-up form for the site owner's own list. A
+            visitor's address is stored only when they tick the unticked consent box.
         preview_url (None | str): Opens the real site for whoever has the link. `null` when live.
         updated_at (datetime.datetime | None):
     """

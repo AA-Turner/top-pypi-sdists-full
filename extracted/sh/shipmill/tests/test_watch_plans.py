@@ -14,6 +14,7 @@ import pytest
 from shipmill import walk as gate_walk
 from shipmill.gate import Action, decide, parse_findings
 
+from . import plans, verdicts
 from .test_intake_plans import Fake, issue, plan
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,7 +81,7 @@ def test_s028_13_the_plans_row_lists_each_action_state(ws: ModuleType) -> None:
     text = intake_lines(
         goal_row("G-1", "PLAN_DUE"),
         goal_row("G-3", "PLAN_DUE", "requested in #25", 25),
-        plan_row(20, "PLAN_MALFORMED", note="line 1: no marker"),
+        plan_row(20, "PLAN_HOLD_MET", note="hold met: 2026-10-01; re-check due"),
         plan_row(21, "PLAN_ANSWERED", note="edit"),
         plan_row(22, "PLAN_ACCEPTED", note="not filed: W-2"),
         goal_row("G-2", "PLAN_WAITS", "no-work; waits for room"),
@@ -91,7 +92,7 @@ def test_s028_13_the_plans_row_lists_each_action_state(ws: ModuleType) -> None:
     found = ws.plans_rows(text, "o/r", BOT)
     (row,) = found.rows
     assert (row.state, row.subject) == ("PLANS", "o/r")
-    assert row.detail == "PLAN_DUE G-1 G-3; PLAN_MALFORMED #20; PLAN_ANSWERED #21; PLAN_ACCEPTED #22"
+    assert row.detail == "PLAN_DUE G-1 G-3; PLAN_ANSWERED #21; PLAN_ACCEPTED #22; PLAN_HOLD_MET #20"
     assert row.fix == "/shipmill:product-intake o/r"
     assert row.json()["agent"] is True and "PLANS" in ws.ACTION and "PLANS" in ws.AGENT
     assert found.untrusted == frozenset()
@@ -158,7 +159,14 @@ def test_s028_13_an_untrusted_plan_is_in_untrusted_and_nothing_else(ws: ModuleTy
 
 def test_s028_13_issues_and_prs_open_are_unchanged_without_plans(ws: ModuleType) -> None:
     triage = json.dumps({"number": 30, "state": "NEW", "title": "t", "note": ""})
-    pr = {"number": 3, "isDraft": False, "isCrossRepository": False, "labels": [], "headRefOid": "a" * 40}
+    pr = {
+        "number": 3,
+        "isDraft": False,
+        "isCrossRepository": False,
+        "labels": [],
+        "headRefOid": "a" * 40,
+        "depends": [],
+    }
     rows = ws.intake("o/r", 1, triage, [pr], lambda n: [], BOT, True)
     assert [(r.state, r.detail) for r in rows] == [("ISSUES", "NEW #30"), ("PRS_OPEN", "#3")]
     assert rows[1].json()["heads"] == {"3": "a" * 40}  # #546's heads stay
@@ -253,7 +261,7 @@ def test_s028_13_the_plans_wait_under_agents_wip(ws: ModuleType) -> None:
 
 
 def test_s028_13_a_plan_row_names_its_opener(ist: ModuleType) -> None:
-    by_bot, by_hand = plan(20, "G-1"), plan(21, "G-2", author="maintainer", bot=False)
+    by_bot, by_hand = plan(20, "G-1"), plan(21, "G-2", author="maintainer", bot=False, association="OWNER")
     intake = ist.fetch(
         "o/r",
         label="opportunity",
@@ -275,7 +283,8 @@ def test_s028_13_a_plan_row_names_its_opener(ist: ModuleType) -> None:
         run=Fake(plans=[by_bot, by_hand]),
         filing=lambda issue, body: ("PLAN_FILED", ""),
     )
-    assert {r.number: r.author for r in found if r.kind == "plan"} == {20: BOT, 21: "maintainer"}
+    # #3067, S-160-6: where the App is set, the maintainer's plan pair is prose, so #21 is no plan
+    assert {r.number: r.author for r in found if r.kind == "plan"} == {20: BOT}
     assert {r.author for r in found if r.kind == "goal"} == {None}
 
 
@@ -300,7 +309,7 @@ def test_s028_14_intake_never_reads_a_goal_plan_issue_as_feedback(ist: ModuleTyp
 def triage_item(*comments: str, labels: tuple[str, ...] = ("goal-plan",)) -> dict[str, Any]:
     return {
         "number": 20,
-        "body": "<!-- shipmill:plan goal=G-1 rev=1 -->\n## Goal\n",
+        "body": f"{plans.opener()}\n## Goal\n",
         "labels": {"nodes": [{"name": n} for n in labels]},
         "comments": {
             "nodes": [{"createdAt": f"2026-10-0{i + 1}T10:00:00Z", "body": b} for i, b in enumerate(comments)]
@@ -315,13 +324,15 @@ def test_s028_14_triage_reads_a_plan_with_intakes_comment_as_triaged(ts: ModuleT
         return found
 
     assert state(triage_item()) == "NEW"
-    assert state(triage_item("Triage: **plan**. A plan for G-1, waiting for the maintainer's answer.")) == "TRIAGED"
+    plan_said = verdicts.verdict("plan", ". A plan for G-1, waiting for the maintainer's answer.")
+    assert state(triage_item(plan_said)) == "TRIAGED"
     # whatever the rest says: the maintainer's answer moves a plan, never an implement verdict
-    assert state(triage_item("Triage: **plan**. Accepted items implement G-1 once filed.")) == "TRIAGED"
-    assert state(triage_item("Triage: **Plan**. Implement nothing yet.")) == "TRIAGED"
-    # a newer verdict of triage's own still counts, and only a goal-plan issue reads intake's verdict
-    assert state(triage_item("Triage: **plan**. x", "Triage: **implement**. y")) == "NEEDS_PR"
-    assert state(triage_item("Triage: **plan**. We implement it.", labels=())) == "NEEDS_PR"
+    assert state(triage_item(verdicts.verdict("plan", ". Accepted items implement G-1 once filed."))) == "TRIAGED"
+    # a newer verdict of triage's own still counts
+    newer = triage_item(verdicts.verdict("plan", ". x"), verdicts.verdict("implement", ". y"))
+    assert state(newer) == "NEEDS_PR"
+    # spec 160: off a goal-plan issue a plan verdict is TRIAGED's, and its prose never makes it an implement
+    assert state(triage_item(verdicts.verdict("plan", ". We implement it."), labels=())) == "TRIAGED"
 
 
 # -- a finished plan's outcome is an action of the PLANS row (spec 097, #1712)

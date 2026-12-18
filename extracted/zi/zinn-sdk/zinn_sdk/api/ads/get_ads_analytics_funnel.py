@@ -164,7 +164,7 @@ def sync_detailed(
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsFunnelResponse200]:
     """The funnel impression -> click -> conversion -> paid, and the customer's own measured outcomes
-    beside the network's conversions (za-282).
+    beside the network's conversions.
 
      Over the same filters as the other analytics reads. Impressions, clicks and conversions are the
     networks' stored daily figures under every filter. `paid` is the sales (purchases and upgrades, not
@@ -251,7 +251,7 @@ def sync(
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsFunnelResponse200 | None:
     """The funnel impression -> click -> conversion -> paid, and the customer's own measured outcomes
-    beside the network's conversions (za-282).
+    beside the network's conversions.
 
      Over the same filters as the other analytics reads. Impressions, clicks and conversions are the
     networks' stored daily figures under every filter. `paid` is the sales (purchases and upgrades, not
@@ -333,7 +333,7 @@ async def asyncio_detailed(
     currency: str | Unset = UNSET,
 ) -> Response[Error | GetAdsAnalyticsFunnelResponse200]:
     """The funnel impression -> click -> conversion -> paid, and the customer's own measured outcomes
-    beside the network's conversions (za-282).
+    beside the network's conversions.
 
      Over the same filters as the other analytics reads. Impressions, clicks and conversions are the
     networks' stored daily figures under every filter. `paid` is the sales (purchases and upgrades, not
@@ -418,7 +418,7 @@ async def asyncio(
     currency: str | Unset = UNSET,
 ) -> Error | GetAdsAnalyticsFunnelResponse200 | None:
     """The funnel impression -> click -> conversion -> paid, and the customer's own measured outcomes
-    beside the network's conversions (za-282).
+    beside the network's conversions.
 
      Over the same filters as the other analytics reads. Impressions, clicks and conversions are the
     networks' stored daily figures under every filter. `paid` is the sales (purchases and upgrades, not

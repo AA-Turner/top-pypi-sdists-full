@@ -477,3 +477,516 @@ fn rustup_proxy_metadata_and_identity_probes_forward_client_toolchain_env() {
         "unrecognized rustc library metadata"
     );
 }
+
+fn compile_fixture_rlib(
+    compiler: &NormalizedPath,
+    out_dir: &Path,
+    name: &str,
+    source: &str,
+    extra: &[String],
+) {
+    let path = out_dir.join(format!("{name}.rs"));
+    std::fs::write(&path, source).unwrap();
+    let mut command = std::process::Command::new(compiler.as_path());
+    command
+        .args([
+            "--edition=2021",
+            "--crate-type=rlib",
+            "--emit=metadata,link",
+            "--crate-name",
+            name,
+        ])
+        .arg(path)
+        .arg("--out-dir")
+        .arg(out_dir)
+        .args(extra);
+    let output = zccache_test_support::test_child::TestChild::spawn(command)
+        .unwrap()
+        .finish(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert_eq!(output.code, Some(0), "{}", output.stderr_text());
+}
+
+#[test]
+fn named_inputs_resolves_relocated_transitive_dep_with_fewer_than_eight_dependencies() {
+    let compiler = crate::test_support::find_rustc().expect("real rustc required");
+    let fixture = tempfile::tempdir().unwrap();
+    let original: NormalizedPath = fixture.path().join("libprobe-before.rmeta").into();
+    compile_fixture_rlib(
+        &compiler,
+        fixture.path(),
+        "probe",
+        "#![no_std]\npub struct Value;",
+        &["-Cextra-filename=-before".into()],
+    );
+    compile_fixture_rlib(
+        &compiler,
+        fixture.path(),
+        "umbrella",
+        "#![no_std]\npub fn value() -> probe::Value { probe::Value }",
+        &[
+            "--extern".into(),
+            format!("probe={}", original.as_path().display()),
+        ],
+    );
+
+    let held = tempfile::tempdir().unwrap();
+    std::fs::rename(
+        fixture.path().join("libprobe-before.rlib"),
+        held.path().join("libprobe-before.rlib"),
+    )
+    .unwrap();
+    let renamed: NormalizedPath = fixture.path().join("libprobe-after.rmeta").into();
+    std::fs::rename(&original, &renamed).unwrap();
+    compile_fixture_rlib(
+        &compiler,
+        fixture.path(),
+        "probe",
+        "#![no_std]\npub struct Wrong;",
+        &["-Cextra-filename=-other".into()],
+    );
+
+    let umbrella_rmeta: NormalizedPath = fixture.path().join("libumbrella.rmeta").into();
+    let files = MetadataCache::new();
+    let compiler_hash = crate::hash::hash_bytes(b"5024 small deps relocated named_inputs");
+    let probe = ProbeContext::for_dir(fixture.path());
+    let umbrella_meta =
+        library_metadata::inspect(&compiler, compiler_hash, &umbrella_rmeta, &files, probe)
+            .unwrap();
+    assert!(
+        umbrella_meta.dependencies.len() < INVENTORY_MIN_EXTERNS,
+        "expected fewer than {INVENTORY_MIN_EXTERNS} dependencies, got {}",
+        umbrella_meta.dependencies.len()
+    );
+
+    let root: NormalizedPath = fixture.path().into();
+    let externs = [ExternCrate {
+        name: "umbrella".to_owned(),
+        path: umbrella_rmeta,
+    }];
+    let resolved = named_inputs(
+        &externs,
+        std::slice::from_ref(&root),
+        &compiler,
+        compiler_hash,
+        &files,
+        probe,
+    )
+    .expect("relocated transitive dependency with < 8 deps must resolve");
+    assert!(
+        resolved.iter().any(|input| input.path == renamed),
+        "expected relocated rmeta {} in resolved inputs: {:?}",
+        renamed.display(),
+        resolved
+    );
+}
+
+#[test]
+fn resolves_relocated_metadata_when_directory_inventory_is_disabled() {
+    let compiler = crate::test_support::find_rustc().expect("real rustc required");
+    let fixture = tempfile::tempdir().unwrap();
+    let original: NormalizedPath = fixture.path().join("libprobe-before.rmeta").into();
+    compile_fixture_rlib(
+        &compiler,
+        fixture.path(),
+        "probe",
+        "#![no_std]\npub struct Value;",
+        &["-Cextra-filename=-before".into()],
+    );
+
+    let held = tempfile::tempdir().unwrap();
+    let held_rlib = held.path().join("libprobe-before.rlib");
+    std::fs::rename(fixture.path().join("libprobe-before.rlib"), &held_rlib).unwrap();
+    let renamed: NormalizedPath = fixture.path().join("libprobe-after.rmeta").into();
+    std::fs::rename(&original, &renamed).unwrap();
+    compile_fixture_rlib(
+        &compiler,
+        fixture.path(),
+        "probe",
+        "#![no_std]\npub struct Wrong;",
+        &["-Cextra-filename=-other".into()],
+    );
+
+    let files = MetadataCache::new();
+    let compiler_hash = crate::hash::hash_bytes(b"5024 disabled inventory relocated fixture");
+    let probe = ProbeContext::for_dir(fixture.path());
+    let first =
+        library_metadata::inspect(&compiler, compiler_hash, &renamed, &files, probe).unwrap();
+    assert_eq!(first.stem, "probe-before");
+    let sysroot =
+        library_metadata::target_directory(&compiler, compiler_hash, Some(&first.triple), probe)
+            .unwrap();
+    let root: NormalizedPath = fixture.path().into();
+    let disabled = search_directories(std::slice::from_ref(&root), sysroot, false);
+    assert!(
+        disabled.iter().all(|(_, inventory)| inventory.is_none()),
+        "use_inventory=false must leave every search directory without an inventory"
+    );
+
+    let mut identity = Dependency {
+        stem: first.stem.clone(),
+        hash: first.hash,
+    };
+    assert_eq!(
+        resolve(
+            &identity,
+            &disabled,
+            &compiler,
+            compiler_hash,
+            &files,
+            probe
+        )
+        .unwrap(),
+        vec![renamed.clone()]
+    );
+    identity.hash ^= 1;
+    assert!(resolve(
+        &identity,
+        &disabled,
+        &compiler,
+        compiler_hash,
+        &files,
+        probe
+    )
+    .is_err());
+    identity.hash ^= 1;
+    std::fs::copy(&held_rlib, fixture.path().join("libprobe.rlib")).unwrap();
+    assert_eq!(
+        resolve(
+            &identity,
+            &disabled,
+            &compiler,
+            compiler_hash,
+            &files,
+            probe
+        ),
+        Err("ambiguous relocated Rust dependency search")
+    );
+}
+
+#[test]
+fn reverify_lookups_checks_relocated_selections_without_inventory() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root: NormalizedPath = fixture.path().into();
+    let relocated_rmeta = root.join("libchoice-relocated.rmeta");
+    std::fs::write(&relocated_rmeta, b"dep").unwrap();
+    let search = [(root.clone(), None)];
+    let lookups = [(
+        "x86_64-unknown-linux-gnu",
+        "choice-exact",
+        vec![relocated_rmeta.clone()],
+    )];
+
+    std::fs::write(root.join("libsibling-other.rmeta"), b"sibling").unwrap();
+    reverify_lookups(&search, lookups.iter()).unwrap();
+
+    let colocated_rlib = root.join("libchoice-relocated.rlib");
+    std::fs::write(&colocated_rlib, b"rlib").unwrap();
+    assert_eq!(
+        reverify_lookups(&search, lookups.iter()),
+        Err("Rust search directory changed after inventory")
+    );
+    std::fs::remove_file(&colocated_rlib).unwrap();
+    reverify_lookups(&search, lookups.iter()).unwrap();
+
+    let preferred = root.join("libchoice-exact.rmeta");
+    std::fs::write(&preferred, b"preferred").unwrap();
+    assert_eq!(
+        reverify_lookups(&search, lookups.iter()),
+        Err("Rust search directory changed after inventory")
+    );
+    std::fs::remove_file(&preferred).unwrap();
+    std::fs::remove_file(&relocated_rmeta).unwrap();
+    assert_eq!(
+        reverify_lookups(&search, lookups.iter()),
+        Err("Rust search directory changed after inventory")
+    );
+}
+
+#[test]
+fn search_index_400_build_dirs_probes_only_matching_library() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mut raw_dirs = Vec::with_capacity(400);
+    for idx in 0..400usize {
+        let dir: NormalizedPath = fixture
+            .path()
+            .join(format!("build/crate_{idx}/hash_{idx:04}/out"))
+            .into();
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = dir.join(format!("libcrate_{idx}-abcd1234.rmeta"));
+        std::fs::write(&lib, b"meta").unwrap();
+        let old = kernal_api::platform::fs::FileTime::from_unix_time(1_600_000_000, 0);
+        kernal_api::platform::fs::set_file_mtime(&lib, old).unwrap();
+        kernal_api::platform::fs::set_file_mtime(&dir, old).unwrap();
+        raw_dirs.push(dir);
+    }
+    let sysroot: NormalizedPath = fixture.path().join("sysroot").into();
+    std::fs::create_dir_all(&sysroot).unwrap();
+    let search = SearchIndex::from_dirs(search_directories(&raw_dirs, sysroot, true));
+
+    if !kernal_api::platform::host::target_is_linux() {
+        return;
+    }
+
+    CANDIDATE_PROBES.with(|p| p.set(0));
+    for idx in 0..400usize {
+        let found = candidates_indexed(&format!("crate_{idx}-abcd1234"), &search).unwrap();
+        assert_eq!(found.len(), 1);
+    }
+    let probes = CANDIDATE_PROBES.with(std::cell::Cell::get);
+    assert_eq!(
+        probes, 400,
+        "expected exactly 1 stat per dependency across 400 -L dirs, got {probes}"
+    );
+}
+
+fn ice_files_in(dir: &Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("rustc-ice-") && name.ends_with(".txt"))
+        })
+        .collect()
+}
+
+/// soldr#4969: internal `-Zls=root` probes must set `RUSTC_ICE=0` and run
+/// direct `rustc` binaries in the private snapshot directory so a crashing
+/// probe can never leave `rustc-ice-*.txt` files in the user checkout.
+#[test]
+#[cfg(unix)]
+fn direct_rustc_metadata_probe_sets_rustc_ice_zero_and_uses_snapshot_cwd() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let checkout_dir = fixture.path().join("checkout");
+    let probe_dir = fixture.path().join("probe-tmp");
+    let toolchain_bin = fixture.path().join("rustup/toolchains/nightly-test/bin");
+    std::fs::create_dir_all(&checkout_dir).unwrap();
+    std::fs::create_dir_all(&probe_dir).unwrap();
+    std::fs::create_dir_all(&toolchain_bin).unwrap();
+
+    let lib_file = checkout_dir.join("libcrash-0123456789abcdef.rmeta");
+    std::fs::write(&lib_file, b"synthetic-crash-rmeta").unwrap();
+    let observed_log = fixture.path().join("observed.txt");
+
+    let fake_rustc = toolchain_bin.join("rustc");
+    let script = format!(
+        "#!/bin/sh\n\
+         printf 'RUSTC_ICE=%s\\nPWD=%s\\n' \"$RUSTC_ICE\" \"$(pwd -P)\" > '{}'\n\
+         if [ \"$RUSTC_ICE\" != \"0\" ]; then\n\
+           echo 'simulated MemDecoder exhausted ICE' > rustc-ice-probe-test.txt\n\
+         fi\n\
+         echo 'thread rustc panicked: MemDecoder exhausted' >&2\n\
+         exit 101\n",
+        observed_log.display()
+    );
+    std::fs::write(&fake_rustc, script).unwrap();
+    let mut perms = std::fs::metadata(&fake_rustc).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&fake_rustc, perms).unwrap();
+
+    let compiler: NormalizedPath = fake_rustc.as_path().into();
+    let library: NormalizedPath = lib_file.as_path().into();
+    let files = MetadataCache::new();
+    let compiler_hash = crate::hash::hash_bytes(b"4969 direct rustc crash probe");
+    let probe = ProbeContext {
+        probe_dir: &probe_dir,
+        cwd: &checkout_dir,
+        env: &[],
+    };
+
+    assert!(
+        library_metadata::inspect(&compiler, compiler_hash, &library, &files, probe).is_err(),
+        "crashing -Zls=root probe must fail closed"
+    );
+    assert!(
+        ice_files_in(&checkout_dir).is_empty(),
+        "user checkout must never receive rustc-ice-*.txt reports: {:?}",
+        ice_files_in(&checkout_dir)
+    );
+    let observed = std::fs::read_to_string(&observed_log).unwrap();
+    assert!(
+        observed.contains("RUSTC_ICE=0\n"),
+        "probe must set RUSTC_ICE=0; got:\n{observed}"
+    );
+    let canonical_probe_dir = std::fs::canonicalize(&probe_dir).unwrap();
+    let observed_pwd = observed
+        .lines()
+        .find_map(|line| line.strip_prefix("PWD="))
+        .expect("PWD line");
+    assert!(
+        Path::new(observed_pwd).starts_with(&canonical_probe_dir),
+        "direct rustc probe must run inside snapshot dir under {}, got {observed_pwd}",
+        canonical_probe_dir.display()
+    );
+}
+
+/// soldr#4969: a rustup proxy without `RUSTUP_TOOLCHAIN` still runs in the
+/// checkout directory so `rust-toolchain.toml` resolves, while `RUSTC_ICE=0`
+/// prevents ICE files from polluting the checkout if `-Zls=root` crashes.
+#[test]
+#[cfg(unix)]
+fn rustup_proxy_metadata_probe_keeps_checkout_cwd_without_ice_pollution() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let checkout_dir = fixture.path().join("checkout");
+    let probe_dir = fixture.path().join("probe-tmp");
+    let cargo_bin = fixture.path().join("cargo-bin");
+    std::fs::create_dir_all(&checkout_dir).unwrap();
+    std::fs::create_dir_all(&probe_dir).unwrap();
+    std::fs::create_dir_all(&cargo_bin).unwrap();
+    // Sibling `rustup` identifies `cargo-bin/rustc` as a rustup proxy.
+    std::fs::write(cargo_bin.join("rustup"), b"#!/bin/sh\nexit 0\n").unwrap();
+
+    let lib_file = checkout_dir.join("libproxy-crash.rmeta");
+    std::fs::write(&lib_file, b"synthetic-proxy-crash-rmeta").unwrap();
+    let observed_log = fixture.path().join("proxy-observed.txt");
+
+    let proxy_rustc = cargo_bin.join("rustc");
+    let script = format!(
+        "#!/bin/sh\n\
+         printf 'RUSTC_ICE=%s\\nPWD=%s\\n' \"$RUSTC_ICE\" \"$(pwd -P)\" > '{}'\n\
+         if [ \"$RUSTC_ICE\" != \"0\" ]; then\n\
+           echo 'simulated ICE' > rustc-ice-proxy-test.txt\n\
+         fi\n\
+         exit 101\n",
+        observed_log.display()
+    );
+    std::fs::write(&proxy_rustc, script).unwrap();
+    let mut perms = std::fs::metadata(&proxy_rustc).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&proxy_rustc, perms).unwrap();
+
+    let compiler: NormalizedPath = proxy_rustc.as_path().into();
+    let library: NormalizedPath = lib_file.as_path().into();
+    let files = MetadataCache::new();
+    let compiler_hash = crate::hash::hash_bytes(b"4969 rustup proxy crash probe");
+    let probe = ProbeContext {
+        probe_dir: &probe_dir,
+        cwd: &checkout_dir,
+        env: &[],
+    };
+
+    assert!(library_metadata::inspect(&compiler, compiler_hash, &library, &files, probe).is_err());
+    assert!(
+        ice_files_in(&checkout_dir).is_empty(),
+        "rustup proxy crash must not pollute checkout with rustc-ice-*.txt"
+    );
+    let observed = std::fs::read_to_string(&observed_log).unwrap();
+    assert!(
+        observed.contains("RUSTC_ICE=0\n"),
+        "proxy probe must set RUSTC_ICE=0; got:\n{observed}"
+    );
+    let canonical_checkout = std::fs::canonicalize(&checkout_dir).unwrap();
+    let observed_pwd = observed
+        .lines()
+        .find_map(|line| line.strip_prefix("PWD="))
+        .expect("PWD line");
+    assert_eq!(
+        Path::new(observed_pwd),
+        canonical_checkout.as_path(),
+        "rustup proxy without RUSTUP_TOOLCHAIN must keep checkout cwd for rust-toolchain.toml"
+    );
+}
+
+/// soldr#4969: real sysroot stub `.rlib` files (which cause `rustc -Zls=root`
+/// to panic with `MemDecoder exhausted`) must fail closed without spawning
+/// `-Zls=root` or leaving `rustc-ice-*.txt` in the checkout directory.
+#[test]
+fn real_sysroot_stub_rlib_fails_closed_without_spawning_zls_or_ice_files() {
+    let compiler = crate::test_support::find_rustc().expect("real rustc required");
+    let fixture = tempfile::tempdir().unwrap();
+    let checkout_dir = fixture.path().join("checkout");
+    let probe_dir = fixture.path().join("probe-tmp");
+    std::fs::create_dir_all(&checkout_dir).unwrap();
+    std::fs::create_dir_all(&probe_dir).unwrap();
+
+    let probe = ProbeContext {
+        probe_dir: &probe_dir,
+        cwd: &checkout_dir,
+        env: &[],
+    };
+    let compiler_hash = crate::hash::hash_bytes(b"4969 real sysroot stub rlib");
+    let sysroot_dir =
+        library_metadata::target_directory(&compiler, compiler_hash, None, probe).unwrap();
+    let std_rlib = sysroot_library("std", &sysroot_dir).unwrap();
+
+    let files = MetadataCache::new();
+    let before = library_metadata::probe_count();
+    let result = library_metadata::inspect(&compiler, compiler_hash, &std_rlib, &files, probe);
+    assert!(
+        result.is_err(),
+        "sysroot stub libstd.rlib must fail closed on metadata inspection"
+    );
+    assert!(
+        ice_files_in(&checkout_dir).is_empty(),
+        "checkout must remain clean of rustc-ice-*.txt reports: {:?}",
+        ice_files_in(&checkout_dir)
+    );
+    assert_eq!(
+        library_metadata::probe_count(),
+        before,
+        "stub metadata pre-check must reject libstd.rlib before spawning -Zls=root"
+    );
+}
+
+/// soldr#4969: a `.rmeta` produced by a different rustc version must be
+/// rejected by the header pre-check before spawning `-Zls=root` when the
+/// probing compiler's `-vV` version line is known.
+#[test]
+fn mismatched_compiler_version_rmeta_fails_closed_without_spawning_zls() {
+    let compiler = crate::test_support::find_rustc().expect("real rustc required");
+    let fixture = tempfile::tempdir().unwrap();
+    let checkout_dir = fixture.path().join("checkout");
+    let probe_dir = fixture.path().join("probe-tmp");
+    std::fs::create_dir_all(&checkout_dir).unwrap();
+    std::fs::create_dir_all(&probe_dir).unwrap();
+
+    let hash_cache = crate::daemon::server::compiler_hash::CompilerHashCache::new();
+    let compiler_hash = hash_cache
+        .get_or_hash_rustc_identity(compiler.as_path())
+        .expect("real rustc identity");
+
+    // Synthesize a v12 non-stub `.rmeta` header stamped with an incompatible rustc version.
+    let foreign_version = b"rustc 1.0.0-mismatch (000000000 1970-01-01)";
+    let mut rmeta = Vec::new();
+    rmeta.extend_from_slice(b"rust");
+    rmeta.extend_from_slice(&12u32.to_be_bytes());
+    rmeta.extend_from_slice(&0x200u64.to_le_bytes()); // header_pos
+    rmeta.extend_from_slice(&0x300u64.to_le_bytes()); // root_pos (non-zero => non-stub)
+    rmeta.extend_from_slice(&[0x11u8; 16]); // crate hash
+    rmeta.push(foreign_version.len() as u8);
+    rmeta.extend_from_slice(foreign_version);
+    rmeta.resize(1024, 0);
+
+    let rmeta_path: NormalizedPath = checkout_dir
+        .join("libforeign-0123456789abcdef.rmeta")
+        .into();
+    std::fs::write(&rmeta_path, &rmeta).unwrap();
+
+    let files = MetadataCache::new();
+    let probe = ProbeContext {
+        probe_dir: &probe_dir,
+        cwd: &checkout_dir,
+        env: &[],
+    };
+    let before = library_metadata::probe_count();
+    let result = library_metadata::inspect(&compiler, compiler_hash, &rmeta_path, &files, probe);
+    assert!(
+        result.is_err(),
+        "mismatched-version .rmeta must fail closed"
+    );
+    assert!(
+        ice_files_in(&checkout_dir).is_empty(),
+        "checkout must remain clean of rustc-ice-*.txt reports"
+    );
+    assert_eq!(
+        library_metadata::probe_count(),
+        before,
+        "version mismatch pre-check must reject foreign .rmeta before spawning -Zls=root"
+    );
+}

@@ -5,7 +5,7 @@ import base64
 import json
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from functools import cached_property
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import OrderedDict
@@ -31,6 +31,12 @@ logger = get_logger(__name__)
 
 _MISSING_USER_DETAIL = "missing user_id or organization_id"
 
+AsyncExecutorTokenSource = Callable[[str], Awaitable[str]]
+"""Return the executor JWT for a run, given its execution token.
+
+Raise ``WorkflowError(non_retryable=True)`` for a permanent refusal; any other exception is retried.
+"""
+
 
 def _refuse_cookies() -> CookieJar:
     # The exchange client serves every execution: a cookie set in one exchange's answer must not go out with another.
@@ -42,6 +48,11 @@ class ExecutorCredentialsHook(abc.ABC):
 
     AUTO follows the current workflow; DEPLOYMENT uses the worker's credentials.
     Executor JWTs are cached separately for each execution.
+
+    By default the executor JWT comes from the Workflows API. On the async hook, an optional
+    ``token_source`` replaces that exchange: it receives the execution token and returns the JWT, so
+    ``server_url``, ``token_provider`` and ``headers`` are not needed to get one.
+    Requests made as the deployment are unaffected.
     """
 
     _REFRESH_MARGIN_SECONDS = 30
@@ -55,19 +66,31 @@ class ExecutorCredentialsHook(abc.ABC):
         run_as: RunAs | None = None,
         headers: dict[str, str] | None = None,
         deployment_headers: Mapping[str, str] | None = None,
+        token_source: AsyncExecutorTokenSource | None = None,
     ) -> None:
         self._run_as = RunAs(run_as) if run_as is not None else RunAs.EXECUTOR
         self._server_url = server_url.rstrip("/")
         self._exchange_headers = dict(headers if headers is not None else get_deployment_headers())
         self._deployment_headers = dict(deployment_headers or {})
         self._token_provider = token_provider
-        if self._run_as == RunAs.EXECUTOR and self._token_provider is None and not self._exchange_headers:
+        self._token_source = token_source
+        if (
+            self._run_as == RunAs.EXECUTOR
+            and self._token_source is None
+            and self._token_provider is None
+            and not self._exchange_headers
+        ):
             raise WorkflowError(
                 "Executor identity requires a token_provider or authentication headers",
                 non_retryable=True,
             )
         # execution_token -> (jwt, expiration_timestamp)
         self._jwt_cache: OrderedDict[str, tuple[str, float]] = OrderedDict()
+
+    def _cached_jwt(self, execution_token: str) -> str | None:
+        if not self._is_jwt_cached_for(execution_token):
+            return None
+        return self._jwt_cache[execution_token][0]
 
     def _uses_executor_credentials(self) -> bool:
         if self._run_as == RunAs.AUTO:
@@ -220,10 +243,11 @@ class AsyncExecutorCredentialsHook(ExecutorCredentialsHook):
 
     async def _fetch_jwt(self) -> str:
         execution_token = self._resolve_execution_token()
-        if self._is_jwt_cached_for(execution_token):
-            jwt = self._jwt_cache[execution_token][0]
-            assert jwt
+        if (jwt := self._cached_jwt(execution_token)) is not None:
             return jwt
+
+        if self._token_source is not None:
+            return self._cache_source_jwt(await self._token_source(execution_token), execution_token)
 
         try:
             response = await self._worker_client.executor_identity_token_async(execution_token=execution_token)
@@ -231,6 +255,20 @@ class AsyncExecutorCredentialsHook(ExecutorCredentialsHook):
             self._raise_if_non_retryable(exc)
             raise
         return self._cache_jwt(response.token, execution_token)
+
+    def _cache_source_jwt(self, jwt: object, execution_token: str) -> str:
+        if not isinstance(jwt, str):
+            raise WorkflowError(
+                f"token_source returned {type(jwt).__name__}, not a JWT with an 'exp' claim",
+                non_retryable=True,
+            )
+        try:
+            return self._cache_jwt(jwt, execution_token)
+        except WorkflowError as exc:
+            raise WorkflowError(
+                "token_source returned a string that is not a JWT with an 'exp' claim",
+                non_retryable=True,
+            ) from exc
 
     async def __call__(self, request: httpx.Request) -> None:
         if not self._uses_executor_credentials():
@@ -279,9 +317,7 @@ class SyncExecutorCredentialsHook(ExecutorCredentialsHook):
 
     def _fetch_jwt(self) -> str:
         execution_token = self._resolve_execution_token()
-        if self._is_jwt_cached_for(execution_token):
-            jwt = self._jwt_cache[execution_token][0]
-            assert jwt
+        if (jwt := self._cached_jwt(execution_token)) is not None:
             return jwt
 
         try:

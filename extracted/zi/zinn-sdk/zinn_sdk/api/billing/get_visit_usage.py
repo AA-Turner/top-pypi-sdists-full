@@ -87,11 +87,10 @@ def sync_detailed(
     distinguishing content is a **charge**, and a teammate granted site access to publish content should
     not thereby learn what the account is about to be invoiced.
 
-    **Over the allowance, the site keeps serving** (owner ruling 2026-08-11). Nothing is throttled,
-    suspended or refused for being popular. **Since P1-124 (owner answers A194 and A288, 2026-11-16) the
-    excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and priced at nothing, so
-    `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are `null`. A plan change is the
-    remedy offered until a visits pack price is approved.
+    **Over the allowance, the site keeps serving**. Nothing is throttled, suspended or refused for being
+    popular. **Since the excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and
+    priced at nothing, so `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are
+    `null`. A plan change is the remedy offered until a visits pack price is approved.
 
     **The first partial period is pro-rated.** Metering began on 2026-08-11 and nothing before it can be
     measured, so a period that started earlier has its allowance scaled to the part actually observed
@@ -137,11 +136,10 @@ def sync(
     distinguishing content is a **charge**, and a teammate granted site access to publish content should
     not thereby learn what the account is about to be invoiced.
 
-    **Over the allowance, the site keeps serving** (owner ruling 2026-08-11). Nothing is throttled,
-    suspended or refused for being popular. **Since P1-124 (owner answers A194 and A288, 2026-11-16) the
-    excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and priced at nothing, so
-    `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are `null`. A plan change is the
-    remedy offered until a visits pack price is approved.
+    **Over the allowance, the site keeps serving**. Nothing is throttled, suspended or refused for being
+    popular. **Since the excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and
+    priced at nothing, so `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are
+    `null`. A plan change is the remedy offered until a visits pack price is approved.
 
     **The first partial period is pro-rated.** Metering began on 2026-08-11 and nothing before it can be
     measured, so a period that started earlier has its allowance scaled to the part actually observed
@@ -182,11 +180,10 @@ async def asyncio_detailed(
     distinguishing content is a **charge**, and a teammate granted site access to publish content should
     not thereby learn what the account is about to be invoiced.
 
-    **Over the allowance, the site keeps serving** (owner ruling 2026-08-11). Nothing is throttled,
-    suspended or refused for being popular. **Since P1-124 (owner answers A194 and A288, 2026-11-16) the
-    excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and priced at nothing, so
-    `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are `null`. A plan change is the
-    remedy offered until a visits pack price is approved.
+    **Over the allowance, the site keeps serving**. Nothing is throttled, suspended or refused for being
+    popular. **Since the excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and
+    priced at nothing, so `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are
+    `null`. A plan change is the remedy offered until a visits pack price is approved.
 
     **The first partial period is pro-rated.** Metering began on 2026-08-11 and nothing before it can be
     measured, so a period that started earlier has its allowance scaled to the part actually observed
@@ -230,11 +227,10 @@ async def asyncio(
     distinguishing content is a **charge**, and a teammate granted site access to publish content should
     not thereby learn what the account is about to be invoiced.
 
-    **Over the allowance, the site keeps serving** (owner ruling 2026-08-11). Nothing is throttled,
-    suspended or refused for being popular. **Since P1-124 (owner answers A194 and A288, 2026-11-16) the
-    excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and priced at nothing, so
-    `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are `null`. A plan change is the
-    remedy offered until a visits pack price is approved.
+    **Over the allowance, the site keeps serving**. Nothing is throttled, suspended or refused for being
+    popular. **Since the excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and
+    priced at nothing, so `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are
+    `null`. A plan change is the remedy offered until a visits pack price is approved.
 
     **The first partial period is pro-rated.** Metering began on 2026-08-11 and nothing before it can be
     measured, so a period that started earlier has its allowance scaled to the part actually observed

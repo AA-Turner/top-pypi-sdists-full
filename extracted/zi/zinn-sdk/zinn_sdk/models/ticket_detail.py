@@ -47,7 +47,7 @@ class TicketDetail:
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
         messages (list[TicketMessage]): The customer-visible thread in chronological order.
-        access (list[TicketAccessGrant]): Site access the customer gave support on this ticket (s1014 L39).
+        access (list[TicketAccessGrant]): Site access the customer gave support on this ticket.
         site_id (None | Unset | UUID):
         invoice_id (None | Unset | UUID):
         on_behalf_of_org_id (None | Unset | UUID): The **client org** a reseller opened this ticket about. Null on every
@@ -64,8 +64,7 @@ class TicketDetail:
         kind (TicketKindValue | Unset): Whether the customer is reporting a problem or suggesting an improvement. Every
             ticket that predates the field is a `problem`. `feature_request` (the dashboard's "Request a feature": an
             integration, a feature, an add-on or a bigger size of something we sell) and `bug_report` (the dashboard's
-            "Report a bug") go to the team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner
-            2026-11-29).
+            "Report a bug") go to the team with no AI attempt and reach staff as a labelled notice.
         context (None | TicketContextType0 | Unset): Where in the product the customer was when they opened the ticket,
             filled in by the dashboard (Zinn® Ads "Report a problem" / "Suggest an improvement"). Free text from the
             customer's own session, shown to staff as-is; it grants nothing and is never resolved against another tenant's
@@ -73,7 +72,7 @@ class TicketDetail:
         rating (None | TicketRatingType1 | TicketRatingType2Type1 | TicketRatingType3Type1 | Unset): How the customer
             rated the way it ended.
         merged (TicketMerge | Unset): Present only on a `createTicket` (or assistant hand-off) answered with an EXISTING
-            ticket by the spam guard (s1014 TICKETSPAM).
+            ticket by the spam guard.
     """
 
     id: UUID

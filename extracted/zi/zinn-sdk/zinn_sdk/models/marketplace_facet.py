@@ -31,8 +31,8 @@ class MarketplaceFacet:
         declared (int): How many listings in scope actually carry a value for this field.
         of (int): How many listings are in scope at all. ⛔ Rendered WITH `declared` or not at all — "482" alone reads as
             a result count; "482 of 1,930" is the only form that tells a buyer what the filter cannot see.
-        measured (bool | Unset): s1006 (Q59). True when Zinn® measures this field (Trust Flow, Domain Rating, the
-            Majestic topic) and the seller cannot set it.
+        measured (bool | Unset): True when Zinn® measures this field (Trust Flow, Domain Rating, the Majestic topic) and
+            the seller cannot set it.
         min_ (None | str | Unset):
         max_ (None | str | Unset):
         options (list[MarketplaceFacetOption] | Unset):

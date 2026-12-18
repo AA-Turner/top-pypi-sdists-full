@@ -19,11 +19,10 @@ class WalletTopUpEstimate:
         quoted_minor (int): What the customer asked to add.
         expected_credit_minor (int): What we expect to put in their balance.
         is_estimate (bool): ⛔ **Not decoration.** `true` only on a rail whose credit could still move after the customer
-            paid in full. While the top-up fee is absorbed (owner 2026-11-21) no rail has that property, so this is `false`
-            everywhere; a client must still read it before rendering `expected_credit_minor` as a promise.
+            paid in full. While the top-up fee is absorbed no rail has that property, so this is `false` everywhere; a
+            client must still read it before rendering `expected_credit_minor` as a promise.
         refundable (bool): ⚖️ Always `false` for Zinn® credit. *"credit is not returnable ever, even on account closure
-            etc."* — owner, 2026-08-22. Returned at the point of sale because that is where a non-refundable purchase must
-            be disclosed.
+            etc."* — Returned at the point of sale because that is where a non-refundable purchase must be disclosed.
         expires (bool): ⚖️ Always `false`. Credit never expires — the deliberate other half of never refundable: *"you
             cannot have it back"* is only defensible alongside *"and you never lose it"*.
     """

@@ -69,6 +69,11 @@ class Remedy:
     # = a text-only step, as before.
     href: str = ""
     href_label: str = ""
+    # A second link for when the first one names a value this row does not
+    # have (a proposal fills `{slots}` from its payload). Only the proposal
+    # cards resolve it; the row never carries both.
+    href_otherwise: str = ""
+    href_otherwise_label: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {

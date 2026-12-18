@@ -5,6 +5,7 @@ import contextvars
 import dataclasses
 import enum
 import inspect
+import logging
 import math
 import time
 import types
@@ -34,11 +35,12 @@ from dreamscale_transport.websocket_client import (
 from dreamscale import errors, region_hint, wire
 from dreamscale.config import warn_engine_ignored, warn_provider_deprecated
 from dreamscale.model_names import internal_model, public_model
-from dreamscale.policy import latency_report
+from dreamscale.policy import latency_report, open_sessions
 from dreamscale.policy.calibration_cache import (
     load_session_calibration,
     save_session_calibration,
 )
+from dreamscale.policy.capture import live_link_client
 from dreamscale.policy.config import (
     Acceleration,
     Calibration,
@@ -57,6 +59,7 @@ from dreamscale.policy.context import (
 from dreamscale.policy.deployment import (
     check_observation,
     deployment_only_base,
+    records_rollouts,
     session_base,
     with_vector_state,
 )
@@ -127,6 +130,8 @@ from dreamscale.terminal import (
     format_run_summary,
     make_progress_printer,
 )
+
+logger = logging.getLogger(__name__)
 
 # Matches the CLI's --keep-warm default (DEFAULT_CLI_KEEP_WARM_S).
 DEFAULT_PUBLIC_KEEP_WARM_S = 300
@@ -384,211 +389,42 @@ class AsyncRemotePolicy:
             enabled=latency_report.reports_enabled(),
             spawn=self._spawn_background,
         )
-        self._rollout_recorder: Any = None
-        self._heartbeat_steady: Any = None
-        self._heartbeat_loop: asyncio.AbstractEventLoop | None = None
-        self._rollout_stopped = False
-        self._connection_closed = False
-        self._last_recorded_observation_id = 0
-        self._maybe_start_rollout_recorder()
-
-    def _stop_rollout_heartbeat(self) -> None:
-        self._rollout_stopped = True
-        st = self._heartbeat_steady
-        self._heartbeat_steady = None
-        loop = self._heartbeat_loop
-        if st is None:
-            return
-        stop_hb = getattr(st, "stop_telemetry_heartbeat", None)
-        if not callable(stop_hb):
-            return
-        if loop is not None and not loop.is_closed():
+        # Every session is known by id to this process's rollout uploader, if one ever exists,
+        # so recordings never upload unpaced beside it; this starts nothing.
+        open_sessions.opened(self.session_id, self.uplink_telemetry)
+        # Bagel rollout recording, only for a session that carried the grant (None otherwise);
+        # no other session imports any of it, and a computer that cannot record runs the
+        # session without it.
+        self.rollout_recorder = None
+        grant = getattr(connection.session, "rollout_archival", None)
+        if grant is not None and not records_rollouts(grant.get("family")):
+            logger.warning("The session's rollout recording grant names a family this SDK does "
+                           "not record (%r); the session runs without recording.",
+                           grant.get("family"))
+        elif grant is not None:
             try:
-                if asyncio.get_running_loop() is loop:
-                    stop_hb()
-                else:
-                    loop.call_soon_threadsafe(stop_hb)
-            except RuntimeError:
-                with suppress(Exception):
-                    loop.call_soon_threadsafe(stop_hb)
-        else:
-            with suppress(Exception):
-                stop_hb()
-
-    def _maybe_start_rollout_recorder(self) -> None:
-        ra = getattr(self._connection.session, "rollout_archival", None)
-        if not (
-            isinstance(ra, Mapping)
-            and ra.get("enabled") is True
-            and ra.get("family") == "bagel_robotics_1"
-        ):
-            return
-        cp_url = getattr(self._connection, "control_plane_url", None)
-        api_key = getattr(self._connection, "api_key", None)
-        if not isinstance(cp_url, str) or not cp_url or not isinstance(api_key, str) or not api_key:
-            return
-        try:
-            from dreamscale_transport.archival_pacer import LiveTransportTelemetry
-            from dreamscale_transport.archival_uploader import ArchivalUploader
-
-            from dreamscale.policy.rollout_recorder import (
-                RING_ALLOWED_SUFFIXES,
-                RolloutRecorder,
-                default_rollout_cache_dir,
-            )
-
-            loop: asyncio.AbstractEventLoop | None = None
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                loop = None
-            self._heartbeat_loop = loop
-
-            def _resolve_steady() -> Any:
-                transport = getattr(self._connection, "transport", None)
-                steady = getattr(transport, "_steady", None)
-                if steady is None:
-                    quic = getattr(transport, "_quic", None)
-                    steady = getattr(quic, "_steady", None)
-                return steady
-
-            def _attach_heartbeat_on_loop(target_steady: Any) -> None:
-                if self._rollout_stopped:
-                    return
-                if self._heartbeat_steady is target_steady:
-                    return
-                old = self._heartbeat_steady
-                self._heartbeat_steady = None
-                if old is not None:
-                    old_stop = getattr(old, "stop_telemetry_heartbeat", None)
-                    if callable(old_stop):
-                        with suppress(Exception):
-                            old_stop()
-                start_hb = getattr(target_steady, "start_telemetry_heartbeat", None)
-                if callable(start_hb) and loop is not None and not loop.is_closed():
-                    start_hb(loop)
-                    self._heartbeat_steady = target_steady
-
-            steady = _resolve_steady()
-            if steady is not None and loop is not None:
-                _attach_heartbeat_on_loop(steady)
-
-            def _telemetry_fn() -> LiveTransportTelemetry | None:
-                if self._connection_closed:
-                    return LiveTransportTelemetry(
-                        ts_ms=max(0, int(time.monotonic() * 1000.0)),
-                        active=False,
-                        link_stalled=False,
-                        standing_q_ms=0.0,
-                        q_floor_ms=0.0,
-                        usable_live_mbps=0.0,
-                        live_floor_mbps=0.0,
-                        live_pressure=0.0,
-                        srtt_ms=25.0,
-                    )
-                current_steady = _resolve_steady()
-                if current_steady is not None:
-                    if (
-                        not self._rollout_stopped
-                        and self._heartbeat_steady is not current_steady
-                        and loop is not None
-                        and not loop.is_closed()
-                    ):
-                        with suppress(Exception):
-                            loop.call_soon_threadsafe(_attach_heartbeat_on_loop, current_steady)
-                    snap_fn = getattr(current_steady, "telemetry_snapshot", None)
-                    if callable(snap_fn):
-                        return snap_fn()
-                # Fail closed while a non-steady live session is active so archival never
-                # competes with live robot control.
-                return None
-
-            ring_dir = default_rollout_cache_dir(self.session_id)
-            uploader = ArchivalUploader(
-                enabled=True,
-                ring_dir=ring_dir,
-                control_plane_url=cp_url,
-                api_key=api_key,
-                session_id=self.session_id,
-                family="bagel_robotics_1",
-                telemetry_fn=_telemetry_fn,
-                ring_allowed_suffixes=RING_ALLOWED_SUFFIXES,
-            )
-            robot_type = str(getattr(self.deployment, "preset", None) or "custom")
-            recorder = RolloutRecorder(
-                enabled=True,
-                session_id=self.session_id,
-                family="bagel_robotics_1",
-                model=self.model,
-                robot_type=robot_type,
-                fps=float(self.action_hz or 25.0),
-                ring_dir=ring_dir,
-                uploader=uploader,
-                owns_uploader=True,
-                on_stop_heartbeat=self._stop_rollout_heartbeat,
-            )
-            if recorder.start():
-                self._rollout_recorder = recorder
+                from dreamscale.policy.rollout_recorder import start_rollout_recorder
+            except Exception as exc:  # noqa: BLE001 - recording never breaks a session
+                logger.warning("Rollout recording is unavailable on this computer (%s: %s); "
+                               "the session runs without it.", type(exc).__name__, exc)
             else:
-                self._stop_rollout_heartbeat()
-        except Exception:  # noqa: BLE001 - archival setup must never break policy connect
-            self._stop_rollout_heartbeat()
-            self._rollout_recorder = None
+                self.rollout_recorder = start_rollout_recorder(self, connection)
 
-    def _record_rollout_tick(
-        self,
-        *,
-        observation: Any,
-        action: Sequence[float] | None,
-        instruction: str,
-        observation_id: int,
-        timestamp_utc: str | None = None,
-        tick_index: int | None = None,
-    ) -> None:
-        recorder = self._rollout_recorder
-        if recorder is None:
-            return
-        try:
-            from dreamscale.policy.rollout_recorder import (
-                _extract_observation_cameras_and_state,
-            )
+    def uplink_telemetry(self) -> Any | None:
+        """The live link's telemetry while this session is on it, else None."""
+        client = self.live_link_client
+        return client.telemetry() if client is not None else None
 
-            cameras, state, obs_ts = _extract_observation_cameras_and_state(observation)
-            if not cameras:
-                return
-            recorder.record_step(
-                cameras=cameras,
-                state=state,
-                action=action,
-                instruction=instruction,
-                observation_id=observation_id,
-                timestamp_utc=timestamp_utc or obs_ts,
-                tick_index=tick_index,
-            )
-        except Exception:  # noqa: BLE001 - recorder errors never disrupt live control
-            return
+    @property
+    def live_link_client(self) -> Any | None:
+        """The live link client this session is on right now, else None."""
+        return live_link_client(getattr(self._connection, "transport", None))
 
-    def _record_rollout_chunk(
-        self,
-        *,
-        observation_id: int,
-        result: ActionChunkResult,
-    ) -> None:
-        """Record a returned inference chunk alongside control ticks."""
-        recorder = self._rollout_recorder
-        if recorder is None:
-            return
-        try:
-            actions = getattr(result, "actions", None)
-            if not actions:
-                return
-            recorder.record_chunk(
-                observation_id=observation_id,
-                chunk_id=getattr(result, "chunk_id", None),
-                actions=actions,
-            )
-        except Exception:  # noqa: BLE001 - recorder errors never disrupt live control
-            return
+    @property
+    def live_video_offered(self) -> bool:
+        """Whether the session asked for Lane 1 live video (`live_link.video`)."""
+        offer = getattr(self._connection.session, "live_link", None)
+        return isinstance(offer, Mapping) and offer.get("video") is True
 
     def _spawn_background(self, work: Awaitable[Any]) -> None:
         task = asyncio.ensure_future(work)
@@ -765,9 +601,6 @@ class AsyncRemotePolicy:
                     ObservationHistory(frames, 1.0 / self.native_action_hz)
                     if frames > 1 else None
                 )
-            if self._rollout_recorder is not None:
-                with suppress(Exception):
-                    self._rollout_recorder.start_new_episode()
             self._prepared_run_active = managed
             self._emit_progress("Task ready.")
 
@@ -937,12 +770,7 @@ class AsyncRemotePolicy:
         timeout_s: float = 60.0,
     ) -> ActionChunkResult:
         """Send one observation and return the raw action chunk."""
-        capture_ts = None
-        if self._rollout_recorder is not None:
-            from datetime import UTC, datetime
-
-            capture_ts = datetime.now(UTC).isoformat()
-        result = await self._predict_chunk(
+        return await self._predict_chunk(
             observation,
             instruction=instruction,
             timeout_s=timeout_s,
@@ -951,16 +779,6 @@ class AsyncRemotePolicy:
             calibration_context=None,
             rtc_context=None,
         )
-        if self._rollout_recorder is not None:
-            action = result.actions[0] if getattr(result, "actions", None) else ()
-            self._record_rollout_tick(
-                observation=observation,
-                action=action,
-                instruction=instruction,
-                observation_id=result.observation_id,
-                timestamp_utc=capture_ts,
-            )
-        return result
 
     async def next_action(
         self,
@@ -970,25 +788,11 @@ class AsyncRemotePolicy:
         timeout_s: float = 60.0,
     ) -> tuple[float, ...]:
         """Stateful manual-loop step returning one executable action."""
-        capture_ts = None
-        if self._rollout_recorder is not None:
-            from datetime import UTC, datetime
-
-            capture_ts = datetime.now(UTC).isoformat()
-        action = await self._action_controller.next_action(
+        return await self._action_controller.next_action(
             observation,
             instruction=instruction,
             timeout_s=timeout_s,
         )
-        if self._rollout_recorder is not None:
-            self._record_rollout_tick(
-                observation=observation,
-                action=action,
-                instruction=instruction,
-                observation_id=self._last_recorded_observation_id,
-                timestamp_utc=capture_ts,
-            )
-        return action
 
     async def _calibrate(
         self,
@@ -1200,12 +1004,8 @@ class AsyncRemotePolicy:
         if not is_calibration:
             # Every answer of every path (predict, the run loops, sync) counted once.
             record_server_report(self, result)
-            self._last_recorded_observation_id = result.observation_id
-            if self._rollout_recorder is not None:
-                self._record_rollout_chunk(
-                    observation_id=result.observation_id,
-                    result=result,
-                )
+            if self.rollout_recorder is not None:
+                self.rollout_recorder.record_chunk(result)
         return result
 
     async def _predict_chunk_locked(
@@ -1729,17 +1529,12 @@ class AsyncRemotePolicy:
         if self._encoder is not None:
             # A frame still being encoded finishes on its own; nothing new is queued.
             self._encoder.shutdown(wait=False, cancel_futures=True)
-        # Release the live compute session before draining any final archival segment upload.
         await attempt(self._connection.close())
-        self._connection_closed = True
-        if self._rollout_recorder is not None:
-            recorder = self._rollout_recorder
-            self._rollout_recorder = None
-            try:
-                with suppress(Exception):
-                    await asyncio.to_thread(recorder.close, drain_timeout_s=30.0)
-            finally:
-                self._stop_rollout_heartbeat()
+        if self.rollout_recorder is not None:
+            # Returns at once: the last window packages and uploads in the background (the
+            # process's exit waits for it, bounded).
+            self.rollout_recorder.close()
+        open_sessions.closed(self.session_id)
         self._cleanup_complete = first_error is None
         if first_error is not None:
             raise first_error
@@ -2055,11 +1850,6 @@ def _run_sync_policy_loop(
             observed_at = time.monotonic()
             observation = observe(ctx)
             _raise_if_awaitable(observation, "observe")
-            tick_timestamp_utc = None
-            if getattr(policy._async_policy, "_rollout_recorder", None) is not None:
-                from datetime import UTC, datetime
-
-                tick_timestamp_utc = datetime.now(UTC).isoformat()
             step = policy._runner.run(
                 controller.step(
                     observation,
@@ -2141,16 +1931,6 @@ def _run_sync_policy_loop(
             done = act(resolved_action, action_ctx)
             _raise_if_awaitable(done, "act")
             policy._runner.run(controller.record_act_result(resolved_action, done))
-            accepted = _accepted_action(done, resolved_action)
-            if getattr(policy._async_policy, "_rollout_recorder", None) is not None:
-                policy._async_policy._record_rollout_tick(
-                    observation=observation,
-                    action=accepted,
-                    instruction=instruction,
-                    observation_id=policy._async_policy._last_recorded_observation_id,
-                    timestamp_utc=tick_timestamp_utc,
-                    tick_index=action_index,
-                )
             completed_actions += 1
             first_motion = first_motion or not step.stalled
             if hooks.on_dispatch is not None:

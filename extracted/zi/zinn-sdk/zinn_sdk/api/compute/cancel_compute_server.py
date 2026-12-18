@@ -130,19 +130,19 @@ def sync_detailed(
     an order this path already closed answers the same `202` with the server, with no second audit row
     and no supplier call.
 
-    **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
-    site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
-    naming the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
+    **Sites on the server.** Cancelling a server takes every site on it with it. While any live site is
+    on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`, naming
+    the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
     needed. Where cancelling destroys the machine at once, every site on it is scheduled for deletion in
-    the same request (owner answer 2026-12-03, one go); a site that cannot be scheduled refuses the
-    whole cancel with 409 naming the site and why, before the machine is touched.
+    the same request (one go); a site that cannot be scheduled refuses the whole cancel with 409 naming
+    the site and why, before the machine is touched.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (ComputeServerCancelRequest | Unset): P3-003. `confirm` is the server's exact `name`,
-            checked server-side. Required only while live sites are on the server; without it (or with
-            a different name) the cancel is refused with 422 `refusal.compute.cancelServerWithSites`.
+        body (ComputeServerCancelRequest | Unset): `Confirm` is the server's exact `name`, checked
+            server-side. Required only while live sites are on the server; without it (or with a
+            different name) the cancel is refused with 422 `refusal.compute.cancelServerWithSites`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -192,19 +192,19 @@ def sync(
     an order this path already closed answers the same `202` with the server, with no second audit row
     and no supplier call.
 
-    **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
-    site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
-    naming the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
+    **Sites on the server.** Cancelling a server takes every site on it with it. While any live site is
+    on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`, naming
+    the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
     needed. Where cancelling destroys the machine at once, every site on it is scheduled for deletion in
-    the same request (owner answer 2026-12-03, one go); a site that cannot be scheduled refuses the
-    whole cancel with 409 naming the site and why, before the machine is touched.
+    the same request (one go); a site that cannot be scheduled refuses the whole cancel with 409 naming
+    the site and why, before the machine is touched.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (ComputeServerCancelRequest | Unset): P3-003. `confirm` is the server's exact `name`,
-            checked server-side. Required only while live sites are on the server; without it (or with
-            a different name) the cancel is refused with 422 `refusal.compute.cancelServerWithSites`.
+        body (ComputeServerCancelRequest | Unset): `Confirm` is the server's exact `name`, checked
+            server-side. Required only while live sites are on the server; without it (or with a
+            different name) the cancel is refused with 422 `refusal.compute.cancelServerWithSites`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -249,19 +249,19 @@ async def asyncio_detailed(
     an order this path already closed answers the same `202` with the server, with no second audit row
     and no supplier call.
 
-    **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
-    site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
-    naming the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
+    **Sites on the server.** Cancelling a server takes every site on it with it. While any live site is
+    on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`, naming
+    the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
     needed. Where cancelling destroys the machine at once, every site on it is scheduled for deletion in
-    the same request (owner answer 2026-12-03, one go); a site that cannot be scheduled refuses the
-    whole cancel with 409 naming the site and why, before the machine is touched.
+    the same request (one go); a site that cannot be scheduled refuses the whole cancel with 409 naming
+    the site and why, before the machine is touched.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (ComputeServerCancelRequest | Unset): P3-003. `confirm` is the server's exact `name`,
-            checked server-side. Required only while live sites are on the server; without it (or with
-            a different name) the cancel is refused with 422 `refusal.compute.cancelServerWithSites`.
+        body (ComputeServerCancelRequest | Unset): `Confirm` is the server's exact `name`, checked
+            server-side. Required only while live sites are on the server; without it (or with a
+            different name) the cancel is refused with 422 `refusal.compute.cancelServerWithSites`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -309,19 +309,19 @@ async def asyncio(
     an order this path already closed answers the same `202` with the server, with no second audit row
     and no supplier call.
 
-    **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
-    site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
-    naming the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
+    **Sites on the server.** Cancelling a server takes every site on it with it. While any live site is
+    on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`, naming
+    the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
     needed. Where cancelling destroys the machine at once, every site on it is scheduled for deletion in
-    the same request (owner answer 2026-12-03, one go); a site that cannot be scheduled refuses the
-    whole cancel with 409 naming the site and why, before the machine is touched.
+    the same request (one go); a site that cannot be scheduled refuses the whole cancel with 409 naming
+    the site and why, before the machine is touched.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (ComputeServerCancelRequest | Unset): P3-003. `confirm` is the server's exact `name`,
-            checked server-side. Required only while live sites are on the server; without it (or with
-            a different name) the cancel is refused with 422 `refusal.compute.cancelServerWithSites`.
+        body (ComputeServerCancelRequest | Unset): `Confirm` is the server's exact `name`, checked
+            server-side. Required only while live sites are on the server; without it (or with a
+            different name) the cancel is refused with 422 `refusal.compute.cancelServerWithSites`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

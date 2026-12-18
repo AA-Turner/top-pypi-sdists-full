@@ -26,6 +26,7 @@ from tokensafe.commands.stats import (
     handle_metrics,
     handle_telemetry,
     handle_mistakes,
+    handle_report,
 )
 from tokensafe.commands.install import (
     handle_setup,
@@ -69,6 +70,11 @@ from tokensafe.commands.proxy import (
 from tokensafe.commands.review import (
     handle_review,
     handle_trajectory,
+)
+from tokensafe.commands.safety import (
+    handle_canary,
+    handle_screen,
+    handle_test_integrity,
 )
 from tokensafe.commands.misc import (
     handle_guard,
@@ -222,8 +228,16 @@ COMMAND_HANDLERS: Dict[str, Callable[[str, List[str], Any], None]] = {
     'injection-check': handle_injection_check,
     'injection_check': handle_injection_check,
     'provenance': handle_injection_check,
+    'screen': handle_screen,
+    'content-screen': handle_screen,
+    'canary': handle_canary,
+    'honeytoken': handle_canary,
+    'honeytokens': handle_canary,
+    'test-integrity': handle_test_integrity,
+    'test_integrity': handle_test_integrity,
     'telemetry': handle_telemetry,
     'mistakes': handle_mistakes,
+    'report': handle_report,
     'deadends': handle_mistakes,
     'reset': handle_reset,
     'panel': handle_panel,

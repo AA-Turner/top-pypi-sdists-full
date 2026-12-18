@@ -23,9 +23,9 @@ class AdsNoticeMatch:
         id (UUID):
         connection_id (UUID):
         notice (AdsNetworkNotice):
-        items (list[AdsNoticeMatchItemsItem]): At most 50; `more` counts the rest (§2.50).
+        items (list[AdsNoticeMatchItemsItem]): At most 50; `more` counts the rest.
         more (int):
-        change_id (None | UUID): The pending safe fix
+        change_id (None | UUID): The pending safe fix, if any.
         first_seen_at (datetime.datetime):
         acknowledged_at (datetime.datetime | None):
     """

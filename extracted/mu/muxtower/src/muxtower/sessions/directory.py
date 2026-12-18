@@ -15,6 +15,7 @@ from typing import Literal
 from uuid import uuid4
 
 from muxtower.agents.home import AgentHome
+from muxtower.agents.processes import AgentProcesses
 from muxtower.approval.models import Answers, ApprovalResult
 from muxtower.approval.service import ApprovalService, send_steps
 from muxtower.attachments.ports import Upload
@@ -141,6 +142,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         archive: SessionArchive | None = None,
         accounts: Callable[[Session], str | None] | None = None,
     ) -> None:
+        self.side_chat_clear: Callable[[str], None] | None = None
         self.local = local
         self.terminal = terminal
         self.approvals = approvals
@@ -512,13 +514,22 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         key = self.local.transcript_key(session.runtime)
         return bool(path and self.transcripts and self.transcripts.shows(path, written, key))
 
-    def _inline_data(self, session_id: str, seq: int, index: int) -> str:
+    def _inline_version(self, session_id: str) -> object:
+        session = self.require(session_id, "conversation")
+        path = self._transcript_of(session)
+        if path and self.transcripts:
+            return self.transcripts.version(path, self.local.transcript_key(session.runtime))
+        return session.runtime, session.remote_id
+
+    def _inline_data(self, session_id: str, seq: int, index: int, inline_id: str | None = None) -> str:
         """The base64 of an image inside a tool's result, read again where the conversation is: its transcript (a
         pane's, or an archived session's), else its source's log (Remote Control)."""
         session = self.require(session_id, "conversation")
         path = self._transcript_of(session)
         if path and self.transcripts:
-            return self.transcripts.inline(path, seq, index, self.local.transcript_key(session.runtime))
+            return self.transcripts.inline(path, seq, index, self.local.transcript_key(session.runtime), inline_id)
+        if inline_id is not None:
+            raise NotFound("the conversation shows no such image")
         linker = self.local.linker
         if linker is not None and (data := linker.image(session_id, seq, index)) is not None:
             return data  # a linked pane's, from its server's conversation
@@ -554,6 +565,8 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         """Stops it; an archived session is deleted from the archive instead."""
         if self.archive_store and self.archive_store.get(session_id):
             self.archive_store.delete(session_id)
+            if self.side_chat_clear:
+                self.side_chat_clear(session_id)
             self.forget_input(session_id)
             return
         if self.source_of(session_id) is not None:
@@ -645,6 +658,10 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         record = self.local.repo.get(session_id)
         if not isinstance(self.processes, ConversationLookup) or record is None or not record.agent_id:
             return None
+        if isinstance(self.processes, AgentProcesses) and (scope := self.processes.scoped.get(record.runtime)):
+            if record.account is not None or not scope.matches_home(record.launch_home):
+                return None
+            return scope.transcript_for(record.agent_id)
         if record.account is not None:
             readers = self.local.account_readers
             home = AgentHome(record.account.runtime, record.account.root)

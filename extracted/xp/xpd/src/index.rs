@@ -12,6 +12,7 @@ use crate::category::{Categories, Category, IndexCategories};
 use crate::embed::{Model, data_folder};
 use crate::pack_names::{TransformerMethods, public_module, transformer_methods};
 use crate::python_outline::{self as outline, Callable, ParameterText};
+use crate::return_identity::ReturnValues;
 use crate::search::{
     DIMENSIONS, TAG_ARRAY, TAG_FALSE, TAG_NULL, TAG_OBJECT, TAG_STRING, TAG_TRUE, VECTORS_HEADER,
     parse_vectors_map, text_hash, tokens,
@@ -65,9 +66,9 @@ impl Kind {
     /// The kind's group in `Matches`, and the number of results it shows by default.
     fn group(self) -> (usize, usize) {
         match self {
-            Kind::Symbol => (0, 5),
-            Kind::Rule => (1, 3),
-            Kind::Recipe => (2, 3),
+            Self::Symbol => (0, 5),
+            Self::Rule => (1, 3),
+            Self::Recipe => (2, 3),
         }
     }
 }
@@ -107,6 +108,21 @@ pub(crate) struct Entry {
     pub(crate) summary: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) keywords: Vec<String>,
+    /// The `numpy` and `scipy` functions that a local function's body calls, resolved through its
+    /// module's imports, in first-use order without repeats. `xpd index` writes them, and
+    /// `find(duplicates)` scores the overlap of two lists as call-sequence clone evidence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) calls: Vec<String>,
+    /// The canonical return expression of a local function, as an S-expression over its
+    /// parameters (`$0` is the first). `xpd index` writes it, and `find(duplicates)` tests two
+    /// expressions for numeric identity at seeded random points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) return_expression: Option<String>,
+    /// The dataflow shapes of the loop recursions in a local function or the methods of a local
+    /// class, such as `backward:t+1:seed[-1]<-[-1]:reduce(last)`. `xpd index` writes them, and
+    /// `find(duplicates)` lifts pairs that share one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) recursions: Vec<String>,
     pub(crate) members: Vec<Member>,
     pub(crate) rules: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -361,6 +377,9 @@ pub(crate) fn generate(source: &Path, package: &str, version: &str) -> Result<In
             workflow_role: None,
             installed: None,
             installed_version: None,
+            calls: Vec::new(),
+            return_expression: None,
+            recursions: Vec::new(),
         });
     }
     let mut index = Index {
@@ -563,16 +582,11 @@ impl Library {
     }
 
     /// The embedding model, respecting the configured embedding mode.
-    fn model(&self) -> Option<&Model> {
+    pub(crate) fn model(&self) -> Option<&Model> {
         match self.embed_mode {
             EmbedMode::KeywordsOnly => None,
             EmbedMode::Auto => self.model.get_or_init(Model::open).as_ref(),
         }
-    }
-
-    /// Opens or downloads the embedding model and reports whether semantic search is available.
-    pub(crate) fn ensure_model(&self) -> bool {
-        self.model().is_some()
     }
 
     fn effective_layers(&self) -> Vec<usize> {
@@ -932,6 +946,9 @@ impl Entry {
             workflow_role: None,
             installed: None,
             installed_version: None,
+            calls: Vec::new(),
+            return_expression: None,
+            recursions: Vec::new(),
         })
     }
 }
@@ -1392,49 +1409,38 @@ pub(crate) fn list_by_role(
     }
 }
 
-/// Whether [`find_batch`] runs keyword-only search or also scores with the embedding model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BatchSearchMode {
-    KeywordsOnly,
-    WithModel,
-}
-
 /// Evaluates many `(query, kind)` searches in one batched embedding pass and parallel scoring.
+/// An empty vector map forces keyword scoring even when the library has a live model.
 pub(crate) fn find_batch(
     library: &Library,
     requests: &[(&str, Kind)],
     limit: usize,
-    mode: BatchSearchMode,
-) -> Vec<Matches> {
-    let precomputed: Option<HashMap<String, Vec<f32>>> = if mode == BatchSearchMode::WithModel {
-        library.model().and_then(|model| {
-            let mut unique: Vec<String> = Vec::new();
-            let mut seen: BTreeSet<String> = BTreeSet::new();
-            for &(query, kind) in requests {
-                if seen.insert(query.to_owned()) {
-                    unique.push(query.to_owned());
-                }
-                if kind == Kind::Rule && limit != 0 {
-                    for part in rule_query_parts(query) {
-                        if seen.insert(part.to_owned()) {
-                            unique.push(part.to_owned());
-                        }
+    model: Option<&Model>,
+) -> Result<Vec<Matches>> {
+    let mut precomputed = HashMap::new();
+    if let Some(model) = model {
+        let mut unique: Vec<String> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for &(query, kind) in requests {
+            if seen.insert(query.to_owned()) {
+                unique.push(query.to_owned());
+            }
+            if kind == Kind::Rule && limit != 0 {
+                for part in rule_query_parts(query) {
+                    if seen.insert(part.to_owned()) {
+                        unique.push(part.to_owned());
                     }
                 }
             }
-            let refs: Vec<&str> = unique.iter().map(String::as_str).collect();
-            match model.queries(&refs) {
-                Ok(vectors) => Some(unique.into_iter().zip(vectors).collect()),
-                Err(error) => {
-                    eprintln!("xpd: cannot embed the query: {error:#}. Search uses keywords only.");
-                    None
-                }
-            }
-        })
-    } else {
-        None
-    };
-    requests
+        }
+        let refs: Vec<&str> = unique.iter().map(String::as_str).collect();
+        let vectors = model
+            .queries(&refs)
+            .context("cannot embed ranking questions")?;
+        ensure!(vectors.len() == unique.len(), "incomplete embedding batch");
+        precomputed.extend(unique.into_iter().zip(vectors));
+    }
+    Ok(requests
         .par_iter()
         .map(|&(query, kind)| {
             find_with_optional_vectors(
@@ -1445,10 +1451,10 @@ pub(crate) fn find_batch(
                 Some(limit),
                 None,
                 None,
-                precomputed.as_ref(),
+                Some(&precomputed),
             )
         })
-        .collect()
+        .collect())
 }
 
 pub(crate) fn find_with_filters(
@@ -2222,10 +2228,45 @@ pub(crate) fn find_similar_symbol(
     Ok(collect_candidates(library, ranked, limit, None, None))
 }
 
-/// Default minimum cosine similarity for pairwise semantic duplicate search.
+/// Default minimum score for pairwise duplicate search.
 pub(crate) const DEFAULT_MIN_SIMILARITY: f32 = 0.85;
 /// Default maximum duplicate pairs returned when `--limit` is omitted.
 const DEFAULT_DUPLICATE_LIMIT: usize = 25;
+/// The fewest `numpy`/`scipy` calls two bodies must share before their call overlap counts as
+/// clone evidence, so one shared `np.einsum` never lifts a pair.
+const CALL_EVIDENCE_MIN_SHARED: usize = 3;
+/// The code-vector cosine a pair needs before call overlap may lift its score. Below it the
+/// bodies read too differently for shared calls to mean the same computation.
+const CALL_EVIDENCE_COSINE_FLOOR: f32 = 0.75;
+/// One shared call must be rare: made by at most this share of the symbols that make calls
+/// (or by just the two of the pair). Without such an anchor, bodies that share only
+/// `asarray`, `mean` and `std` would score as clones.
+const CALL_EVIDENCE_ANCHOR_SHARE: f32 = 0.01;
+/// The largest share of the gap between a pair's cosine and 1.0 that call evidence may close.
+/// Identical call sets alone never score a pair as an exact clone.
+const CALL_EVIDENCE_MAX_LIFT: f32 = 0.6;
+/// The code-vector cosine and the lift of a pair whose return expressions agree at every seeded
+/// random point (dynd/xpd#126). The floor keeps `w * h` and `price * quantity` apart: equal
+/// values alone do not make two functions the same concept.
+const EQUAL_RETURN_COSINE_FLOOR: f32 = 0.75;
+const EQUAL_RETURN_MAX_LIFT: f32 = 0.6;
+/// The code-vector cosine and the lift of a pair that shares a rare two-pass recursion tag, one
+/// whose seed copies the end of another array (`seed[-1]<-[-1]`, dynd/xpd#127). A recursion copy
+/// rarely embeds close to another: the Kim smoother inside `SpikeRegimeParameters.infer` reaches
+/// only 0.55 against the scikit-com smoother functions. Two coupled passes are the evidence, so
+/// the floor is lower and the lift larger than for calls. Any pair at the floor that shares such
+/// a tag scores at least `0.5 + 0.5 * 0.7 = 0.85`, the default threshold.
+const TWO_PASS_RECURSION_COSINE_FLOOR: f32 = 0.5;
+const TWO_PASS_RECURSION_MAX_LIFT: f32 = 0.7;
+/// A single-pass recursion tag, such as backward induction from a terminal value, is common in
+/// dynamic programming, so it lifts only as far as call evidence does.
+const RECURSION_EVIDENCE_COSINE_FLOOR: f32 = CALL_EVIDENCE_COSINE_FLOOR;
+const RECURSION_EVIDENCE_MAX_LIFT: f32 = CALL_EVIDENCE_MAX_LIFT;
+/// A recursion tag must be rare to lift a pair: held by at most this share of the compared
+/// symbols, or by at most [`RECURSION_EVIDENCE_ANCHOR_MIN`] of them in a small package.
+const RECURSION_EVIDENCE_ANCHOR_SHARE: f32 = 0.01;
+/// A recipe copied three times, as the Kim smoother is in scikit-com, stays rare.
+const RECURSION_EVIDENCE_ANCHOR_MIN: f32 = 3.0;
 
 /// Scope of candidate pairs considered by [`find_duplicate_symbols`].
 #[derive(
@@ -2239,12 +2280,233 @@ pub(crate) enum DuplicateScope {
     CrossModule,
 }
 
-/// One pair of semantically similar indexed symbols ranked by code-vector cosine similarity.
+/// One pair of similar indexed symbols, ranked by code-vector cosine similarity lifted by the
+/// `numpy`/`scipy` calls both bodies make, equal return expressions or a shared recursion.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct SimilarPair {
     pub(crate) left: Entry,
     pub(crate) right: Entry,
+    /// The ranking score: the code-vector cosine, raised by the strongest evidence that applies.
+    /// Shared `numpy`/`scipy` calls give `cosine + (1 - cosine) * 0.6 * calls`, with `calls`
+    /// their weighted overlap; equal return expressions give `cosine + (1 - cosine) * 0.6`; a
+    /// shared recursion tag gives `cosine + (1 - cosine) * 0.6`, or `0.7` for a two-pass tag.
     pub(crate) similarity: f32,
+    /// The plain code-vector cosine, when evidence lifted `similarity` above it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) code_similarity: Option<f32>,
+    /// The `numpy`/`scipy` calls both bodies make, when they lifted `similarity`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) shared_calls: Vec<String>,
+    /// Whether the two return expressions agree at every seeded random point, when that lifted
+    /// `similarity`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) equal_return: bool,
+    /// The recursion tags both bodies carry, when they lifted `similarity`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) shared_recursions: Vec<String>,
+}
+
+/// The `numpy`/`scipy` calls of each compared symbol as sorted ids, with one inverse document
+/// frequency weight per id, `ln(N / df)` over the symbols that make any call. A call that most
+/// symbols make, such as `numpy.asarray`, weighs almost nothing.
+struct CallWeights {
+    names: Vec<String>,
+    weights: Vec<f32>,
+    /// Whether each call id is rare enough to anchor call evidence.
+    anchors: Vec<bool>,
+    calls: Vec<Vec<u32>>,
+}
+
+impl CallWeights {
+    fn new<'e>(symbol_calls: impl Iterator<Item = &'e [String]>) -> Self {
+        let mut ids: HashMap<&'e str, u32> = HashMap::new();
+        let mut names = Vec::new();
+        let mut df: Vec<u32> = Vec::new();
+        let mut calls = Vec::new();
+        for list in symbol_calls {
+            let mut own: Vec<u32> = list
+                .iter()
+                .map(|name| {
+                    *ids.entry(name.as_str()).or_insert_with(|| {
+                        names.push(name.clone());
+                        df.push(0);
+                        u32::try_from(names.len() - 1).unwrap_or(u32::MAX)
+                    })
+                })
+                .collect();
+            own.sort_unstable();
+            own.dedup();
+            for &id in &own {
+                df[id as usize] += 1;
+            }
+            calls.push(own);
+        }
+        let with_calls = calls.iter().filter(|own| !own.is_empty()).count().max(1);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "symbol counts stay far below f32 precision"
+        )]
+        let (weights, anchors) = {
+            let anchor_df = (with_calls as f32 * CALL_EVIDENCE_ANCHOR_SHARE).max(2.0);
+            df.iter()
+                .map(|&count| {
+                    let count = count.max(1) as f32;
+                    (
+                        (with_calls as f32 / count).ln().max(0.0),
+                        count <= anchor_df,
+                    )
+                })
+                .unzip()
+        };
+        Self {
+            names,
+            weights,
+            anchors,
+            calls,
+        }
+    }
+
+    /// The weighted Jaccard overlap of the calls of symbols `i` and `j`, with the shared call
+    /// ids, or `None` when they share fewer than [`CALL_EVIDENCE_MIN_SHARED`] calls or no rare
+    /// anchor call.
+    fn overlap(&self, i: usize, j: usize) -> Option<CallEvidence> {
+        let (left, right) = (&self.calls[i], &self.calls[j]);
+        let weight = |ids: &[u32]| ids.iter().map(|&id| self.weights[id as usize]).sum::<f32>();
+        let shared: Vec<u32> = left
+            .iter()
+            .copied()
+            .filter(|id| right.binary_search(id).is_ok())
+            .collect();
+        let shared_weight = weight(&shared);
+        let union_weight = weight(left) + weight(right) - shared_weight;
+        let anchored = shared.iter().any(|&id| self.anchors[id as usize]);
+        (shared.len() >= CALL_EVIDENCE_MIN_SHARED && anchored && union_weight > 0.0)
+            .then(|| (shared_weight / union_weight, shared))
+    }
+}
+
+/// The weighted call overlap of a pair and the ids of the calls both bodies make.
+type CallEvidence = (f32, Vec<u32>);
+
+/// The recursion tags of each compared symbol as sorted ids, whether each tag is rare enough to
+/// lift a pair, and whether it couples two passes.
+struct RecursionTags {
+    names: Vec<String>,
+    anchors: Vec<bool>,
+    two_pass: Vec<bool>,
+    tags: Vec<Vec<u32>>,
+}
+
+impl RecursionTags {
+    fn new<'e>(symbol_tags: impl Iterator<Item = &'e [String]>) -> Self {
+        let mut ids: HashMap<&'e str, u32> = HashMap::new();
+        let mut names = Vec::new();
+        let mut df: Vec<usize> = Vec::new();
+        let mut tags = Vec::new();
+        for list in symbol_tags {
+            let mut own: Vec<u32> = list
+                .iter()
+                .map(|name| {
+                    *ids.entry(name.as_str()).or_insert_with(|| {
+                        names.push(name.clone());
+                        df.push(0);
+                        u32::try_from(names.len() - 1).unwrap_or(u32::MAX)
+                    })
+                })
+                .collect();
+            own.sort_unstable();
+            own.dedup();
+            for &id in &own {
+                df[id as usize] += 1;
+            }
+            tags.push(own);
+        }
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "symbol counts stay far below f32 precision"
+        )]
+        let anchor_df = (tags.len() as f32 * RECURSION_EVIDENCE_ANCHOR_SHARE)
+            .max(RECURSION_EVIDENCE_ANCHOR_MIN);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "symbol counts stay far below f32 precision"
+        )]
+        let anchors = df.iter().map(|&count| count as f32 <= anchor_df).collect();
+        let two_pass = names.iter().map(|name| name.contains("<-")).collect();
+        Self {
+            names,
+            anchors,
+            two_pass,
+            tags,
+        }
+    }
+
+    /// The rare recursion tags that symbols `i` and `j` share.
+    fn shared(&self, i: usize, j: usize) -> Vec<u32> {
+        let right = &self.tags[j];
+        self.tags[i]
+            .iter()
+            .copied()
+            .filter(|id| self.anchors[*id as usize] && right.binary_search(id).is_ok())
+            .collect()
+    }
+}
+
+/// What lifted a pair's score above its code-vector cosine.
+#[derive(Default)]
+struct Evidence {
+    cosine: f32,
+    shared_calls: Vec<u32>,
+    equal_return: bool,
+    shared_recursions: Vec<u32>,
+}
+
+/// A pair of compared symbols by index, its score, and the evidence that lifted the score.
+type ScoredPair = (usize, usize, f32, Option<Evidence>);
+
+/// The score of a pair with code-vector `cosine` lifted by evidence of `strength` in `[0, 1]`,
+/// which closes up to `max_lift` of the gap to 1.0, or `None` below the evidence's cosine
+/// `floor`. A lift never lowers a score.
+fn lifted_score(cosine: f32, floor: f32, max_lift: f32, strength: f32) -> Option<f32> {
+    (cosine >= floor && strength > 0.0)
+        .then(|| cosine + (1.0 - cosine) * max_lift * strength.clamp(0.0, 1.0))
+}
+
+/// Whether no dotted part of a symbol name starts with an underscore.
+fn is_public_name(name: &str) -> bool {
+    name.split('.').all(|part| !part.starts_with('_'))
+}
+
+/// One page of [`find_duplicate_symbols`] results, ordered by similarity then by name.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct DuplicatePage {
+    pub(crate) pairs: Vec<SimilarPair>,
+    /// How many pairs met the threshold and the module filter, across all pages.
+    pub(crate) total: usize,
+    /// Whether pairs remain after this page.
+    pub(crate) truncated: bool,
+    /// The `offset` of the next page, when pairs remain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) next_offset: Option<usize>,
+}
+
+/// What [`find_duplicate_symbols`] compares and which page it returns.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DuplicateQuery<'q> {
+    pub(crate) package: Option<&'q str>,
+    /// Dotted module prefixes. A pair is kept when either side is one of them or lies below one.
+    pub(crate) modules: &'q [String],
+    pub(crate) min_similarity: Option<f32>,
+    pub(crate) limit: Option<usize>,
+    /// How many ranked pairs to skip before the page starts.
+    pub(crate) offset: usize,
+}
+
+/// Whether `name` is the dotted `prefix` or lies below it.
+fn under_module(name: &str, prefix: &str) -> bool {
+    let prefix = prefix.trim_end_matches('.');
+    name.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
 fn symbol_module(name: &str) -> &str {
@@ -2252,15 +2514,16 @@ fn symbol_module(name: &str) -> &str {
 }
 
 /// Ranks nearest pairs of distinct indexed symbols across loaded sidecar `.code.vectors.bin`
-/// files whose cosine similarity meets `min_similarity` (default [`DEFAULT_MIN_SIMILARITY`]).
+/// files whose score meets `min_similarity` (default [`DEFAULT_MIN_SIMILARITY`]). The score is
+/// the code-vector cosine, lifted by rare `numpy`/`scipy` calls that both bodies make, by return
+/// expressions that agree at seeded random points, or by a rare recursion tag both carry.
 pub(crate) fn find_duplicate_symbols(
     library: &Library,
-    package: Option<&str>,
     scope: DuplicateScope,
-    min_similarity: Option<f32>,
-    limit: Option<usize>,
-) -> Result<Vec<SimilarPair>> {
-    let threshold = min_similarity.unwrap_or(DEFAULT_MIN_SIMILARITY);
+    query: &DuplicateQuery<'_>,
+) -> Result<DuplicatePage> {
+    let package = query.package;
+    let threshold = query.min_similarity.unwrap_or(DEFAULT_MIN_SIMILARITY);
     ensure!(
         threshold.is_finite() && threshold > 0.0 && threshold <= 1.0,
         "min_similarity must be a finite number in (0.0, 1.0], got {threshold}"
@@ -2300,51 +2563,162 @@ pub(crate) fn find_duplicate_symbols(
         }
     }
     let count = items.len();
+    let selected: Vec<bool> = items
+        .iter()
+        .map(|item| {
+            query.modules.is_empty() || query.modules.iter().any(|m| under_module(&item.2, m))
+        })
+        .collect();
+    let selected = selected.as_slice();
     let slice = items.as_slice();
-    let mut scored: Vec<(usize, usize, f32)> = (0..count)
+    let call_weights = CallWeights::new(
+        items
+            .iter()
+            .map(|(li, ei, ..)| library.layers[*li].entries[*ei].calls.as_slice()),
+    );
+    let call_weights = &call_weights;
+    let entry_of =
+        |(li, ei, ..): &(usize, usize, String, usize, Vec<f32>)| &library.layers[*li].entries[*ei];
+    let return_values = ReturnValues::new(
+        items
+            .iter()
+            .map(|item| entry_of(item).return_expression.as_deref()),
+    );
+    let return_values = &return_values;
+    let recursion_tags = RecursionTags::new(
+        items
+            .iter()
+            .map(|item| entry_of(item).recursions.as_slice()),
+    );
+    let recursion_tags = &recursion_tags;
+    let evidence_floor = CALL_EVIDENCE_COSINE_FLOOR
+        .min(EQUAL_RETURN_COSINE_FLOOR)
+        .min(RECURSION_EVIDENCE_COSINE_FLOOR)
+        .min(TWO_PASS_RECURSION_COSINE_FLOOR);
+    let mut scored: Vec<ScoredPair> = (0..count)
         .into_par_iter()
         .flat_map_iter(|i| {
             let dims_i = slice[i].3;
             let mod_i = symbol_module(&slice[i].2);
             let vec_i = slice[i].4.as_slice();
             ((i + 1)..count).filter_map(move |j| {
-                if dims_i != slice[j].3 {
+                if dims_i != slice[j].3 || !(selected[i] || selected[j]) {
                     return None;
                 }
                 if scope == DuplicateScope::CrossModule && mod_i == symbol_module(&slice[j].2) {
                     return None;
                 }
-                let similarity: f32 = vec_i.iter().zip(&slice[j].4).map(|(a, b)| a * b).sum();
-                (similarity >= threshold).then_some((i, j, similarity))
+                let cosine: f32 = vec_i.iter().zip(&slice[j].4).map(|(a, b)| a * b).sum();
+                if cosine < evidence_floor {
+                    return (cosine >= threshold).then_some((i, j, cosine, None));
+                }
+                let (left, right) = (entry_of(&slice[i]), entry_of(&slice[j]));
+                let mut similarity = cosine;
+                let mut evidence = Evidence {
+                    cosine,
+                    ..Evidence::default()
+                };
+                let calls = (cosine >= CALL_EVIDENCE_COSINE_FLOOR)
+                    .then(|| call_weights.overlap(i, j))
+                    .flatten();
+                if let Some((overlap, shared)) = calls
+                    && let Some(score) = lifted_score(
+                        cosine,
+                        CALL_EVIDENCE_COSINE_FLOOR,
+                        CALL_EVIDENCE_MAX_LIFT,
+                        overlap,
+                    )
+                {
+                    similarity = similarity.max(score);
+                    evidence.shared_calls = shared;
+                }
+                if cosine >= EQUAL_RETURN_COSINE_FLOOR
+                    && left.parameters.len() == right.parameters.len()
+                    && (is_public_name(&left.name) || is_public_name(&right.name))
+                    && return_values.equal(i, j)
+                    && let Some(score) = lifted_score(
+                        cosine,
+                        EQUAL_RETURN_COSINE_FLOOR,
+                        EQUAL_RETURN_MAX_LIFT,
+                        1.0,
+                    )
+                {
+                    similarity = similarity.max(score);
+                    evidence.equal_return = true;
+                }
+                for id in recursion_tags.shared(i, j) {
+                    let (floor, max_lift) = if recursion_tags.two_pass[id as usize] {
+                        (TWO_PASS_RECURSION_COSINE_FLOOR, TWO_PASS_RECURSION_MAX_LIFT)
+                    } else {
+                        (RECURSION_EVIDENCE_COSINE_FLOOR, RECURSION_EVIDENCE_MAX_LIFT)
+                    };
+                    if let Some(score) = lifted_score(cosine, floor, max_lift, 1.0) {
+                        similarity = similarity.max(score);
+                        evidence.shared_recursions.push(id);
+                    }
+                }
+                let lifted = !evidence.shared_calls.is_empty()
+                    || evidence.equal_return
+                    || !evidence.shared_recursions.is_empty();
+                (similarity >= threshold).then(|| (i, j, similarity, lifted.then_some(evidence)))
             })
         })
         .collect();
-    scored.sort_by(|&(i1, j1, s1), &(i2, j2, s2)| {
-        s2.total_cmp(&s1)
-            .then_with(|| items[i1].2.cmp(&items[i2].2))
-            .then_with(|| items[j1].2.cmp(&items[j2].2))
+    scored.sort_by(|(i1, j1, s1, _), (i2, j2, s2, _)| {
+        s2.total_cmp(s1)
+            .then_with(|| items[*i1].2.cmp(&items[*i2].2))
+            .then_with(|| items[*j1].2.cmp(&items[*j2].2))
     });
-    scored.truncate(limit.unwrap_or(DEFAULT_DUPLICATE_LIMIT));
+    let total = scored.len();
+    let limit = query.limit.unwrap_or(DEFAULT_DUPLICATE_LIMIT);
+    let end = query.offset.saturating_add(limit).min(total);
+    let truncated = end < total;
     let pairs = scored
         .into_iter()
-        .map(|(i, j, similarity)| {
+        .skip(query.offset)
+        .take(limit)
+        .map(|(i, j, similarity, evidence)| {
             let (li, ei, _, _, _) = &items[i];
             let (lj, ej, _, _, _) = &items[j];
-            let left = library.layers[*li].entries[*ei].clone();
-            let right = library.layers[*lj].entries[*ej].clone();
+            let mut left = library.layers[*li].entries[*ei].clone();
+            let mut right = library.layers[*lj].entries[*ej].clone();
+            for side in [&mut left, &mut right] {
+                side.calls.clear();
+                side.return_expression = None;
+                side.recursions.clear();
+            }
             let (left, right) = if left.name <= right.name {
                 (left, right)
             } else {
                 (right, left)
             };
+            let evidence = evidence.unwrap_or_default();
+            let names = |ids: &[u32], names: &[String]| {
+                let mut out: Vec<String> =
+                    ids.iter().map(|&id| names[id as usize].clone()).collect();
+                out.sort_unstable();
+                out
+            };
+            let lifted = !evidence.shared_calls.is_empty()
+                || evidence.equal_return
+                || !evidence.shared_recursions.is_empty();
             SimilarPair {
                 left,
                 right,
                 similarity,
+                code_similarity: lifted.then_some(evidence.cosine),
+                shared_calls: names(&evidence.shared_calls, &call_weights.names),
+                equal_return: evidence.equal_return,
+                shared_recursions: names(&evidence.shared_recursions, &recursion_tags.names),
             }
         })
         .collect();
-    Ok(pairs)
+    Ok(DuplicatePage {
+        pairs,
+        total,
+        truncated,
+        next_offset: truncated.then_some(end),
+    })
 }
 
 /// Embeds source definitions into a sidecar `.code.vectors.bin` table using `EmbeddingGemma`'s
@@ -2532,14 +2906,14 @@ pub(crate) fn source_version(source: &Path, package: &str) -> Result<String> {
     anyhow::bail!("no distribution metadata for {package}; pass --version for a source checkout")
 }
 
-fn attach_rules(entries: &mut [Entry], packs: &[&str]) -> Result<()> {
+pub(crate) fn attach_rules(entries: &mut [Entry], packs: &[&str]) -> Result<()> {
     for pack in packs {
-        let links = pack::symbol_rules(pack)?;
-        for entry in entries.iter_mut().filter(|e| e.package == *pack) {
-            entry.rules = links
-                .get(entry.name.rsplit('.').next().unwrap_or(&entry.name))
-                .cloned()
-                .unwrap_or_default();
+        let targets = pack::symbol_rules(pack)?;
+        for entry in entries
+            .iter_mut()
+            .filter(|e| e.package == *pack && e.kind == Kind::Symbol)
+        {
+            entry.rules = targets.rules_for(&entry.name, entry.callable);
         }
     }
     Ok(())

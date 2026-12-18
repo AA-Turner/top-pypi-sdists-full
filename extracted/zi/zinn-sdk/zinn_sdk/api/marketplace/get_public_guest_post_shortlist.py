@@ -72,8 +72,8 @@ def sync_detailed(
 ) -> Response[Error | GuestPostShortlistPage]:
     """A shared shortlist for anyone, every site blurred as Site n.
 
-     ANS-132 slice 3, owner rule 1a. No authentication, so it can never return a real domain, name or
-    sample link; adult sites are left out like the public list. Never cached.
+     1a. No authentication, so it can never return a real domain, name or sample link; adult sites are
+    left out like the public list. Never cached.
 
     Args:
         token (str):
@@ -107,8 +107,8 @@ def sync(
 ) -> Error | GuestPostShortlistPage | None:
     """A shared shortlist for anyone, every site blurred as Site n.
 
-     ANS-132 slice 3, owner rule 1a. No authentication, so it can never return a real domain, name or
-    sample link; adult sites are left out like the public list. Never cached.
+     1a. No authentication, so it can never return a real domain, name or sample link; adult sites are
+    left out like the public list. Never cached.
 
     Args:
         token (str):
@@ -137,8 +137,8 @@ async def asyncio_detailed(
 ) -> Response[Error | GuestPostShortlistPage]:
     """A shared shortlist for anyone, every site blurred as Site n.
 
-     ANS-132 slice 3, owner rule 1a. No authentication, so it can never return a real domain, name or
-    sample link; adult sites are left out like the public list. Never cached.
+     1a. No authentication, so it can never return a real domain, name or sample link; adult sites are
+    left out like the public list. Never cached.
 
     Args:
         token (str):
@@ -170,8 +170,8 @@ async def asyncio(
 ) -> Error | GuestPostShortlistPage | None:
     """A shared shortlist for anyone, every site blurred as Site n.
 
-     ANS-132 slice 3, owner rule 1a. No authentication, so it can never return a real domain, name or
-    sample link; adult sites are left out like the public list. Never cached.
+     1a. No authentication, so it can never return a real domain, name or sample link; adult sites are
+    left out like the public list. Never cached.
 
     Args:
         token (str):

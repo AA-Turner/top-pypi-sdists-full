@@ -96,8 +96,8 @@ def sync_detailed(
      A full replace (PUT) of the editable "Bill to" fields; an omitted field resets to blank.
     `billing_address` (with its required `country`, needed for tax) is the one mandatory member. Editing
     changes only invoices issued **afterwards** — a past invoice snapshotted the buyer block at issue
-    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow, §2.3) and is
-    not accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
+    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow) and is not
+    accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
     checked against the VAT registry **in this request**, bounded to three seconds, and the response
     carries the result: `valid` (VAT is removed on the next invoice where the reverse charge applies),
     `invalid`, or `pending` when the registry did not answer (VAT is charged and the number is re-
@@ -144,8 +144,8 @@ def sync(
      A full replace (PUT) of the editable "Bill to" fields; an omitted field resets to blank.
     `billing_address` (with its required `country`, needed for tax) is the one mandatory member. Editing
     changes only invoices issued **afterwards** — a past invoice snapshotted the buyer block at issue
-    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow, §2.3) and is
-    not accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
+    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow) and is not
+    accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
     checked against the VAT registry **in this request**, bounded to three seconds, and the response
     carries the result: `valid` (VAT is removed on the next invoice where the reverse charge applies),
     `invalid`, or `pending` when the registry did not answer (VAT is charged and the number is re-
@@ -187,8 +187,8 @@ async def asyncio_detailed(
      A full replace (PUT) of the editable "Bill to" fields; an omitted field resets to blank.
     `billing_address` (with its required `country`, needed for tax) is the one mandatory member. Editing
     changes only invoices issued **afterwards** — a past invoice snapshotted the buyer block at issue
-    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow, §2.3) and is
-    not accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
+    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow) and is not
+    accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
     checked against the VAT registry **in this request**, bounded to three seconds, and the response
     carries the result: `valid` (VAT is removed on the next invoice where the reverse charge applies),
     `invalid`, or `pending` when the registry did not answer (VAT is charged and the number is re-
@@ -233,8 +233,8 @@ async def asyncio(
      A full replace (PUT) of the editable "Bill to" fields; an omitted field resets to blank.
     `billing_address` (with its required `country`, needed for tax) is the one mandatory member. Editing
     changes only invoices issued **afterwards** — a past invoice snapshotted the buyer block at issue
-    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow, §2.3) and is
-    not accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
+    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow) and is not
+    accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
     checked against the VAT registry **in this request**, bounded to three seconds, and the response
     carries the result: `valid` (VAT is removed on the next invoice where the reverse charge applies),
     `invalid`, or `pending` when the registry did not answer (VAT is charged and the number is re-

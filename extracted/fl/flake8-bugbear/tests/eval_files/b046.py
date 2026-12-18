@@ -1,5 +1,10 @@
+import builtins
+import builtins as bi
 import collections
+import collections as col
+from builtins import dict as D
 from collections import OrderedDict
+from collections import OrderedDict as OD
 
 keys = ("a", "b")
 
@@ -19,6 +24,17 @@ OrderedDict.fromkeys(keys, [])  # B046: 27
 collections.OrderedDict.fromkeys(keys, [])  # B046: 39
 OrderedDict.fromkeys(keys, value=[])  # B046: 33
 dict.fromkeys(["a", "b"], [])  # B046: 26
+{}.fromkeys(keys, [])  # B046: 18
+{k: k for k in keys}.fromkeys(keys, {})  # B046: 36
+builtins.dict.fromkeys(keys, [])  # B046: 29
+bi.dict.fromkeys(keys, set())  # B046: 23
+D().fromkeys(keys, [])  # B046: 19
+
+OrderedDict.fromkeys(iterable=keys, value=[])  # B046: 42
+collections.OrderedDict.fromkeys(value={}, iterable=keys)  # B046: 39
+col.OrderedDict.fromkeys(keys, [])  # B046: 31
+OD.fromkeys(keys, value=set())  # B046: 24
+OD().fromkeys(iterable=keys, value=[])  # B046: 35
 
 # good
 dict.fromkeys(keys)
@@ -30,6 +46,22 @@ dict.fromkeys(keys, tuple())
 dict.fromkeys(keys, frozenset())
 dict.fromkeys(keys, value)
 dict.fromkeys(keys, make_default())
+{}.fromkeys(keys, ())
+bi.dict.fromkeys(keys, None)
+other.dict.fromkeys(keys, [])
 OrderedDict.fromkeys(keys, value=None)
 {key: [] for key in keys}
 other.fromkeys(keys, [])
+OD.fromkeys(iterable=keys, value=())
+col.OrderedDict.fromkeys(iterable=keys)
+other.OrderedDict.fromkeys(keys, [])
+
+
+def make_mapping(OD):
+    return OD.fromkeys(keys, [])
+
+
+def custom_mapping(dict, D, OrderedDict):
+    dict.fromkeys(keys, [])
+    D.fromkeys(keys, [])
+    OrderedDict.fromkeys(keys, [])

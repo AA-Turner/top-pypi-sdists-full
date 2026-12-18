@@ -19,7 +19,7 @@ class ClientReportMeter:
         cap (int | None): `null` is unlimited (a staff organisation).
         used (int):
         remaining (int | None):
-        resets_at (datetime.datetime | Unset): Monthly axes only — when the count resets (the 1st
+        resets_at (datetime.datetime | Unset): Monthly axes only — when the count resets (the 1st, UTC).
     """
 
     cap: int | None

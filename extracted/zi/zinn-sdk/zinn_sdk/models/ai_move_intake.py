@@ -36,7 +36,7 @@ class AiMoveIntake:
             days). `422` `replace_not_confirmed` when it is missing, `replace_confirmation_mismatch` when it is not that
             site's domain. Ignored without `site_id`.
         product_line (str | Unset): The line a new site is created on.
-        source_app (AiMoveIntakeSourceApp | Unset): P2b-092: the app the site runs, asked apart from its control panel
+        source_app (AiMoveIntakeSourceApp | Unset): The app the site runs, asked apart from its control panel
             (platform). Blank = not said.
         approx_size (AiMoveIntakeApproxSize | Unset):
         move_items (list[AiMoveIntakeMoveItemsItem] | Unset):

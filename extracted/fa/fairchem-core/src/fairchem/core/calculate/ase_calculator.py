@@ -28,6 +28,9 @@ if TYPE_CHECKING:
 
     from fairchem.core.units.mlip_unit import MLIPPredictUnit
 
+# The atoms.info entries that become model input.
+INFO_INPUT_KEYS = ("charge", "spin")
+
 
 class FAIRChemCalculator(Calculator):
     def __init__(
@@ -103,7 +106,7 @@ class FAIRChemCalculator(Calculator):
         a2g_kwargs = {
             "task_name": self.task_name,
             "r_edges": r_edges,
-            "r_data_keys": ["spin", "charge"],
+            "r_data_keys": list(INFO_INPUT_KEYS),
             "max_neigh": max_neigh,
             "radius": radius,
             "target_dtype": predict_unit.inference_settings.base_precision_dtype,
@@ -120,7 +123,7 @@ class FAIRChemCalculator(Calculator):
         cls,
         name_or_path: str,
         task_name: UMATask | None = None,
-        inference_settings: InferenceSettings | str = "default",
+        inference_settings: InferenceSettings | str | None = None,
         overrides: dict | None = None,
         device: Literal["cuda", "cpu"] | None = None,
         seed: int = 41,
@@ -133,16 +136,16 @@ class FAIRChemCalculator(Calculator):
             name_or_path: A model name from fairchem.core.pretrained.available_models or a path to the checkpoint
                 file
             task_name: Task name
-            inference_settings: Settings for inference. "default" (the same as "nitro")
-                runs UMA Nitro for uma-s-1p2p1 and its fine-tunes on Nitro's
-                checkpoint allowlist on CUDA capability 8.x-12.x and "multigpu"
-                otherwise. "nitro" and "multigpu" are reduced-precision modes;
-                "multigpu" uses merge_mole + compile with TF32 matrix multiplies on
-                CUDA. "high-precision" uses merge_mole + compile in full FP32.
-                "multigpu" and "high-precision" fall back automatically if their
-                fixed-input contract is broken. "batch" keeps MOLE unmerged for
-                heterogeneous inputs. More advanced use cases can use a custom
-                InferenceSettings object.
+            inference_settings: The inference mode, required (there is no default):
+                "md" (fixed-system MD with UMA Nitro at TF32), "md_high_precision"
+                (fixed-system MD with UMA Nitro at FP32-level accuracy), "single_point"
+                (FP32 for individual structures, mixed batches, or very large systems,
+                with activation checkpointing to save GPU memory), "single_point_fp64"
+                (FP64 for numerical checks), or "md_multigpu" (fixed-system MD at TF32
+                over ``workers`` GPUs); or an InferenceSettings object. Without one, the
+                error lists the modes. A mode that cannot serve a request raises with the
+                actual error and the modes to choose from; modes do not fall back to one
+                another. Legacy names (e.g. "nitro-tf32", "batch") select their mode.
             overrides: Optional dictionary of settings to override default inference settings.
             device: Optional torch device to load the model onto.
             seed: Random seed for reproducibility.
@@ -162,6 +165,10 @@ class FAIRChemCalculator(Calculator):
         """
         Check for any system changes since the last calculation.
 
+        Only the atoms.info entries in INFO_INPUT_KEYS count, because the rest of
+        atoms.info does not reach the model and may hold values such as arrays
+        that cannot be compared with ``!=``.
+
         Args:
             atoms (ase.Atoms): The atomic structure to check.
             tol (float): Tolerance for detecting changes.
@@ -170,7 +177,9 @@ class FAIRChemCalculator(Calculator):
             list: A list of changes detected in the system.
         """
         state = super().check_state(atoms, tol=tol)
-        if (not state) and (self.atoms.info != atoms.info):
+        if not state and any(
+            self.atoms.info.get(key) != atoms.info.get(key) for key in INFO_INPUT_KEYS
+        ):
             state.append("info")
         return state
 

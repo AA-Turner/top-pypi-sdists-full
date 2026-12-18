@@ -76,7 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetConnectedServerDiscoveryResponse200]:
-    """The used-server pre-flight - sites and panels already on the machine (ANS-049).
+    """The used-server pre-flight - sites and panels already on the machine.
 
      Read-only. The agent reads the machine's own web server config and reports the sites it serves;
     nothing on the machine is changed. Needs `sites.view`.
@@ -108,7 +108,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetConnectedServerDiscoveryResponse200 | None:
-    """The used-server pre-flight - sites and panels already on the machine (ANS-049).
+    """The used-server pre-flight - sites and panels already on the machine.
 
      Read-only. The agent reads the machine's own web server config and reports the sites it serves;
     nothing on the machine is changed. Needs `sites.view`.
@@ -135,7 +135,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | GetConnectedServerDiscoveryResponse200]:
-    """The used-server pre-flight - sites and panels already on the machine (ANS-049).
+    """The used-server pre-flight - sites and panels already on the machine.
 
      Read-only. The agent reads the machine's own web server config and reports the sites it serves;
     nothing on the machine is changed. Needs `sites.view`.
@@ -165,7 +165,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | GetConnectedServerDiscoveryResponse200 | None:
-    """The used-server pre-flight - sites and panels already on the machine (ANS-049).
+    """The used-server pre-flight - sites and panels already on the machine.
 
      Read-only. The agent reads the machine's own web server config and reports the sites it serves;
     nothing on the machine is changed. Needs `sites.view`.

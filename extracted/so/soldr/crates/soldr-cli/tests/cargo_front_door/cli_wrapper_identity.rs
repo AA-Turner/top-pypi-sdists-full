@@ -6,6 +6,7 @@
 //! the one documented mutation of the pair and must pass the guard when
 //! its chain resolves back to the mirror.
 
+use soldr_cli::core::CommandEnvExt as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -46,13 +47,13 @@ fn chain_head(rustc_like: &str) -> String {
 fn drifted_owned_wrapper_identity_fails_before_dispatch() {
     let (mut cmd, rustc_like) = wrapper_invocation();
     let output = cmd
-        .env("RUSTC_WRAPPER", &rustc_like)
-        .env(
-            soldr_cli::wrapper_identity::EFFECTIVE_WRAPPER_ENV,
+        .env_key(soldr_cli::core::EnvKey::RustcWrapper, &rustc_like)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapper,
             "/some/other/versioned/shims/rustc",
         )
-        .env(
-            soldr_cli::wrapper_identity::EFFECTIVE_WRAPPER_ORIGIN_ENV,
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapperOrigin,
             "soldr-managed",
         )
         .output()
@@ -79,13 +80,13 @@ fn drifted_owned_wrapper_identity_fails_before_dispatch() {
 fn coherent_owned_wrapper_identity_proceeds() {
     let (mut cmd, rustc_like) = wrapper_invocation();
     let output = cmd
-        .env("RUSTC_WRAPPER", &rustc_like)
-        .env(
-            soldr_cli::wrapper_identity::EFFECTIVE_WRAPPER_ENV,
+        .env_key(soldr_cli::core::EnvKey::RustcWrapper, &rustc_like)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapper,
             &rustc_like,
         )
-        .env(
-            soldr_cli::wrapper_identity::EFFECTIVE_WRAPPER_ORIGIN_ENV,
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapperOrigin,
             "soldr-managed",
         )
         .output()
@@ -101,7 +102,7 @@ fn coherent_owned_wrapper_identity_proceeds() {
 fn unmirrored_environment_is_not_soldr_owned_and_proceeds() {
     let (mut cmd, rustc_like) = wrapper_invocation();
     let output = cmd
-        .env("RUSTC_WRAPPER", &rustc_like)
+        .env_key(soldr_cli::core::EnvKey::RustcWrapper, &rustc_like)
         .output()
         .expect("spawn soldr wrapper");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -121,17 +122,17 @@ fn cargo_llvm_cov_chained_wrapper_identity_proceeds() {
     let (mut cmd, rustc_like) = wrapper_invocation();
     let llvm_cov = chain_head(&rustc_like);
     let output = cmd
-        .env("RUSTC_WRAPPER", &llvm_cov)
-        .env(
-            soldr_cli::wrapper_identity::EFFECTIVE_WRAPPER_ENV,
+        .env_key(soldr_cli::core::EnvKey::RustcWrapper, &llvm_cov)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapper,
             &rustc_like,
         )
-        .env(
-            soldr_cli::wrapper_identity::EFFECTIVE_WRAPPER_ORIGIN_ENV,
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapperOrigin,
             "soldr-managed",
         )
-        .env(
-            soldr_cli::wrapper_identity::LLVM_COV_PRE_EXISTING_ENV,
+        .env_key(
+            soldr_cli::core::EnvKey::CargoLlvmCovRustcWrapperPreExisting,
             &rustc_like,
         )
         .output()
@@ -150,13 +151,13 @@ fn cargo_llvm_cov_wrapper_without_stash_proceeds() {
     let (mut cmd, rustc_like) = wrapper_invocation();
     let llvm_cov = chain_head(&rustc_like);
     let output = cmd
-        .env("RUSTC_WRAPPER", &llvm_cov)
-        .env(
-            soldr_cli::wrapper_identity::EFFECTIVE_WRAPPER_ENV,
+        .env_key(soldr_cli::core::EnvKey::RustcWrapper, &llvm_cov)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapper,
             &rustc_like,
         )
-        .env(
-            soldr_cli::wrapper_identity::EFFECTIVE_WRAPPER_ORIGIN_ENV,
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapperOrigin,
             "soldr-managed",
         )
         .output()
@@ -175,17 +176,17 @@ fn llvm_cov_chain_resolving_away_from_soldr_fails() {
     let (mut cmd, rustc_like) = wrapper_invocation();
     let llvm_cov = chain_head(&rustc_like);
     let output = cmd
-        .env("RUSTC_WRAPPER", &llvm_cov)
-        .env(
-            soldr_cli::wrapper_identity::EFFECTIVE_WRAPPER_ENV,
+        .env_key(soldr_cli::core::EnvKey::RustcWrapper, &llvm_cov)
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapper,
             &rustc_like,
         )
-        .env(
-            soldr_cli::wrapper_identity::EFFECTIVE_WRAPPER_ORIGIN_ENV,
+        .env_key(
+            soldr_cli::core::EnvKey::SoldrEffectiveRustcWrapperOrigin,
             "soldr-managed",
         )
-        .env(
-            soldr_cli::wrapper_identity::LLVM_COV_PRE_EXISTING_ENV,
+        .env_key(
+            soldr_cli::core::EnvKey::CargoLlvmCovRustcWrapperPreExisting,
             "/some/other/versioned/shims/rustc",
         )
         .output()

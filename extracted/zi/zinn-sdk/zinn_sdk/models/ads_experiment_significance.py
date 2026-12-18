@@ -11,8 +11,8 @@ T = TypeVar("T", bound="AdsExperimentSignificance")
 
 @_attrs_define
 class AdsExperimentSignificance:
-    """PUSHTESTS (za-16) — results per click before the test against during it, a pooled two-proportion z-test. Integers
-    only: `p_x10000` is p × 10 000, rates are × 10 000.
+    """Results per click before the test against during it, a pooled two-proportion z-test. Integers only: `p_x10000` is p
+    × 10 000, rates are × 10 000.
 
         Attributes:
             confidence_pct (int):

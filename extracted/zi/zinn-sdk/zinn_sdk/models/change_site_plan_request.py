@@ -32,13 +32,13 @@ class ChangeSitePlanRequest:
             for an organization that holds no card, so nothing could ever settle. A rail this change cannot be settled on is
             a `422` naming the ones that can — validated against the same list the picker is built from, so a screen can
             never offer a method the charge refuses. Example: paypal.
-        prompt_source (str | Unset): P1-126. The in-app offer that led here, as `offer:<offer key>@<placement>` (written
-            by the dashboard when a customer clicks an offer). Optional; blank means none. Kept on the order it produces,
-            once: a retried request that returns the same order never re-attributes it. Any other shape is a `422`. Example:
+        prompt_source (str | Unset): The in-app offer that led here, as `offer:<offer key>@<placement>` (written by the
+            dashboard when a customer clicks an offer). Optional; blank means none. Kept on the order it produces, once: a
+            retried request that returns the same order never re-attributes it. Any other shape is a `422`. Example:
             offer:agency@offer_panel.
-        choose_method (bool | Unset): "Pay another way" (P1-088). Absent means false. When the change costs money,
-            nothing is charged: the answer is `422 PAYMENT_METHOD_REQUIRED` with `error.payment` naming this change's order,
-            so the payment step (card, PayPal, crypto, account credit) opens on it. Once that order is paid, repeat the same
+        choose_method (bool | Unset): "Pay another way". Absent means false. When the change costs money, nothing is
+            charged: the answer is `422 PAYMENT_METHOD_REQUIRED` with `error.payment` naming this change's order, so the
+            payment step (card, PayPal, crypto, account credit) opens on it. Once that order is paid, repeat the same
             request: it replays the paid order and applies the plan, never a second charge. A change that costs nothing
             ignores it.
 

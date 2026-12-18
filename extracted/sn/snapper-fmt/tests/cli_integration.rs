@@ -294,6 +294,33 @@ fn stdin_filepath_detects_latex() {
 }
 
 #[test]
+fn check_and_diff_name_the_stdin_filepath() {
+    let input = "A one. B two.\n";
+    let check = pipe_stdin(input, &["--check", "--stdin-filepath", "docs/a.md"]);
+    let stderr = String::from_utf8(check.stderr).unwrap();
+    assert!(!check.status.success(), "{stderr}");
+    assert!(stderr.contains("would reformat: docs/a.md"), "{stderr}");
+    assert!(stderr.contains("docs/a.md:1:fused:"), "{stderr}");
+
+    let diff = pipe_stdin(
+        input,
+        &[
+            "--diff",
+            "--color",
+            "never",
+            "--stdin-filepath",
+            "docs/a.md",
+        ],
+    );
+    let stdout = String::from_utf8(diff.stdout).unwrap();
+    assert!(!diff.status.success(), "{stdout}");
+    assert!(
+        stdout.starts_with("--- a/docs/a.md\n+++ b/docs/a.md\n"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn format_flag_overrides_stdin_filepath() {
     // --format should take priority over --stdin-filepath
     let input = "Hello world. Second sentence.\n";
@@ -986,4 +1013,36 @@ fn plaintext_journal_abbreviations_stay_in_the_sentence() {
          Jones followed in Modelling Simul. Mater. Sci. Eng. 12, 3 (2004).\n\
          Done.\n"
     );
+}
+
+#[test]
+fn output_file_gets_every_input_like_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.md"), "A one. A two.\n").unwrap();
+    fs::write(dir.path().join("b.md"), "B one. B two.\n").unwrap();
+
+    let stdout = snapper_binary()
+        .args(["--native", "a.md", "b.md"])
+        .current_dir(dir.path())
+        .output()
+        .expect("run snapper");
+    assert!(
+        stdout.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdout.stderr)
+    );
+    let to_file = snapper_binary()
+        .args(["--native", "a.md", "b.md", "-o", "out.md"])
+        .current_dir(dir.path())
+        .output()
+        .expect("run snapper");
+    assert!(
+        to_file.status.success(),
+        "{}",
+        String::from_utf8_lossy(&to_file.stderr)
+    );
+
+    let written = fs::read_to_string(dir.path().join("out.md")).unwrap();
+    assert_eq!(written, String::from_utf8(stdout.stdout).unwrap());
+    assert_eq!(written, "A one.\nA two.\nB one.\nB two.\n");
 }

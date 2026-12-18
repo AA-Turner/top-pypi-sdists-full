@@ -10,7 +10,7 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Mapping
 from typing import Any, ClassVar, Literal, overload
 import warnings
 
@@ -19,6 +19,7 @@ import requests
 from openstack._utils import renamed_param
 from openstack.baremetal.v1 import _common
 from openstack.baremetal.v1 import allocation as _allocation
+from openstack.baremetal.v1 import bios as _bios
 from openstack.baremetal.v1 import chassis as _chassis
 from openstack.baremetal.v1 import conductor as _conductor
 from openstack.baremetal.v1 import deploy_templates as _deploytemplates
@@ -29,6 +30,7 @@ from openstack.baremetal.v1 import node as _node
 from openstack.baremetal.v1 import port as _port
 from openstack.baremetal.v1 import port_group as _portgroup
 from openstack.baremetal.v1 import runbooks as _runbooks
+from openstack.baremetal.v1 import shard as _shard
 from openstack.baremetal.v1 import volume_connector as _volumeconnector
 from openstack.baremetal.v1 import volume_target as _volumetarget
 from openstack import exceptions
@@ -46,6 +48,7 @@ class Proxy(proxy.Proxy):
 
     _resource_registry = {
         "allocation": _allocation.Allocation,
+        "bios_setting": _bios.BiosSetting,
         "chassis": _chassis.Chassis,
         "conductor": _conductor.Conductor,
         "deploy_template": _deploytemplates.DeployTemplate,
@@ -54,6 +57,7 @@ class Proxy(proxy.Proxy):
         "port": _port.Port,
         "port_group": _portgroup.PortGroup,
         "runbook": _runbooks.Runbook,
+        "shard": _shard.Shard,
         "volume_connector": _volumeconnector.VolumeConnector,
         "volume_target": _volumetarget.VolumeTarget,
         "inspection_rules": _inspectionrules.InspectionRule,
@@ -263,7 +267,11 @@ class Proxy(proxy.Proxy):
         :param details: A boolean indicating whether the detailed
             information for every driver should be returned.
         :param query: Optional query parameters to be sent to limit
-            the resources being returned.
+            the resources being returned. Available parameters include:
+
+            * ``type``: Only return drivers of the specified type, either
+              ``classic`` or ``dynamic``.
+
         :returns: A generator of driver instances.
         """
         # NOTE(dtantsur): details are available starting with API microversion
@@ -283,6 +291,41 @@ class Proxy(proxy.Proxy):
             driver matching the name could be found.
         """
         return self._get(_driver.Driver, driver)
+
+    def get_driver_properties(
+        self, driver: str | _driver.Driver
+    ) -> dict[str, str]:
+        """Get the properties a driver accepts in a node's driver_info.
+
+        :param driver: The value can be the name of a driver or a
+            :class:`~openstack.baremetal.v1.driver.Driver` instance.
+        :returns: A dict mapping each property name to its description.
+        :raises: :class:`~openstack.exceptions.NotFoundException` when no
+            driver matching the name could be found.
+        """
+        res = self._get_resource(_driver.Driver, driver)
+        return res.get_properties(self)
+
+    def get_driver_raid_logical_disk_properties(
+        self, driver: str | _driver.Driver
+    ) -> dict[str, object]:
+        """Get the RAID logical disk properties supported by a driver.
+
+        These are the properties that can be used in a node's
+        ``target_raid_config``.
+
+        :param driver: The value can be the name of a driver or a
+            :class:`~openstack.baremetal.v1.driver.Driver` instance.
+        :returns: A dict mapping each logical disk property name to its
+            description.
+        :raises: :class:`~openstack.exceptions.NotSupported` if the server
+            does not support API microversion 1.12.
+        :raises: :class:`~openstack.exceptions.NotFoundException` when no
+            driver matching the name could be found, or the driver does not
+            support RAID configuration.
+        """
+        res = self._get_resource(_driver.Driver, driver)
+        return res.get_raid_logical_disk_properties(self)
 
     def list_driver_vendor_passthru(
         self, driver: str | _driver.Driver
@@ -337,8 +380,14 @@ class Proxy(proxy.Proxy):
 
             * ``associated``: Only return those which are, or are not,
               associated with an ``instance_id``.
+            * ``chassis_id``: Only return those in the chassis with the
+              specified UUID.
+            * ``conductor``: Only return those managed by the specified
+              conductor host.
             * ``conductor_group``: Only return those in the specified
               ``conductor_group``.
+            * ``description_contains``: Only return those whose
+              ``description`` contains the specified string.
             * ``driver``: Only return those with the specified ``driver``.
             * ``fault``: Only return those with the specified fault type.
             * ``fields``: A list containing one or more fields to be returned
@@ -348,17 +397,25 @@ class Proxy(proxy.Proxy):
               UUID or an empty set if not found.
             * ``is_maintenance``: Only return those with ``maintenance`` set to
               ``True`` or ``False``.
+            * ``is_retired``: Only return those with ``retired`` set to
+              ``True`` or ``False``.
+            * ``lessee``: Only return those leased to the specified project.
             * ``limit``: Requests at most the specified number of nodes be
               returned from the query.
             * ``marker``: Specifies the ID of the last-seen node. Use the
               ``limit`` parameter to make an initial limited request and
               use the ID of the last-seen node from the response as
               the ``marker`` value in a subsequent limited request.
+            * ``owner``: Only return those owned by the specified project.
+            * ``project``: Only return those owned by, or leased to, the
+              specified project.
             * ``provision_state``: Only return those nodes with the specified
               ``provision_state``.
             * ``resource_class``: Only return those with the specified
               ``resource_class``.
             * ``shard``: Only return nodes matching the supplied shard key.
+            * ``sharded``: Only return those which do, or do not, have a
+              ``shard`` set.
             * ``sort_dir``: Sorts the response in the requested direction.
               A valid value is ``asc`` (ascending) or ``desc``
               (descending). Default is ``asc``.
@@ -1010,6 +1067,126 @@ class Proxy(proxy.Proxy):
         res = self._get_resource(_node.Node, node)
         return res.list_firmware(self)
 
+    def set_node_target_raid_config(
+        self,
+        node: str | _node.Node,
+        target_raid_config: Mapping[str, Any],
+    ) -> None:
+        """Set the target RAID configuration of a node.
+
+        The configuration is applied the next time the node goes through
+        cleaning with the ``create_configuration`` RAID clean step. Use
+        :meth:`get_driver_raid_logical_disk_properties` to find the logical
+        disk properties the node's driver supports.
+
+        :param node: The value can be the name or ID of a node or a
+            :class:`~openstack.baremetal.v1.node.Node` instance.
+        :param target_raid_config: The desired RAID configuration, normally
+            a dict with a ``logical_disks`` list. Pass an empty dict to
+            clear the target RAID configuration.
+        :returns: ``None``
+        :raises: :class:`~openstack.exceptions.NotSupported` if the server
+            does not support API microversion 1.12.
+        """
+        res = self._get_resource(_node.Node, node)
+        res.set_target_raid_config(self, target_raid_config)
+
+    def fetch_node_states(self, node: str | _node.Node) -> _node.Node:
+        """Fetch a node's current and target states.
+
+        This is a lighter-weight alternative to :meth:`get_node` when only
+        the node's states are needed. See
+        :meth:`~openstack.baremetal.v1.node.Node.fetch_states` for the
+        fields that are populated.
+
+        :param node: The value can be the name or ID of a node or a
+            :class:`~openstack.baremetal.v1.node.Node` instance.
+        :returns: The :class:`~openstack.baremetal.v1.node.Node` with its
+            state fields updated.
+        :raises: :class:`~openstack.exceptions.NotFoundException` when no
+            node matching the name or ID could be found.
+        """
+        res = self._get_resource(_node.Node, node)
+        return res.fetch_states(self)
+
+    def node_children(self, node: str | _node.Node) -> list[str]:
+        """List the IDs of a node's child nodes.
+
+        To get the child nodes themselves, use :meth:`nodes` with the
+        ``parent_node`` query parameter instead.
+
+        :param node: The value can be the name or ID of a node or a
+            :class:`~openstack.baremetal.v1.node.Node` instance.
+        :returns: A list of the UUIDs of nodes whose ``parent_node`` is the
+            given node.
+        :raises: :class:`~openstack.exceptions.NotSupported` if the server
+            does not support API microversion 1.83.
+        :raises: :class:`~openstack.exceptions.NotFoundException` when no
+            node matching the name or ID could be found.
+        """
+        res = self._get_resource(_node.Node, node)
+        return res.children(self)
+
+    # ====== BIOS Settings ======
+
+    def bios_settings(
+        self,
+        node: str | _node.Node,
+        *,
+        details: bool = False,
+        **query: Any,
+    ) -> Generator[_bios.BiosSetting, None, None]:
+        """Retrieve a generator of BIOS settings for a node.
+
+        :param node: The value can be the name or ID of a node or a
+            :class:`~openstack.baremetal.v1.node.Node` instance.
+        :param details: A boolean indicating whether the BIOS registry
+            information for every setting should be returned. Requires API
+            microversion 1.74.
+        :param query: Optional query parameters to be sent to restrict the
+            settings returned. Available parameters include:
+
+            * ``fields``: A list containing one or more fields to be returned
+              in the response. Can not be combined with ``details``.
+              Requires API microversion 1.74.
+
+        :returns: A generator of
+            :class:`~openstack.baremetal.v1.bios.BiosSetting` instances.
+        :raises: :class:`~openstack.exceptions.NotSupported` if ``details``
+            or ``fields`` is requested and the server does not support API
+            microversion 1.74.
+        """
+        if (details or 'fields' in query) and not utils.supports_microversion(
+            self, _common.BIOS_REGISTRY_VERSION
+        ):
+            raise exceptions.NotSupported(
+                'Listing BIOS settings with details or fields requires API '
+                f'microversion {_common.BIOS_REGISTRY_VERSION}, which is not '
+                'supported by the server'
+            )
+        if details:
+            query['detail'] = True
+        node_id = resource.Resource._get_id(node)
+        return self._list(_bios.BiosSetting, node_id=node_id, **query)
+
+    def get_bios_setting(
+        self,
+        node: str | _node.Node,
+        setting: str | _bios.BiosSetting,
+    ) -> _bios.BiosSetting:
+        """Get a specific BIOS setting of a node.
+
+        :param node: The value can be the name or ID of a node or a
+            :class:`~openstack.baremetal.v1.node.Node` instance.
+        :param setting: The name of the BIOS setting or a
+            :class:`~openstack.baremetal.v1.bios.BiosSetting` instance.
+        :returns: One :class:`~openstack.baremetal.v1.bios.BiosSetting`
+        :raises: :class:`~openstack.exceptions.NotFoundException` when the
+            node has no BIOS setting with this name.
+        """
+        node_id = resource.Resource._get_id(node)
+        return self._get(_bios.BiosSetting, setting, node_id=node_id)
+
     # ====== Ports ======
 
     def ports(
@@ -1192,6 +1369,8 @@ class Proxy(proxy.Proxy):
 
             * ``address``: Only return portgroups with the specified physical
               hardware address, typically a MAC address.
+            * ``conductor_groups``: Only return portgroups associated with
+              nodes in the specified conductor group(s).
             * ``fields``: A list containing one or more fields to be returned
               in the response. This may lead to some performance gain
               because other fields of the resource are not refreshed.
@@ -1203,6 +1382,8 @@ class Proxy(proxy.Proxy):
               the ``marker`` value in a subsequent limited request.
             * ``node``:only return the ones associated with this specific node
               (name or UUID), or an empty set if not found.
+            * ``shard``: Only return portgroups associated with nodes in the
+              specified shard(s).
             * ``sort_dir``: Sorts the response in the requested direction.
               A valid value is ``asc`` (ascending) or ``desc``
               (descending). Default is ``asc``.
@@ -2402,6 +2583,21 @@ class Proxy(proxy.Proxy):
         return self._get_with_fields(
             _conductor.Conductor, conductor, fields=fields
         )
+
+    # ========== Shards ==========
+
+    def shards(self) -> Generator[_shard.Shard, None, None]:
+        """Retrieve a generator of shards.
+
+        Shards are not separate resources, but a summary of the ``shard``
+        values set on nodes, each with the number of nodes using it.
+
+        :returns: A generator of :class:`~openstack.baremetal.v1.shard.Shard`
+            instances.
+        :raises: :class:`~openstack.exceptions.NotSupported` if the server
+            does not support API microversion 1.82.
+        """
+        return self._list(_shard.Shard, paginated=False)
 
     # ====== Utilities ======
 

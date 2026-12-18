@@ -70,7 +70,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Stop and remove a scheduled report (za-200).
+    """Stop and remove a scheduled report.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.delete`.
 
@@ -101,7 +101,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Stop and remove a scheduled report (za-200).
+    """Stop and remove a scheduled report.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.delete`.
 
@@ -127,7 +127,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Stop and remove a scheduled report (za-200).
+    """Stop and remove a scheduled report.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.delete`.
 
@@ -156,7 +156,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Stop and remove a scheduled report (za-200).
+    """Stop and remove a scheduled report.
 
      Gated on `ads.manage`; audit action `ads.report_schedule.delete`.
 

@@ -83,8 +83,8 @@ def sync_detailed(
 
      Gated on `email_marketing.view`. `effective` is what the send path applies: the platform default for
     each field, or this organisation's override (`overridden`). By default bounces do NOT pause sending
-    (owner 2026-11-08) and complaints pause above 0.3%. Rates are judged once a campaign has
-    `min_sample` sends. Over a warn line staff are alerted and the send carries on.
+    and complaints pause above 0.3%. Rates are judged once a campaign has `min_sample` sends. Over a
+    warn line staff are alerted and the send carries on.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -118,8 +118,8 @@ def sync(
 
      Gated on `email_marketing.view`. `effective` is what the send path applies: the platform default for
     each field, or this organisation's override (`overridden`). By default bounces do NOT pause sending
-    (owner 2026-11-08) and complaints pause above 0.3%. Rates are judged once a campaign has
-    `min_sample` sends. Over a warn line staff are alerted and the send carries on.
+    and complaints pause above 0.3%. Rates are judged once a campaign has `min_sample` sends. Over a
+    warn line staff are alerted and the send carries on.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -148,8 +148,8 @@ async def asyncio_detailed(
 
      Gated on `email_marketing.view`. `effective` is what the send path applies: the platform default for
     each field, or this organisation's override (`overridden`). By default bounces do NOT pause sending
-    (owner 2026-11-08) and complaints pause above 0.3%. Rates are judged once a campaign has
-    `min_sample` sends. Over a warn line staff are alerted and the send carries on.
+    and complaints pause above 0.3%. Rates are judged once a campaign has `min_sample` sends. Over a
+    warn line staff are alerted and the send carries on.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -181,8 +181,8 @@ async def asyncio(
 
      Gated on `email_marketing.view`. `effective` is what the send path applies: the platform default for
     each field, or this organisation's override (`overridden`). By default bounces do NOT pause sending
-    (owner 2026-11-08) and complaints pause above 0.3%. Rates are judged once a campaign has
-    `min_sample` sends. Over a warn line staff are alerted and the send carries on.
+    and complaints pause above 0.3%. Rates are judged once a campaign has `min_sample` sends. Over a
+    warn line staff are alerted and the send carries on.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

@@ -88,9 +88,9 @@ def sync_detailed(
     """Identify a host from its hostname, with no site yet.
 
      The org-scoped twin of `POST /v1/sites/{siteId}/migrations/discover`. Same workflow, same 202-plus-
-    poll shape, and the same owner ruling behind it: **signed-in customers only, never a prospect** —
-    the hostname is attacker-supplied by construction and *"probe this for me"* is the classic shape of
-    a request to reach something the caller cannot.
+    poll shape, and the same decision behind it: **signed-in customers only, never a prospect** — the
+    hostname is attacker-supplied by construction and *"probe this for me"* is the classic shape of a
+    request to reach something the caller cannot.
 
     It exists because the customer it serves has **no sites at all**, which is exactly the customer
     being asked *"which control panel do you log in to?"* by a form they cannot answer.
@@ -136,9 +136,9 @@ def sync(
     """Identify a host from its hostname, with no site yet.
 
      The org-scoped twin of `POST /v1/sites/{siteId}/migrations/discover`. Same workflow, same 202-plus-
-    poll shape, and the same owner ruling behind it: **signed-in customers only, never a prospect** —
-    the hostname is attacker-supplied by construction and *"probe this for me"* is the classic shape of
-    a request to reach something the caller cannot.
+    poll shape, and the same decision behind it: **signed-in customers only, never a prospect** — the
+    hostname is attacker-supplied by construction and *"probe this for me"* is the classic shape of a
+    request to reach something the caller cannot.
 
     It exists because the customer it serves has **no sites at all**, which is exactly the customer
     being asked *"which control panel do you log in to?"* by a form they cannot answer.
@@ -179,9 +179,9 @@ async def asyncio_detailed(
     """Identify a host from its hostname, with no site yet.
 
      The org-scoped twin of `POST /v1/sites/{siteId}/migrations/discover`. Same workflow, same 202-plus-
-    poll shape, and the same owner ruling behind it: **signed-in customers only, never a prospect** —
-    the hostname is attacker-supplied by construction and *"probe this for me"* is the classic shape of
-    a request to reach something the caller cannot.
+    poll shape, and the same decision behind it: **signed-in customers only, never a prospect** — the
+    hostname is attacker-supplied by construction and *"probe this for me"* is the classic shape of a
+    request to reach something the caller cannot.
 
     It exists because the customer it serves has **no sites at all**, which is exactly the customer
     being asked *"which control panel do you log in to?"* by a form they cannot answer.
@@ -225,9 +225,9 @@ async def asyncio(
     """Identify a host from its hostname, with no site yet.
 
      The org-scoped twin of `POST /v1/sites/{siteId}/migrations/discover`. Same workflow, same 202-plus-
-    poll shape, and the same owner ruling behind it: **signed-in customers only, never a prospect** —
-    the hostname is attacker-supplied by construction and *"probe this for me"* is the classic shape of
-    a request to reach something the caller cannot.
+    poll shape, and the same decision behind it: **signed-in customers only, never a prospect** — the
+    hostname is attacker-supplied by construction and *"probe this for me"* is the classic shape of a
+    request to reach something the caller cannot.
 
     It exists because the customer it serves has **no sites at all**, which is exactly the customer
     being asked *"which control panel do you log in to?"* by a form they cannot answer.

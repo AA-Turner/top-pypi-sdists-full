@@ -96,15 +96,14 @@ def sync_detailed(
 ) -> Response[AdsShieldExclusion | Error]:
     """Undo one click-shield exclusion (one click).
 
-     Gated on `ads.manage` (IPROTATE, za-59). The person's click approves the removal of that one
-    exclusion at Google (sent by the apply workflow, through the metered driver) and the exclusion is
-    never proposed again for its campaign. Refused (422) when it is not at Google (`notApplied`), Google
-    has not confirmed it yet (`notYetAtGoogle`), a removal is already on its way (`alreadyRemoving`) or
-    it was applied more than 30 days ago (`refusal.adsconnect.undoExpired`, the same undo window as
-    every Zinn® Ads change). The daily e-mail's Undo link for one exclusion runs this same path through
-    `actOnAdsEmailLink`. A Microsoft website exclusion is removed from the campaign's list the same way;
-    a Meta `listed` one only leaves the Zinn-held block list (nothing is sent to Meta) and is never
-    listed again.
+     Gated on `ads.manage`. The person's click approves the removal of that one exclusion at Google (sent
+    by the apply workflow, through the metered driver) and the exclusion is never proposed again for its
+    campaign. Refused (422) when it is not at Google (`notApplied`), Google has not confirmed it yet
+    (`notYetAtGoogle`), a removal is already on its way (`alreadyRemoving`) or it was applied more than
+    30 days ago (`refusal.adsconnect.undoExpired`, the same undo window as every Zinn® Ads change). The
+    daily e-mail's Undo link for one exclusion runs this same path through `actOnAdsEmailLink`. A
+    Microsoft website exclusion is removed from the campaign's list the same way; a Meta `listed` one
+    only leaves the Zinn-held block list (nothing is sent to Meta) and is never listed again.
 
     Args:
         exclusion_id (UUID):
@@ -138,15 +137,14 @@ def sync(
 ) -> AdsShieldExclusion | Error | None:
     """Undo one click-shield exclusion (one click).
 
-     Gated on `ads.manage` (IPROTATE, za-59). The person's click approves the removal of that one
-    exclusion at Google (sent by the apply workflow, through the metered driver) and the exclusion is
-    never proposed again for its campaign. Refused (422) when it is not at Google (`notApplied`), Google
-    has not confirmed it yet (`notYetAtGoogle`), a removal is already on its way (`alreadyRemoving`) or
-    it was applied more than 30 days ago (`refusal.adsconnect.undoExpired`, the same undo window as
-    every Zinn® Ads change). The daily e-mail's Undo link for one exclusion runs this same path through
-    `actOnAdsEmailLink`. A Microsoft website exclusion is removed from the campaign's list the same way;
-    a Meta `listed` one only leaves the Zinn-held block list (nothing is sent to Meta) and is never
-    listed again.
+     Gated on `ads.manage`. The person's click approves the removal of that one exclusion at Google (sent
+    by the apply workflow, through the metered driver) and the exclusion is never proposed again for its
+    campaign. Refused (422) when it is not at Google (`notApplied`), Google has not confirmed it yet
+    (`notYetAtGoogle`), a removal is already on its way (`alreadyRemoving`) or it was applied more than
+    30 days ago (`refusal.adsconnect.undoExpired`, the same undo window as every Zinn® Ads change). The
+    daily e-mail's Undo link for one exclusion runs this same path through `actOnAdsEmailLink`. A
+    Microsoft website exclusion is removed from the campaign's list the same way; a Meta `listed` one
+    only leaves the Zinn-held block list (nothing is sent to Meta) and is never listed again.
 
     Args:
         exclusion_id (UUID):
@@ -175,15 +173,14 @@ async def asyncio_detailed(
 ) -> Response[AdsShieldExclusion | Error]:
     """Undo one click-shield exclusion (one click).
 
-     Gated on `ads.manage` (IPROTATE, za-59). The person's click approves the removal of that one
-    exclusion at Google (sent by the apply workflow, through the metered driver) and the exclusion is
-    never proposed again for its campaign. Refused (422) when it is not at Google (`notApplied`), Google
-    has not confirmed it yet (`notYetAtGoogle`), a removal is already on its way (`alreadyRemoving`) or
-    it was applied more than 30 days ago (`refusal.adsconnect.undoExpired`, the same undo window as
-    every Zinn® Ads change). The daily e-mail's Undo link for one exclusion runs this same path through
-    `actOnAdsEmailLink`. A Microsoft website exclusion is removed from the campaign's list the same way;
-    a Meta `listed` one only leaves the Zinn-held block list (nothing is sent to Meta) and is never
-    listed again.
+     Gated on `ads.manage`. The person's click approves the removal of that one exclusion at Google (sent
+    by the apply workflow, through the metered driver) and the exclusion is never proposed again for its
+    campaign. Refused (422) when it is not at Google (`notApplied`), Google has not confirmed it yet
+    (`notYetAtGoogle`), a removal is already on its way (`alreadyRemoving`) or it was applied more than
+    30 days ago (`refusal.adsconnect.undoExpired`, the same undo window as every Zinn® Ads change). The
+    daily e-mail's Undo link for one exclusion runs this same path through `actOnAdsEmailLink`. A
+    Microsoft website exclusion is removed from the campaign's list the same way; a Meta `listed` one
+    only leaves the Zinn-held block list (nothing is sent to Meta) and is never listed again.
 
     Args:
         exclusion_id (UUID):
@@ -215,15 +212,14 @@ async def asyncio(
 ) -> AdsShieldExclusion | Error | None:
     """Undo one click-shield exclusion (one click).
 
-     Gated on `ads.manage` (IPROTATE, za-59). The person's click approves the removal of that one
-    exclusion at Google (sent by the apply workflow, through the metered driver) and the exclusion is
-    never proposed again for its campaign. Refused (422) when it is not at Google (`notApplied`), Google
-    has not confirmed it yet (`notYetAtGoogle`), a removal is already on its way (`alreadyRemoving`) or
-    it was applied more than 30 days ago (`refusal.adsconnect.undoExpired`, the same undo window as
-    every Zinn® Ads change). The daily e-mail's Undo link for one exclusion runs this same path through
-    `actOnAdsEmailLink`. A Microsoft website exclusion is removed from the campaign's list the same way;
-    a Meta `listed` one only leaves the Zinn-held block list (nothing is sent to Meta) and is never
-    listed again.
+     Gated on `ads.manage`. The person's click approves the removal of that one exclusion at Google (sent
+    by the apply workflow, through the metered driver) and the exclusion is never proposed again for its
+    campaign. Refused (422) when it is not at Google (`notApplied`), Google has not confirmed it yet
+    (`notYetAtGoogle`), a removal is already on its way (`alreadyRemoving`) or it was applied more than
+    30 days ago (`refusal.adsconnect.undoExpired`, the same undo window as every Zinn® Ads change). The
+    daily e-mail's Undo link for one exclusion runs this same path through `actOnAdsEmailLink`. A
+    Microsoft website exclusion is removed from the campaign's list the same way; a Meta `listed` one
+    only leaves the Zinn-held block list (nothing is sent to Meta) and is never listed again.
 
     Args:
         exclusion_id (UUID):

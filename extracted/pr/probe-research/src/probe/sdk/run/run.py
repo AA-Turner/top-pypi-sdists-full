@@ -260,6 +260,8 @@ class Run(
     #: (PROBE_RUN_ID): `probe.init()` there takes no `on_conflict`, so the drop
     #: message names the exits that work from an attach (`_resume_exits`).
     _resume_via_attach = False
+    #: How the run had ended when this handle's attach reopened it ("crashed 3 h 44 min ago"); None otherwise.
+    _reopened_from: str | None = None
 
     # -- identity -----------------------------------------------------------
     @property

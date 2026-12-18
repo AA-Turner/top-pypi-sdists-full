@@ -22,7 +22,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 7222b6ff30cab4543f3a7ff3594659e015fe984e4ccb36d9008f20f78bc59532
+      sha256: bd1b6882bf88a8cada8d6beae88dd7696976f7cf4d55e5826a26a7aafd84436f
     expected_exit: 0
     target: src/omnibase_core/models/orchestrator/payloads/model_action_typed_payload.py
     patch:

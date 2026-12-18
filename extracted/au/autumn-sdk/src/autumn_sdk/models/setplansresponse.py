@@ -5,17 +5,13 @@ from .creditdimensioninput_union import (
     CreditDimensionInputUnion,
     CreditDimensionInputUnionTypedDict,
 )
-from .setplans_phase_credit_schema_upsert_license_2 import (
+from .setplans_phase_upsert_license_baseprice_2 import (
     SetPlansPhaseAddItemPlanItem2,
     SetPlansPhaseAddItemPlanItem2TypedDict,
     SetPlansPhaseBasePrice2,
     SetPlansPhaseBasePrice2TypedDict,
     SetPlansPhaseBillingControls2,
     SetPlansPhaseBillingControls2TypedDict,
-    SetPlansPhaseCreditSchemaUpsertLicense2,
-    SetPlansPhaseCreditSchemaUpsertLicense2TypedDict,
-    SetPlansPhaseCreditSchemaUpsertLicense3,
-    SetPlansPhaseCreditSchemaUpsertLicense3TypedDict,
     SetPlansPhaseFeatureQuantity2,
     SetPlansPhaseFeatureQuantity2TypedDict,
     SetPlansPhaseFreeTrialParams2,
@@ -30,24 +26,12 @@ from .setplans_phase_credit_schema_upsert_license_2 import (
     SetPlansPhaseStartsAt2TypedDict,
     SetPlansPhaseUpsertLicenseBasePrice2,
     SetPlansPhaseUpsertLicenseBasePrice2TypedDict,
-    SetPlansPhaseUpsertLicenseExpiry2,
-    SetPlansPhaseUpsertLicenseExpiry2TypedDict,
-    SetPlansPhaseUpsertLicensePrice2,
-    SetPlansPhaseUpsertLicensePrice2TypedDict,
-    SetPlansPhaseUpsertLicenseProration2,
-    SetPlansPhaseUpsertLicenseProration2TypedDict,
-    SetPlansPhaseUpsertLicenseReset2,
-    SetPlansPhaseUpsertLicenseReset2TypedDict,
-    SetPlansPhaseUpsertLicenseRollover2,
-    SetPlansPhaseUpsertLicenseRollover2TypedDict,
-    SetPlansPhaseUpsertLicenseThresholdBilling2,
-    SetPlansPhaseUpsertLicenseThresholdBilling2TypedDict,
     SetPlansStartingAfter2,
     SetPlansStartingAfter2TypedDict,
     SetPlansUnscheduledPlan,
     SetPlansUnscheduledPlanTypedDict,
 )
-from .setplans_unscheduled_plan_upsert_license_provider_markups import (
+from .setplans_unscheduled_plan_upsert_license_expiry_duration_type import (
     SetPlansAttachDiscount,
     SetPlansAttachDiscountTypedDict,
     SetPlansFreeTrialParams,
@@ -70,6 +54,685 @@ from pydantic import model_serializer
 from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+class SetPlansPhaseUpsertLicenseThresholdBilling2TypedDict(TypedDict):
+    threshold: float
+
+
+class SetPlansPhaseUpsertLicenseThresholdBilling2(BaseModel):
+    threshold: float
+
+
+SetPlansPhaseUpsertLicenseResetInterval2 = Literal[
+    "one_off",
+    "minute",
+    "hour",
+    "day",
+    "week",
+    "month",
+    "quarter",
+    "semi_annual",
+    "year",
+]
+r"""Interval at which balance resets (e.g. 'month', 'year'). For consumable features only."""
+
+
+class SetPlansPhaseUpsertLicenseReset2TypedDict(TypedDict):
+    r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
+
+    interval: SetPlansPhaseUpsertLicenseResetInterval2
+    r"""Interval at which balance resets (e.g. 'month', 'year'). For consumable features only."""
+    interval_count: NotRequired[float]
+    r"""Number of intervals between resets. Defaults to 1."""
+
+
+class SetPlansPhaseUpsertLicenseReset2(BaseModel):
+    r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
+
+    interval: SetPlansPhaseUpsertLicenseResetInterval2
+    r"""Interval at which balance resets (e.g. 'month', 'year'). For consumable features only."""
+
+    interval_count: Optional[float] = 1
+    r"""Number of intervals between resets. Defaults to 1."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["interval_count"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class SetPlansPhaseUpsertLicenseAddItemAdditionalCurrency2TypedDict(TypedDict):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+    amount: float
+    r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
+
+
+class SetPlansPhaseUpsertLicenseAddItemAdditionalCurrency2(BaseModel):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+
+    amount: float
+    r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
+
+
+SetPlansPhaseUpsertLicensePriceTo2TypedDict = TypeAliasType(
+    "SetPlansPhaseUpsertLicensePriceTo2TypedDict", Union[float, str]
+)
+
+
+SetPlansPhaseUpsertLicensePriceTo2 = TypeAliasType(
+    "SetPlansPhaseUpsertLicensePriceTo2", Union[float, str]
+)
+
+
+class SetPlansPhaseUpsertLicenseTierAdditionalCurrency2TypedDict(TypedDict):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+    amount: NotRequired[float]
+    r"""Per-unit amount for this tier in this currency."""
+    flat_amount: NotRequired[float]
+    r"""Flat amount for this tier in this currency, if the tier uses one."""
+
+
+class SetPlansPhaseUpsertLicenseTierAdditionalCurrency2(BaseModel):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+
+    amount: Optional[float] = None
+    r"""Per-unit amount for this tier in this currency."""
+
+    flat_amount: Optional[float] = None
+    r"""Flat amount for this tier in this currency, if the tier uses one."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["amount", "flat_amount"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class SetPlansPhaseUpsertLicensePriceTier2TypedDict(TypedDict):
+    to: SetPlansPhaseUpsertLicensePriceTo2TypedDict
+    amount: NotRequired[float]
+    flat_amount: NotRequired[float]
+    additional_currencies: NotRequired[
+        List[SetPlansPhaseUpsertLicenseTierAdditionalCurrency2TypedDict]
+    ]
+    r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
+    feature_amounts: NotRequired[Any]
+
+
+class SetPlansPhaseUpsertLicensePriceTier2(BaseModel):
+    to: SetPlansPhaseUpsertLicensePriceTo2
+
+    amount: Optional[float] = None
+
+    flat_amount: Optional[float] = None
+
+    additional_currencies: Optional[
+        List[SetPlansPhaseUpsertLicenseTierAdditionalCurrency2]
+    ] = None
+    r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
+
+    feature_amounts: Optional[Any] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            ["amount", "flat_amount", "additional_currencies", "feature_amounts"]
+        )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+SetPlansPhaseUpsertLicenseTierBehavior2 = Literal[
+    "graduated",
+    "volume",
+]
+r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
+
+
+SetPlansPhaseUpsertLicenseAddItemPriceInterval2 = Literal[
+    "one_off",
+    "week",
+    "month",
+    "quarter",
+    "semi_annual",
+    "year",
+]
+r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
+
+
+SetPlansPhaseUpsertLicenseAddItemBillingMethod2 = Literal[
+    "prepaid",
+    "usage_based",
+]
+r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
+
+
+SetPlansPhaseVolumeDiscountUpsertLicenseToTypedDict = TypeAliasType(
+    "SetPlansPhaseVolumeDiscountUpsertLicenseToTypedDict", Union[float, str]
+)
+
+
+SetPlansPhaseVolumeDiscountUpsertLicenseTo = TypeAliasType(
+    "SetPlansPhaseVolumeDiscountUpsertLicenseTo", Union[float, str]
+)
+
+
+class SetPlansPhaseVolumeDiscountUpsertLicenseTierTypedDict(TypedDict):
+    to: SetPlansPhaseVolumeDiscountUpsertLicenseToTypedDict
+    percent_off: float
+
+
+class SetPlansPhaseVolumeDiscountUpsertLicenseTier(BaseModel):
+    to: SetPlansPhaseVolumeDiscountUpsertLicenseTo
+
+    percent_off: float
+
+
+class SetPlansPhaseUpsertLicenseVolumeDiscount2TypedDict(TypedDict):
+    tiers: List[SetPlansPhaseVolumeDiscountUpsertLicenseTierTypedDict]
+
+
+class SetPlansPhaseUpsertLicenseVolumeDiscount2(BaseModel):
+    tiers: List[SetPlansPhaseVolumeDiscountUpsertLicenseTier]
+
+
+SetPlansPhaseUpsertLicenseMeasure2 = Literal[
+    "spend",
+    "units",
+]
+
+
+class SetPlansPhaseUpsertLicenseBasedOn2TypedDict(TypedDict):
+    feature_ids: NotRequired[List[str]]
+    measure: NotRequired[SetPlansPhaseUpsertLicenseMeasure2]
+
+
+class SetPlansPhaseUpsertLicenseBasedOn2(BaseModel):
+    feature_ids: Optional[List[str]] = None
+
+    measure: Optional[SetPlansPhaseUpsertLicenseMeasure2] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids", "measure"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+SetPlansPhaseDiscountsUpsertLicenseToTypedDict = TypeAliasType(
+    "SetPlansPhaseDiscountsUpsertLicenseToTypedDict", Union[float, str]
+)
+
+
+SetPlansPhaseDiscountsUpsertLicenseTo = TypeAliasType(
+    "SetPlansPhaseDiscountsUpsertLicenseTo", Union[float, str]
+)
+
+
+class SetPlansPhaseDiscountsUpsertLicenseTierTypedDict(TypedDict):
+    to: SetPlansPhaseDiscountsUpsertLicenseToTypedDict
+    percent_off: float
+
+
+class SetPlansPhaseDiscountsUpsertLicenseTier(BaseModel):
+    to: SetPlansPhaseDiscountsUpsertLicenseTo
+
+    percent_off: float
+
+
+class SetPlansPhaseUpsertLicenseDiscounts2TypedDict(TypedDict):
+    id: str
+    tiers: List[SetPlansPhaseDiscountsUpsertLicenseTierTypedDict]
+    name: NotRequired[str]
+    applies_to: NotRequired[List[str]]
+    based_on: NotRequired[SetPlansPhaseUpsertLicenseBasedOn2TypedDict]
+
+
+class SetPlansPhaseUpsertLicenseDiscounts2(BaseModel):
+    id: str
+
+    tiers: List[SetPlansPhaseDiscountsUpsertLicenseTier]
+
+    name: Optional[str] = None
+
+    applies_to: Optional[List[str]] = None
+
+    based_on: Optional[SetPlansPhaseUpsertLicenseBasedOn2] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["name", "applies_to", "based_on"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class SetPlansPhaseUpsertLicensePrice2TypedDict(TypedDict):
+    r"""Pricing for usage beyond included units. Omit for free features."""
+
+    interval: SetPlansPhaseUpsertLicenseAddItemPriceInterval2
+    r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
+    billing_method: SetPlansPhaseUpsertLicenseAddItemBillingMethod2
+    r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
+    amount: NotRequired[float]
+    r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
+    additional_currencies: NotRequired[
+        List[SetPlansPhaseUpsertLicenseAddItemAdditionalCurrency2TypedDict]
+    ]
+    r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
+    tiers: NotRequired[List[SetPlansPhaseUpsertLicensePriceTier2TypedDict]]
+    r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
+    tier_behavior: NotRequired[SetPlansPhaseUpsertLicenseTierBehavior2]
+    r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
+    interval_count: NotRequired[float]
+    r"""Number of intervals per billing cycle. Defaults to 1."""
+    billing_units: NotRequired[float]
+    r"""Units per price increment. Usage is rounded UP when billed (e.g. billing_units=100 means 101 rounds to 200)."""
+    max_purchase: NotRequired[Nullable[float]]
+    r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
+    group_by: NotRequired[Nullable[str]]
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+    volume_discount: NotRequired[
+        Nullable[SetPlansPhaseUpsertLicenseVolumeDiscount2TypedDict]
+    ]
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+    discounts: NotRequired[
+        Nullable[List[SetPlansPhaseUpsertLicenseDiscounts2TypedDict]]
+    ]
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
+
+class SetPlansPhaseUpsertLicensePrice2(BaseModel):
+    r"""Pricing for usage beyond included units. Omit for free features."""
+
+    interval: SetPlansPhaseUpsertLicenseAddItemPriceInterval2
+    r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
+
+    billing_method: SetPlansPhaseUpsertLicenseAddItemBillingMethod2
+    r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
+
+    amount: Optional[float] = None
+    r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
+
+    additional_currencies: Optional[
+        List[SetPlansPhaseUpsertLicenseAddItemAdditionalCurrency2]
+    ] = None
+    r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
+
+    tiers: Optional[List[SetPlansPhaseUpsertLicensePriceTier2]] = None
+    r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
+
+    tier_behavior: Optional[SetPlansPhaseUpsertLicenseTierBehavior2] = None
+    r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
+
+    interval_count: Optional[float] = 1
+    r"""Number of intervals per billing cycle. Defaults to 1."""
+
+    billing_units: Optional[float] = 1
+    r"""Units per price increment. Usage is rounded UP when billed (e.g. billing_units=100 means 101 rounds to 200)."""
+
+    max_purchase: OptionalNullable[float] = UNSET
+    r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
+
+    group_by: OptionalNullable[str] = UNSET
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+
+    volume_discount: Annotated[
+        OptionalNullable[SetPlansPhaseUpsertLicenseVolumeDiscount2],
+        pydantic.Field(
+            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+        ),
+    ] = UNSET
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+
+    discounts: OptionalNullable[List[SetPlansPhaseUpsertLicenseDiscounts2]] = UNSET
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            [
+                "amount",
+                "additional_currencies",
+                "tiers",
+                "tier_behavior",
+                "interval_count",
+                "billing_units",
+                "max_purchase",
+                "group_by",
+                "volume_discount",
+                "discounts",
+            ]
+        )
+        nullable_fields = set(
+            ["max_purchase", "group_by", "volume_discount", "discounts"]
+        )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+SetPlansPhaseUpsertLicenseOnIncrease2 = Literal[
+    "bill_immediately",
+    "prorate_immediately",
+    "prorate_next_cycle",
+    "bill_next_cycle",
+]
+r"""Billing behavior when quantity increases mid-cycle."""
+
+
+SetPlansPhaseUpsertLicenseOnDecrease2 = Literal[
+    "prorate",
+    "prorate_immediately",
+    "prorate_next_cycle",
+    "none",
+    "no_prorations",
+]
+r"""Credit behavior when quantity decreases mid-cycle."""
+
+
+class SetPlansPhaseUpsertLicenseProration2TypedDict(TypedDict):
+    r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
+
+    on_increase: SetPlansPhaseUpsertLicenseOnIncrease2
+    r"""Billing behavior when quantity increases mid-cycle."""
+    on_decrease: SetPlansPhaseUpsertLicenseOnDecrease2
+    r"""Credit behavior when quantity decreases mid-cycle."""
+
+
+class SetPlansPhaseUpsertLicenseProration2(BaseModel):
+    r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
+
+    on_increase: SetPlansPhaseUpsertLicenseOnIncrease2
+    r"""Billing behavior when quantity increases mid-cycle."""
+
+    on_decrease: SetPlansPhaseUpsertLicenseOnDecrease2
+    r"""Credit behavior when quantity decreases mid-cycle."""
+
+
+SetPlansPhaseUpsertLicenseExpiryDurationType2 = Literal[
+    "month",
+    "forever",
+]
+r"""When rolled over units expire."""
+
+
+class SetPlansPhaseUpsertLicenseRollover2TypedDict(TypedDict):
+    r"""Rollover config for unused units. If set, unused included units carry over."""
+
+    expiry_duration_type: SetPlansPhaseUpsertLicenseExpiryDurationType2
+    r"""When rolled over units expire."""
+    max: NotRequired[float]
+    r"""Max rollover units. Omit for unlimited rollover."""
+    max_percentage: NotRequired[float]
+    r"""Maximum rollover as a percentage (0-100) of included + prepaid grant. Mutually exclusive with max."""
+    expiry_duration_length: NotRequired[float]
+    r"""Number of periods before expiry."""
+
+
+class SetPlansPhaseUpsertLicenseRollover2(BaseModel):
+    r"""Rollover config for unused units. If set, unused included units carry over."""
+
+    expiry_duration_type: SetPlansPhaseUpsertLicenseExpiryDurationType2
+    r"""When rolled over units expire."""
+
+    max: Optional[float] = None
+    r"""Max rollover units. Omit for unlimited rollover."""
+
+    max_percentage: Optional[float] = None
+    r"""Maximum rollover as a percentage (0-100) of included + prepaid grant. Mutually exclusive with max."""
+
+    expiry_duration_length: Optional[float] = None
+    r"""Number of periods before expiry."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["max", "max_percentage", "expiry_duration_length"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+SetPlansPhaseUpsertLicenseDuration2 = Literal[
+    "day",
+    "week",
+    "month",
+    "year",
+]
+
+
+class SetPlansPhaseUpsertLicenseExpiry2TypedDict(TypedDict):
+    r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
+
+    duration: SetPlansPhaseUpsertLicenseDuration2
+    length: float
+
+
+class SetPlansPhaseUpsertLicenseExpiry2(BaseModel):
+    r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
+
+    duration: SetPlansPhaseUpsertLicenseDuration2
+
+    length: float
+
+
+class SetPlansPhaseCreditSchemaUpsertLicense3TypedDict(TypedDict):
+    metered_feature_id: str
+    r"""ID of the metered feature to remove from the credit system."""
+    excluded: Literal[True]
+    r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
+
+class SetPlansPhaseCreditSchemaUpsertLicense3(BaseModel):
+    metered_feature_id: str
+    r"""ID of the metered feature to remove from the credit system."""
+
+    excluded: Annotated[
+        Annotated[Literal[True], AfterValidator(validate_const(True))],
+        pydantic.Field(alias="excluded"),
+    ] = True
+    r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["starts_at"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+SetPlansPhaseUpsertLicenseMatch4TypedDict = TypeAliasType(
+    "SetPlansPhaseUpsertLicenseMatch4TypedDict", Union[str, float, bool]
+)
+
+
+SetPlansPhaseUpsertLicenseMatch4 = TypeAliasType(
+    "SetPlansPhaseUpsertLicenseMatch4", Union[str, float, bool]
+)
+
+
+class SetPlansPhaseUpsertLicenseMultipliers4TypedDict(TypedDict):
+    match: Dict[str, SetPlansPhaseUpsertLicenseMatch4TypedDict]
+    r"""Event properties this entry applies to. Every key must equal the tracked property, compared as strings."""
+    factor: NotRequired[float]
+    r"""Multiplies the matched rate. All matching multipliers stack."""
+    add: NotRequired[float]
+    r"""Added to the rate after every factor is applied, in credits per billing-unit group."""
+
+
+class SetPlansPhaseUpsertLicenseMultipliers4(BaseModel):
+    match: Dict[str, SetPlansPhaseUpsertLicenseMatch4]
+    r"""Event properties this entry applies to. Every key must equal the tracked property, compared as strings."""
+
+    factor: Optional[float] = None
+    r"""Multiplies the matched rate. All matching multipliers stack."""
+
+    add: Optional[float] = None
+    r"""Added to the rate after every factor is applied, in credits per billing-unit group."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["factor", "add"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class SetPlansPhaseCreditSchemaUpsertLicense2TypedDict(TypedDict):
+    metered_feature_id: str
+    r"""ID of the metered feature that draws from this credit system."""
+    credit_cost: float
+    r"""Credits consumed per billing-unit group."""
+    billing_units: NotRequired[float]
+    r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+    dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
+    r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
+    multipliers: NotRequired[Dict[str, SetPlansPhaseUpsertLicenseMultipliers4TypedDict]]
+    r"""Named adjustments chosen by event properties. Every match applies: factors multiply, then adds are summed."""
+
+
+class SetPlansPhaseCreditSchemaUpsertLicense2(BaseModel):
+    metered_feature_id: str
+    r"""ID of the metered feature that draws from this credit system."""
+
+    credit_cost: float
+    r"""Credits consumed per billing-unit group."""
+
+    billing_units: Optional[float] = None
+    r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
+    dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
+    r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
+
+    multipliers: Optional[Dict[str, SetPlansPhaseUpsertLicenseMultipliers4]] = None
+    r"""Named adjustments chosen by event properties. Every match applies: factors multiply, then adds are summed."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 SetPlansPhaseUpsertLicenseMatch3TypedDict = TypeAliasType(
@@ -2327,6 +2990,10 @@ class SetPlansResponse(BaseModel):
         return m
 
 
+try:
+    SetPlansPhaseCreditSchemaUpsertLicense3.model_rebuild()
+except NameError:
+    pass
 try:
     SetPlansPhaseCreditSchemaUpsertLicense1.model_rebuild()
 except NameError:

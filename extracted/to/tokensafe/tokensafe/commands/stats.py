@@ -921,6 +921,7 @@ def handle_transcripts(command: str, args: List[str], cli: Any) -> None:
     explicit_path = None
     limit = 10
     want_accuracy = "--accuracy" in args
+    want_tools = "--tools" in args
     want_json = "--json" in args
     session_filter = None
     for i, a in enumerate(args):
@@ -975,6 +976,16 @@ def handle_transcripts(command: str, args: List[str], cli: Any) -> None:
     analyzed = []
     for ag_type, fp, _ in found[:limit]:
         analyzed.append(analyze_transcript(fp, agent_type=ag_type))
+
+    if want_tools:
+        from tokensafe.transcript_analyzer import aggregate_tools_report, render_tools_report
+
+        report = aggregate_tools_report(analyzed)
+        if want_json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print(render_tools_report(report))
+        sys.exit(0)
 
     if want_json:
         print(json.dumps({"results": analyzed}, indent=2, ensure_ascii=False))
@@ -1245,3 +1256,30 @@ def handle_mistakes(command: str, args: List[str], cli: Any) -> None:
             if guard:
                 print(f"\n\033[33mActive prompt guard:\033[0m\n{guard}\n")
 
+
+def handle_report(command: str, args: List[str], cli: Any) -> None:
+    """`tokensafe report --waste [--days N] [--json]` -- read-only waste report.
+
+    Where the savings dashboards say what TokenSafe saved, this says which
+    patterns still cost tokens and the one action that removes each.
+    """
+    from tokensafe.waste_report import build_waste_report, render_waste_report
+
+    days = 7
+    for index, arg in enumerate(args or []):
+        if arg == "--days" and index + 1 < len(args):
+            try:
+                days = max(1, int(args[index + 1]))
+            except (TypeError, ValueError):
+                pass
+        elif str(arg).startswith("--days="):
+            try:
+                days = max(1, int(str(arg).split("=", 1)[1]))
+            except (TypeError, ValueError):
+                pass
+    tracker = cli.MetricsTracker()
+    report = build_waste_report(days=days, tracker=tracker)
+    if "--json" in (args or []):
+        print(cli.json.dumps(report, indent=2, ensure_ascii=False))
+        return
+    print(render_waste_report(report))

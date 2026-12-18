@@ -15,10 +15,9 @@ T = TypeVar("T", bound="AiCreditSpend")
 class AiCreditSpend:
     """One thing Zinn® AI credit pays for.
 
-    Owner, 2026-08-24: *"is it clear what the ai credits can be used for? as surely its not only asking ai a question, i
-    thought credits where for other things too?"* It was not. `code` is a stable key and never a label — for a metered
-    spend it is the same value as `AiUsageLine.surface`, so a line on the enumeration matches a row on the customer's
-    own 30-day breakdown. The words are translated by the client.
+     It was not. `code` is a stable key and never a label — for a metered spend it is the same value as
+    `AiUsageLine.surface`, so a line on the enumeration matches a row on the customer's own 30-day breakdown. The words
+    are translated by the client.
 
         Attributes:
             code (str):  Example: assistant.
@@ -34,7 +33,7 @@ class AiCreditSpend:
                 ⛔ `free` is a value of its own rather than `metered` with `price_minor: 0`, because a client cannot tell those
                 apart: `metered` already carries `0` and means *"the price varies"*. Rendered as `metered`, Ask Zinn® appeared
                 on the customer's credits page as **"By use"** — i.e. *your credit pays for this* — when it is free and has
-                never charged anybody (owner ruling 2026-08-25).
+                never charged anybody.
             price_minor (int): Integer minor units for a `fixed` spend, `0` for a `metered` or `free` one. ⛔ A `0` here does
                 not mean free — read `pricing`.
             currency (str):  Example: USD.

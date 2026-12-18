@@ -17,7 +17,7 @@ T = TypeVar("T", bound="GetAdsMerchantFeedResponse200")
 class GetAdsMerchantFeedResponse200:
     """
     Attributes:
-        data (AdsMerchantFeed): a connection's Shopping feed audit. `result` is the last daily audit (empty before the
+        data (AdsMerchantFeed): A connection's Shopping feed audit. `result` is the last daily audit (empty before the
             first): `counts` (whole, never capped), `threshold` (`recommended_micros`, `customer_micros`, `used_micros`,
             `source`), `issues`, `mismatches`, `out_of_stock`, `waste` (each at most 50 rows, most spend first),
             `stock_pause_link`, `disapprovals_reported` (false on Microsoft — its Content API reports no serving status),

@@ -340,33 +340,63 @@ def lm_model(lm: Any, subject: str) -> str:
     return model
 
 
-def refuse_stated_model_type(lm: Any, subject: str) -> None:
-    """Refuse an LM a hosted call builds whose ``model_type`` is not its DSPy's default.
+def reflection_model_type(lm: Any) -> str | None:
+    """The ``model_type`` ``reflection_lm`` states, which a hosted run builds it with.
 
-    The platform runs each chat binding on the wire DSPy selects for its LM value. It
-    reads ``model_type`` off the LMs the program and an optimize file build, because it
-    imports them itself. An LM passed to the hosted call as ``reflection_lm=`` or in
-    ``lms=`` is built here, and its binding carries only its model and sampling, so a
-    ``model_type`` other than DSPy's default would not reach the run. ``lm`` is anything
-    :func:`lm_binding` takes; a model name, a :class:`SystemOne` and an LM whose class
-    takes no ``model_type`` state none.
+    A ``dspy.LM`` runs on the wire its DSPy selects for its ``model_type``. A value other
+    than this DSPy's default is a statement, so the run carries it, ``chat`` or
+    ``responses``, and the kernel builds the reflection model's ``dspy.LM`` with it. The
+    default states nothing, and neither do a model name or an LM whose class takes no
+    ``model_type``: the reflection model then runs on the kernel line's DSPy default, as
+    the run's own LM does. ``text`` is refused: no hosted protocol serves text completions.
     """
+    stated, _ = _stated_model_type(lm) or (None, None)
+    if stated is not None and stated not in ("chat", "responses"):
+        raise ValueError(
+            f"reflection_lm states model_type={stated!r}, and a hosted reflection model runs with "
+            "model_type='chat' or model_type='responses'. Build it with one of them, or drop "
+            "model_type to run it on DSPy's default"
+        )
+    return stated
+
+
+def _stated_model_type(lm: Any) -> tuple[str, Any] | None:
+    """``(model_type, default)`` when ``lm``'s ``model_type`` differs from its class's
+    default, else None."""
     import inspect
 
     if isinstance(lm, HostedLM):
         lm = lm.lm
     stated = getattr(lm, "model_type", None)
     if not isinstance(stated, str) or isinstance(lm, (str, SystemOne)):
-        return
+        return None
     try:
         parameter = inspect.signature(type(lm).__init__).parameters.get("model_type")
     except (TypeError, ValueError):
-        return
+        return None
     if parameter is None or parameter.default is inspect.Parameter.empty or stated == parameter.default:
+        return None
+    return stated, parameter.default
+
+
+def refuse_stated_model_type(lm: Any, subject: str) -> None:
+    """Refuse an LM a hosted call builds whose ``model_type`` is not its DSPy's default.
+
+    The platform runs each chat binding on the wire DSPy selects for its LM value. It
+    reads ``model_type`` off the LMs the program and an optimize file build, because it
+    imports them itself. An LM passed to the hosted call in ``lms=`` is built here, and its
+    binding carries only its model and sampling, so a ``model_type`` other than DSPy's
+    default would not reach the run. ``reflection_lm=`` carries its own
+    (:func:`reflection_model_type`). ``lm`` is anything
+    :func:`lm_binding` takes; a model name, a :class:`SystemOne` and an LM whose class
+    takes no ``model_type`` state none.
+    """
+    if (statement := _stated_model_type(lm)) is None:
         return
+    stated, default = statement
     raise ValueError(
         f"{subject} states model_type={stated!r}, and a hosted run builds this LM with DSPy's "
-        f"default, model_type={parameter.default!r}: the run carries only its model and sampling. "
+        f"default, model_type={default!r}: the run carries only its model and sampling. "
         f"Build the LM with model_type={stated!r} in an optimize file, or in the program for its "
         f"own LM, where the platform reads it itself. Or drop model_type to run it on DSPy's default"
     )

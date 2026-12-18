@@ -129,10 +129,9 @@ def sync_detailed(
     Args:
         fqdn (str):
         provider (MailProvider | Unset): Which provider serves a domain's mail. `custom` is **the
-            reseller's own provider** (W40-MAIL, owner ruling 2026-09-06): a white-label reseller
-            sells mail they buy elsewhere, declares its MX / SPF / DKIM / autodiscover / client
-            hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for
-            it.
+            reseller's own provider**: a white-label reseller sells mail they buy elsewhere, declares
+            its MX / SPF / DKIM / autodiscover / client hostnames in `MailProviderConfig`, and we
+            publish exactly that. Nothing is defaulted for it.
         mx_hosts (str | Unset):
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -192,10 +191,9 @@ def sync(
     Args:
         fqdn (str):
         provider (MailProvider | Unset): Which provider serves a domain's mail. `custom` is **the
-            reseller's own provider** (W40-MAIL, owner ruling 2026-09-06): a white-label reseller
-            sells mail they buy elsewhere, declares its MX / SPF / DKIM / autodiscover / client
-            hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for
-            it.
+            reseller's own provider**: a white-label reseller sells mail they buy elsewhere, declares
+            its MX / SPF / DKIM / autodiscover / client hostnames in `MailProviderConfig`, and we
+            publish exactly that. Nothing is defaulted for it.
         mx_hosts (str | Unset):
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -250,10 +248,9 @@ async def asyncio_detailed(
     Args:
         fqdn (str):
         provider (MailProvider | Unset): Which provider serves a domain's mail. `custom` is **the
-            reseller's own provider** (W40-MAIL, owner ruling 2026-09-06): a white-label reseller
-            sells mail they buy elsewhere, declares its MX / SPF / DKIM / autodiscover / client
-            hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for
-            it.
+            reseller's own provider**: a white-label reseller sells mail they buy elsewhere, declares
+            its MX / SPF / DKIM / autodiscover / client hostnames in `MailProviderConfig`, and we
+            publish exactly that. Nothing is defaulted for it.
         mx_hosts (str | Unset):
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -311,10 +308,9 @@ async def asyncio(
     Args:
         fqdn (str):
         provider (MailProvider | Unset): Which provider serves a domain's mail. `custom` is **the
-            reseller's own provider** (W40-MAIL, owner ruling 2026-09-06): a white-label reseller
-            sells mail they buy elsewhere, declares its MX / SPF / DKIM / autodiscover / client
-            hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for
-            it.
+            reseller's own provider**: a white-label reseller sells mail they buy elsewhere, declares
+            its MX / SPF / DKIM / autodiscover / client hostnames in `MailProviderConfig`, and we
+            publish exactly that. Nothing is defaulted for it.
         mx_hosts (str | Unset):
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.

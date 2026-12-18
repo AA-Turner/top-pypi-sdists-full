@@ -23,7 +23,7 @@ class SmsMarketingCampaignWrite:
         channel (SmsMarketingCampaignWriteChannel | Unset): Chosen while the campaign is a draft. `whatsapp` sends
             `template` from the organisation's OWN WhatsApp Business account (0 Zinn® credit; Meta bills that account).
         template (str | Unset): WhatsApp only — the name of a template Meta approved for this account.
-        template_language (str | Unset): WhatsApp only — the template's language code
+        template_language (str | Unset): WhatsApp only — the template's language code, e.g. `en_GB`.
         template_params (list[str] | Unset): WhatsApp only — the values for the template body's `{{1}}`, `{{2}}`, … in
             order (the same for every recipient).
     """

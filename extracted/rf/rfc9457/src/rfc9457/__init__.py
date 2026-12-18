@@ -1,4 +1,4 @@
-"""Implement RFC9547 compatible exceptions.
+"""Implement RFC9457 compatible exceptions.
 
 https://www.rfc-editor.org/rfc/rfc9457.html
 """
@@ -11,15 +11,34 @@ import typing as t
 from multidict import CIMultiDict
 
 if t.TYPE_CHECKING:
-    from collections.abc import MutableMapping
+    from collections.abc import Mapping
 
-CONVERT_RE = re.compile(r"(?<!^)(?=[A-Z])")
+# Split before a capital that follows a lowercase letter or digit, and before the last capital of an acronym.
+CONVERT_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_RESERVED_EXTRAS = frozenset({"type", "title", "status", "detail"})
+
+
+class _TemplateValues(dict[str, t.Any]):
+    """Leave unknown placeholders in a uri template untouched."""
+
+    def __missing__(self, key: str) -> str:
+        return f"{{{key}}}"
 
 
 def error_class_to_type(exc: Exception) -> str:
-    """Convert an exception class name to a `problem-type` string."""
-    type_ = "".join(exc.__class__.__name__.rsplit("Error", 1))
+    """Convert an exception class name to a `problem-type` string.
+
+    A trailing `Error` is dropped, and acronyms are kept together: `HTTPTimeoutError` becomes `http-timeout`.
+    """
+    type_ = exc.__class__.__name__.removesuffix("Error")
     return CONVERT_RE.sub("-", type_).lower()
+
+
+def _validate_extras(extras: Mapping[str, t.Any]) -> None:
+    bad_extras = {k for k in extras if k in _RESERVED_EXTRAS or not k.strip()}
+    if bad_extras:
+        msg = f"Illegal extra keys: {bad_extras}"
+        raise ValueError(msg)
 
 
 class Problem(Exception):  # noqa: N818
@@ -35,21 +54,20 @@ class Problem(Exception):  # noqa: N818
         type_: str | None = None,
         detail: str | None = None,
         status: int = 500,
-        headers: MutableMapping[str, str] | None = None,
-        **kwargs,
+        headers: Mapping[str, str] | None = None,
+        **kwargs: t.Any,
     ) -> None:
+        _validate_extras(kwargs)
         self._type = type_
         self.title = title
         self.detail = detail
         self.status = status
-        self.status_code = status  # work around for sentry integrations that expect status_code attr
         self.headers = headers
         self.extras = kwargs
 
-        bad_extras = {k for k in self.extras if k in {"type"} or not k.strip()}
-        if len(bad_extras) > 0:
-            msg = f"Illegal extra keys: {bad_extras}"
-            raise ValueError(msg)
+    def __reduce__(self) -> tuple[t.Any, ...]:
+        # Rebuild from instance state rather than `args`, which only holds positional arguments.
+        return (self.__class__.__new__, (self.__class__, *self.args), self.__dict__)
 
     def __str__(self) -> str:
         return self.title
@@ -58,8 +76,13 @@ class Problem(Exception):  # noqa: N818
         return f"{self.__class__.__name__}<title={self.title}; detail={self.detail}>"
 
     @property
+    def status_code(self) -> int:
+        """Alias of `status`, for sentry integrations that expect a status_code attribute."""
+        return self.status
+
+    @property
     def type(self) -> str:
-        return self._type if self._type else error_class_to_type(self)
+        return self._type or error_class_to_type(self)
 
     def marshal(
         self,
@@ -75,6 +98,7 @@ class Problem(Exception):  # noqa: N818
         Args:
         ----
             uri: URI / URI template to use as the type; will substitute '{status}', '{title}', '{type}', and **extras.
+                Placeholders with no matching value are left untouched.
             strict: If true, enforce type as a uri, and treat unset types as 'about:blank'.
         """
         if strict and not uri:
@@ -84,7 +108,9 @@ class Problem(Exception):  # noqa: N818
         # Default to type as uri if not strict, and not supplied
         uri = uri or "{type}"
 
-        type_ = uri.format(status=self.status, type=self.type, title=self.title, **self.extras)
+        type_ = uri.format_map(
+            _TemplateValues(self.extras, status=self.status, type=self.type, title=self.title),
+        )
 
         if strict and not self._type:
             type_ = "about:blank"
@@ -105,15 +131,17 @@ class StatusProblem(Problem):
     type_: str | None = None
     title: str = "Base http exception."
     status: int = 500
-    headers_: MutableMapping[str, str] | None = None
+    headers_: Mapping[str, str] | None = None
 
     def __init__(
         self,
         detail: str | None = None,
-        headers: MutableMapping[str, str] | None = None,
-        **kwargs,
+        headers: Mapping[str, str] | None = None,
+        **kwargs: t.Any,
     ) -> None:
-        headers_ = (self.headers_ or CIMultiDict()).copy()
+        # Check here too: reserved names clash with the arguments passed to Problem and would raise TypeError.
+        _validate_extras(kwargs)
+        headers_ = CIMultiDict(self.headers_ or {})
         if headers:
             headers_.update(headers)
 
@@ -137,8 +165,8 @@ class RedirectProblem(StatusProblem):
         self,
         location: str,
         detail: str | None = None,
-        headers: MutableMapping[str, str] | None = None,
-        **kwargs,
+        headers: Mapping[str, str] | None = None,
+        **kwargs: t.Any,
     ) -> None:
         headers_ = CIMultiDict(Location=location)
         headers_.update(headers or CIMultiDict())

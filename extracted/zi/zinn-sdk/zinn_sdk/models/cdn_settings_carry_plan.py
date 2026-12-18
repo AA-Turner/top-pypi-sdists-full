@@ -10,10 +10,10 @@ T = TypeVar("T", bound="CdnSettingsCarryPlan")
 
 @_attrs_define
 class CdnSettingsCarryPlan:
-    """P6e-033. A CDN move's settings plan, from each network's settable zone settings. Keys only (the client names each in
-    its language): a zone setting (`cache_level`, `always_online`, `brotli`, `ssl_mode`, `http3`, …), `country_rule`
-    (the country lock at the edge; where the new network cannot filter by country, the site's server keeps enforcing
-    it), and rule sets no move copies yet (`firewall_rules`, `rate_limit_rules`, `page_rules`).
+    """A CDN move's settings plan, from each network's settable zone settings. Keys only (the client names each in its
+    language): a zone setting (`cache_level`, `always_online`, `brotli`, `ssl_mode`, `http3`, …), `country_rule` (the
+    country lock at the edge; where the new network cannot filter by country, the site's server keeps enforcing it), and
+    rule sets no move copies yet (`firewall_rules`, `rate_limit_rules`, `page_rules`).
 
         Attributes:
             from_vendor (str):

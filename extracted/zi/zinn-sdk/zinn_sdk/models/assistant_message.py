@@ -30,10 +30,11 @@ class AssistantMessage:
             answer a reader trusts most.
         needs_human (bool): The model's own statement that it could not answer from what it was given. Recorded from its
             structured output, never inferred from the prose. This is what the "open a ticket" prompt keys on.
-        handoff_reason (AssistantMessageHandoffReason): P2-195: why a person is offered. `cannot_answer`: the model
-            could not answer. `unverified_screen`: the answer is complete but names a screen we could not confirm exists, so
-            a person should check it. Empty when `needs_human` is false and on rows written before this field. The banner
-            wording keys on it.
+        handoff_reason (AssistantMessageHandoffReason): Why a person is offered. `cannot_answer`: the model could not
+            answer. `unverified_screen`: the answer is complete but names a screen we could not confirm exists, so a person
+            should check it. `unsourced`: the answer is complete but came back without its structured form, so it carries no
+            sources to check it against; the banner says "check this answer", never "needs a person". Empty when
+            `needs_human` is false and on rows written before this field. The banner wording keys on it.
         created_at (datetime.datetime):
         rating (AssistantMessageRatingType1 | AssistantMessageRatingType2Type1 | AssistantMessageRatingType3Type1 | None
             | Unset): The customer's thumbs on this answer.

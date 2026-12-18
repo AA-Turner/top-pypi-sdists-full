@@ -12,6 +12,7 @@ from mistralai.workflows.core.config.config import (
     GraphConfig,
     RemotelyOverridable,
     TemporalConfig,
+    WorkerConfig,
     apply_remote_defaults,
     config,
 )
@@ -46,6 +47,23 @@ def graph_config(monkeypatch: pytest.MonkeyPatch):
         graph = GraphConfig()
         monkeypatch.setattr(config.worker, "graph", graph)
         return graph
+
+    return _install
+
+
+@pytest.fixture
+def sequence_remote_storage(monkeypatch: pytest.MonkeyPatch):
+    """Install a WorkerConfig resolved from the given sequence env value, restored after the test."""
+
+    def _install(env: str | None = None) -> WorkerConfig:
+        name = "MISTRALAI_WORKFLOWS_SEQUENCE_REMOTE_STORAGE_ENABLED"
+        if env is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, env)
+        worker = WorkerConfig()
+        monkeypatch.setattr(config, "worker", worker)
+        return worker
 
     return _install
 
@@ -119,6 +137,21 @@ class TestFeaturePrecedence:
         effective = _runtime_config(events_api_version="v1").apply()
 
         assert "events_api_version" not in effective
+
+
+class TestSequenceRemoteStoragePrecedence:
+    @pytest.mark.parametrize(
+        ("env", "server", "expected"),
+        [(None, True, True), (None, None, False), ("false", True, False), ("true", False, True)],
+    )
+    def test_env_wins_then_server_then_default(
+        self, sequence_remote_storage, env: str | None, server: bool | None, expected: bool
+    ) -> None:
+        worker = sequence_remote_storage(env)
+
+        _runtime_config(sequence_remote_storage_enabled=server).apply()
+
+        assert worker.sequence_remote_storage_enabled is expected
 
 
 class TestTemporalPrecedence:

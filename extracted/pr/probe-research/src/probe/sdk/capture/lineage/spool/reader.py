@@ -208,6 +208,7 @@ def _read_spools(
     stopped recording the run (F5, `_mark_closed`) are cut there: what it
     spooled after the close is not the closed run's."""
     merged: dict[tuple, dict] = {}
+    identities: set[tuple] = set()
     truncated = full = False
     if handed is None:
         handed = []
@@ -273,18 +274,28 @@ def _read_spools(
                             if rules is not None and rules not in handed and len(handed) < MAX_HANDED_RULES:
                                 handed.append(rules)
                             continue
-                        key = (row["p"], (row["d"], row["i"], row["s"], row["m"], row.get("c")))
+                        key = (row["p"], _get_read_key(row))
                     except (ValueError, KeyError, TypeError, AttributeError):
                         continue
                     if cut is not None and _after(row.get("t"), cut):
                         continue  # a worker's read after its owner's close
                     prior = merged.get(key)
                     if prior is None:
-                        if len(merged) >= MAX_PATHS:
+                        # The cap counts identities: a racy read's repeats
+                        # (bounded per recorder, RACY_REPEATS) ride along --
+                        # at most MAX_PATHS of them over every spool, so many
+                        # workers' repeats cannot grow this without bound.
+                        known = (key[0], key[1][:5])
+                        if known in identities:
+                            if len(merged) - len(identities) >= MAX_PATHS:
+                                truncated = True
+                                continue
+                        elif len(identities) >= MAX_PATHS:
                             # Stop taking reads, not rules: a rule line may
                             # sit after the cap.
                             truncated = full = True
                             continue
+                        identities.add(known)
                         merged[key] = row
                     elif str(row.get("t", "")) < str(prior.get("t", "")):
                         merged[key] = row
@@ -296,6 +307,7 @@ from probe.sdk.capture.lineage.spool.spool import (  # noqa: E402 -- pieces need
     _host,
     _pid_alive,
     _spool_owner,
+    _get_read_key,
     internal,
     run_dir,
 )

@@ -83,8 +83,7 @@ def sync_detailed(
     the one staff log (`listQuoteRequests`), are copied to the office inbox, and confirm to the sender
     in their own language.
 
-    **Anonymous** — no credential, no tenant, and the only route into paid development work (development
-    services are quote-only, owner ruling 2026-09-11).
+    **Anonymous** — no credential, no tenant, and the only route into paid development work.
 
     Three spam controls fire in order: a fail-closed per-IP and global budget charged **before the body
     is parsed**, a honeypot field, then Cloudflare Turnstile. The cheapest first, and the one that makes
@@ -92,11 +91,11 @@ def sync_detailed(
 
     An unsolicited sales pitch (link selling, guest posts, outsourced development, lead generation, an
     offer to acquire our business or partner with us, or a sender already held as one) is refused with
-    `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome` (owner, 2026-11-04). The row is
-    kept under the staff Spam view with its Release button; no one is mailed and its attachments are not
-    stored. A message that reads like a customer asking about our service (hosting their own sites, a
-    price, a migration) is never refused. A message in any language is judged: one that is not English
-    is read in English first by the support translator (failing open when no translator answers).
+    `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome`. The row is kept under the
+    staff Spam view with its Release button; no one is mailed and its attachments are not stored. A
+    message that reads like a customer asking about our service (hosting their own sites, a price, a
+    migration) is never refused. A message in any language is judged: one that is not English is read in
+    English first by the support translator (failing open when no translator answers).
 
     ⛔ `multipart/form-data` accepts attachments (a brief, a spec, a screenshot of the error). They are
     magic-byte verified against an allow-list and are **not servable to anybody** until a malware scan
@@ -145,8 +144,7 @@ def sync(
     the one staff log (`listQuoteRequests`), are copied to the office inbox, and confirm to the sender
     in their own language.
 
-    **Anonymous** — no credential, no tenant, and the only route into paid development work (development
-    services are quote-only, owner ruling 2026-09-11).
+    **Anonymous** — no credential, no tenant, and the only route into paid development work.
 
     Three spam controls fire in order: a fail-closed per-IP and global budget charged **before the body
     is parsed**, a honeypot field, then Cloudflare Turnstile. The cheapest first, and the one that makes
@@ -154,11 +152,11 @@ def sync(
 
     An unsolicited sales pitch (link selling, guest posts, outsourced development, lead generation, an
     offer to acquire our business or partner with us, or a sender already held as one) is refused with
-    `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome` (owner, 2026-11-04). The row is
-    kept under the staff Spam view with its Release button; no one is mailed and its attachments are not
-    stored. A message that reads like a customer asking about our service (hosting their own sites, a
-    price, a migration) is never refused. A message in any language is judged: one that is not English
-    is read in English first by the support translator (failing open when no translator answers).
+    `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome`. The row is kept under the
+    staff Spam view with its Release button; no one is mailed and its attachments are not stored. A
+    message that reads like a customer asking about our service (hosting their own sites, a price, a
+    migration) is never refused. A message in any language is judged: one that is not English is read in
+    English first by the support translator (failing open when no translator answers).
 
     ⛔ `multipart/form-data` accepts attachments (a brief, a spec, a screenshot of the error). They are
     magic-byte verified against an allow-list and are **not servable to anybody** until a malware scan
@@ -202,8 +200,7 @@ async def asyncio_detailed(
     the one staff log (`listQuoteRequests`), are copied to the office inbox, and confirm to the sender
     in their own language.
 
-    **Anonymous** — no credential, no tenant, and the only route into paid development work (development
-    services are quote-only, owner ruling 2026-09-11).
+    **Anonymous** — no credential, no tenant, and the only route into paid development work.
 
     Three spam controls fire in order: a fail-closed per-IP and global budget charged **before the body
     is parsed**, a honeypot field, then Cloudflare Turnstile. The cheapest first, and the one that makes
@@ -211,11 +208,11 @@ async def asyncio_detailed(
 
     An unsolicited sales pitch (link selling, guest posts, outsourced development, lead generation, an
     offer to acquire our business or partner with us, or a sender already held as one) is refused with
-    `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome` (owner, 2026-11-04). The row is
-    kept under the staff Spam view with its Release button; no one is mailed and its attachments are not
-    stored. A message that reads like a customer asking about our service (hosting their own sites, a
-    price, a migration) is never refused. A message in any language is judged: one that is not English
-    is read in English first by the support translator (failing open when no translator answers).
+    `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome`. The row is kept under the
+    staff Spam view with its Release button; no one is mailed and its attachments are not stored. A
+    message that reads like a customer asking about our service (hosting their own sites, a price, a
+    migration) is never refused. A message in any language is judged: one that is not English is read in
+    English first by the support translator (failing open when no translator answers).
 
     ⛔ `multipart/form-data` accepts attachments (a brief, a spec, a screenshot of the error). They are
     magic-byte verified against an allow-list and are **not servable to anybody** until a malware scan
@@ -262,8 +259,7 @@ async def asyncio(
     the one staff log (`listQuoteRequests`), are copied to the office inbox, and confirm to the sender
     in their own language.
 
-    **Anonymous** — no credential, no tenant, and the only route into paid development work (development
-    services are quote-only, owner ruling 2026-09-11).
+    **Anonymous** — no credential, no tenant, and the only route into paid development work.
 
     Three spam controls fire in order: a fail-closed per-IP and global budget charged **before the body
     is parsed**, a honeypot field, then Cloudflare Turnstile. The cheapest first, and the one that makes
@@ -271,11 +267,11 @@ async def asyncio(
 
     An unsolicited sales pitch (link selling, guest posts, outsourced development, lead generation, an
     offer to acquire our business or partner with us, or a sender already held as one) is refused with
-    `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome` (owner, 2026-11-04). The row is
-    kept under the staff Spam view with its Release button; no one is mailed and its attachments are not
-    stored. A message that reads like a customer asking about our service (hosting their own sites, a
-    price, a migration) is never refused. A message in any language is judged: one that is not English
-    is read in English first by the support translator (failing open when no translator answers).
+    `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome`. The row is kept under the
+    staff Spam view with its Release button; no one is mailed and its attachments are not stored. A
+    message that reads like a customer asking about our service (hosting their own sites, a price, a
+    migration) is never refused. A message in any language is judged: one that is not English is read in
+    English first by the support translator (failing open when no translator answers).
 
     ⛔ `multipart/form-data` accepts attachments (a brief, a spec, a screenshot of the error). They are
     magic-byte verified against an allow-list and are **not servable to anybody** until a malware scan

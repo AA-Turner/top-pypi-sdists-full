@@ -18,8 +18,8 @@ T = TypeVar("T", bound="SiteApplicationSwitches")
 
 @_attrs_define
 class SiteApplicationSwitches:
-    """The application's own debug and maintenance switches (P3-115). `switches` is read from the site; it is empty when
-    `available` is false.
+    """The application's own debug and maintenance switches. `switches` is read from the site; it is empty when `available`
+    is false.
 
         Attributes:
             available (bool): False when this site's application has no switch we can change.

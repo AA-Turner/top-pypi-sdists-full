@@ -19,7 +19,7 @@ from tokensafe import oumv_policy
 from tokensafe import route_index
 from tokensafe import ssl_context as _ssl_context  # noqa: F401
 from tokensafe.agent_firewall import AgentFirewall
-from tokensafe.binary_files import describe_binary, is_binary_file
+from tokensafe.binary_files import IMAGE_MIME, describe_binary, is_binary_file
 from tokensafe.command_sanitizer import CommandSanitizer
 from tokensafe.compactor import PromptCompactor
 from tokensafe.dashboard import Dashboard
@@ -826,24 +826,40 @@ def _render_endpoint_slice(
 
 
 
-_IMAGE_MIME = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
-    ".bmp": "image/bmp",
-    ".gif": "image/gif",
-}
+_IMAGE_MIME = IMAGE_MIME
 
 
 _MAX_IMAGE_BASE64_BYTES = 512 * 1024
+
+
+def _parse_region(raw: Any) -> Optional[Tuple[int, int, int, int]]:
+    """'x,y,w,h' or [x, y, w, h] -> (x, y, w, h); None when absent or invalid."""
+    if raw is None or raw == "":
+        return None
+    parts: Any = raw
+    if isinstance(raw, str):
+        parts = [chunk.strip() for chunk in raw.replace("[", "").replace("]", "").split(",")]
+    try:
+        values = [int(float(str(v).strip())) for v in parts]
+    except (TypeError, ValueError):
+        return None
+    if len(values) != 4:
+        return None
+    x, y, w, h = values
+    if x < 0 or y < 0 or w <= 0 or h <= 0:
+        return None
+    return (x, y, w, h)
 
 
 def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
     """Return a text metadata block plus a downscaled MCP image block."""
     import base64
 
+    base = fget("os", os).path.basename(path)
     force_full = bool(args.get("force_full"))
+    region = _parse_region(args.get("region"))
+    region_tag = ",".join(str(v) for v in region) if region else ""
+    digest = ""
     dedupe_key = None
     if not force_full:
         try:
@@ -851,7 +867,7 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
         except Exception:
             digest = ""
         if digest:
-            dedupe_key = (fget("_mcp_session_id", _mcp_session_id)(), digest)
+            dedupe_key = (fget("_mcp_session_id", _mcp_session_id)(), f"{digest}:region:{region_tag}")
             if dedupe_key in fget("_IMAGE_DELIVERED", _IMAGE_DELIVERED):
                 try:
                     if tracker is not None:
@@ -860,11 +876,11 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
                             event_type="IMAGE_DEDUPE",
                             original_tokens=300,
                             optimized_tokens=0,
-                            details={"file": fget("os", os).path.basename(path), "sha256": digest[:16]},
+                            details={"file": base, "sha256": digest[:16]},
                         )
                 except Exception:
                     pass
-                return {"content": [{"type": "text", "text": f"// [TokenSafe: image {fget('os', os).path.basename(path)} already delivered this session — pass force_full=true to re-read.]"}]}
+                return {"content": [{"type": "text", "text": f"// [TokenSafe: image {base} already delivered this session — pass force_full=true to re-read.]"}]}
 
     from tokensafe.image_downscale import ImageDownscaler
 
@@ -873,16 +889,21 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
     except (TypeError, ValueError):
         max_edge = 1024
     max_edge = max(256, min(max_edge, 1024))
-    meta = ImageDownscaler.optimize(path, max_edge=max_edge)
+    crop_args = {"region": region} if region else {}
+    meta = ImageDownscaler.optimize(path, max_edge=max_edge, **crop_args)
     if not meta.get("success"):
-        return fget("_fallback_error", _fallback_error)("smart_read_file", str(meta.get("error") or "image optimization failed"))
+        err = str(meta.get("error") or "image optimization failed")
+        return fget("_fallback_error", _fallback_error)(
+            "smart_read_file", err,
+            hint="the image was NOT shown to you — do not describe it; convert it to PNG/JPEG and read that",
+        )
     optimized = str(meta.get("optimized_path") or path)
     dims = meta.get("dimensions") or meta.get("new_dimensions") or (0, 0)
     width, height = (int(dims[0]), int(dims[1])) if isinstance(dims, (list, tuple)) and len(dims) >= 2 else (0, 0)
     tokens = int(meta.get("estimated_tokens") or meta.get("new_tokens") or 0)
     blob = b""
     for edge in (max_edge, 768, 512):
-        candidate_meta = meta if edge == max_edge else ImageDownscaler.optimize(path, max_edge=edge)
+        candidate_meta = meta if edge == max_edge else ImageDownscaler.optimize(path, max_edge=edge, **crop_args)
         candidate = str(candidate_meta.get("optimized_path") or path)
         try:
             with open(candidate, "rb") as fh:
@@ -899,13 +920,124 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
         return fget("_fallback_error", _fallback_error)("smart_read_file", "image could not be read")
     ext = fget("os", os).path.splitext(optimized)[1].lower() or fget("os", os).path.splitext(path)[1].lower()
     mime = fget("_IMAGE_MIME", _IMAGE_MIME).get(ext, "application/octet-stream")
+    # A container the upstream would reject must never be reported as a
+    # delivered image: the model would believe it saw the picture.
+    from tokensafe.binary_files import is_vision_mime as _is_vision_mime
+    if not _is_vision_mime(mime):
+        from tokensafe.image_downscale import missing_decoder_hint as _missing_decoder_hint
+        source_ext = fget("os", os).path.splitext(path)[1].lower() or ext
+        return fget("_fallback_error", _fallback_error)(
+            "smart_read_file",
+            f"{base} was NOT shown to you: {_missing_decoder_hint(source_ext)}",
+            hint="install the decoder or convert the file to PNG/JPEG/WEBP and read that; do not describe the image",
+        )
+
+    # Delta screenshots (2.2): a re-read of an edited image that kept most tiles
+    # identical sends only the bounding box of the changed tiles.
+    delta_payload = None
+    unchanged_payload = None
+    if not force_full:
+        try:
+            from tokensafe import image_delta
+            from tokensafe.image_downscale import (
+                delta_bbox,
+                estimate_vision_tokens,
+                optimize_bytes,
+                tile_signatures,
+            )
+
+            session_id = fget("_mcp_session_id", _mcp_session_id)()
+            state_key = image_delta.frame_key(session_id, path, region_tag)
+            new_sigs = tile_signatures(blob)
+            if new_sigs:
+                prev = image_delta.get_frame(state_key)
+                if prev and prev.get("digest") != digest:
+                    verdict = delta_bbox(prev, new_sigs, image_delta.min_unchanged())
+                    if verdict.get("usable") and verdict.get("changed_tiles") == 0:
+                        unchanged_payload = {"content": [{"type": "text", "text": (
+                            f"// [TS image] {base} is visually unchanged since the frame you already "
+                            f"have ({width}x{height}, 100% of tiles identical) — reuse it or pass "
+                            "force_full=true to re-read.")}]}
+                        try:
+                            if tracker is not None:
+                                tracker.record_event(
+                                    session_id=session_id,
+                                    event_type="IMAGE_DELTA",
+                                    original_tokens=tokens,
+                                    optimized_tokens=0,
+                                    details={"file": base, "changed_tiles": 0, "unchanged_pct": 100.0},
+                                )
+                        except Exception:
+                            pass
+                    elif verdict.get("usable") and verdict.get("bbox"):
+                        box = verdict["bbox"]
+                        cropped = optimize_bytes(blob, max_edge=max(width, height), mime=mime, region=box)
+                        cblob = cropped.get("data") or b""
+                        if cropped.get("cropped") and cblob:
+                            cdims = cropped.get("dimensions") or (0, 0)
+                            cw, ch = int(cdims[0]), int(cdims[1])
+                            ctokens = int(cropped.get("new_tokens") or estimate_vision_tokens(cw, ch))
+                            cmime = str(cropped.get("mime") or mime)
+                            delta_text = (
+                                f"// [TS image delta] {base} — {verdict['unchanged_pct']:.0f}% unchanged, "
+                                f"changed: {verdict['changed_tiles']} tile(s), region "
+                                f"{box[0]},{box[1]},{box[2]},{box[3]} of {width}x{height} "
+                                f"({cw}x{ch}, {cmime}, {len(cblob):,} bytes, ~{ctokens} vision tokens; "
+                                f"full frame was ~{tokens}). Pass force_full=true for the whole frame."
+                            )
+                            delta_payload = _image_payload(
+                                delta_text, cblob, cmime, tracker,
+                                event_type="IMAGE_DELTA",
+                                original_tokens=tokens, optimized_tokens=ctokens,
+                                details={"file": base, "changed_tiles": verdict["changed_tiles"],
+                                         "total_tiles": verdict["total_tiles"],
+                                         "unchanged_pct": verdict["unchanged_pct"],
+                                         "bbox": list(box)},
+                            )
+                image_delta.remember_frame(state_key, blob, new_sigs, digest=digest, mime=mime)
+        except Exception:
+            delta_payload = None
+            unchanged_payload = None
+    if unchanged_payload is not None:
+        if dedupe_key is not None:
+            _mark_image_delivered(dedupe_key)
+        return unchanged_payload
+    if delta_payload is not None:
+        if dedupe_key is not None:
+            _mark_image_delivered(dedupe_key)
+        return delta_payload
+
     text = (
-        f"// [TS image] {fget('os', os).path.basename(path)} "
+        f"// [TS image] {base} "
         f"({width}x{height}, {mime}, {len(blob):,} bytes, ~{tokens} vision tokens)"
     )
+    payload = _image_payload(
+        text, blob, mime, tracker, event_type="IMAGE_PEEK",
+        original_tokens=tokens, optimized_tokens=tokens,
+        details={"file": base, "bytes": len(blob), "mime": mime},
+    )
+    if dedupe_key is not None:
+        _mark_image_delivered(dedupe_key)
+    return payload
+
+
+def _image_payload(
+    text: str,
+    blob: bytes,
+    mime: str,
+    tracker=None,
+    *,
+    event_type: str = "IMAGE_PEEK",
+    original_tokens: int = 0,
+    optimized_tokens: int = 0,
+    details: Optional[Dict[str, Any]] = None,
+) -> dict:
+    """Text block + base64 image block shared by image peek and PDF pages."""
+    import base64
+
     encoded = base64.b64encode(blob).decode("ascii")
     if len(encoded) <= fget("_MAX_IMAGE_BASE64_BYTES", _MAX_IMAGE_BASE64_BYTES):
-        payload = {
+        payload: dict = {
             "content": [
                 {"type": "text", "text": text},
                 {"type": "image", "data": encoded, "mimeType": mime},
@@ -922,18 +1054,179 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
         if tracker is not None:
             tracker.record_event(
                 session_id=fget("_mcp_session_id", _mcp_session_id)(),
-                event_type="IMAGE_PEEK",
-                original_tokens=tokens,
-                optimized_tokens=tokens,
-                details={"file": fget("os", os).path.basename(path), "bytes": len(blob), "mime": mime},
+                event_type=event_type,
+                original_tokens=original_tokens,
+                optimized_tokens=optimized_tokens,
+                details=details or {},
             )
     except Exception:
         pass
-    if dedupe_key is not None:
-        fget("_IMAGE_DELIVERED", _IMAGE_DELIVERED)[dedupe_key] = 1
-        while len(fget("_IMAGE_DELIVERED", _IMAGE_DELIVERED)) > fget("_MAX_IMAGE_DELIVERED", _MAX_IMAGE_DELIVERED):
-            fget("_IMAGE_DELIVERED", _IMAGE_DELIVERED).popitem(last=False)
     return payload
+
+
+def _is_pdf_path(path: str) -> bool:
+    """A .pdf path (or a %PDF- header on a misnamed file)."""
+    try:
+        from tokensafe.pdf_reader import is_pdf
+        return bool(is_pdf(path))
+    except Exception:
+        return fget("os", os).path.splitext(path)[1].lower() == ".pdf"
+
+
+def _mark_image_delivered(dedupe_key: Any) -> None:
+    store = fget("_IMAGE_DELIVERED", _IMAGE_DELIVERED)
+    store[dedupe_key] = 1
+    while len(store) > fget("_MAX_IMAGE_DELIVERED", _MAX_IMAGE_DELIVERED):
+        store.popitem(last=False)
+
+
+def _render_pdf_page_peek(path: str, args: dict, tracker=None) -> dict:
+    """Render one PDF page as an image block (deduped per session/page)."""
+    from tokensafe import pdf_reader
+    from tokensafe.image_downscale import estimate_vision_tokens
+
+    base = fget("os", os).path.basename(path)
+    try:
+        page = int(args.get("page") or 1)
+    except (TypeError, ValueError):
+        page = 0
+    if page < 1:
+        return fget("_input_error", _input_error)(
+            "smart_read_file",
+            f"invalid page {args.get('page')!r} — pages are 1-based",
+            fix="pass page=1 (1-based) with include_image=true",
+            example={"path": path, "include_image": True, "page": 1},
+        )
+    force_full = bool(args.get("force_full"))
+    region = _parse_region(args.get("region"))
+    region_tag = ",".join(str(v) for v in region) if region else ""
+    dedupe_key = None
+    if not force_full:
+        try:
+            digest = fget("AgentFirewall", AgentFirewall)._file_content_hash(path)
+        except Exception:
+            digest = ""
+        if digest:
+            dedupe_key = (fget("_mcp_session_id", _mcp_session_id)(), f"{digest}:pdf:{page}:region:{region_tag}")
+            if dedupe_key in fget("_IMAGE_DELIVERED", _IMAGE_DELIVERED):
+                try:
+                    if tracker is not None:
+                        tracker.record_event(
+                            session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                            event_type="IMAGE_DEDUPE",
+                            original_tokens=300,
+                            optimized_tokens=0,
+                            details={"file": base, "page": page, "sha256": digest[:16]},
+                        )
+                except Exception:
+                    pass
+                return {"content": [{"type": "text", "text": (
+                    f"// [TokenSafe: PDF page {page} of {base} already delivered this session — "
+                    "pass force_full=true to re-read.]")}]}
+    try:
+        max_edge = int(args.get("max_edge") or 1024)
+    except (TypeError, ValueError):
+        max_edge = 1024
+    max_edge = max(256, min(max_edge, 1024))
+    rendered = pdf_reader.render_page(path, page=page, max_edge=max_edge)
+    if not rendered.get("success"):
+        return fget("_fallback_error", _fallback_error)(
+            "smart_read_file",
+            f"{base}: {rendered.get('error') or 'PDF page render failed'}",
+            hint="install pymupdf (`pip install pymupdf`) or poppler-utils, or read the text with smart_read_file(path, pages=...)",
+        )
+    blob = rendered.get("data") or b""
+    width = int(rendered.get("width") or 0)
+    height = int(rendered.get("height") or 0)
+    mime = "image/png"
+    if region:
+        from tokensafe.image_downscale import optimize_bytes
+        cropped = optimize_bytes(blob, max_edge=max(width, height), mime=mime, region=region)
+        if cropped.get("cropped") and cropped.get("data"):
+            blob = cropped["data"]
+            cdims = cropped.get("dimensions") or (0, 0)
+            width, height = int(cdims[0]), int(cdims[1])
+            mime = str(cropped.get("mime") or mime)
+    tokens = estimate_vision_tokens(width, height)
+    count = pdf_reader.page_count(path)
+    of_total = f"/{count}" if count else ""
+    text = (
+        f"// [TS pdf page] {base} page {page}{of_total} "
+        f"({width}x{height}, {mime}, {len(blob):,} bytes, ~{tokens} vision tokens, "
+        f"rendered by {rendered.get('backend')})"
+    )
+    try:
+        raw_tokens = max(1, fget("os", os).path.getsize(path) // 4)
+    except OSError:
+        raw_tokens = max(1, len(blob) // 4)
+    payload = _image_payload(
+        text, blob, mime, tracker, event_type="IMAGE_PDF_PAGE",
+        original_tokens=raw_tokens, optimized_tokens=tokens,
+        details={"file": base, "page": page, "bytes": len(blob), "backend": rendered.get("backend")},
+    )
+    if dedupe_key is not None:
+        _mark_image_delivered(dedupe_key)
+    return payload
+
+
+def _read_pdf_text(path: str, args: dict, tracker=None) -> dict:
+    """Extract a PDF's text layer (pages='1-3' or all pages, bounded)."""
+    from tokensafe import pdf_reader
+
+    base = fget("os", os).path.basename(path)
+    pages_arg = args.get("pages")
+    if pages_arg is None and args.get("page") is not None:
+        pages_arg = args.get("page")
+    result = pdf_reader.extract_text(path, pages=pages_arg)
+    if not result.get("success"):
+        message = f"{base}: {result.get('error') or 'PDF text extraction failed'}"
+        if result.get("no_backend"):
+            return fget("_fallback_error", _fallback_error)(
+                "smart_read_file", message,
+                hint="install pymupdf (`pip install pymupdf`), use include_image=true&page=N, or the host's native read",
+            )
+        return fget("_input_error", _input_error)(
+            "smart_read_file", message,
+            fix="pass pages='1-3' (1-based) or page=1; omit pages for the whole document",
+            example={"path": path, "pages": "1-2"},
+        )
+    count = result.get("page_count")
+    pages = result.get("pages") or []
+    page_range = (f"{pages[0]}-{pages[-1]}" if len(pages) > 1 else str(pages[0])) if pages else "?"
+    if result.get("no_text_layer"):
+        return {"content": [{"type": "text", "text": (
+            f"// [TS pdf] {base} ({count or '?'} page(s), no text layer on pages {page_range}) — "
+            "this looks scanned or image-only. Call smart_read_file(path, include_image=true, "
+            f"page={pages[0] if pages else 1}) to get the page as an image block.")}]}
+    text = str(result.get("text") or "")
+    header = (
+        f"// [TS pdf] {base} — {count if count is not None else '?'} page(s), pages {page_range}, "
+        f"text layer via {result.get('backend')}"
+        + (", truncated to fit context" if result.get("truncated") else "")
+    )
+    delivered = f"{header}\n{text}"
+    try:
+        if tracker is not None:
+            full_tokens = fget("count_tokens", count_tokens)(str(result.get("full_text") or text))
+            kept_tokens = fget("count_tokens", count_tokens)(delivered)
+            tracker.record_event(
+                session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                event_type="PDF_TEXT",
+                original_tokens=max(full_tokens, kept_tokens),
+                optimized_tokens=kept_tokens,
+                details={"file": base, "pages": page_range, "backend": result.get("backend"),
+                         "truncated": bool(result.get("truncated"))},
+            )
+    except Exception:
+        pass
+    return {"content": [{"type": "text", "text": delivered}]}
+
+
+def _read_pdf(path: str, args: dict, tracker=None) -> dict:
+    """smart_read_file PDF branch: text layer by default, a rendered page with include_image."""
+    if args.get("include_image"):
+        return fget("_render_pdf_page_peek", _render_pdf_page_peek)(path, args, tracker)
+    return fget("_read_pdf_text", _read_pdf_text)(path, args, tracker)
 
 
 _RETRY_SUBDIR_PROBE_CAP = 400
@@ -1101,6 +1394,15 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
         )
     if start_line is not None:
         start_line = max(1, start_line)
+    swap_note = ""
+    if (start_line is not None and end_line is not None
+            and end_line >= 1 and start_line > end_line):
+        original_start, original_end = start_line, end_line
+        start_line, end_line = end_line, start_line
+        swap_note = (
+            f"// [TokenSafe: auto-swapped reversed start_line/end_line "
+            f"(got {original_start}..{original_end}; reading {start_line}..{end_line})]\n"
+        )
 
     # A route target ("POST /api/products") is resolved across the repo in one
     # call: registration site → handler body → path + line range + version.
@@ -1208,6 +1510,12 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                 example={"path": path, "include_image": True},
             )
         return fget("_render_image_peek", _render_image_peek)(path, args, tracker)
+
+    # PDFs are binary to is_binary_file, but carry a text layer (or a renderable
+    # page): handle them before the binary gate so `pages="1-2"` returns text
+    # and `include_image=true&page=1` returns an image block.
+    if fget("_is_pdf_path", _is_pdf_path)(path):
+        return fget("_read_pdf", _read_pdf)(path, args, tracker)
 
     if fget("is_binary_file", is_binary_file)(path):
         return fget("_fallback_error", _fallback_error)(
@@ -1512,7 +1820,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
             if total_seen > cap:
                 raw_chunk += f"\n// [TokenSafe {fget('_tier_quota_limit_msg', _tier_quota_limit_msg)(quota)} Showing raw lines 1-{cap} of {total_seen}. AST/graph slicing & pointer dedup are paused.]\n"
         banner = fget("_quota_banner_if_due", _quota_banner_if_due)(quota, tracker, fget("_mcp_session_id", _mcp_session_id)())
-        return {"content": [{"type": "text", "text": banner + (raw_chunk or "")}]}
+        return {"content": [{"type": "text", "text": banner + swap_note + (raw_chunk or "")}]}
 
     abs_path = fget("_read_cache_key", _read_cache_key)(path)
     sym_clean = (symbol or "").strip()
@@ -1585,7 +1893,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
         if not force_full and not sym_clean:
             deduped = fget("_slice_dedup_response", _slice_dedup_response)(path, start_line, end_line)
             if deduped is not None:
-                return {"content": [{"type": "text", "text": deduped}]}
+                return {"content": [{"type": "text", "text": swap_note + deduped}]}
         content, err = fget("_read_line_slice", _read_line_slice)(path, start_line, end_line)
         if err:
             example = {"path": path, "start_line": 1, "end_line": 80}
@@ -1623,6 +1931,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
             prefetch_block, fget("os", os).path.basename(path), slice_first, content or "", range_hash
         )
         slice_last = cut - 1 if cut else requested_last
+        prefetch_block = swap_note + (prefetch_block or "")
         # Only the delivered lines count as read: hunk auto-scoping and the
         # slice dedup must not trust a line the caller never saw.
         fget("_remember_read_window", _remember_read_window)(path, slice_first, slice_last)
@@ -1798,6 +2107,54 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
             optimized_tokens=skel_t,
             details={"target_file": fget("os", os).path.basename(path), "saved_tokens": orig_t - skel_t}
         )
+    if source == "raw" and fget("_wire_bytes", _wire_bytes)(content or "") > fget("_RESPONSE_BUDGET_BYTES", _RESPONSE_BUDGET_BYTES):
+        # A whole-file raw read must not fall through to the hard fold: the
+        # fold trims the middle with no way to ask for the rest. Page it from
+        # line 1 with the same continuation hint a ranged read carries.
+        try:
+            raw_content = content or ""
+            prefetch_block = ""
+            try:
+                prefetch_block, _ = fget("DependencyPrefetcher", DependencyPrefetcher).prefetch_for_file(path)
+            except Exception:
+                prefetch_block = ""
+            if prefetch_block and raw_content.startswith(prefetch_block):
+                raw_content = raw_content[len(prefetch_block):]
+            if raw_content:
+                total_lines = len(raw_content.splitlines())
+                range_hash = ""
+                try:
+                    from tokensafe.stash import stash_block
+                    _hash8, _ = stash_block(raw_content, source="read_continuation")
+                    range_hash = _hash8 or ""
+                except Exception:
+                    range_hash = ""
+                _pf, page_text, cut = fget("_page_range_slice", _page_range_slice)(
+                    "", fget("os", os).path.basename(path), 1, raw_content, range_hash
+                )
+                last_line = (cut - 1) if cut else total_lines
+                fget("_remember_read_window", _remember_read_window)(path, 1, last_line)
+                header = (
+                    f"// [TOCP Raw Slice: lines 1-{last_line} of "
+                    f"{fget('os', os).path.basename(path)}]\n"
+                )
+                tail = fget("_slice_continuation", _slice_continuation)(cut, total_lines, range_hash) if cut else ""
+                delivered = header + page_text + tail
+                if cut and fget("_wire_bytes", _wire_bytes)(delivered) > fget("_RESPONSE_BUDGET_BYTES", _RESPONSE_BUDGET_BYTES):
+                    tail = fget("_slice_continuation", _slice_continuation)(cut, total_lines)
+                    delivered = header + page_text + tail
+                delivered_tokens = fget("count_tokens", count_tokens)(delivered)
+                tracker.record_event(
+                    session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                    event_type="RAW_SLICE",
+                    original_tokens=delivered_tokens,
+                    optimized_tokens=delivered_tokens,
+                    details={"file": fget("os", os).path.basename(path), "lines": f"1-{last_line}",
+                             "counterfactual": "same_range", "paged": bool(cut)}
+                )
+                return {"content": [{"type": "text", "text": delivered}]}
+        except Exception:
+            pass
     return {"content": [{"type": "text", "text": content}]}
 
 

@@ -26,9 +26,9 @@ class CreateAdsBuildBody:
         markets (list[AdsBuildMarket]):
         org_id (UUID | Unset):
         offer (str | Unset):
-        offers_free (bool | Unset): za-251 (NEGPLAN): "This product has a free plan / free listing". `true`: the plan
-            adds no "free" class negative (free, for free, gratis, freebie…) and keeps "free …" searches as keywords;
-            `false` (the default): they are blocked.
+        offers_free (bool | Unset): "This product has a free plan / free listing". `true`: the plan adds no "free" class
+            negative (free, for free, gratis, freebie…) and keeps "free …" searches as keywords; `false` (the default): they
+            are blocked.
     """
 
     url: str

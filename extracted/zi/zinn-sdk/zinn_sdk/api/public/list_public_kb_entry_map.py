@@ -74,8 +74,8 @@ def sync_detailed(
     `/v1/public/kb/slugs`. `/llms.txt` lists every published article by reading this engine live, and
     took each article's localized title and summary from a committed snapshot refreshed every 3h — so an
     article published inside that window was advertised to every AI answer engine, in 57 languages, in
-    **English**, while its own page served the translation (§2.38; the public-site sweep calls it
-    `TRANSLATED BUT NOT SERVED`).
+    **English**, while its own page served the translation (the public-site sweep calls it `TRANSLATED
+    BUT NOT SERVED`).
 
     ⛔ ONE request for all locales, never one per locale — the rule `/v1/public/kb/slugs` records, with
     the measurement behind it: a per-locale read gave `/sitemaps/so.xml` an 18.64 s TTFB and made every
@@ -123,8 +123,8 @@ def sync(
     `/v1/public/kb/slugs`. `/llms.txt` lists every published article by reading this engine live, and
     took each article's localized title and summary from a committed snapshot refreshed every 3h — so an
     article published inside that window was advertised to every AI answer engine, in 57 languages, in
-    **English**, while its own page served the translation (§2.38; the public-site sweep calls it
-    `TRANSLATED BUT NOT SERVED`).
+    **English**, while its own page served the translation (the public-site sweep calls it `TRANSLATED
+    BUT NOT SERVED`).
 
     ⛔ ONE request for all locales, never one per locale — the rule `/v1/public/kb/slugs` records, with
     the measurement behind it: a per-locale read gave `/sitemaps/so.xml` an 18.64 s TTFB and made every
@@ -167,8 +167,8 @@ async def asyncio_detailed(
     `/v1/public/kb/slugs`. `/llms.txt` lists every published article by reading this engine live, and
     took each article's localized title and summary from a committed snapshot refreshed every 3h — so an
     article published inside that window was advertised to every AI answer engine, in 57 languages, in
-    **English**, while its own page served the translation (§2.38; the public-site sweep calls it
-    `TRANSLATED BUT NOT SERVED`).
+    **English**, while its own page served the translation (the public-site sweep calls it `TRANSLATED
+    BUT NOT SERVED`).
 
     ⛔ ONE request for all locales, never one per locale — the rule `/v1/public/kb/slugs` records, with
     the measurement behind it: a per-locale read gave `/sitemaps/so.xml` an 18.64 s TTFB and made every
@@ -214,8 +214,8 @@ async def asyncio(
     `/v1/public/kb/slugs`. `/llms.txt` lists every published article by reading this engine live, and
     took each article's localized title and summary from a committed snapshot refreshed every 3h — so an
     article published inside that window was advertised to every AI answer engine, in 57 languages, in
-    **English**, while its own page served the translation (§2.38; the public-site sweep calls it
-    `TRANSLATED BUT NOT SERVED`).
+    **English**, while its own page served the translation (the public-site sweep calls it `TRANSLATED
+    BUT NOT SERVED`).
 
     ⛔ ONE request for all locales, never one per locale — the rule `/v1/public/kb/slugs` records, with
     the measurement behind it: a per-locale read gave `/sitemaps/so.xml` an 18.64 s TTFB and made every

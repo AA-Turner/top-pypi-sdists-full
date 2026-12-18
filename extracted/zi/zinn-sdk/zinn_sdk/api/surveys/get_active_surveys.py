@@ -81,11 +81,9 @@ def sync_detailed(
      Every decision ABOUT the customer is applied here, server-side, before a survey crosses the wire —
     good standing, the per-organisation kill switch, and archived or stopped surveys. The client is left
     with exactly the three things only it can know: which route it is on, whether this person has seen a
-    survey recently, and the sampling die roll.
-
-    P2-043: a survey this person (`distinct_id`) has already answered in this organisation is never
-    returned again, on any device. With no `distinct_id` nothing is dropped for that reason (the person
-    is unknown).
+    survey recently, and the sampling die roll.: a survey this person (`distinct_id`) has already
+    answered in this organisation is never returned again, on any device. With no `distinct_id` nothing
+    is dropped for that reason (the person is unknown).
 
     ⛔ `available` is a first-class part of the answer. A survey store that is unconfigured, rate-limited
     or unreachable is NOT the same fact as "you have no surveys", and `surveys: []` on its own would
@@ -130,11 +128,9 @@ def sync(
      Every decision ABOUT the customer is applied here, server-side, before a survey crosses the wire —
     good standing, the per-organisation kill switch, and archived or stopped surveys. The client is left
     with exactly the three things only it can know: which route it is on, whether this person has seen a
-    survey recently, and the sampling die roll.
-
-    P2-043: a survey this person (`distinct_id`) has already answered in this organisation is never
-    returned again, on any device. With no `distinct_id` nothing is dropped for that reason (the person
-    is unknown).
+    survey recently, and the sampling die roll.: a survey this person (`distinct_id`) has already
+    answered in this organisation is never returned again, on any device. With no `distinct_id` nothing
+    is dropped for that reason (the person is unknown).
 
     ⛔ `available` is a first-class part of the answer. A survey store that is unconfigured, rate-limited
     or unreachable is NOT the same fact as "you have no surveys", and `surveys: []` on its own would
@@ -174,11 +170,9 @@ async def asyncio_detailed(
      Every decision ABOUT the customer is applied here, server-side, before a survey crosses the wire —
     good standing, the per-organisation kill switch, and archived or stopped surveys. The client is left
     with exactly the three things only it can know: which route it is on, whether this person has seen a
-    survey recently, and the sampling die roll.
-
-    P2-043: a survey this person (`distinct_id`) has already answered in this organisation is never
-    returned again, on any device. With no `distinct_id` nothing is dropped for that reason (the person
-    is unknown).
+    survey recently, and the sampling die roll.: a survey this person (`distinct_id`) has already
+    answered in this organisation is never returned again, on any device. With no `distinct_id` nothing
+    is dropped for that reason (the person is unknown).
 
     ⛔ `available` is a first-class part of the answer. A survey store that is unconfigured, rate-limited
     or unreachable is NOT the same fact as "you have no surveys", and `surveys: []` on its own would
@@ -221,11 +215,9 @@ async def asyncio(
      Every decision ABOUT the customer is applied here, server-side, before a survey crosses the wire —
     good standing, the per-organisation kill switch, and archived or stopped surveys. The client is left
     with exactly the three things only it can know: which route it is on, whether this person has seen a
-    survey recently, and the sampling die roll.
-
-    P2-043: a survey this person (`distinct_id`) has already answered in this organisation is never
-    returned again, on any device. With no `distinct_id` nothing is dropped for that reason (the person
-    is unknown).
+    survey recently, and the sampling die roll.: a survey this person (`distinct_id`) has already
+    answered in this organisation is never returned again, on any device. With no `distinct_id` nothing
+    is dropped for that reason (the person is unknown).
 
     ⛔ `available` is a first-class part of the answer. A survey store that is unconfigured, rate-limited
     or unreachable is NOT the same fact as "you have no surveys", and `surveys: []` on its own would

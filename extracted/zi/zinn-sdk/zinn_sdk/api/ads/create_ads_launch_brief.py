@@ -85,7 +85,7 @@ def sync_detailed(
 ) -> Response[AdsLaunchBrief | Error]:
     """Save one brief for many networks and start reading the site.
 
-     Gated on `ads.manage`; audit action `ads.brief_create` (za-291). The brief belongs to an offering
+     Gated on `ads.manage`; audit action `ads.brief_create`. The brief belongs to an offering
     (`offering_id`, else a website offering is made from `url`) and owns ONE Simple-mode build: the site
     is read once (`getAdsBuild` follows it; review and build the plan there), then each network's plan
     is made from it with `planAdsLaunchBrief`.
@@ -120,7 +120,7 @@ def sync(
 ) -> AdsLaunchBrief | Error | None:
     """Save one brief for many networks and start reading the site.
 
-     Gated on `ads.manage`; audit action `ads.brief_create` (za-291). The brief belongs to an offering
+     Gated on `ads.manage`; audit action `ads.brief_create`. The brief belongs to an offering
     (`offering_id`, else a website offering is made from `url`) and owns ONE Simple-mode build: the site
     is read once (`getAdsBuild` follows it; review and build the plan there), then each network's plan
     is made from it with `planAdsLaunchBrief`.
@@ -150,7 +150,7 @@ async def asyncio_detailed(
 ) -> Response[AdsLaunchBrief | Error]:
     """Save one brief for many networks and start reading the site.
 
-     Gated on `ads.manage`; audit action `ads.brief_create` (za-291). The brief belongs to an offering
+     Gated on `ads.manage`; audit action `ads.brief_create`. The brief belongs to an offering
     (`offering_id`, else a website offering is made from `url`) and owns ONE Simple-mode build: the site
     is read once (`getAdsBuild` follows it; review and build the plan there), then each network's plan
     is made from it with `planAdsLaunchBrief`.
@@ -183,7 +183,7 @@ async def asyncio(
 ) -> AdsLaunchBrief | Error | None:
     """Save one brief for many networks and start reading the site.
 
-     Gated on `ads.manage`; audit action `ads.brief_create` (za-291). The brief belongs to an offering
+     Gated on `ads.manage`; audit action `ads.brief_create`. The brief belongs to an offering
     (`offering_id`, else a website offering is made from `url`) and owns ONE Simple-mode build: the site
     is read once (`getAdsBuild` follows it; review and build the plan there), then each network's plan
     is made from it with `planAdsLaunchBrief`.

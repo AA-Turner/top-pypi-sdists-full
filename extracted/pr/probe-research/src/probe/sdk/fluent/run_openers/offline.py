@@ -209,13 +209,15 @@ def _check_launcher_ref(script_ref: Any, launcher_ref: Any) -> bool | None:
 
 
 def _queue_script_name(run: "Run", named: str, launcher: dict, name: str, authored_by: str | None) -> None:
-    """The script's name for its launcher's deferred run, queued right behind the create (A10, as online)."""
+    """The script's name for its launcher's deferred run, queued right behind the create (A10, as online). Marked
+    `script_name` (D10) with no epoch, which no run has yet: a rename the queue delivers after a later attempt took
+    the run over is refused by its earlier writers, as online."""
     from ...client import make_script_name_patch
     from ...routes import WriteOp, path_for
 
-    run._client.write("PATCH", path_for(WriteOp.RUN_PATCH, named), make_script_name_patch(
-        name, launcher.get("name"), authored_by
-    ))
+    run._client.write("PATCH", path_for(WriteOp.RUN_PATCH, named), {
+        **make_script_name_patch(name, launcher.get("name"), authored_by), "script_name": True,
+    })
     run._data = {**run._data, "name": name}
 
 

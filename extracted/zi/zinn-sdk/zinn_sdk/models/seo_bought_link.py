@@ -18,8 +18,8 @@ T = TypeVar("T", bound="SeoBoughtLink")
 
 @_attrs_define
 class SeoBoughtLink:
-    """A link the customer bought themselves on Zinn Hub® (DAY-1100 slice 2), read from Zinn Hub®'s order-links feed and
-    checked every month like a planned link.
+    """A link the customer bought themselves on Zinn Hub®, read from Zinn Hub®'s order-links feed and checked every month
+    like a planned link.
 
         Attributes:
             id (UUID):
@@ -31,7 +31,7 @@ class SeoBoughtLink:
             anchor (str):
             dofollow (bool):
             state (SeoBoughtLinkState): `ordered` until the seller placed it.
-            source_status (str): The order status on Zinn Hub®
+            source_status (str): The order status on Zinn Hub®, as Zinn Hub® reports it.
             live_url (str): The page the link sits on; empty until placed.
             placed_at (str): When the seller placed it, as Zinn Hub® reports it (ISO 8601); empty until placed.
             delivery_state (str): Zinn Hub®'s delivery state of the link itself (`delivered`, ...); empty when it sends

@@ -326,22 +326,36 @@ class Financials:
         return self.xb.statements.cover_page()
 
     def breakdown(self, concept: str = "Revenue", by: str = "segment", period: Optional[str] = None):
-        """Break a concept down by reportable segment, reconciled to the consolidated total.
+        """Break a concept down by segment, geography, product or industry, reconciled to the total.
 
         Args:
-            concept: 'Revenue' (the first revenue concept the filing tags by segment) or a
+            concept: 'Revenue' (the first revenue concept the filing tags on the axis) or a
                 QName such as 'us-gaap:Revenues'.
-            by: 'segment' (or its axis QName, 'us-gaap:StatementBusinessSegmentsAxis').
+            by: 'segment' (reportable segments), 'geography' (srt:StatementGeographicalAxis),
+                'product' (srt:ProductOrServiceAxis) or 'industry' (industry groups, on
+                us-gaap:EquitySecuritiesByIndustryAxis), or the QName of one of those axes. Few
+                filings tag industry; some report industries as their segments. A filing often
+                tags several geographic or product classifications on one axis (MSFT: product
+                versus service, and ten product lines); the rows are the members of one table
+                that add up, named by `Breakdown.classification`.
             period: None for every reporting period (fiscal years of a 10-K, quarters of a
-                10-Q), 'YTD' for a 10-Q's year-to-date, or one period such as 'FY2025'.
+                10-Q), 'YTD' for a 10-Q's year-to-date, one period such as 'FY2025', or a
+                list of periods in the order to show them.
 
         Returns:
             Breakdown: rows for segments, subtotals, reconciling items and any unexplained
             gap, one column per period. Its level-0 rows add up to `total()`.
 
         Raises:
-            SegmentDataNotFoundError: the filing tags no segment facts for the concept.
+            SegmentDataNotFoundError: the filing tags no facts for the concept on the axis.
             ValidationError: an unknown `by=` or `period=`.
+
+        Example (Microsoft FY2026 10-K, 0001193125-26-323660):
+            bd = fin.breakdown("Revenue", by="product")
+            lines = len(bd.to_dataframe(roles="segment"))  # 10 product and service lines
+            table = bd.classification   # 'Revenue Classified by Significant Product and Service Offerings'
+            us = fin.breakdown("Revenue", by="geography").to_dataframe(roles="segment").iloc[0]
+            us_revenue = us["2026-06-30"]                  # 170,794,000,000 (United States)
 
         Example (UnitedHealth FY2025 10-K, 0000731766-26-000062):
             bd = fin.breakdown("Revenue", by="segment")
@@ -349,16 +363,55 @@ class Financials:
             rows = bd.to_dataframe()                       # every row, segments to reconciling
             segments = bd.to_dataframe(roles="segment")    # reportable segments only
             status = bd.reconciliation["2025-12-31"].status   # 'tie_with_reconciling'
+
+        Example (Accenture FY2026 10-K, 0001467373-26-000049):
+            bd = fin.breakdown("Revenue", by="industry")
+            groups = bd.to_dataframe(roles="segment")     # five industry groups
+            largest = groups.loc[groups["2026-08-31"].idxmax(), "label"]   # 'Products'
         """
-        from edgar.exceptions import SegmentDataNotFoundError
         from edgar.xbrl.segments import breakdown as _breakdown
+        return _breakdown(self._segment_xbrl(), concept, by=by, period=period, filing=self._segment_filing_name())
+
+    def segments(self):
+        """The segment note as one object: revenue, profit and assets by reportable segment.
+
+        `profit` is the filer's primary segment profit measure as far as XBRL shows it. XBRL
+        does not mark the measure the chief operating decision maker uses, so it is chosen by
+        concept family (a company-specific or underwriting measure, then operating income, net
+        income, income after tax, pre-tax income, gross profit) and `profit_choice` says how,
+        naming the alternatives. Profit often does not tie to a consolidated fact; its
+        reconciliation then reads 'unexplained' or 'not_checkable' rather than a forced tie.
+
+        Returns:
+            SegmentReport with `revenue`, `profit`, `profit_measures`, `assets` and `views`;
+            `breakdown(concept)` gives any concept, such as another profit measure, by segment.
+
+        Raises:
+            SegmentDataNotFoundError: the filing tags no facts on the segment axis.
+
+        Example (UnitedHealth FY2025 10-K, 0000731766-26-000062):
+            seg = fin.segments()
+            profit = seg.profit                          # us-gaap:OperatingIncomeLoss by segment
+            earnings = profit.total("FY2025")            # 18,964,000,000
+            status = profit.reconciliation["2025-12-31"].status   # 'tie'
+            measures = [m.concept for m in seg.profit_measures]
+            pretax = seg.breakdown(seg.profit_measures[1])  # earnings before income taxes
+            views = seg.views                            # ['segment', 'customer', 'srt:ConsolidatedEntitiesAxis']
+        """
+        from edgar.xbrl.segments import segments as _segments
+        return _segments(self._segment_xbrl(), filing=self._segment_filing_name())
+
+    def _segment_xbrl(self):
+        from edgar.exceptions import SegmentDataNotFoundError
         if self.xb is None:
             raise SegmentDataNotFoundError(filing=self._accession, reason="the filing has no XBRL")
-        filing = None
-        if self._accession:
-            from edgar.xbrl.segments.periods import document_context
-            filing = f"{document_context(self.xb).describe()} ({self._accession})"
-        return _breakdown(self.xb, concept, by=by, period=period, filing=filing)
+        return self.xb
+
+    def _segment_filing_name(self) -> Optional[str]:
+        if not self._accession:
+            return None
+        from edgar.xbrl.segments.periods import document_context
+        return f"{document_context(self.xb).describe()} ({self._accession})"
 
     # Standardized Financial Data Accessor Methods
     # These methods provide easy access to common financial metrics

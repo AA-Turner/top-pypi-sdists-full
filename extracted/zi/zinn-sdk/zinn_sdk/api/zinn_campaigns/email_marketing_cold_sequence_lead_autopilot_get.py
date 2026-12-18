@@ -87,7 +87,7 @@ def sync_detailed(
     """The sequence's lead autopilot (a saved lead search that feeds it new leads daily).
 
      Gated on `email_marketing.view`. `404` (`refusal.campaigns.gone`) when the sequence has no autopilot
-    or is outside the caller's organisation. DAY-0975,
+    or is outside the caller's organisation.
 
     Args:
         sequence_id (UUID):
@@ -123,7 +123,7 @@ def sync(
     """The sequence's lead autopilot (a saved lead search that feeds it new leads daily).
 
      Gated on `email_marketing.view`. `404` (`refusal.campaigns.gone`) when the sequence has no autopilot
-    or is outside the caller's organisation. DAY-0975,
+    or is outside the caller's organisation.
 
     Args:
         sequence_id (UUID):
@@ -154,7 +154,7 @@ async def asyncio_detailed(
     """The sequence's lead autopilot (a saved lead search that feeds it new leads daily).
 
      Gated on `email_marketing.view`. `404` (`refusal.campaigns.gone`) when the sequence has no autopilot
-    or is outside the caller's organisation. DAY-0975,
+    or is outside the caller's organisation.
 
     Args:
         sequence_id (UUID):
@@ -188,7 +188,7 @@ async def asyncio(
     """The sequence's lead autopilot (a saved lead search that feeds it new leads daily).
 
      Gated on `email_marketing.view`. `404` (`refusal.campaigns.gone`) when the sequence has no autopilot
-    or is outside the caller's organisation. DAY-0975,
+    or is outside the caller's organisation.
 
     Args:
         sequence_id (UUID):

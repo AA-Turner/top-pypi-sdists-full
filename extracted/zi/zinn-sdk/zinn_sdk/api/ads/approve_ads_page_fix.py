@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ApproveAdsPageFixResponse202 | Error]:
-    """Apply the fix to the page on the site (za-210).
+    """Apply the fix to the page on the site.
 
      Gated on `ads.manage`, audit-logged. Writes the edited page through a compare-and-swap on the box:
     only over the exact bytes snapshotted when the fix was written (a page changed since fails with
@@ -121,7 +121,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ApproveAdsPageFixResponse202 | Error | None:
-    """Apply the fix to the page on the site (za-210).
+    """Apply the fix to the page on the site.
 
      Gated on `ads.manage`, audit-logged. Writes the edited page through a compare-and-swap on the box:
     only over the exact bytes snapshotted when the fix was written (a page changed since fails with
@@ -153,7 +153,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ApproveAdsPageFixResponse202 | Error]:
-    """Apply the fix to the page on the site (za-210).
+    """Apply the fix to the page on the site.
 
      Gated on `ads.manage`, audit-logged. Writes the edited page through a compare-and-swap on the box:
     only over the exact bytes snapshotted when the fix was written (a page changed since fails with
@@ -188,7 +188,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ApproveAdsPageFixResponse202 | Error | None:
-    """Apply the fix to the page on the site (za-210).
+    """Apply the fix to the page on the site.
 
      Gated on `ads.manage`, audit-logged. Writes the edited page through a compare-and-swap on the box:
     only over the exact bytes snapshotted when the fix was written (a page changed since fails with

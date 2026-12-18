@@ -17,8 +17,8 @@ T = TypeVar("T", bound="CreateAdsAnalyticsNarrativeResponse200")
 class CreateAdsAnalyticsNarrativeResponse200:
     """
     Attributes:
-        data (AdsAnalyticsNarrative): za-285: the period narrative. `status` `empty` carries only `status` and `cached`.
-            `text` is empty unless `status` is `written`. `facts` are the cited facts (figures as the strings shown).
+        data (AdsAnalyticsNarrative): The period narrative. `status` `empty` carries only `status` and `cached`. `text`
+            is empty unless `status` is `written`. `facts` are the cited facts (figures as the strings shown).
     """
 
     data: AdsAnalyticsNarrative

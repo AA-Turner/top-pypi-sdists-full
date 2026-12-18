@@ -81,8 +81,8 @@ def sync_detailed(
 
      Gated on `ads.manage`; audit action `ads.build_run`. Starts the build workflow (status `building` ->
     `ready` or `failed` with an `error.code`): keyword research per market (billed vendor spend —
-    refused for an organisation not in good standing, §2.46), the ads (AI on the organisation's own key
-    or its Zinn® AI credits, one meter), the policy pre-check and the forecast. Nothing reaches Google.
+    refused for an organisation not in good standing), the ads (AI on the organisation's own key or its
+    Zinn® AI credits, one meter), the policy pre-check and the forecast. Nothing reaches Google.
 
     Args:
         build_id (UUID):
@@ -115,8 +115,8 @@ def sync(
 
      Gated on `ads.manage`; audit action `ads.build_run`. Starts the build workflow (status `building` ->
     `ready` or `failed` with an `error.code`): keyword research per market (billed vendor spend —
-    refused for an organisation not in good standing, §2.46), the ads (AI on the organisation's own key
-    or its Zinn® AI credits, one meter), the policy pre-check and the forecast. Nothing reaches Google.
+    refused for an organisation not in good standing), the ads (AI on the organisation's own key or its
+    Zinn® AI credits, one meter), the policy pre-check and the forecast. Nothing reaches Google.
 
     Args:
         build_id (UUID):
@@ -144,8 +144,8 @@ async def asyncio_detailed(
 
      Gated on `ads.manage`; audit action `ads.build_run`. Starts the build workflow (status `building` ->
     `ready` or `failed` with an `error.code`): keyword research per market (billed vendor spend —
-    refused for an organisation not in good standing, §2.46), the ads (AI on the organisation's own key
-    or its Zinn® AI credits, one meter), the policy pre-check and the forecast. Nothing reaches Google.
+    refused for an organisation not in good standing), the ads (AI on the organisation's own key or its
+    Zinn® AI credits, one meter), the policy pre-check and the forecast. Nothing reaches Google.
 
     Args:
         build_id (UUID):
@@ -176,8 +176,8 @@ async def asyncio(
 
      Gated on `ads.manage`; audit action `ads.build_run`. Starts the build workflow (status `building` ->
     `ready` or `failed` with an `error.code`): keyword research per market (billed vendor spend —
-    refused for an organisation not in good standing, §2.46), the ads (AI on the organisation's own key
-    or its Zinn® AI credits, one meter), the policy pre-check and the forecast. Nothing reaches Google.
+    refused for an organisation not in good standing), the ads (AI on the organisation's own key or its
+    Zinn® AI credits, one meter), the policy pre-check and the forecast. Nothing reaches Google.
 
     Args:
         build_id (UUID):

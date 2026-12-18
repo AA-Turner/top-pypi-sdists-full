@@ -31,25 +31,25 @@ class PredictionScore:
         if isinstance(value, np.ndarray):
             value = copy.deepcopy(value).tolist()
         # set score
-        self.value: float = value  # type: ignore[assignment]
+        self.value: float = value
 
     def is_greater_than_threshold(self, threshold: float) -> bool:
         """Check if score is greater than threshold."""
         return self.value > threshold
 
-    def __eq__(self, other: object) -> bool:  # type: ignore[override]
+    def __eq__(self, other: object) -> bool:
         """Check equality with another value."""
         if isinstance(other, (float, int)):
             return self.value == other
         return NotImplemented
 
-    def __gt__(self, other: object) -> bool:  # type: ignore[override]
+    def __gt__(self, other: object) -> bool:
         """Check if greater than another value."""
         if isinstance(other, (float, int)):
             return self.value > other
         return NotImplemented
 
-    def __lt__(self, other: object) -> bool:  # type: ignore[override]
+    def __lt__(self, other: object) -> bool:
         """Check if less than another value."""
         if isinstance(other, (float, int)):
             return self.value < other
@@ -115,7 +115,7 @@ class ObjectPrediction(ObjectAnnotation):
         if self.mask:
             shifted_mask = self.mask.get_shifted_mask()
             return ObjectPrediction(
-                bbox=self.bbox.get_shifted_box().to_xyxy(),
+                bbox=None,
                 category_id=self.category.id,
                 score=self.score.value,
                 segmentation=shifted_mask.segmentation,
@@ -125,7 +125,7 @@ class ObjectPrediction(ObjectAnnotation):
             )
         else:
             return ObjectPrediction(
-                bbox=self.bbox.get_shifted_box().to_xyxy(),
+                bbox=self.bbox.to_shifted_xyxy(),
                 category_id=self.category.id,
                 score=self.score.value,
                 segmentation=None,
@@ -138,7 +138,7 @@ class ObjectPrediction(ObjectAnnotation):
         """Convert to sahi.utils.coco.CocoPrediction representation."""
         bbox_xywh = self.bbox.to_xywh()
         if self.mask:
-            coco_prediction = CocoPrediction.from_coco_segmentation(  # type: ignore[arg-type]
+            coco_prediction = CocoPrediction.from_coco_segmentation(
                 segmentation=self.mask.segmentation,
                 category_id=self.category.id,
                 category_name=self.category.name,
@@ -147,7 +147,7 @@ class ObjectPrediction(ObjectAnnotation):
             )
         else:
             coco_prediction = CocoPrediction.from_coco_bbox(
-                bbox=bbox_xywh,  # type: ignore[arg-type]
+                bbox=bbox_xywh,
                 category_id=self.category.id,
                 category_name=self.category.name,
                 score=self.score.value,

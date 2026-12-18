@@ -17,7 +17,7 @@ class SeoAutopilotSubscription:
     """
     Attributes:
         brand_id (UUID):
-        purchase_id (None | UUID): The add-on purchase that pays for this brand's plan (DAY-1118).
+        purchase_id (None | UUID): The add-on purchase that pays for this brand's plan.
         plan (SeoAutopilotSubscriptionPlan):
         active (bool):
         monthly_budget_minor (int):

@@ -24,10 +24,10 @@ class FleetApplication:
     party marketing prose, and it names the stack it answers.
 
         Attributes:
-            category (FleetApplicationCategory): What kind of software an application is (s1006 Q305): the buy screen groups
-                the catalogue by it and offers each goal ("a website", "an online shop", "a ready-made app", "my own code",
-                "online courses") every application of the categories that goal serves. A closed set — `other` is the engine's
-                answer for an application it has not classified, and a client must still offer it (as a ready-made app).
+            category (FleetApplicationCategory): What kind of software an application is: the buy screen groups the
+                catalogue by it and offers each goal ("a website", "an online shop", "a ready-made app", "my own code", "online
+                courses") every application of the categories that goal serves. A closed set — `other` is the engine's answer
+                for an application it has not classified, and a client must still offer it (as a ready-made app).
             needs_licence (bool): Whether the application's installer needs the customer's own licence key (WHMCS). When
                 `true`, creating a site with it requires `application_licence_key`.
             php_versions (list[str]): The PHP versions the application's vendor supports, oldest first. Empty means any

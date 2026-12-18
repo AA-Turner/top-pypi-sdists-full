@@ -119,6 +119,12 @@ pub const NATIVE_TYPE_NAMES: &[(&str, PgType)] = &[
 
 /// Session settings: UTC so timestamp text and filter literals ignore the server zone; standard strings so `\\` is literal.
 pub const SESSION_OPTIONS: &str = "-c TimeZone=UTC -c standard_conforming_strings=on";
+/// How an error names the stage of reaching Postgres through an SSH tunnel, once the bastion's session is open.
+pub const POSTGRES_TUNNEL_STAGE: &str = "Postgres via the tunnel";
+/// Seconds to wait for a connection to open when `connect_timeout` is unset, as SQLBuild waits.
+pub const DEFAULT_CONNECT_TIMEOUT_SECS: i64 = 30;
+/// The shortest `connect_timeout` libpq honours, in seconds: it treats 1 as 2.
+pub const MIN_CONNECT_TIMEOUT_SECS: u64 = 2;
 /// Batches read ahead of the consumer, so Postgres keeps sending while one is written.
 pub const COPY_QUEUE_BATCHES: usize = 2;
 /// Bytes of `COPY` data the socket reader groups before passing them to the decoder.
@@ -139,30 +145,3 @@ pub const SPLIT_READ_MIN_PAGES: i64 = 16_384;
 
 /// Postgres's `SSLRequest`: length 8, then code 80877103.
 pub const SSL_REQUEST: [u8; 8] = [0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f];
-
-/// Signature algorithm OIDs (DER contents) whose certificates bind with SHA-256: sha256WithRSAEncryption, sha1WithRSAEncryption, md5WithRSAEncryption, ecdsa-with-SHA256, ecdsa-with-SHA1.
-pub const SHA256_SIGNATURES: &[&[u8]] = &[
-    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b],
-    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05],
-    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x04],
-    &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02],
-    &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01],
-];
-
-/// sha384WithRSAEncryption and ecdsa-with-SHA384.
-pub const SHA384_SIGNATURES: &[&[u8]] = &[
-    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c],
-    &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03],
-];
-
-/// sha512WithRSAEncryption and ecdsa-with-SHA512.
-pub const SHA512_SIGNATURES: &[&[u8]] = &[
-    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d],
-    &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04],
-];
-
-/// A DER length byte with this bit set counts the length bytes that follow.
-pub const DER_LONG_FORM: u8 = 0x80;
-
-/// The most length bytes a DER element in a certificate takes here (lengths below 4 GiB).
-pub const DER_LENGTH_BYTES: usize = 4;

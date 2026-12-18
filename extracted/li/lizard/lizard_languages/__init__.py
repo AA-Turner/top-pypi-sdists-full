@@ -15,6 +15,7 @@ from .csharp import CSharpReader
 from .dart import DartReader
 from .php import PHPReader
 from .scala import ScalaReader
+from .groovy import GroovyReader
 from .gdscript import GDScriptReader
 from .go import GoReader
 from .lua import LuaReader
@@ -24,6 +25,7 @@ from .fortran import FortranReader
 from .solidity import SolidityReader
 from .tsx import TSXReader
 from .vue import VueReader
+from .svelte import SvelteReader
 from .perl import PerlReader
 from .st import StReader
 from .r import RReader
@@ -32,6 +34,7 @@ from .cobol import CobolReader
 from .ocaml import OCamlReader
 from .fsharp import FSharpReader
 from .gherkin import GherkinReader
+from .twig import TwigReader
 
 
 def languages():
@@ -47,6 +50,7 @@ def languages():
         PHPReader,
         SwiftReader,
         ScalaReader,
+        GroovyReader,
         GDScriptReader,
         GoReader,
         LuaReader,
@@ -59,6 +63,7 @@ def languages():
         ZigReader,
         TSXReader,
         VueReader,
+        SvelteReader,
         PerlReader,
         StReader,
         RReader,
@@ -68,6 +73,7 @@ def languages():
         OCamlReader,
         FSharpReader,
         GherkinReader,
+        TwigReader,
     ]
 
 

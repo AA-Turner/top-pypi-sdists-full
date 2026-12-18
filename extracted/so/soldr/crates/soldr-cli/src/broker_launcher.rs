@@ -5,6 +5,7 @@
 //! process-local `SOLDR_*` namespace, so the broker must apply that namespace
 //! explicitly when it creates `soldr-daemon`.
 
+use crate::core::CommandEnvExt as _;
 mod image_source;
 #[cfg(test)]
 use image_source::placed_route_image;
@@ -19,9 +20,7 @@ use running_process::broker::backend_handle::BackendHandle;
 use running_process::broker::protocol::Endpoint;
 use running_process::broker::server::{
     BackendKey, BackendLaunchError, BackendLaunchRequest, BackendLauncher, BrokerInstanceKey,
-    CombinedServiceDefinitionLoader, TraceContext, BACKEND_ENV_ENDPOINT_NAMESPACE,
-    BACKEND_ENV_ENDPOINT_PATH, BACKEND_ENV_INSTANCE, BACKEND_ENV_SERVICE_NAME,
-    BACKEND_ENV_SERVICE_VERSION, BACKEND_ENV_TRACEPARENT, BACKEND_ENV_TRACESTATE,
+    CombinedServiceDefinitionLoader, TraceContext,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -41,6 +40,7 @@ pub(crate) struct SoldrBackendLauncher {
     /// (soldr#3836) nor blocks unrelated broker routes.
     placement_locks: Mutex<HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>,
     route_deadlines: Mutex<HashMap<String, std::time::Instant>>,
+    active_launches: Mutex<HashMap<String, (LauncherProgress, Option<u32>)>>,
     progress: kernal_api::rt::tokio::sync::broadcast::Sender<LauncherProgress>,
 }
 
@@ -63,6 +63,7 @@ impl SoldrBackendLauncher {
             placed_images: Mutex::new(HashMap::new()),
             placement_locks: Mutex::new(HashMap::new()),
             route_deadlines: Mutex::new(HashMap::new()),
+            active_launches: Mutex::new(HashMap::new()),
             progress,
         }
     }
@@ -209,6 +210,25 @@ impl SoldrBackendLauncher {
         }
     }
 
+    pub(crate) fn spawner_diagnostic(&self, route: &str) -> String {
+        let snapshot = self.active_launches.lock().get(route).cloned();
+        match snapshot {
+            Some((progress, Some(pid))) => {
+                let exists =
+                    running_process::broker::backend_lifecycle::verify_pid::process_is_alive(pid);
+                format!(
+                    "spawner phase={} daemon_pid={pid} daemon_exists={exists}: {}",
+                    progress.stage, progress.latest_result
+                )
+            }
+            Some((progress, None)) => format!(
+                "spawner phase={} daemon_pid=unassigned daemon_exists=false: {}",
+                progress.stage, progress.latest_result
+            ),
+            None => "spawner phase=unavailable daemon_pid=unknown daemon_exists=unknown".into(),
+        }
+    }
+
     fn report_progress(
         &self,
         request: &BackendLaunchRequest<'_>,
@@ -221,11 +241,19 @@ impl SoldrBackendLauncher {
         eprintln!(
             "soldr broker: launch stage={stage} route={route} unix_ms={unix_ms} {latest_result}"
         );
-        let _ = self.progress.send(LauncherProgress {
+        let progress = LauncherProgress {
             service_name: route.clone(),
             stage,
             latest_result,
-        });
+        };
+        {
+            let mut launches = self.active_launches.lock();
+            launches
+                .entry(route.clone())
+                .and_modify(|(last, _)| *last = progress.clone())
+                .or_insert_with(|| (progress.clone(), None));
+        }
+        let _ = self.progress.send(progress);
     }
 }
 
@@ -238,7 +266,13 @@ impl BackendLauncher for SoldrBackendLauncher {
         // by the route being launched, never by the broker's own environment.
         crate::daemon::backend_handle_adoption::with_generation_key(
             &request.key.service_name,
-            || self.launch_keyed(request),
+            || {
+                let result = self.launch_keyed(request);
+                self.active_launches
+                    .lock()
+                    .remove(&request.key.service_name);
+                result
+            },
         )
     }
 }
@@ -315,7 +349,8 @@ impl SoldrBackendLauncher {
         // soldr#4012: a shared daemon must not inherit the cgroup of the
         // session that launched the broker. `SOLDR_DAEMON_OWN_SCOPE=off`
         // keeps the direct spawn.
-        let own_scope = !std::env::var(DAEMON_OWN_SCOPE_ENV)
+        let own_scope = !crate::core::EnvKey::SoldrDaemonOwnScope
+            .var()
             .is_ok_and(|value| crate::core::env_flag::is_off_value(&value));
         let mut command = soldr_platform::process::spawn::daemon_command(
             &binary_path,
@@ -324,13 +359,21 @@ impl SoldrBackendLauncher {
         );
         // soldr#3516: keep the daemon under the broker's own HOME. Applied
         // first so the route's `SOLDR_*` labels and root below still win.
-        command.envs(crate::broker_spawn::daemon_home_identity_env());
+        for (name, value) in crate::broker_spawn::daemon_home_identity_env() {
+            crate::core::env::DaemonEnvKey::home(&name)
+                .expect("broker filtered home identity")
+                .set_on(&mut command, value);
+        }
         let daemon_env = crate::daemon::service_definition::daemon_env_from_labels(
             &request.service_definition.labels,
         )
         .map_err(|err| BackendLaunchError::Launcher(err.to_string()))?;
-        command.envs(daemon_env);
-        command.env(crate::core::SOLDR_CACHE_DIR_ENV_VAR, &paths.root);
+        for (name, value) in daemon_env {
+            crate::core::env::DaemonEnvKey::route(&name)
+                .expect("validated daemon label")
+                .set_on(&mut command, value);
+        }
+        command.env_key(crate::core::EnvKey::SoldrCacheDir, &paths.root);
         // soldr#4308: one daemon per scope, and its compiler cache knows it.
         crate::core::scope::apply_scope_daemon_env(&mut command, &paths);
         configure_backend_command(&mut command, request, &endpoint);
@@ -341,6 +384,15 @@ impl SoldrBackendLauncher {
                 paths.root.display()
             ))
         })?;
+        let log_start = log
+            .metadata()
+            .map(|metadata| metadata.len())
+            .unwrap_or_default();
+        // soldr#4763: launch the daemon with its own persistent root as cwd
+        // rather than inheriting whatever working directory the broker has.
+        if paths.root.is_dir() {
+            command.current_dir(&paths.root);
+        }
         // spawn_blocking cannot cancel a running OS thread. Re-check the
         // original connection's hard deadline at the last possible point so
         // a timed-out route worker cannot materialize a daemon afterward.
@@ -351,6 +403,13 @@ impl SoldrBackendLauncher {
             running_process::EnvironmentPolicy::UserBaseline,
         )
         .map_err(BackendLaunchError::Spawn)?;
+        if let Some((_, pid)) = self
+            .active_launches
+            .lock()
+            .get_mut(&request.key.service_name)
+        {
+            *pid = Some(child.id());
+        }
         self.report_progress(
             request,
             "child-spawned",
@@ -370,6 +429,15 @@ impl SoldrBackendLauncher {
             "daemon child is alive; waiting for exact endpoint and nonce verification",
         );
 
+        let reap = |child| {
+            reap_on_exit_for_route(
+                child,
+                request.key.service_name.clone(),
+                paths.clone(),
+                daemon_log_path.clone(),
+                log_start,
+            )
+        };
         match crate::daemon::backend_handle_adoption::wait_for_broker_backend_handle_while(
             &paths,
             &request.key.service_name,
@@ -389,12 +457,7 @@ impl SoldrBackendLauncher {
                 // up must not be published as this route's backend.
                 if let Err(error) = self.ensure_route_deadline(request) {
                     let _ = child.kill();
-                    reap_on_exit_for_route(
-                        child,
-                        request.key.service_name.clone(),
-                        paths.clone(),
-                        daemon_log_path.clone(),
-                    );
+                    reap(child);
                     return Err(error);
                 }
                 // soldr#3561: the request converged on the generation's
@@ -403,12 +466,7 @@ impl SoldrBackendLauncher {
                 if handle.daemon_process.pid != child.id() {
                     let _ = child.kill();
                 }
-                reap_on_exit_for_route(
-                    child,
-                    request.key.service_name.clone(),
-                    paths.clone(),
-                    daemon_log_path.clone(),
-                );
+                reap(child);
                 if debug {
                     eprintln!(
                         "soldr broker: route ready route={} elapsed={:?}",
@@ -420,14 +478,9 @@ impl SoldrBackendLauncher {
             }
             Err(err) => {
                 let _ = child.kill();
-                reap_on_exit_for_route(
-                    child,
-                    request.key.service_name.clone(),
-                    paths.clone(),
-                    daemon_log_path.clone(),
-                );
+                reap(child);
                 drop(log);
-                let err = daemon_launch_failure(&err, &daemon_log_path);
+                let err = daemon_launch_failure(&err, &daemon_log_path, log_start);
                 if debug {
                     eprintln!(
                         "soldr broker: route failed route={} elapsed={:?}: {err}",
@@ -467,6 +520,7 @@ fn reap_on_exit_for_route(
     route: String,
     paths: crate::core::SoldrPaths,
     daemon_log_path: PathBuf,
+    log_start: u64,
 ) -> Option<std::thread::JoinHandle<()>> {
     let pid = child.id();
     std::thread::Builder::new()
@@ -479,16 +533,24 @@ fn reap_on_exit_for_route(
                     pid,
                     status,
                     &daemon_log_path,
+                    log_start,
                 );
             }
         })
         .ok()
 }
 
-fn daemon_launch_failure(error: &std::io::Error, log_path: &std::path::Path) -> String {
+fn daemon_launch_failure(
+    error: &std::io::Error,
+    log_path: &std::path::Path,
+    log_start: u64,
+) -> String {
     let mut message = error.to_string();
-    let Ok(log) = std::fs::read_to_string(log_path) else {
-        return message;
+    let Some(log) = crate::daemon_exit_attribution::read_exit_log_tail(log_path, log_start) else {
+        return format!(
+            "{message}; no daemon startup output recorded in {}",
+            log_path.display()
+        );
     };
     let excerpt = log
         .lines()
@@ -698,9 +760,10 @@ impl SoldrBackendLauncher {
             "placing the verified daemon image in the broker-owned runtime",
         );
         let mut last_placement_progress = std::time::Instant::now();
-        let path = crate::self_relocate::ensure_daemon_relocated_for_route_with_digest(
+        let path = crate::self_relocate::ensure_daemon_relocated_for_route_with_version_and_digest(
             &image_paths,
             source_binary,
+            Some(request.key.service_version.as_str()),
             memoized_image_digest,
             |operation, completed, total| {
                 if last_placement_progress.elapsed() >= Duration::from_millis(500)
@@ -775,24 +838,45 @@ fn configure_backend_command(
     endpoint: &Endpoint,
 ) {
     command
-        .env(BACKEND_ENV_SERVICE_NAME, &request.key.service_name)
-        .env(BACKEND_ENV_SERVICE_VERSION, &request.key.service_version)
-        .env(BACKEND_ENV_ENDPOINT_PATH, &endpoint.path)
-        .env(BACKEND_ENV_ENDPOINT_NAMESPACE, &endpoint.namespace_id)
-        .env(BACKEND_ENV_INSTANCE, request.key.instance.id());
-    command.env(
-        crate::daemon::session_endpoint::SOLDR_SESSION_ENDPOINT_PATH_ENV,
+        .env_key(
+            crate::core::EnvKey::RunningProcessBrokerV1ServiceName,
+            &request.key.service_name,
+        )
+        .env_key(
+            crate::core::EnvKey::RunningProcessBrokerV1ServiceVersion,
+            &request.key.service_version,
+        )
+        .env_key(
+            crate::core::EnvKey::RunningProcessBrokerV1BackendPipe,
+            &endpoint.path,
+        )
+        .env_key(
+            crate::core::EnvKey::RunningProcessBrokerV1BackendNamespace,
+            &endpoint.namespace_id,
+        )
+        .env_key(
+            crate::core::EnvKey::RunningProcessBrokerV1Instance,
+            request.key.instance.id(),
+        );
+    command.env_key(
+        crate::core::EnvKey::SoldrSessionEndpointPath,
         &endpoint.path,
     );
-    command.env(
-        crate::daemon::session_endpoint::SOLDR_CONTROL_ENDPOINT_PATH_ENV,
+    command.env_key(
+        crate::core::EnvKey::SoldrDaemonControlEndpointPath,
         crate::daemon::session_endpoint::private_control_endpoint_from_session(&endpoint.path),
     );
     if !request.trace_context.traceparent.is_empty() {
-        command.env(BACKEND_ENV_TRACEPARENT, &request.trace_context.traceparent);
+        command.env_key(
+            crate::core::EnvKey::RunningProcessBrokerV1Traceparent,
+            &request.trace_context.traceparent,
+        );
     }
     if !request.trace_context.tracestate.is_empty() {
-        command.env(BACKEND_ENV_TRACESTATE, &request.trace_context.tracestate);
+        command.env_key(
+            crate::core::EnvKey::RunningProcessBrokerV1Tracestate,
+            &request.trace_context.tracestate,
+        );
     }
 }
 

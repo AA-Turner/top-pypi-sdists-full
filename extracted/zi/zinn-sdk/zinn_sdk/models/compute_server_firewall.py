@@ -26,13 +26,13 @@ class ComputeServerFirewall:
     which reads like a clean slate.
 
         Attributes:
-            id (str): The provider's firewall id
-            name (str): Its name at the provider
+            id (str): The provider's firewall id, or `""` when none.
+            name (str): Its name at the provider, or `""`.
             attached (bool): Whether a firewall resource is actually applied to this machine.
             rules (list[ComputeFirewallRule]):
             directions (list[ComputeServerFirewallDirectionsItem]): The rule directions this machine's firewall can filter,
-                set by its provider's driver (P3-042). `["in"]` means the firewall filters incoming traffic only: offer no
-                outgoing rule, because a save holding one is refused. Present whether or not a firewall is attached yet.
+                set by its provider's driver. `["in"]` means the firewall filters incoming traffic only: offer no outgoing rule,
+                because a save holding one is refused. Present whether or not a firewall is attached yet.
             named_firewall (ComputeServerNamedFirewallRef | None | Unset): The named firewall this machine follows
                 (`listComputeNamedFirewalls`), or `null`. Editing this machine's own rules stops it following one.
     """

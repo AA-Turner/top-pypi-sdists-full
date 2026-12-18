@@ -73,6 +73,13 @@ ESTIMATED_EVENT_TYPES = frozenset({
     # estimates, not a metered text read.
     "IMAGE_DEDUPE",
     "IMAGE_DOWNSCALE",
+    "PROXY_IMAGE_DOWNSCALE",
+    "IMAGE_DELTA",
+    "IMAGE_PDF_PAGE",
+    # Wire guard: the blocked / quarantined payload is a counterfactual (it
+    # would have reached the model otherwise), never a metered read.
+    "WIRE_GUARD_BLOCK",
+    "WIRE_GUARD_QUARANTINE",
 })
 
 # Zero-value bookkeeping events. They must not open or force a turn, change its
@@ -167,18 +174,11 @@ _AUTOPRUNE_INTERVAL = float(os.environ.get("TOKENSAFE_AUTOPRUNE_INTERVAL", "3600
 # first real query uses.
 
 
-def _usd_short(tokens: int) -> str:
-    """Approximate dollar value of a token count, for the footer line.
-
-    Uses the module's single baseline rate (USD_PER_TOKEN) so the footer
-    figure and est_usd_saved never disagree.
-    """
-    return f"~${max(0, int(tokens or 0)) * USD_PER_TOKEN:,.2f}"
-
-
 def _short_tokens(n: int) -> str:
-    """Compact footer number: 16.35M above a million, commas below."""
+    """Compact footer number: 1.20B / 16.35M above a million, commas below."""
     n = int(n or 0)
+    if n >= 1_000_000_000:
+        return f"{n / 1_000_000_000:.2f}B"
     if n >= 1_000_000:
         return f"{n / 1_000_000:.2f}M"
     return f"{n:,}"
@@ -2146,6 +2146,60 @@ class MetricsTracker:
                 row = cursor.fetchone()
                 return int(row["monthly_saved"]) if row else 0
 
+    def get_events_since(self, since_iso: str, event_types: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """Events recorded at/after ``since_iso``, oldest first.
+
+        ``report --waste`` needs every event in a time window, not the newest N:
+        a busy week has more than any fixed LIMIT. ``event_types`` narrows the
+        scan with the index instead of filtering Python-side.
+        """
+        sql = ("SELECT id, session_id, timestamp, event_type, original_tokens,"
+               " optimized_tokens, saved_tokens, measurement, details"
+               " FROM events WHERE timestamp >= ?")
+        params: List[Any] = [str(since_iso)]
+        if event_types:
+            wanted = [str(t) for t in event_types if t]
+            if wanted:
+                sql += " AND event_type IN (" + ",".join("?" for _ in wanted) + ")"
+                params.extend(wanted)
+        sql += " ORDER BY id ASC"
+        try:
+            with self._get_connection() as conn:
+                rows = conn.cursor().execute(sql, tuple(params)).fetchall()
+        except Exception:
+            return []
+        return [self._event_row(row) for row in rows]
+
+    def get_cache_miss_summary(self, days: int = 7) -> Dict[str, Any]:
+        """Per-call cache misses over the usage ledger window.
+
+        A cache miss is a prompt token billed at the fresh rate: turns with any
+        fresh tokens are the ones that broke the prefix. Returns
+        ``{turns, fresh_tokens, cache_read_tokens, cache_hit_pct}``.
+        """
+        cutoff = utc_cutoff_iso(days=max(1, int(days)))
+        empty = {"turns": 0, "fresh_tokens": 0, "cache_read_tokens": 0, "cache_hit_pct": 0.0}
+        try:
+            with self._get_connection() as conn:
+                row = conn.cursor().execute(
+                    "SELECT COALESCE(SUM(CASE WHEN fresh_tokens > 0 THEN 1 ELSE 0 END), 0) AS turns,"
+                    " COALESCE(SUM(fresh_tokens), 0) AS fresh,"
+                    " COALESCE(SUM(cache_read_tokens), 0) AS cached"
+                    " FROM usage_turns WHERE ts >= ?",
+                    (cutoff,),
+                ).fetchone()
+        except Exception:
+            return dict(empty)
+        fresh = int(row["fresh"] or 0)
+        cached = int(row["cached"] or 0)
+        total = fresh + cached
+        return {
+            "turns": int(row["turns"] or 0),
+            "fresh_tokens": fresh,
+            "cache_read_tokens": cached,
+            "cache_hit_pct": round(cached / total * 100.0, 2) if total else 0.0,
+        }
+
     def get_recent_events(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Returns the most recent optimization events."""
         with self._get_connection() as conn:
@@ -2218,6 +2272,20 @@ class MetricsTracker:
         try:
             sql = "SELECT COUNT(*) FROM events WHERE session_id = ? AND event_type = ?"
             params: list = [session_id, event_type]
+            if since_iso:
+                sql += " AND timestamp >= ?"
+                params.append(since_iso)
+            with self._get_connection() as conn:
+                row = conn.execute(sql, tuple(params)).fetchone()
+            return int(row[0]) if row else 0
+        except Exception:
+            return 0
+
+    def count_all_events(self, event_type: str, since_iso: str = "") -> int:
+        """Events of one type across every session (doctor-wide counters)."""
+        try:
+            sql = "SELECT COUNT(*) FROM events WHERE event_type = ?"
+            params: list = [event_type]
             if since_iso:
                 sql += " AND timestamp >= ?"
                 params.append(since_iso)
@@ -2395,7 +2463,7 @@ class MetricsTracker:
                     " COALESCE(SUM(CASE WHEN measurement = 'measured' THEN 1 ELSE 0 END), 0) AS measured_events"
                     f" FROM events WHERE id > ? AND event_type NOT IN ('BUDGET_NUDGE','BUDGET_WARNING','FOOTER_MISSING',"
                     "  'FOOTER_PRINTED','FOOTER_REMINDER','FOOTER_SERVED','NOTIFICATION_TURN','PRIOR_CONTEXT_INJECTED',"
-                    "  'PROTOCOL_REMINDER','TURN_END','TURN_START','TURN_SUPERSEDED',"
+                    "  'APPLY_EDITS_NO_PATH','PROTOCOL_REMINDER','SUBAGENT_BUDGET_WARN','SUBAGENT_BUDGET_STOP','TURN_END','TURN_START','TURN_SUPERSEDED',"
                     "  'TURN_STEP','TURN_STEP_REMINDER')"
                     " AND NOT (event_type IN ('MCP_TOOL_USED','TOOL_CALL')"
                     "          AND details LIKE '%\"tool\": \"session_context\"%')"
@@ -2463,14 +2531,12 @@ class MetricsTracker:
         if unknown_boundary:
             footer = (
                 f"⚡ **TokenSafe**: {turn_label} "
-                f"| Session unknown | Lifetime {_short_tokens(total_measured)} measured "
-                f"({_usd_short(total_measured)})"
+                f"| Session unknown | Lifetime {_short_tokens(total_measured)} measured"
             )
         else:
             footer = (
                 f"⚡ **TokenSafe**: {turn_label} "
-                f"| Session {session_saved:,} | Lifetime {_short_tokens(total_measured)} measured "
-                f"({_usd_short(total_measured)})"
+                f"| Session {session_saved:,} | Lifetime {_short_tokens(total_measured)} measured"
             )
         try:
             from tokensafe.version_checker import CURRENT_VERSION as _server_version
@@ -2643,7 +2709,7 @@ class MetricsTracker:
                         " FROM events WHERE id > ? AND measurement <> 'invalid'"
                         " AND event_type NOT IN ('BUDGET_NUDGE','BUDGET_WARNING','FOOTER_MISSING',"
                         "  'FOOTER_PRINTED','FOOTER_REMINDER','FOOTER_SERVED','NOTIFICATION_TURN','PRIOR_CONTEXT_INJECTED',"
-                        "  'PROTOCOL_REMINDER','TURN_END','TURN_START','TURN_SUPERSEDED',"
+                        "  'APPLY_EDITS_NO_PATH','PROTOCOL_REMINDER','SUBAGENT_BUDGET_WARN','SUBAGENT_BUDGET_STOP','TURN_END','TURN_START','TURN_SUPERSEDED',"
                     "  'TURN_STEP','TURN_STEP_REMINDER')"
                         " AND NOT (event_type IN ('MCP_TOOL_USED','TOOL_CALL')"
                         "          AND details LIKE '%\"tool\": \"session_context\"%')"
@@ -2798,8 +2864,7 @@ class MetricsTracker:
             session_label = "unknown"
         footer = (
             f"⚡ **TokenSafe**: {turn_label} "
-            f"| Session {session_label} | Lifetime {_short_tokens(total_measured)} measured "
-            f"({_usd_short(total_measured)})"
+            f"| Session {session_label} | Lifetime {_short_tokens(total_measured)} measured"
         )
         try:
             from tokensafe.version_checker import CURRENT_VERSION as _server_version

@@ -11,9 +11,8 @@ T = TypeVar("T", bound="PublicCartItemAllowedYearsType0")
 
 @_attrs_define
 class PublicCartItemAllowedYearsType0:
-    """s1014 DOMAINS: for a domain line, the terms (years) it can be changed to with `updatePublicCartItem` — the
-    extension's own range, served by the engine so the basket, the dashboard and the AI read one source. Null on any
-    other line.
+    """For a domain line, the terms (years) it can be changed to with `updatePublicCartItem` — the extension's own range,
+    served by the engine so the basket, the dashboard and the AI read one source. Null on any other line.
 
         Attributes:
             min_ (int):

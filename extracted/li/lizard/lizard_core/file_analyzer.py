@@ -5,9 +5,20 @@ analyzer that reads one source file and drives its language reader.
 import re
 import sys
 from lizard_languages import get_reader_for, CLikeReader
+from lizard_languages.token_pattern import is_grouped_type_argument_token
 from lizard_ext import auto_read
 from lizard_core.function_info import FileInformation
 from lizard_core.file_info_builder import FileInfoBuilder
+
+
+def _fold_wrapped_type_argument(token):
+    lines = [line for line in map(str.strip, token.split('\n')) if line]
+    parts = [lines[0]]
+    for previous, line in zip(lines, lines[1:]):
+        if not (previous.endswith('<') or line.startswith('>')):
+            parts.append(' ')
+        parts.append(line)
+    return ''.join(parts), len(lines) - 1
 
 
 def preprocessing(tokens, reader):
@@ -46,7 +57,11 @@ def line_counter(tokens, reader):
         if token != "\n":
             count = token.count('\n')
             context.current_line += count
-            context.add_nloc(count + newline)
+            nloc = count + newline
+            if count and is_grouped_type_argument_token(token):
+                token, continuation_lines = _fold_wrapped_type_argument(token)
+                nloc = continuation_lines + newline
+            context.add_nloc(nloc)
             newline = 0
             yield token
         else:
@@ -65,7 +80,7 @@ def token_counter(tokens, reader):
 def condition_counter(tokens, reader):
     conditions = reader.conditions
     for token in tokens:
-        if token in conditions:
+        if token in conditions and not getattr(token, 'is_member_name', False):
             reader.context.add_condition()
         yield token
 
@@ -95,13 +110,34 @@ class FileAnalyzer(object):  # pylint: disable=R0903
         context = FileInfoBuilder(filename)
         reader = (get_reader_for(filename) or CLikeReader)(context)
         tokens = reader.generate_tokens(code)
+        defaults = []
         try:
             for processor in self.processors:
                 tokens = processor(tokens, reader)
+                defaults.extend(_default_values(processor))
             for _ in reader(tokens, reader):
                 pass
         except RecursionError as e:
             sys.stderr.write(
                 "[skip] fail to process '%s' with RecursionError - %s\n" %
                 (filename, e))
+        _add_default_values(context.fileinfo.function_list, defaults)
         return context.fileinfo
+
+
+def _default_values(processor):
+    return [(name, info["default"])
+            for name, info in getattr(processor, "FUNCTION_INFO", {}).items()
+            if "default" in info]
+
+
+def _add_default_values(functions, defaults):
+    """An extension sets its value on the function that is current when
+    a token passes. A reader can start and end a function between two
+    tokens, such as a last arrow function argument before a line break,
+    and the extension never sees that function.  A class-level fallback,
+    such as the cognitive complexity one, is not a value of the function."""
+    for name, value in defaults:
+        for function in functions:
+            if name not in vars(function):
+                setattr(function, name, value)

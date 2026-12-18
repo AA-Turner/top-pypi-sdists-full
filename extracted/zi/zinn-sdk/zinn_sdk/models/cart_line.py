@@ -28,7 +28,7 @@ class CartLine:
             unit_amount_minor (int):
             currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             line_total_minor (int): unit − discount + tax (tax is zero until checkout).
-            listed_amount_minor (int | None | Unset): on a marketplace line CHARGED in EUR/GBP, the listed USD price (minor
+            listed_amount_minor (int | None | Unset): On a marketplace line CHARGED in EUR/GBP, the listed USD price (minor
                 units) it was converted from at the locked rate; null on every other line.
             listed_currency (None | str | Unset): The listing currency (`USD`) when `listed_amount_minor` is set, else null.
             prepaid_term_months (int | Unset): SEOUPFRONT: the months `unit_amount_minor` pays for at once; `1` on a line
@@ -43,9 +43,9 @@ class CartLine:
                 limited and re-search rather than assume it can sit in a basket indefinitely.
             included_domain_applied (bool | Unset): Whether this domain line was priced free against the plan's
                 `included_domains` allowance (the free first year a yearly hosting plan grants). The signed-in mirror of
-                `PublicCartItem.included_domain_applied` (P1-103): a basket says "first year included with your plan" on this
-                line rather than a bare 0.00. Branch on this, never on "discounted to zero" (a coupon can zero a line too).
-                `false` on every other kind.
+                `PublicCartItem.included_domain_applied`: a basket says "first year included with your plan" on this line rather
+                than a bare 0.00. Branch on this, never on "discounted to zero" (a coupon can zero a line too). `false` on every
+                other kind.
             plan_version_id (None | Unset | UUID):
             listing_package_id (None | Unset | UUID): The marketplace package a `marketplace_package` line buys. Echoed so a
                 basket can link back to the Zinn® it came from — the line's `description` is a snapshot taken at capture, this

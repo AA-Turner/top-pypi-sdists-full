@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: snapper-fmt
-Version: 0.12.0
+Version: 0.13.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Science/Research
@@ -9,7 +9,7 @@ Classifier: Programming Language :: Rust
 Classifier: Topic :: Text Processing :: Linguistic
 Classifier: Topic :: Software Development :: Version Control :: Git
 License-File: LICENSE
-Summary: Semantic line break formatter for Org, LaTeX, Markdown, RST, Typst, and plaintext
+Summary: Semantic line break formatter for Org, LaTeX, Markdown, RST, Typst, AsciiDoc, and plaintext
 Keywords: semantic,linebreak,formatter,latex,orgmode,git,diff
 Home-Page: https://snapper.turtletech.us
 Author-email: Rohit Goswami <rgoswami@ieee.org>
@@ -40,8 +40,10 @@ Project-URL: Repository, https://github.com/TurtleTech-ehf/snapper
     -   [Vim](#vim)
     -   [Obsidian](#obsidian)
     -   [Microsoft Word](#word)
+    -   [Browser](#browser)
     -   [Git smudge/clean filter](#git-filter)
     -   [Vale integration](#vale)
+    -   [Web reader toggle (`sembr.js`)](#web-reader-toggle)
     -   [Project config](#project-config)
 -   [Documentation](#documentation)
 -   [Development](#development)
@@ -214,10 +216,11 @@ Agents should call snapper MCP (`format_text`) or the `snapper` CLI instead of a
 `format_text` accepts `clause_breaks`, `range` (`start` / `end`, 1-indexed inclusive), and `max_width` (default 0).
 From source with `--no-default-features`, rebuild with MCP:
 
-    cargo install snapper-fmt --features mcp
+    cargo install snapper-fmt --no-default-features --features cli,mcp
 
 Tools: `format_text`, `detect_format`, `check_formatting`, `split_sentences`.
 Configuration guide (org source in-tree): `docs/orgmode/howto/mcp-integration.org`; HTML docs: <https://snapper.turtletech.us/docs/howto/mcp-integration/> .
+That guide covers desktop and editor MCP client configs.
 
 
 <a id="supported-formats"></a>
@@ -292,7 +295,7 @@ Configuration guide (org source in-tree): `docs/orgmode/howto/mcp-integration.or
 ## Pre-commit hook
 
     - repo: https://github.com/TurtleTech-ehf/snapper
-      rev: v0.12.0
+      rev: v0.13.0
       hooks:
         - id: snapper
 
@@ -369,6 +372,20 @@ Development preview; not published in AppSource.
 The WebAssembly add-in source and sideloading instructions live in `editors/word`.
 
 
+<a id="browser"></a>
+
+## Browser
+
+A static page in `web/` runs the formatter in the browser.
+Build it with `web/build.sh`.
+The files land in `web/dist/`, which is not committed.
+Host that directory as static files.
+Text typed into the page stays in the browser.
+The page uses the deterministic splitter.
+The optional neural model is not included.
+See `web/README.md`.
+
+
 <a id="git-filter"></a>
 
 ## Git smudge/clean filter
@@ -395,6 +412,21 @@ Add to your `.vale.ini`:
     BasedOnStyles = snapper
 
 For precise CI checks, use `snapper --check` directly.
+
+
+<a id="web-reader-toggle"></a>
+
+## Web reader toggle (`sembr.js`)
+
+Start with one sentence per line and remember each reader’s choice. To start with flowing paragraphs, set `data-sembr-default="off"` on the script. Load the reader from [https://snapper.turtletech.us/sembr.js](https://snapper.turtletech.us/sembr.js):
+
+    <script defer src="https://snapper.turtletech.us/sembr.js"></script>
+    <button type="button" class="sembr-toggle" aria-pressed="false">
+      semantic line breaks: <span class="sembr-state">off</span>
+    </button>
+
+The script persists state in `localStorage`, handles both pre-snapped newlines (`white-space: pre-line`) and collapsed HTML prose, skips abbreviations, code, and math, and carries zero dependencies or telemetry.
+See the [Web Reader Toggle guide](https://snapper.turtletech.us/docs/howto/web-reader-toggle) for Hugo, Jekyll, Sphinx, SvelteKit, and strict-CSP recipes. [Try the switch](https://snapper.turtletech.us/community/), [browse sites using Snapper](https://snapper.turtletech.us/community/sites/) or [get the optional turtle badge](https://snapper.turtletech.us/community/#badge).
 
 
 <a id="project-config"></a>

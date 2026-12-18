@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     refresh: GetAdsAdQualityRefresh | Unset = UNSET,
 ) -> Response[Error | GetAdsAdQualityResponse200]:
-    """Ad quality — Limited Ad Serving, weak ads and their rewrites (za-150, za-162..165).
+    """Ad quality — Limited Ad Serving, weak ads and their rewrites (..165).
 
      Gated on `ads.view`. Reads the account (three bounded queries) and spends nothing; the rewrite
     itself runs in the connection's daily audit under the customer's `ads` mode. `limited_serving` is
@@ -99,10 +99,10 @@ def sync_detailed(
     first spend inside 90 days) with the brand-clarity checks and the fix list. `weak_ads` lists every
     enabled responsive search ad the network rates POOR or AVERAGE, or that a guard refuses (brand not
     pinned in headline 1, another company's name, "free" for a software advertiser, generic-only lines,
-    two lines that say the same thing or pins beyond the brand — za-334), with the rewrite's own score
-    and its reasons when it cannot reach GOOD, and `google_says`: Google's own action items for the ad.
-    The rewrite shown (and the one the audit sends) also takes Google's own suggested lines for the ad
-    group (its `RESPONSIVE_SEARCH_AD_ASSET` / `…_IMPROVE_AD_STRENGTH` / `RESPONSIVE_SEARCH_AD`
+    two lines that say the same thing or pins beyond the brand), with the rewrite's own score and its
+    reasons when it cannot reach GOOD, and `google_says`: Google's own action items for the ad. The
+    rewrite shown (and the one the audit sends) also takes Google's own suggested lines for the ad group
+    (its `RESPONSIVE_SEARCH_AD_ASSET` / `…_IMPROVE_AD_STRENGTH` / `RESPONSIVE_SEARCH_AD`
     recommendations, one more bounded read) through the same checks. Cached 10 minutes per connection;
     `refresh=1` reads again. A Microsoft connection answers `supported: false`. A read that failed
     returns `report: null` with `failure` (a `VendorFailure`).
@@ -137,7 +137,7 @@ def sync(
     client: AuthenticatedClient | Client,
     refresh: GetAdsAdQualityRefresh | Unset = UNSET,
 ) -> Error | GetAdsAdQualityResponse200 | None:
-    """Ad quality — Limited Ad Serving, weak ads and their rewrites (za-150, za-162..165).
+    """Ad quality — Limited Ad Serving, weak ads and their rewrites (..165).
 
      Gated on `ads.view`. Reads the account (three bounded queries) and spends nothing; the rewrite
     itself runs in the connection's daily audit under the customer's `ads` mode. `limited_serving` is
@@ -145,10 +145,10 @@ def sync(
     first spend inside 90 days) with the brand-clarity checks and the fix list. `weak_ads` lists every
     enabled responsive search ad the network rates POOR or AVERAGE, or that a guard refuses (brand not
     pinned in headline 1, another company's name, "free" for a software advertiser, generic-only lines,
-    two lines that say the same thing or pins beyond the brand — za-334), with the rewrite's own score
-    and its reasons when it cannot reach GOOD, and `google_says`: Google's own action items for the ad.
-    The rewrite shown (and the one the audit sends) also takes Google's own suggested lines for the ad
-    group (its `RESPONSIVE_SEARCH_AD_ASSET` / `…_IMPROVE_AD_STRENGTH` / `RESPONSIVE_SEARCH_AD`
+    two lines that say the same thing or pins beyond the brand), with the rewrite's own score and its
+    reasons when it cannot reach GOOD, and `google_says`: Google's own action items for the ad. The
+    rewrite shown (and the one the audit sends) also takes Google's own suggested lines for the ad group
+    (its `RESPONSIVE_SEARCH_AD_ASSET` / `…_IMPROVE_AD_STRENGTH` / `RESPONSIVE_SEARCH_AD`
     recommendations, one more bounded read) through the same checks. Cached 10 minutes per connection;
     `refresh=1` reads again. A Microsoft connection answers `supported: false`. A read that failed
     returns `report: null` with `failure` (a `VendorFailure`).
@@ -178,7 +178,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     refresh: GetAdsAdQualityRefresh | Unset = UNSET,
 ) -> Response[Error | GetAdsAdQualityResponse200]:
-    """Ad quality — Limited Ad Serving, weak ads and their rewrites (za-150, za-162..165).
+    """Ad quality — Limited Ad Serving, weak ads and their rewrites (..165).
 
      Gated on `ads.view`. Reads the account (three bounded queries) and spends nothing; the rewrite
     itself runs in the connection's daily audit under the customer's `ads` mode. `limited_serving` is
@@ -186,10 +186,10 @@ async def asyncio_detailed(
     first spend inside 90 days) with the brand-clarity checks and the fix list. `weak_ads` lists every
     enabled responsive search ad the network rates POOR or AVERAGE, or that a guard refuses (brand not
     pinned in headline 1, another company's name, "free" for a software advertiser, generic-only lines,
-    two lines that say the same thing or pins beyond the brand — za-334), with the rewrite's own score
-    and its reasons when it cannot reach GOOD, and `google_says`: Google's own action items for the ad.
-    The rewrite shown (and the one the audit sends) also takes Google's own suggested lines for the ad
-    group (its `RESPONSIVE_SEARCH_AD_ASSET` / `…_IMPROVE_AD_STRENGTH` / `RESPONSIVE_SEARCH_AD`
+    two lines that say the same thing or pins beyond the brand), with the rewrite's own score and its
+    reasons when it cannot reach GOOD, and `google_says`: Google's own action items for the ad. The
+    rewrite shown (and the one the audit sends) also takes Google's own suggested lines for the ad group
+    (its `RESPONSIVE_SEARCH_AD_ASSET` / `…_IMPROVE_AD_STRENGTH` / `RESPONSIVE_SEARCH_AD`
     recommendations, one more bounded read) through the same checks. Cached 10 minutes per connection;
     `refresh=1` reads again. A Microsoft connection answers `supported: false`. A read that failed
     returns `report: null` with `failure` (a `VendorFailure`).
@@ -222,7 +222,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     refresh: GetAdsAdQualityRefresh | Unset = UNSET,
 ) -> Error | GetAdsAdQualityResponse200 | None:
-    """Ad quality — Limited Ad Serving, weak ads and their rewrites (za-150, za-162..165).
+    """Ad quality — Limited Ad Serving, weak ads and their rewrites (..165).
 
      Gated on `ads.view`. Reads the account (three bounded queries) and spends nothing; the rewrite
     itself runs in the connection's daily audit under the customer's `ads` mode. `limited_serving` is
@@ -230,10 +230,10 @@ async def asyncio(
     first spend inside 90 days) with the brand-clarity checks and the fix list. `weak_ads` lists every
     enabled responsive search ad the network rates POOR or AVERAGE, or that a guard refuses (brand not
     pinned in headline 1, another company's name, "free" for a software advertiser, generic-only lines,
-    two lines that say the same thing or pins beyond the brand — za-334), with the rewrite's own score
-    and its reasons when it cannot reach GOOD, and `google_says`: Google's own action items for the ad.
-    The rewrite shown (and the one the audit sends) also takes Google's own suggested lines for the ad
-    group (its `RESPONSIVE_SEARCH_AD_ASSET` / `…_IMPROVE_AD_STRENGTH` / `RESPONSIVE_SEARCH_AD`
+    two lines that say the same thing or pins beyond the brand), with the rewrite's own score and its
+    reasons when it cannot reach GOOD, and `google_says`: Google's own action items for the ad. The
+    rewrite shown (and the one the audit sends) also takes Google's own suggested lines for the ad group
+    (its `RESPONSIVE_SEARCH_AD_ASSET` / `…_IMPROVE_AD_STRENGTH` / `RESPONSIVE_SEARCH_AD`
     recommendations, one more bounded read) through the same checks. Cached 10 minutes per connection;
     `refresh=1` reads again. A Microsoft connection answers `supported: false`. A read that failed
     returns `report: null` with `failure` (a `VendorFailure`).

@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: rfc9457
-Version: 0.4.1
+Version: 0.5.0
 Summary: Implementation of RFC9457 problems.
 Project-URL: homepage, https://github.com/NRWLDev/rfc9457/
 Author-email: Daniel Edgecombe <daniel@nrwl.co>
@@ -15,22 +15,14 @@ Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet
 Classifier: Topic :: Utilities
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Requires-Dist: multidict>=6.0.5
-Provides-Extra: dev
-Requires-Dist: changelog-gen>=0.13.8; extra == 'dev'
-Requires-Dist: pre-commit>=4.5.1; extra == 'dev'
-Requires-Dist: pytest-cov>=7.0.0; extra == 'dev'
-Requires-Dist: pytest-random-order>=1.2.0; extra == 'dev'
-Requires-Dist: pytest>=9.0.2; extra == 'dev'
-Requires-Dist: ruff>=0.14.10; extra == 'dev'
 Description-Content-Type: text/markdown
 
 # RFC9457 implementation for Python

@@ -53,11 +53,10 @@ class PublicCheckoutRequest:
         news_wording (str | Unset): The version of the sentence shown beside the box (`news-v1`), for the consent
             record. An unknown version records no request.
         marketing_opt_out (bool | Unset): "Don't email me offers and tips" — the marketing opt-out offered at collection
-            (soft opt-in, PECR reg. 22(3); owner ruling 2026-08-26). `true` records the same suppression a one-click
-            unsubscribe does for the account this checkout creates. OPTIONAL: omitted means `false` (we may send marketing)
-            — the server applies that default. ⛔ No schema `default` here: the generated TS types turn a defaulted property
-            into a REQUIRED one, which broke every existing caller of this public endpoint (marketplace-web build,
-            2026-10-14).
+            (soft opt-in, PECR reg. 22(3);). `true` records the same suppression a one-click unsubscribe does for the
+            account this checkout creates. OPTIONAL: omitted means `false` (we may send marketing) — the server applies that
+            default. ⛔ No schema `default` here: the generated TS types turn a defaulted property into a REQUIRED one, which
+            broke every existing caller of this public endpoint (marketplace-web build, 2026-10-14).
         promo_code (str | Unset): A hosting/SEO-tool coupon typed on the public checkout, e.g. a partner's code. Checked
             before any account exists; a code that cannot apply is a `422` with `details[0].field = promo_code` and
             `details[0].code` naming why. The saving is taken off the first billing period of each eligible line of the
@@ -72,10 +71,9 @@ class PublicCheckoutRequest:
             `details[0].field = expected_total_minor` and `details[0].code = EXPECTED_TOTAL_REQUIRED` (key
             `refusal.commerce.expectedTotalRequired`) before anything is placed. A sent value that differs is refused `422
             TOTAL_CHANGED` in both states. Every client should send it now. Example: 7999.
-        email_warning_accepted (bool | Unset): MAILQUOTA (owner ruling 2026-11-11). The buyer was told their inbox is
-            full (`422`, `details[0].code = EMAIL_MAILBOX_FULL`) and chose "Continue anyway": with `true` the checkout goes
-            ahead with this address and the result carries `email_warning`. Absent or `false`, a full inbox answers the
-            `422` and nothing is created.
+        email_warning_accepted (bool | Unset): The buyer was told their inbox is full (`422`, `details[0].code =
+            EMAIL_MAILBOX_FULL`) and chose "Continue anyway": with `true` the checkout goes ahead with this address and the
+            result carries `email_warning`. Absent or `false`, a full inbox answers the `422` and nothing is created.
         idempotency_key (str | Unset): PAYFIRST r7. The storefront's key for this checkout ATTEMPT (a random UUID kept
             in the tab's session storage, so it survives a reload). When the first `201` was lost and the visitor rebuilt
             the basket, a repeat with the SAME key, the same address and the same basket, within 30 minutes, while the
@@ -83,15 +81,15 @@ class PublicCheckoutRequest:
             `order_id` and its `status_token`) instead of `409 ACCOUNT_EXISTS`. Nothing is created or charged twice. Without
             a key there is no resume (never the client address: a stranger on a shared IP must never reach another buyer's
             order). Optional; a value shorter than 16 characters is ignored. Example: 00000000-0000-4000-8000-000000000001.
-        sign_in_landing (PublicCheckoutRequestSignInLanding | Unset): P1-040. Where a FREE order's one-use sign-in link
+        sign_in_landing (PublicCheckoutRequestSignInLanding | Unset): Where a FREE order's one-use sign-in link
             (`sign_in_url`) lands: the app trial landing's own query. Only `trial`, `plan`, `stack`, `promo` and `pw` with
             short code values (`[A-Za-z0-9._:-]{1,64}`) are kept, appended to the fixed `/order/complete?order=…` path;
             anything else is dropped. Ignored on a paid order.
         accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
-            on their account, not to the original payment method (owner ruling 2026-10-26; Consumer Contracts Regulations
-            2013 reg 34(6)). A tick box on every sign-up form, unticked by default. Without `true` the checkout is refused
-            `422 REFUND_TERMS_REQUIRED` before any account exists; with it the agreement is recorded against the
-            organisation created. ⛔ No schema `default` (see `marketing_opt_out`).
+            on their account, not to the original payment method (Consumer Contracts Regulations 2013 reg 34(6)). A tick box
+            on every sign-up form, unticked by default. Without `true` the checkout is refused `422 REFUND_TERMS_REQUIRED`
+            before any account exists; with it the agreement is recorded against the organisation created. ⛔ No schema
+            `default` (see `marketing_opt_out`).
         attribution (PublicCheckoutRequestAttribution | Unset):
     """
 

@@ -24,12 +24,16 @@ class EventRoutePublisher:
         self,
         worker_client: PrivateWorkerClient,
         route_token_manager: EventRouteTokenManager | None = None,
+        events_client: PrivateWorkerClient | None = None,
     ) -> None:
-        async_client = worker_client.sdk_configuration.async_client
+        # Events go through events_client when set (its own server URL, credentials and pool);
+        # route tokens are always minted through worker_client.
+        publishing_client = events_client or worker_client
+        async_client = publishing_client.sdk_configuration.async_client
         if async_client is None:
             raise ValueError("PrivateWorkerClient must be initialized with an async client")
         self._async_client: AsyncHttpClient = async_client
-        self._server_url = worker_client.sdk_configuration.server_url.rstrip("/")
+        self._server_url = publishing_client.sdk_configuration.server_url.rstrip("/")
         self._route_token_manager = route_token_manager or EventRouteTokenManager(worker_client)
 
     @property

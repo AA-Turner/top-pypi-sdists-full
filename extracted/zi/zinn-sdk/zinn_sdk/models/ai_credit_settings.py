@@ -16,10 +16,8 @@ T = TypeVar("T", bound="AiCreditSettings")
 class AiCreditSettings:
     """The customer's standing instruction about topping up, and what has become of it.
 
-    Owner, 2026-08-24, reading `/ai` on production: *"The auto top section doesnt allow you to select when my balance
-    reaches x (min should be $5) recharge with x amount. Its just a toggle with no settings."* Two of the fields he
-    asked for already existed here and the screen never sent them, which is why it looked like a bare toggle while the
-    model looked finished.
+     Two of the fields he asked for already existed here and the screen never sent them, which is why it looked like a
+    bare toggle while the model looked finished.
 
         Attributes:
             auto_topup_enabled (bool): **Off** until the customer turns it on. A default of `true` would charge a card
@@ -34,11 +32,11 @@ class AiCreditSettings:
                 the screen can show the real number rather than an empty box, and so a client never re-implements the fallback
                 rule for money.
             effective_monthly_cap_micros (int):
-            min_threshold_micros (int): The lowest threshold the engine accepts — $5, an owner ruling. Sent so an input's
-                `min` and the engine's refusal cannot disagree.
-            auto_topup_paused (bool): True when the retry ladder gave up. Owner ruling 2026-08-24: a declined charge is
-                retried at +1h and +6h, then automatic top-up **pauses itself** and the customer is told. It restarts only when
-                they save these settings again — an automatic resume walks back into the same declining card on a slower clock.
+            min_threshold_micros (int): The lowest threshold the engine accepts — $5,. Sent so an input's `min` and the
+                engine's refusal cannot disagree.
+            auto_topup_paused (bool): True when the retry ladder gave up. A declined charge is retried at +1h and +6h, then
+                automatic top-up **pauses itself** and the customer is told. It restarts only when they save these settings
+                again — an automatic resume walks back into the same declining card on a slower clock.
             auto_topup_last_error (str): The reason we authored for the last failed attempt, for the customer to act on.
                 Never a gateway credential or a raw provider string.
             auto_topup_failure_count (int): Consecutive failures. Reset by a success or by saving these settings.

@@ -1,7 +1,6 @@
 //! Comment attachment to syntax nodes.
 
 use crate::{Budget, CollectionStyle, Comment, Document, Error, NodeId, NodeKind, Span, Stream};
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::ops::Range;
@@ -49,22 +48,6 @@ impl<'source> CommentIndex<'source> {
         Self::with_work_budget(stream, document, &Budget::new(1_000_000))
     }
 
-    /// Build a comment index using the remaining work allowance in a cell.
-    /// The cell reflects work consumed even if indexing fails.
-    ///
-    /// # Errors
-    /// Returns an error if `document` is out of bounds or `budget` is exhausted.
-    pub fn with_budget(
-        stream: &Stream<'source>,
-        document: usize,
-        budget: &Cell<usize>,
-    ) -> Result<Self, Error> {
-        let work = Budget::new(budget.get());
-        let index = Self::with_work_budget(stream, document, &work);
-        budget.set(work.remaining());
-        index
-    }
-
     /// Build a comment index using one unit per source line and syntax node.
     /// Each comment costs one unit, plus one per descent during owner lookup.
     /// Documents without comments consume no budget.
@@ -96,12 +79,15 @@ impl<'source> CommentIndex<'source> {
             return Ok(Self::default());
         }
 
+        // Each slot contains at least one child. For short streams the
+        // arena bounds both reservations, even when the root is a scalar.
+        let nodes = stream.nodes().len();
         let mut tree = Tree {
             source: stream.source(),
             lines: Lines::new(stream.source(), start..end, budget)?,
             budget,
-            nodes: Vec::with_capacity(32),
-            slots: Vec::with_capacity(16),
+            nodes: Vec::with_capacity(nodes.min(32)),
+            slots: Vec::with_capacity((nodes - 1).min(16)),
         };
         budget.charge_at(1, doc.span, WORK_LIMIT_EXCEEDED)?;
         tree.push(stream, doc.root)?;
@@ -139,6 +125,8 @@ impl<'source> CommentIndex<'source> {
                 ))
             })
             .collect::<Result<_, Error>>()?;
+        drop(tree.slots);
+        drop(tree.lines);
         owned.sort_by_key(|(owner, comment)| (*owner, comment.comment.span.start()));
 
         // Preorder makes each subtree a contiguous interval. Store comments by owner
@@ -251,10 +239,8 @@ impl Tree<'_, '_> {
         let source = self.source;
         let collection_start = || {
             let properties_end = node
-                .anchor
-                .iter()
-                .chain(node.tag.iter())
-                .map(|property| property.span.end())
+                .property_spans()
+                .map(Span::end)
                 .max()
                 .unwrap_or(node.span.start());
             skip_trivia(source, properties_end)
@@ -504,7 +490,7 @@ impl Lines {
     fn new(source: &str, range: Range<usize>, budget: &Budget) -> Result<Self, Error> {
         let bytes = &source.as_bytes()[..range.end];
         let mut result = Self {
-            lines: Vec::with_capacity(32),
+            lines: Vec::with_capacity((range.len() / 16 + 1).min(32)),
         };
         // A later bare document can start after indentation on its first line.
         let mut start = source[..range.start]
@@ -569,13 +555,13 @@ mod tests {
 
     #[test_case(5, true, 1; "successful index")]
     #[test_case(3, false, 0; "partial index")]
-    fn indexing_updates_the_callers_cell(limit: usize, succeeds: bool, remaining: usize) {
+    fn indexing_charges_the_work_budget(limit: usize, succeeds: bool, remaining: usize) {
         let stream = crate::parse("42 # note\n").unwrap();
-        let budget = Cell::new(limit);
+        let budget = Budget::new(limit);
         assert_eq!(
-            CommentIndex::with_budget(&stream, 0, &budget).is_ok(),
+            CommentIndex::with_work_budget(&stream, 0, &budget).is_ok(),
             succeeds
         );
-        assert_eq!(budget.get(), remaining);
+        assert_eq!(budget.remaining(), remaining);
     }
 }

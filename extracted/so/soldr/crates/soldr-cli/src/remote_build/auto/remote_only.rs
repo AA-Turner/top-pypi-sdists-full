@@ -33,6 +33,11 @@ pub(crate) async fn run_remote_only_lint(
     run_remote_only_lint_with_evidence(args, cache_enabled, expected_targets, require_cross_dylint)
         .await
         .map(|(code, _)| code)
+        .map_err(|error| {
+            SoldrError::Other(format!(
+                "{error}. To allow local lint, omit --remote-only and unset SOLDR_REMOTE_ONLY."
+            ))
+        })
 }
 
 pub(crate) async fn run_remote_only_lint_with_evidence(
@@ -195,7 +200,8 @@ pub(crate) fn validate_remote_only_result(
         )));
     }
     // Verify the envelope's self-consistent signature and pinned key if configured.
-    let expected_key = std::env::var("SOLDR_REMOTE_WORKER_PUBLIC_KEY")
+    let expected_key = crate::core::EnvKey::SoldrRemoteWorkerPublicKey
+        .var()
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| envelope.statement.signer.public_key_hex.clone());

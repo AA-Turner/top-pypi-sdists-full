@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: facebook_business
-Version: 27.0.1
+Version: 27.0.2
 Summary: Facebook Business SDK
 Home-page: https://github.com/facebook/facebook-python-business-sdk
-Download-URL: https://github.com/facebook/facebook-python-business-sdk/tarball/27.0.1
+Download-URL: https://github.com/facebook/facebook-python-business-sdk/tarball/27.0.2
 Author: Facebook
 Author-email: shuotian@meta.com
 License: LICENSE.txt
@@ -494,6 +494,8 @@ event = Event(
 ```
 
 Auto-fill is **gated** by the optional `Preference` allowlist, **non-destructive** (a value you set yourself is never overwritten), and **order-independent**. Note that in Python, `client_ip_address` is not auto-derived yet — keep setting it (and `client_user_agent`) yourself.
+
+`fbp` comes only from the request's own `_fbp` cookie. A request without one (a first visit before the Pixel has run, a webhook, a cron job) gives no `fbp`, so set another match key on the event, such as email, phone, `external_id`, `fbc`, or the client IP address (with the user agent). The Conversions API rejects an event with no match key and returns an error for the whole request. In a batch, the other valid events are still processed only if they have an `event_id`.
 
 ## Tests
 

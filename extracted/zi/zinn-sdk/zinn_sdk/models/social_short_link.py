@@ -26,7 +26,7 @@ class SocialShortLink:
         created_at (datetime.datetime):
         post_id (None | UUID):
         post_text (str): The first 140 characters of the post.
-        remote_url (str): The post on the network
+        remote_url (str): The post on the network, when known.
     """
 
     id: UUID

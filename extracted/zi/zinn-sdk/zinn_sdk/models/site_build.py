@@ -63,8 +63,8 @@ class SiteBuild:
                 never blocks one.
             live_url (str | Unset): Where the published site is serving. Empty until it is published.
             error (str | Unset): Why a `failed` build failed, in the customer's terms. Never an exception or a stack trace.
-            failure (None | Unset | VendorFailure): The classified §2.57 failure behind `error` — whose key was refused,
-                which vendor, and the one door to fix it. Null when the failure was not classified.
+            failure (None | Unset | VendorFailure): The classified failure behind `error` — whose key was refused, which
+                vendor, and the one door to fix it. Null when the failure was not classified.
             hold_reason (str | Unset): Why a `held` publish stopped and what the customer can do about it. Blank in every
                 other state.
 

@@ -86,13 +86,7 @@ impl TouchSink for PersistentTouchWriter {
             }
         };
         registry.upsert_many(entries)?;
-        // soldr#4704: when leased from `DaemonExclusiveGuard`, release the
-        // lease immediately so sibling daemon tasks (`gc list`, `cook`,
-        // `event_batcher`) can share the single exclusive connection without
-        // timing out on the condvar.
-        if !registry.is_daemon_exclusive() {
-            self.registry = Some(registry);
-        }
+        self.registry = Some(registry);
         Ok(())
     }
 
@@ -438,6 +432,12 @@ mod tests {
     async fn concurrent_target_touches_coalesce_and_succeed_without_sqlite_busy() {
         let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
         let db_path = dir.path().join("state.sqlite3");
+        // The daemon opens state.sqlite3 at startup, long before the first
+        // touch, so start from an initialized WAL database. Without this the
+        // reader's and writer's first opens race the cold schema/WAL setup,
+        // which is not what this test measures and was its only failure mode
+        // under a loaded full host run (soldr#4918).
+        drop(TargetRegistry::open(&db_path).expect("initialize state db"));
         let batcher = TargetTouchBatcher::start(db_path.clone());
 
         // Simulate 16 concurrent sessions each issuing 40 overlapping touches

@@ -96,7 +96,7 @@ def sync_detailed(
      Opens a PayPal vault setup token and returns the `approval_url` the buyer must visit to consent.
     **No payment method is created by this call** — a mandate is consent, and the row is written only
     once PayPal confirms it, either through `POST /v1/payment-methods/paypal/confirm` when the buyer
-    returns or through PayPal's own `VAULT.PAYMENT-TOKEN.CREATED` webhook (ADR 0011 §3). Requires
+    returns or through PayPal's own `VAULT.PAYMENT-TOKEN.CREATED` webhook (ADR 0011). Requires
     `billing.payment.manage` in the target organization.
 
     A saved PayPal mandate is chargeable off-session, so it may be nominated as the account's `primary`
@@ -109,10 +109,10 @@ def sync_detailed(
     mandates already saved keep working: `POST /v1/payment-methods/paypal/confirm`, the vault webhook
     and off-session charges are unchanged.
 
-    **Withheld by the account's market (DAY-0039).** Where the account's market row sets
-    `paypal_auto_renew_offer` to `not_offered`, this call answers `422` with detail code
-    `PAYPAL_NOT_OFFERED` (refusal `refusal.billing.paypalNotOffered`), checked before the closure above
-    and before PayPal is contacted: no new PayPal start of any kind is offered there.
+    **Withheld by the account's market.** Where the account's market row sets `paypal_auto_renew_offer`
+    to `not_offered`, this call answers `422` with detail code `PAYPAL_NOT_OFFERED` (refusal
+    `refusal.billing.paypalNotOffered`), checked before the closure above and before PayPal is
+    contacted: no new PayPal start of any kind is offered there.
 
     Args:
         body (PaymentMethodSetupRequest | Unset): Optional target organization; defaults to the
@@ -147,7 +147,7 @@ def sync(
      Opens a PayPal vault setup token and returns the `approval_url` the buyer must visit to consent.
     **No payment method is created by this call** — a mandate is consent, and the row is written only
     once PayPal confirms it, either through `POST /v1/payment-methods/paypal/confirm` when the buyer
-    returns or through PayPal's own `VAULT.PAYMENT-TOKEN.CREATED` webhook (ADR 0011 §3). Requires
+    returns or through PayPal's own `VAULT.PAYMENT-TOKEN.CREATED` webhook (ADR 0011). Requires
     `billing.payment.manage` in the target organization.
 
     A saved PayPal mandate is chargeable off-session, so it may be nominated as the account's `primary`
@@ -160,10 +160,10 @@ def sync(
     mandates already saved keep working: `POST /v1/payment-methods/paypal/confirm`, the vault webhook
     and off-session charges are unchanged.
 
-    **Withheld by the account's market (DAY-0039).** Where the account's market row sets
-    `paypal_auto_renew_offer` to `not_offered`, this call answers `422` with detail code
-    `PAYPAL_NOT_OFFERED` (refusal `refusal.billing.paypalNotOffered`), checked before the closure above
-    and before PayPal is contacted: no new PayPal start of any kind is offered there.
+    **Withheld by the account's market.** Where the account's market row sets `paypal_auto_renew_offer`
+    to `not_offered`, this call answers `422` with detail code `PAYPAL_NOT_OFFERED` (refusal
+    `refusal.billing.paypalNotOffered`), checked before the closure above and before PayPal is
+    contacted: no new PayPal start of any kind is offered there.
 
     Args:
         body (PaymentMethodSetupRequest | Unset): Optional target organization; defaults to the
@@ -193,7 +193,7 @@ async def asyncio_detailed(
      Opens a PayPal vault setup token and returns the `approval_url` the buyer must visit to consent.
     **No payment method is created by this call** — a mandate is consent, and the row is written only
     once PayPal confirms it, either through `POST /v1/payment-methods/paypal/confirm` when the buyer
-    returns or through PayPal's own `VAULT.PAYMENT-TOKEN.CREATED` webhook (ADR 0011 §3). Requires
+    returns or through PayPal's own `VAULT.PAYMENT-TOKEN.CREATED` webhook (ADR 0011). Requires
     `billing.payment.manage` in the target organization.
 
     A saved PayPal mandate is chargeable off-session, so it may be nominated as the account's `primary`
@@ -206,10 +206,10 @@ async def asyncio_detailed(
     mandates already saved keep working: `POST /v1/payment-methods/paypal/confirm`, the vault webhook
     and off-session charges are unchanged.
 
-    **Withheld by the account's market (DAY-0039).** Where the account's market row sets
-    `paypal_auto_renew_offer` to `not_offered`, this call answers `422` with detail code
-    `PAYPAL_NOT_OFFERED` (refusal `refusal.billing.paypalNotOffered`), checked before the closure above
-    and before PayPal is contacted: no new PayPal start of any kind is offered there.
+    **Withheld by the account's market.** Where the account's market row sets `paypal_auto_renew_offer`
+    to `not_offered`, this call answers `422` with detail code `PAYPAL_NOT_OFFERED` (refusal
+    `refusal.billing.paypalNotOffered`), checked before the closure above and before PayPal is
+    contacted: no new PayPal start of any kind is offered there.
 
     Args:
         body (PaymentMethodSetupRequest | Unset): Optional target organization; defaults to the
@@ -242,7 +242,7 @@ async def asyncio(
      Opens a PayPal vault setup token and returns the `approval_url` the buyer must visit to consent.
     **No payment method is created by this call** — a mandate is consent, and the row is written only
     once PayPal confirms it, either through `POST /v1/payment-methods/paypal/confirm` when the buyer
-    returns or through PayPal's own `VAULT.PAYMENT-TOKEN.CREATED` webhook (ADR 0011 §3). Requires
+    returns or through PayPal's own `VAULT.PAYMENT-TOKEN.CREATED` webhook (ADR 0011). Requires
     `billing.payment.manage` in the target organization.
 
     A saved PayPal mandate is chargeable off-session, so it may be nominated as the account's `primary`
@@ -255,10 +255,10 @@ async def asyncio(
     mandates already saved keep working: `POST /v1/payment-methods/paypal/confirm`, the vault webhook
     and off-session charges are unchanged.
 
-    **Withheld by the account's market (DAY-0039).** Where the account's market row sets
-    `paypal_auto_renew_offer` to `not_offered`, this call answers `422` with detail code
-    `PAYPAL_NOT_OFFERED` (refusal `refusal.billing.paypalNotOffered`), checked before the closure above
-    and before PayPal is contacted: no new PayPal start of any kind is offered there.
+    **Withheld by the account's market.** Where the account's market row sets `paypal_auto_renew_offer`
+    to `not_offered`, this call answers `422` with detail code `PAYPAL_NOT_OFFERED` (refusal
+    `refusal.billing.paypalNotOffered`), checked before the closure above and before PayPal is
+    contacted: no new PayPal start of any kind is offered there.
 
     Args:
         body (PaymentMethodSetupRequest | Unset): Optional target organization; defaults to the

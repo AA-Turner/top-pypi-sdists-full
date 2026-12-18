@@ -19,8 +19,8 @@ T = TypeVar("T", bound="AdsCallNumberList")
 class AdsCallNumberList:
     """
     Attributes:
-        margin_bps (int): The platform margin over the measured vendor price, basis points (owner 2026-10-31: 2000, that
-            is 20 %). Already inside every price shown.
+        margin_bps (int): The platform margin over the measured vendor price, basis points (2000, that is 20 %). Already
+            inside every price shown.
         credit (AdsCallNumberListCredit): The org's prepaid credit against the next month of the account's numbers plus
             the warning's minutes of calls. `low` is the dashboard warning and the same line the low-credit e-mail
             (`ads.call_credit.low_balance`) is sent on, before calls stop. `exhausted` is the credit no longer paying a

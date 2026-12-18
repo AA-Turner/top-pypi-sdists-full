@@ -95,8 +95,8 @@ def sync_detailed(
      Books a boost starting at `starts_at` (omitted or past = now; at most 180 days ahead). When the
     site's free boost of the year is available it is used and nothing is charged; otherwise the boost is
     bought as the `moodle_exam_boost` extra (wallet credit first, then the saved method on `gateway`). A
-    site that already holds a live boost, an account not in good standing (§2.46), a bad start or a
-    declined charge is `422` with a `refusal.examBoost.*` key; a missing payment method is `422
+    site that already holds a live boost, an account not in good standing, a bad start or a declined
+    charge is `422` with a `refusal.examBoost.*` key; a missing payment method is `422
     PAYMENT_METHOD_REQUIRED` with the payment step. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
@@ -135,8 +135,8 @@ def sync(
      Books a boost starting at `starts_at` (omitted or past = now; at most 180 days ahead). When the
     site's free boost of the year is available it is used and nothing is charged; otherwise the boost is
     bought as the `moodle_exam_boost` extra (wallet credit first, then the saved method on `gateway`). A
-    site that already holds a live boost, an account not in good standing (§2.46), a bad start or a
-    declined charge is `422` with a `refusal.examBoost.*` key; a missing payment method is `422
+    site that already holds a live boost, an account not in good standing, a bad start or a declined
+    charge is `422` with a `refusal.examBoost.*` key; a missing payment method is `422
     PAYMENT_METHOD_REQUIRED` with the payment step. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
@@ -170,8 +170,8 @@ async def asyncio_detailed(
      Books a boost starting at `starts_at` (omitted or past = now; at most 180 days ahead). When the
     site's free boost of the year is available it is used and nothing is charged; otherwise the boost is
     bought as the `moodle_exam_boost` extra (wallet credit first, then the saved method on `gateway`). A
-    site that already holds a live boost, an account not in good standing (§2.46), a bad start or a
-    declined charge is `422` with a `refusal.examBoost.*` key; a missing payment method is `422
+    site that already holds a live boost, an account not in good standing, a bad start or a declined
+    charge is `422` with a `refusal.examBoost.*` key; a missing payment method is `422
     PAYMENT_METHOD_REQUIRED` with the payment step. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
@@ -208,8 +208,8 @@ async def asyncio(
      Books a boost starting at `starts_at` (omitted or past = now; at most 180 days ahead). When the
     site's free boost of the year is available it is used and nothing is charged; otherwise the boost is
     bought as the `moodle_exam_boost` extra (wallet credit first, then the saved method on `gateway`). A
-    site that already holds a live boost, an account not in good standing (§2.46), a bad start or a
-    declined charge is `422` with a `refusal.examBoost.*` key; a missing payment method is `422
+    site that already holds a live boost, an account not in good standing, a bad start or a declined
+    charge is `422` with a `refusal.examBoost.*` key; a missing payment method is `422
     PAYMENT_METHOD_REQUIRED` with the payment step. Requires `sites.view` and `billing.payment.manage`.
 
     Args:

@@ -33,6 +33,23 @@ from ...foundation.tls.tls import ssl_context
 _START_PATH = "/auth/device/code"
 _TOKEN_PATH = "/auth/device/token"
 _SLOW_DOWN_BACKOFF = 5
+#: The machine's one key (one-machine-key D1) and the grants a sign-in asked before it: the main key, and the
+#: read-only key that Claude Code's MCP headers send when the config holds no machine key.
+_MACHINE_GRANT = "machine"
+_LEGACY_MAIN_GRANTS = ("api", "mcp")
+
+
+def _get_legacy_grants(grants: list[str] | None) -> list[str] | None:
+    """`grants` as a server from before the machine key takes them (`machine` -> `api` + `mcp`), or None when they
+    ask nothing it lacks."""
+    if not grants or _MACHINE_GRANT not in grants:
+        return None
+    legacy: list[str] = []
+    for grant in grants:
+        legacy.extend(_LEGACY_MAIN_GRANTS if grant == _MACHINE_GRANT else (grant,))
+    return list(dict.fromkeys(legacy))
+
+
 #: Set (by the Probe service, for a fenced caller's command, D25): the sign-in link is printed and
 #: no browser opened, as on a machine without one.
 NO_BROWSER_ENV = "PROBE_NO_BROWSER"
@@ -281,10 +298,22 @@ def device_authorize(
             body["expected_email"] = expected_email
         if expected_team:
             body["expected_team"] = expected_team
-        if bearer:
-            start = http.post(_START_PATH, json=body, headers={"Authorization": f"Bearer {bearer}"})
-        else:
-            start = http.post(_START_PATH, json=body)
+        from .machine_key import LimitedKey
+
+        def post_start():
+            if bearer:
+                # With this computer's id: a machine key is taken only from its own computer (F1 D18), and a key
+                # the server refuses binds nothing, so a copy's sign-in still starts.
+                return http.post(_START_PATH, json=body, headers=LimitedKey(bearer, None).get_auth_headers())
+            return http.post(_START_PATH, json=body)
+
+        start = post_start()
+        legacy = _get_legacy_grants(grants)
+        if start.status_code == 422 and legacy is not None:
+            # A server from before the machine key refuses the grant it does not know (its `Grant` enum): the sign-in
+            # asks what it asked before, and the machine-key upgrade promotes that key once the server has the door.
+            body["grants"] = legacy
+            start = post_start()
         if start.status_code != 201:
             raise _login_error(start, f"could not start device login ({start.status_code})")
         data = start.json()

@@ -27,7 +27,7 @@ class SeoLinkPlan:
         bookmark_channel_ready (bool): True when this brand has a ready Pinterest or Bluesky channel in Zinn® Social,
             which posts its social bookmarks. False means the dashboard asks the customer to connect one; its bookmarks wait
             until then.
-        months (list[str]): Built months
+        months (list[str]): Built months, newest first.
         month (None | SeoLinkPlanMonth):
         links (list[SeoPlannedLink]):
     """

@@ -19,7 +19,7 @@ T = TypeVar("T", bound="AccountBoostState")
 class AccountBoostState:
     """
     Attributes:
-        on_sale (bool): False until the owner approves the prices; nothing can be bought while false.
+        on_sale (bool): False until the prices are approved; nothing can be bought while false.
         level (int):
         held_level (int):
         suspended (bool):

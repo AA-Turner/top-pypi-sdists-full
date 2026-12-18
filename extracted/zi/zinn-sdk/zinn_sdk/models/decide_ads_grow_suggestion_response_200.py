@@ -17,8 +17,8 @@ T = TypeVar("T", bound="DecideAdsGrowSuggestionResponse200")
 class DecideAdsGrowSuggestionResponse200:
     """
     Attributes:
-        data (AdsGrowSuggestion): One weekly "Suggestion to grow" (za-85). `detail` depends on `kind`; money in integer
-            micros with `currency`.
+        data (AdsGrowSuggestion): One weekly "Suggestion to grow". `detail` depends on `kind`; money in integer micros
+            with `currency`.
     """
 
     data: AdsGrowSuggestion

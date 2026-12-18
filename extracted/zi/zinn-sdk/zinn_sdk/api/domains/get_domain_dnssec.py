@@ -76,12 +76,12 @@ def sync_detailed(
 ) -> Response[DomainDnssec | Error]:
     """Read DNSSEC for a domain's zone at its DNS network.
 
-     P6e-017. Whether the zone is signed where its DNS is served, the DS record the parent must publish,
-    and whether we publish it for you (domain registered with us on a registrar that takes the key) or
-    you copy it to your registrar. `status` is `on` only after a DNS read of the parent returned a DS
-    equal to the network's key. `available` is false with `unavailable_reason` (a refusal key) when the
-    DNS is not hosted with us, the serving network cannot sign through us, or the product line is never
-    signed. Requires `sites.view`, RLS-scoped.
+     Whether the zone is signed where its DNS is served, the DS record the parent must publish, and
+    whether we publish it for you (domain registered with us on a registrar that takes the key) or you
+    copy it to your registrar. `status` is `on` only after a DNS read of the parent returned a DS equal
+    to the network's key. `available` is false with `unavailable_reason` (a refusal key) when the DNS is
+    not hosted with us, the serving network cannot sign through us, or the product line is never signed.
+    Requires `sites.view`, RLS-scoped.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -113,12 +113,12 @@ def sync(
 ) -> DomainDnssec | Error | None:
     """Read DNSSEC for a domain's zone at its DNS network.
 
-     P6e-017. Whether the zone is signed where its DNS is served, the DS record the parent must publish,
-    and whether we publish it for you (domain registered with us on a registrar that takes the key) or
-    you copy it to your registrar. `status` is `on` only after a DNS read of the parent returned a DS
-    equal to the network's key. `available` is false with `unavailable_reason` (a refusal key) when the
-    DNS is not hosted with us, the serving network cannot sign through us, or the product line is never
-    signed. Requires `sites.view`, RLS-scoped.
+     Whether the zone is signed where its DNS is served, the DS record the parent must publish, and
+    whether we publish it for you (domain registered with us on a registrar that takes the key) or you
+    copy it to your registrar. `status` is `on` only after a DNS read of the parent returned a DS equal
+    to the network's key. `available` is false with `unavailable_reason` (a refusal key) when the DNS is
+    not hosted with us, the serving network cannot sign through us, or the product line is never signed.
+    Requires `sites.view`, RLS-scoped.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -145,12 +145,12 @@ async def asyncio_detailed(
 ) -> Response[DomainDnssec | Error]:
     """Read DNSSEC for a domain's zone at its DNS network.
 
-     P6e-017. Whether the zone is signed where its DNS is served, the DS record the parent must publish,
-    and whether we publish it for you (domain registered with us on a registrar that takes the key) or
-    you copy it to your registrar. `status` is `on` only after a DNS read of the parent returned a DS
-    equal to the network's key. `available` is false with `unavailable_reason` (a refusal key) when the
-    DNS is not hosted with us, the serving network cannot sign through us, or the product line is never
-    signed. Requires `sites.view`, RLS-scoped.
+     Whether the zone is signed where its DNS is served, the DS record the parent must publish, and
+    whether we publish it for you (domain registered with us on a registrar that takes the key) or you
+    copy it to your registrar. `status` is `on` only after a DNS read of the parent returned a DS equal
+    to the network's key. `available` is false with `unavailable_reason` (a refusal key) when the DNS is
+    not hosted with us, the serving network cannot sign through us, or the product line is never signed.
+    Requires `sites.view`, RLS-scoped.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -180,12 +180,12 @@ async def asyncio(
 ) -> DomainDnssec | Error | None:
     """Read DNSSEC for a domain's zone at its DNS network.
 
-     P6e-017. Whether the zone is signed where its DNS is served, the DS record the parent must publish,
-    and whether we publish it for you (domain registered with us on a registrar that takes the key) or
-    you copy it to your registrar. `status` is `on` only after a DNS read of the parent returned a DS
-    equal to the network's key. `available` is false with `unavailable_reason` (a refusal key) when the
-    DNS is not hosted with us, the serving network cannot sign through us, or the product line is never
-    signed. Requires `sites.view`, RLS-scoped.
+     Whether the zone is signed where its DNS is served, the DS record the parent must publish, and
+    whether we publish it for you (domain registered with us on a registrar that takes the key) or you
+    copy it to your registrar. `status` is `on` only after a DNS read of the parent returned a DS equal
+    to the network's key. `available` is false with `unavailable_reason` (a refusal key) when the DNS is
+    not hosted with us, the serving network cannot sign through us, or the product line is never signed.
+    Requires `sites.view`, RLS-scoped.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

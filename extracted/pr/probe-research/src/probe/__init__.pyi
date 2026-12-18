@@ -3,6 +3,7 @@ The flat public API, typed: every name re-exported from the module that defines 
 
 from . import errors as errors
 from . import expr as expr
+from . import ray as ray
 from .sdk import events as events
 from .sdk.run import commands as commands
 from .sdk.capture.capture import CaptureLedger as CaptureLedger
@@ -20,6 +21,7 @@ from .sdk.client.client import Authorship as Authorship
 from .sdk.client.client import Client as Client
 from .sdk.client.resources.artifact_reads.artifact_reads import Reference as Reference
 from .sdk.client.resources.projects.pins import ChartView as ChartView
+from .sdk.client.resources.projects.pins import ExperimentPinView as ExperimentPinView
 from .sdk.client.resources.projects.pins import KeyMetricsView as KeyMetricsView
 from .sdk.client.resources.projects.pins import PaneView as PaneView
 from .sdk.client.resources.projects.pins import ParallelView as ParallelView
@@ -67,6 +69,7 @@ __all__ = [
     "PaneView",
     "ParallelView",
     "RunPinView",
+    "ExperimentPinView",
     "Pin",
     "Reader",
     "Reference",
@@ -96,5 +99,6 @@ __all__ = [
     "errors",
     "events",
     "commands",
+    "ray",
     "__version__",
 ]

@@ -21,4 +21,5 @@ CustomerExpand = Literal[
     "billing_controls.auto_topups.purchase_limit",
     "pooled_contributions",
     "account",
+    "processor.store",
 ]

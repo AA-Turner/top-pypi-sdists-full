@@ -84,7 +84,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | RejectAdsCampaignObjectiveResponse200]:
-    """Drop a proposed objective; nothing changes (za-184).
+    """Drop a proposed objective; nothing changes.
 
      Gated on `ads.manage`; audit action `ads.objective_reject`. `422 badState` when nothing is proposed.
 
@@ -118,7 +118,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | RejectAdsCampaignObjectiveResponse200 | None:
-    """Drop a proposed objective; nothing changes (za-184).
+    """Drop a proposed objective; nothing changes.
 
      Gated on `ads.manage`; audit action `ads.objective_reject`. `422 badState` when nothing is proposed.
 
@@ -147,7 +147,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | RejectAdsCampaignObjectiveResponse200]:
-    """Drop a proposed objective; nothing changes (za-184).
+    """Drop a proposed objective; nothing changes.
 
      Gated on `ads.manage`; audit action `ads.objective_reject`. `422 badState` when nothing is proposed.
 
@@ -179,7 +179,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | RejectAdsCampaignObjectiveResponse200 | None:
-    """Drop a proposed objective; nothing changes (za-184).
+    """Drop a proposed objective; nothing changes.
 
      Gated on `ads.manage`; audit action `ads.objective_reject`. `422 badState` when nothing is proposed.
 

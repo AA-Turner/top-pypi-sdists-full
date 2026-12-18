@@ -2,6 +2,8 @@ from enum import Enum, auto
 import warnings
 from typing import Optional
 
+from mdutils._shared.anchors import slugify
+
 
 class AtxHeaderLevel(Enum):
     TITLE = auto()          # H1 - Main title (largest and most important)
@@ -30,7 +32,9 @@ class Header:
     - Create Header Anchors.
 
     :Example:
+
     >>> str(Header(level=1, title='New Header', style=HeaderStyle.ATX))
+    '\\n# New Header\\n'
     """
 
     def __init__(self, level: int, title: str, style: HeaderStyle, header_id: Optional[str] = None) -> None:
@@ -106,11 +110,11 @@ class Header:
         [Section 1](#existing-link)
         """
         if not link:
-            link = "#" + text.lower().replace(" ", "-")
+            link = "#" + slugify(text)
         elif link[0] != "#":
-            link = link.lower().replace(" ", "-")
+            link = "#" + link.lower().replace(" ", "-")
         else:
-            link = "#" + link
+            link = link.lower().replace(" ", "-")
 
         return "[" + text + "](" + link + ")"
 
@@ -122,6 +126,7 @@ class Header:
         """This method choose the style and the header level.
 
             :Examples:
+
             >>> from mdutils.tools.Header import Header
             >>> Header.choose_header(level=1, title='New Header', style='atx')
             '\\n# New Header\\n'

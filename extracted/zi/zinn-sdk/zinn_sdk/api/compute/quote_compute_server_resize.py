@@ -101,7 +101,7 @@ def sync_detailed(
      The provider's own figure for moving this machine to another size. A `POST` that changes nothing,
     deliberately: the size being quoted is a body field, and a quote is not a cacheable representation
     of a resource. ⛔ Showing it is not optional — an upgrade charged at an unstated amount is a refund
-    request (§2.8).
+    request.
 
     ⛔ `amount` is the provider's own **string**, unparsed, and it carries **no currency field**.
     Inventing one to fit a money type would put a number in front of a customer in the wrong currency,
@@ -149,7 +149,7 @@ def sync(
      The provider's own figure for moving this machine to another size. A `POST` that changes nothing,
     deliberately: the size being quoted is a body field, and a quote is not a cacheable representation
     of a resource. ⛔ Showing it is not optional — an upgrade charged at an unstated amount is a refund
-    request (§2.8).
+    request.
 
     ⛔ `amount` is the provider's own **string**, unparsed, and it carries **no currency field**.
     Inventing one to fit a money type would put a number in front of a customer in the wrong currency,
@@ -192,7 +192,7 @@ async def asyncio_detailed(
      The provider's own figure for moving this machine to another size. A `POST` that changes nothing,
     deliberately: the size being quoted is a body field, and a quote is not a cacheable representation
     of a resource. ⛔ Showing it is not optional — an upgrade charged at an unstated amount is a refund
-    request (§2.8).
+    request.
 
     ⛔ `amount` is the provider's own **string**, unparsed, and it carries **no currency field**.
     Inventing one to fit a money type would put a number in front of a customer in the wrong currency,
@@ -238,7 +238,7 @@ async def asyncio(
      The provider's own figure for moving this machine to another size. A `POST` that changes nothing,
     deliberately: the size being quoted is a body field, and a quote is not a cacheable representation
     of a resource. ⛔ Showing it is not optional — an upgrade charged at an unstated amount is a refund
-    request (§2.8).
+    request.
 
     ⛔ `amount` is the provider's own **string**, unparsed, and it carries **no currency field**.
     Inventing one to fit a money type would put a number in front of a customer in the wrong currency,

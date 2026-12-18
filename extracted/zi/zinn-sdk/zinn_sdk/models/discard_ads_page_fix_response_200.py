@@ -17,7 +17,7 @@ T = TypeVar("T", bound="DiscardAdsPageFixResponse200")
 class DiscardAdsPageFixResponse200:
     """
     Attributes:
-        data (AdsPageFix): a landing-page fix applied on a page hosted with us — the text edits, the page file, its
+        data (AdsPageFix): A landing-page fix applied on a page hosted with us — the text edits, the page file, its
             state, and the before/after measurement (landing-page Quality Score part and first-party outcomes, 14 days each
             side).
     """

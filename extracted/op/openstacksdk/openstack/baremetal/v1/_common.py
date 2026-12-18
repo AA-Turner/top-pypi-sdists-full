@@ -72,6 +72,9 @@ STATE_VERSIONS = {
 }
 """API versions when certain states were introduced."""
 
+RAID_VERSION = '1.12'
+"""API version in which RAID configuration was introduced."""
+
 VIF_VERSION = '1.28'
 """API version in which the VIF operations were introduced."""
 
@@ -84,6 +87,9 @@ INJECT_NMI_VERSION = '1.29'
 CONFIG_DRIVE_REBUILD_VERSION = '1.35'
 """API version in which rebuild accepts a configdrive."""
 
+BIOS_VERSION = '1.40'
+"""API version in which BIOS settings were introduced."""
+
 RESET_INTERFACES_VERSION = '1.45'
 """API version in which the reset_interfaces parameter was introduced."""
 
@@ -93,11 +99,21 @@ CONFIG_DRIVE_DICT_VERSION = '1.56'
 DEPLOY_STEPS_VERSION = '1.69'
 """API version in which deploy_steps was added to node provisioning."""
 
+BIOS_REGISTRY_VERSION = '1.74'
+"""API version in which BIOS registry fields and the detail and fields
+query parameters were added."""
+
 CHANGE_BOOT_MODE_VERSION = '1.76'
 """API version in which boot_mode and secure_boot states can be changed"""
 
 HISTORY_VERSION = '1.78'
 """API version in which history operations were introduced"""
+
+SHARDS_VERSION = '1.82'
+"""API version in which shards were introduced."""
+
+PARENT_CHILD_VERSION = '1.83'
+"""API version in which parent and child nodes were introduced"""
 
 FIRMWARE_VERSION = '1.86'
 """API version in which firmware components of a node can be accessed"""

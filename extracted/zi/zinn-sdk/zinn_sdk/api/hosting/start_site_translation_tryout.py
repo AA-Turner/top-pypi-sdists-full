@@ -90,10 +90,9 @@ def sync_detailed(
 ) -> Response[Error | SiteTranslation]:
     """Start the account's free 2,000-word Site Translation try-out on this site.
 
-     Owner answer A229: one free try-out per account, 2,000 words translated into every language. It
-    switches translation on exactly as a purchase does, at the `site_translation_tryout` tier, and the
-    next read translates the pages that fit in 2,000 words, in the site's own order. A paid tier bought
-    later replaces it.
+     One free try-out per account, 2,000 words translated into every language. It switches translation on
+    exactly as a purchase does, at the `site_translation_tryout` tier, and the next read translates the
+    pages that fit in 2,000 words, in the site's own order. A paid tier bought later replaces it.
 
     One per account AND one per person (A236): the multi-account guard is asked on its own line, so a
     second account of the same person is refused. Also refused for a site already on a plan and for an
@@ -132,10 +131,9 @@ def sync(
 ) -> Error | SiteTranslation | None:
     """Start the account's free 2,000-word Site Translation try-out on this site.
 
-     Owner answer A229: one free try-out per account, 2,000 words translated into every language. It
-    switches translation on exactly as a purchase does, at the `site_translation_tryout` tier, and the
-    next read translates the pages that fit in 2,000 words, in the site's own order. A paid tier bought
-    later replaces it.
+     One free try-out per account, 2,000 words translated into every language. It switches translation on
+    exactly as a purchase does, at the `site_translation_tryout` tier, and the next read translates the
+    pages that fit in 2,000 words, in the site's own order. A paid tier bought later replaces it.
 
     One per account AND one per person (A236): the multi-account guard is asked on its own line, so a
     second account of the same person is refused. Also refused for a site already on a plan and for an
@@ -169,10 +167,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteTranslation]:
     """Start the account's free 2,000-word Site Translation try-out on this site.
 
-     Owner answer A229: one free try-out per account, 2,000 words translated into every language. It
-    switches translation on exactly as a purchase does, at the `site_translation_tryout` tier, and the
-    next read translates the pages that fit in 2,000 words, in the site's own order. A paid tier bought
-    later replaces it.
+     One free try-out per account, 2,000 words translated into every language. It switches translation on
+    exactly as a purchase does, at the `site_translation_tryout` tier, and the next read translates the
+    pages that fit in 2,000 words, in the site's own order. A paid tier bought later replaces it.
 
     One per account AND one per person (A236): the multi-account guard is asked on its own line, so a
     second account of the same person is refused. Also refused for a site already on a plan and for an
@@ -209,10 +206,9 @@ async def asyncio(
 ) -> Error | SiteTranslation | None:
     """Start the account's free 2,000-word Site Translation try-out on this site.
 
-     Owner answer A229: one free try-out per account, 2,000 words translated into every language. It
-    switches translation on exactly as a purchase does, at the `site_translation_tryout` tier, and the
-    next read translates the pages that fit in 2,000 words, in the site's own order. A paid tier bought
-    later replaces it.
+     One free try-out per account, 2,000 words translated into every language. It switches translation on
+    exactly as a purchase does, at the `site_translation_tryout` tier, and the next read translates the
+    pages that fit in 2,000 words, in the site's own order. A paid tier bought later replaces it.
 
     One per account AND one per person (A236): the multi-account guard is asked on its own line, so a
     second account of the same person is refused. Also refused for a site already on a plan and for an

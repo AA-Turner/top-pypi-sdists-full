@@ -1,5 +1,5 @@
 """A plan's keyspace, with every rowset it reads as a witness
-(`keyspace.RowsetWitness`).
+(`keyspace_witness.RowsetWitness`).
 
 A rowset's rows are its body's regions. The body's keyspace is computed here
 the way the body's own plan will compute it (built in its own scope, healed,
@@ -8,21 +8,21 @@ outer plan reads. It is a fact of the rowset, cached on the history.
 """
 
 from trilogy.core.graph_models import ScopeDatasources
-from trilogy.core.models.author import SelectLineage
-from trilogy.core.models.build import (
-    BuildConcept,
+from trilogy.core.models.author.lineage import SelectLineage
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.lineage import (
     BuildRowsetItem,
     BuildRowsetLineage,
     BuildSelectLineage,
-    BuildWhereClause,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.v4_helper.constants import NO_WITNESS_FLOOR
 from trilogy.core.processing.v4_helper.history import V4History
-from trilogy.core.processing.v4_helper.keyspace import (
+from trilogy.core.processing.v4_helper.keyspace import build_keyspace
+from trilogy.core.processing.v4_helper.keyspace_witness import (
     RowsetWitness,
-    build_keyspace,
     rowset_witness,
 )
 from trilogy.core.processing.v4_helper.models import (

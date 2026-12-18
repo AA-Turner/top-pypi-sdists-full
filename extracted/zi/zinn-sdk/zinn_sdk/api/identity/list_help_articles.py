@@ -88,11 +88,10 @@ def sync_detailed(
 
      The panel's own help reader. The same published articles, search and page shape as `GET
     /v1/public/kb`, for the caller's organisation (`X-Zinn-Org` or `org_id`). A direct customer gets
-    exactly the public answer. A reseller's client (ANS-146, owner Q135: "Help limited to what the
-    reseller sells, under its brand") gets only the articles about product lines its reseller sells to
-    it (the same predicate as the in-app catalogue and the cart), never our plugin, developer or
-    reseller-programme guides, with every mark of ours voiced as the reseller's brand and every link to
-    our sites made local (`/help?article=…`, a panel path) or reduced to its text.
+    exactly the public answer. A reseller's client gets only the articles about product lines its
+    reseller sells to it (the same predicate as the in-app catalogue and the cart), never our plugin,
+    developer or reseller-programme guides, with every mark of ours voiced as the reseller's brand and
+    every link to our sites made local (`/help?article=…`, a panel path) or reduced to its text.
 
     Args:
         cursor (str | Unset):
@@ -137,11 +136,10 @@ def sync(
 
      The panel's own help reader. The same published articles, search and page shape as `GET
     /v1/public/kb`, for the caller's organisation (`X-Zinn-Org` or `org_id`). A direct customer gets
-    exactly the public answer. A reseller's client (ANS-146, owner Q135: "Help limited to what the
-    reseller sells, under its brand") gets only the articles about product lines its reseller sells to
-    it (the same predicate as the in-app catalogue and the cart), never our plugin, developer or
-    reseller-programme guides, with every mark of ours voiced as the reseller's brand and every link to
-    our sites made local (`/help?article=…`, a panel path) or reduced to its text.
+    exactly the public answer. A reseller's client gets only the articles about product lines its
+    reseller sells to it (the same predicate as the in-app catalogue and the cart), never our plugin,
+    developer or reseller-programme guides, with every mark of ours voiced as the reseller's brand and
+    every link to our sites made local (`/help?article=…`, a panel path) or reduced to its text.
 
     Args:
         cursor (str | Unset):
@@ -181,11 +179,10 @@ async def asyncio_detailed(
 
      The panel's own help reader. The same published articles, search and page shape as `GET
     /v1/public/kb`, for the caller's organisation (`X-Zinn-Org` or `org_id`). A direct customer gets
-    exactly the public answer. A reseller's client (ANS-146, owner Q135: "Help limited to what the
-    reseller sells, under its brand") gets only the articles about product lines its reseller sells to
-    it (the same predicate as the in-app catalogue and the cart), never our plugin, developer or
-    reseller-programme guides, with every mark of ours voiced as the reseller's brand and every link to
-    our sites made local (`/help?article=…`, a panel path) or reduced to its text.
+    exactly the public answer. A reseller's client gets only the articles about product lines its
+    reseller sells to it (the same predicate as the in-app catalogue and the cart), never our plugin,
+    developer or reseller-programme guides, with every mark of ours voiced as the reseller's brand and
+    every link to our sites made local (`/help?article=…`, a panel path) or reduced to its text.
 
     Args:
         cursor (str | Unset):
@@ -228,11 +225,10 @@ async def asyncio(
 
      The panel's own help reader. The same published articles, search and page shape as `GET
     /v1/public/kb`, for the caller's organisation (`X-Zinn-Org` or `org_id`). A direct customer gets
-    exactly the public answer. A reseller's client (ANS-146, owner Q135: "Help limited to what the
-    reseller sells, under its brand") gets only the articles about product lines its reseller sells to
-    it (the same predicate as the in-app catalogue and the cart), never our plugin, developer or
-    reseller-programme guides, with every mark of ours voiced as the reseller's brand and every link to
-    our sites made local (`/help?article=…`, a panel path) or reduced to its text.
+    exactly the public answer. A reseller's client gets only the articles about product lines its
+    reseller sells to it (the same predicate as the in-app catalogue and the cart), never our plugin,
+    developer or reseller-programme guides, with every mark of ours voiced as the reseller's brand and
+    every link to our sites made local (`/help?article=…`, a panel path) or reduced to its text.
 
     Args:
         cursor (str | Unset):

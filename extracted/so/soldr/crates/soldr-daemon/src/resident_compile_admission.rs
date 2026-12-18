@@ -33,7 +33,7 @@ pub(crate) struct ResidentCompileAdmission {
 /// Combined daemon-local + host-wide compiler permit; both release on drop.
 #[derive(Debug)]
 pub(crate) struct CompileAdmissionGuard {
-    permit: Permit,
+    pub(crate) permit: Permit,
     _host_slot: Option<HostSlotPermit>,
 }
 
@@ -133,7 +133,7 @@ impl ResidentCompileAdmission {
     pub(crate) async fn acquire_compiler(
         &self,
     ) -> Result<CompileAdmissionGuard, HostAdmissionError> {
-        self.acquire_weighted(1, false, 2, AdmissionPriority::Normal)
+        self.acquire_weighted(1, false, 2, AdmissionPriority::Normal, None)
             .await
     }
 
@@ -142,7 +142,7 @@ impl ResidentCompileAdmission {
         &self,
         permits: u32,
     ) -> Result<ResidentPermit, ResidentCapacityError> {
-        let max = self.capacity.target.startup_floor();
+        let max = self.capacity.target.floor;
         if permits == 0 {
             return Err(ResidentCapacityError::Zero);
         }
@@ -203,17 +203,27 @@ impl ResidentCompileAdmission {
         metadata: bool,
         codegen: usize,
         priority: AdmissionPriority,
+        session: Option<&str>,
     ) -> Result<CompileAdmissionGuard, HostAdmissionError> {
+        let codegen = crate::adaptive_admission::cap_codegen_at_low_limit(
+            codegen,
+            self.capacity.current_limit(),
+            self.capacity.units_per_slot(),
+        );
         let units = compile_cost(weight, metadata, self.capacity.target.adaptive(), codegen);
         crate::admission_progress::queued(units.div_ceil(self.capacity.units_per_slot()) as u32);
-        let mut permit = self.capacity.acquire(units, false).await;
-        let host_slot = match &self.host_pool {
-            Some(pool) => Some(
-                pool.acquire(|| self.capacity.current_limit(), priority)
-                    .await,
-            ),
-            None => None,
-        };
+        let (mut permit, host_slot) = acquire_budget_then_host(
+            &self.capacity,
+            units,
+            session,
+            |limit| {
+                self.host_pool
+                    .as_ref()
+                    .map_or(Some(None), |pool| pool.poll_slot(limit, priority).map(Some))
+            },
+            HostSlotPool::poll_interval(priority),
+        )
+        .await;
         permit.request = crate::admission_progress::acquired(
             permit.units,
             self.capacity.units_per_slot(),
@@ -309,10 +319,26 @@ impl HostAdmissionClassifier for ResidentCompileAdmission {
         let priority = AdmissionPriority::resolve(
             request.env_value(crate::host_slot_pool::ADMISSION_PRIORITY_ENV_VAR),
         );
+        let session = request
+            .env_value(crate::core::EnvKey::SoldrBuildSessionId.name())
+            .map(str::to_owned);
         Box::pin(async move {
-            self.acquire_weighted(weight, metadata, codegen, priority)
-                .await
-                .map(HostAdmissionPermit::new)
+            let mut guard = self
+                .acquire_weighted(weight, metadata, codegen, priority, session.as_deref())
+                .await?;
+            if rust
+                && request.env_value(crate::core::EnvKey::ZccacheFrontendJobs.name())
+                    == Some("adaptive")
+            {
+                let key = crate::memory_estimate::unit_key(args);
+                let history = key
+                    .as_deref()
+                    .and_then(|key| self.unit_history.as_ref()?.lookup(key));
+                return Ok(HostAdmissionPermit::with_frontend_budget(move || {
+                    crate::frontend_budget::select(&mut guard, key.as_deref(), history)
+                }));
+            }
+            Ok(HostAdmissionPermit::new(guard))
         })
     }
 }
@@ -333,9 +359,154 @@ pub(crate) enum ResidentCapacityError {
     ExhaustsCompilerCapacity { requested: u32, max: usize },
 }
 
+/// Take the daemon-local budget, then a host slot, without ever parking
+/// budget behind the host pool (soldr#4858).
+///
+/// The budget permit is an RAII guard, so it is returned on every exit path:
+/// completion, error, panic, and the future being dropped by cancellation or
+/// a timeout. While the host pool is saturated the permit is dropped before
+/// sleeping and re-queued afterwards, so "compile budget in use" only counts
+/// requests that can actually start, and a request waiting on other daemons
+/// cannot pin the whole (possibly 1-slot) local budget.
+async fn acquire_budget_then_host<H>(
+    capacity: &Arc<Capacity>,
+    units: usize,
+    session: Option<&str>,
+    mut poll_host: impl FnMut(usize) -> Option<H>,
+    (min_poll, max_poll): (std::time::Duration, std::time::Duration),
+) -> (Permit, H) {
+    let mut backoff = min_poll;
+    loop {
+        let permit = capacity.acquire_for_session(units, false, session).await;
+        if let Some(host) = poll_host(capacity.current_limit()) {
+            return (permit, host);
+        }
+        drop(permit);
+        kernal_api::rt::tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(max_poll);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // soldr#4858: budget release on every exit path of the host-wait step,
+    // driven by a paused (fake) clock.
+    mod budget_release {
+        use super::*;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        fn capacity() -> Arc<Capacity> {
+            Arc::new(Capacity::new(Target {
+                floor: 1,
+                ceiling: 2,
+                memory: Default::default(),
+                logical_cpus: 4,
+            }))
+        }
+
+        const POLL: (Duration, Duration) = (Duration::from_millis(10), Duration::from_millis(80));
+
+        fn held(capacity: &Capacity) -> u32 {
+            capacity.status().map_or(0, |s| s.held_units)
+        }
+
+        #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio", start_paused = true)]
+        async fn host_busy_does_not_pin_budget_and_success_releases_it() {
+            let capacity = capacity();
+            let free = Arc::new(AtomicBool::new(false));
+            let probe = free.clone();
+            let task = kernal_api::rt::tokio::spawn({
+                let capacity = capacity.clone();
+                async move {
+                    let (permit, ()) = acquire_budget_then_host(
+                        &capacity,
+                        2,
+                        None,
+                        |_| probe.load(Ordering::SeqCst).then_some(()),
+                        POLL,
+                    )
+                    .await;
+                    drop(permit);
+                }
+            });
+            // Host pool saturated: the request waits on the clock while the
+            // local budget stays at zero.
+            for _ in 0..5 {
+                kernal_api::rt::tokio::time::sleep(Duration::from_millis(500)).await;
+                assert_eq!(held(&capacity), 0, "budget pinned behind host pool");
+            }
+            assert!(!task.is_finished());
+            free.store(true, Ordering::SeqCst);
+            kernal_api::rt::tokio::time::sleep(Duration::from_secs(1)).await;
+            task.await.unwrap();
+            assert_eq!(held(&capacity), 0);
+        }
+
+        #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio", start_paused = true)]
+        async fn cancel_and_timeout_release_budget_at_every_await_point() {
+            let capacity = capacity();
+            // Timeout while the host pool never frees up.
+            let timed_out = kernal_api::rt::tokio::time::timeout(
+                Duration::from_secs(30),
+                acquire_budget_then_host(&capacity, 2, None, |_| None::<()>, POLL),
+            )
+            .await;
+            assert!(timed_out.is_err());
+            assert_eq!(held(&capacity), 0);
+
+            // Cancel (abort) while queued behind a running holder.
+            let holder = capacity.acquire(2, false).await;
+            assert_eq!(held(&capacity), 2);
+            let queued = kernal_api::rt::tokio::spawn({
+                let capacity = capacity.clone();
+                async move {
+                    acquire_budget_then_host(&capacity, 2, None, |_| Some(()), POLL)
+                        .await
+                        .0
+                }
+            });
+            kernal_api::rt::tokio::time::sleep(Duration::from_secs(5)).await;
+            assert_eq!(held(&capacity), 2);
+            queued.abort();
+            assert!(queued.await.unwrap_err().is_cancelled());
+            assert_eq!(held(&capacity), 2);
+            drop(holder);
+            assert_eq!(held(&capacity), 0);
+
+            // Panic after the permit is taken (guard unwinds).
+            let panicked = kernal_api::rt::tokio::spawn({
+                let capacity = capacity.clone();
+                async move {
+                    let _guard =
+                        acquire_budget_then_host(&capacity, 2, None, |_| Some(()), POLL).await;
+                    panic!("compile failed");
+                }
+            })
+            .await;
+            assert!(panicked.is_err());
+            assert_eq!(held(&capacity), 0);
+
+            // Normal completion and a held-then-errored request both end at 0,
+            // and a queued request is admitted as soon as the holder drops.
+            let first = acquire_budget_then_host(&capacity, 2, None, |_| Some(()), POLL).await;
+            let next = kernal_api::rt::tokio::spawn({
+                let capacity = capacity.clone();
+                async move {
+                    acquire_budget_then_host(&capacity, 2, None, |_| Some(()), POLL)
+                        .await
+                        .0
+                }
+            });
+            kernal_api::rt::tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(!next.is_finished());
+            drop(first);
+            drop(next.await.unwrap());
+            assert_eq!(held(&capacity), 0);
+        }
+    }
 
     #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
     async fn no_reservation_allows_full_compiler_concurrency() {
@@ -392,7 +563,7 @@ mod tests {
         // soldr#4331: a heavy unit takes 3 of 10 slots, not the whole daemon.
         let admission = ResidentCompileAdmission::new(10);
         let heavy = admission
-            .acquire_weighted(3, false, 2, AdmissionPriority::Normal)
+            .acquire_weighted(3, false, 2, AdmissionPriority::Normal, None)
             .await
             .expect("weighted permit");
         assert_eq!(admission.available_permits(), 7);
@@ -429,7 +600,7 @@ mod tests {
         let _lease = admission.acquire_resident(8).await.expect("lease");
         assert!(
             admission
-                .acquire_weighted(weight, false, 2, AdmissionPriority::Normal)
+                .acquire_weighted(weight, false, 2, AdmissionPriority::Normal, None)
                 .await
                 .unwrap()
                 .units()

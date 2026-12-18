@@ -1,3 +1,4 @@
+use crate::core::CommandEnvExt as _;
 use crate::core::{suppress_windows_console_window, SoldrError, SoldrPaths};
 use kernal_api::hash::Sha256Hasher;
 use std::{
@@ -86,9 +87,9 @@ pub fn maybe_reexec_from_runtime(raw_args: &[String]) -> Result<Option<i32>, Sol
     let mut command = Command::new(&relocated_exe);
     command
         .args(raw_args.iter().skip(1))
-        .env(RELOCATED_EXE_ENV_VAR, "1")
-        .env(SELF_SPAWN_EDGE_ENV_VAR, "1")
-        .env(ORIGINAL_EXE_ENV_VAR, &current_exe);
+        .env_key(crate::core::EnvKey::SoldrRelocatedExe, "1")
+        .env_key(crate::core::EnvKey::SoldrInternalSelfSpawnEdge, "1")
+        .env_key(crate::core::EnvKey::SoldrOriginalExe, &current_exe);
     suppress_windows_console_window(&mut command);
     let status =
         crate::platform::wait::status_for(&mut command, crate::platform::wait::WHOLE_COMMAND)?;
@@ -121,7 +122,13 @@ pub fn ensure_daemon_relocated_with_progress(
     daemon_src: &Path,
     mut progress: impl FnMut(&'static str, u64, u64),
 ) -> Result<PathBuf, SoldrError> {
-    relocate_daemon(paths, daemon_src, &mut progress, hash_file_with_progress)
+    relocate_daemon(
+        paths,
+        daemon_src,
+        Some(env!("CARGO_PKG_VERSION")),
+        &mut progress,
+        hash_file_with_progress,
+    )
 }
 
 /// Digest an executable for placement identity, reporting byte progress
@@ -135,18 +142,10 @@ pub type ImageDigest =
 fn relocate_daemon(
     paths: &SoldrPaths,
     daemon_src: &Path,
+    service_version: Option<&str>,
     progress: &mut dyn FnMut(&'static str, u64, u64),
     digest: ImageDigest,
 ) -> Result<PathBuf, SoldrError> {
-    // soldr#1300: a maturin-repaired wheel binary loads bundled shared
-    // libraries through a path RELATIVE TO THE BINARY'S OWN LOCATION
-    // (`@loader_path/../<pkg>.dylibs/...` on macOS). Copying just the
-    // executable into the runtime dir strands that reference and dyld
-    // kills the daemon at exec — before main(), before any logging —
-    // so the wrapper saw NotRunning for the full retry budget on every
-    // compile. Run the daemon in place instead; on Unix an upgrade /
-    // uninstall can unlink the running binary without waiting for the
-    // daemon to exit, so the relocation's motivation doesn't apply.
     if exe_depends_on_bundled_wheel_libs(daemon_src) {
         return Ok(daemon_src.to_path_buf());
     }
@@ -155,7 +154,13 @@ fn relocate_daemon(
     if path_is_under(daemon_src, &runtime_root) {
         return Ok(daemon_src.to_path_buf());
     }
-    ensure_relocated_exe_in_with_progress(&runtime_root, daemon_src, progress, digest)
+    ensure_relocated_exe_in_with_version_and_progress(
+        &runtime_root,
+        daemon_src,
+        service_version,
+        progress,
+        digest,
+    )
 }
 
 /// Place a daemon at a route-specific executable path, retaining the repaired
@@ -171,9 +176,10 @@ pub fn ensure_daemon_relocated_for_route_with_progress(
     daemon_src: &Path,
     progress: impl FnMut(&'static str, u64, u64),
 ) -> Result<PathBuf, SoldrError> {
-    ensure_daemon_relocated_for_route_with_digest(
+    ensure_daemon_relocated_for_route_with_version_and_digest(
         paths,
         daemon_src,
+        None,
         hash_file_with_progress,
         progress,
     )
@@ -185,10 +191,26 @@ pub fn ensure_daemon_relocated_for_route_with_digest(
     paths: &SoldrPaths,
     daemon_src: &Path,
     digest: ImageDigest,
+    progress: impl FnMut(&'static str, u64, u64),
+) -> Result<PathBuf, SoldrError> {
+    ensure_daemon_relocated_for_route_with_version_and_digest(
+        paths, daemon_src, None, digest, progress,
+    )
+}
+
+/// [`ensure_daemon_relocated_for_route_with_digest`] that labels the staged
+/// runtime directory with the staged image's own `service_version` rather than
+/// stamping the broker process's `CARGO_PKG_VERSION` onto a different-version
+/// daemon binary (soldr#4757).
+pub fn ensure_daemon_relocated_for_route_with_version_and_digest(
+    paths: &SoldrPaths,
+    daemon_src: &Path,
+    service_version: Option<&str>,
+    digest: ImageDigest,
     mut progress: impl FnMut(&'static str, u64, u64),
 ) -> Result<PathBuf, SoldrError> {
     if !exe_depends_on_bundled_wheel_libs(daemon_src) {
-        return relocate_daemon(paths, daemon_src, &mut progress, digest);
+        return relocate_daemon(paths, daemon_src, service_version, &mut progress, digest);
     }
 
     let source_scripts = daemon_src.parent().ok_or_else(|| {
@@ -222,7 +244,8 @@ pub fn ensure_daemon_relocated_for_route_with_digest(
     let runtime_root = daemon_runtime_root(paths);
     fs::create_dir_all(&runtime_root)?;
     let _lock = lock_runtime_root(&runtime_root)?;
-    let identity = exe_identity_with_progress(daemon_src, &mut progress, digest)?;
+    let identity =
+        exe_identity_with_version_and_progress(daemon_src, service_version, &mut progress, digest)?;
     let dest_root = runtime_root.join(&identity.dir_name);
     let dest_scripts = dest_root.join(scripts_name);
     let file_name = daemon_src.file_name().ok_or_else(|| {
@@ -456,7 +479,7 @@ fn relocation_requested() -> bool {
 }
 
 fn relocation_guard_active() -> bool {
-    std::env::var_os(RELOCATED_EXE_ENV_VAR).is_some()
+    crate::core::EnvKey::SoldrRelocatedExe.get_os().is_some()
 }
 
 fn ensure_relocated_exe_in(runtime_root: &Path, current_exe: &Path) -> Result<PathBuf, SoldrError> {
@@ -474,10 +497,27 @@ fn ensure_relocated_exe_in_with_progress(
     progress: &mut dyn FnMut(&'static str, u64, u64),
     digest: ImageDigest,
 ) -> Result<PathBuf, SoldrError> {
+    ensure_relocated_exe_in_with_version_and_progress(
+        runtime_root,
+        current_exe,
+        Some(env!("CARGO_PKG_VERSION")),
+        progress,
+        digest,
+    )
+}
+
+fn ensure_relocated_exe_in_with_version_and_progress(
+    runtime_root: &Path,
+    current_exe: &Path,
+    service_version: Option<&str>,
+    progress: &mut dyn FnMut(&'static str, u64, u64),
+    digest: ImageDigest,
+) -> Result<PathBuf, SoldrError> {
     fs::create_dir_all(runtime_root)?;
     let _lock = lock_runtime_root(runtime_root)?;
 
-    let identity = exe_identity_with_progress(current_exe, progress, digest)?;
+    let identity =
+        exe_identity_with_version_and_progress(current_exe, service_version, progress, digest)?;
     let dest_dir = runtime_root.join(&identity.dir_name);
     fs::create_dir_all(&dest_dir)?;
 
@@ -561,7 +601,10 @@ pub const DAEMON_REEXEC_MARKER_ENV_VAR: &str = "SOLDR_INTERNAL_DAEMON_REEXECED";
 /// * relocation failed -- a daemon pinning the wrong directory still beats no
 ///   daemon, which is the same trade the spawner makes.
 pub fn daemon_should_reexec(paths: &SoldrPaths, current_exe: &Path) -> Option<PathBuf> {
-    if std::env::var_os(DAEMON_REEXEC_MARKER_ENV_VAR).is_some() {
+    if crate::core::EnvKey::SoldrInternalDaemonReexeced
+        .get_os()
+        .is_some()
+    {
         return None;
     }
     if exe_depends_on_bundled_wheel_libs(current_exe) {
@@ -626,11 +669,21 @@ fn exe_identity_with_progress(
     progress: &mut dyn FnMut(&'static str, u64, u64),
     digest: ImageDigest,
 ) -> Result<ExeIdentity, SoldrError> {
+    exe_identity_with_version_and_progress(path, Some(env!("CARGO_PKG_VERSION")), progress, digest)
+}
+
+fn exe_identity_with_version_and_progress(
+    path: &Path,
+    service_version: Option<&str>,
+    progress: &mut dyn FnMut(&'static str, u64, u64),
+    digest: ImageDigest,
+) -> Result<ExeIdentity, SoldrError> {
     let hash_hex = digest(path, "source-hash", progress)?;
-    Ok(ExeIdentity {
-        dir_name: relocation_dir_name(env!("CARGO_PKG_VERSION"), &hash_hex),
-        hash_hex,
-    })
+    let dir_name = match service_version.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(version) => relocation_dir_name(version, &hash_hex),
+        None => format!("img-{hash_hex}"),
+    };
+    Ok(ExeIdentity { dir_name, hash_hex })
 }
 
 /// soldr#1597 Phase 3: official (`auto-release.yml`-published) builds

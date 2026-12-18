@@ -64,9 +64,9 @@ def sync_detailed(
      ⛔ The destination is **masked** — enough for the seller to recognise which of their accounts it is,
     never enough to reproduce it. A wallet address on a screen is a wallet address in a screenshot.
 
-    The `rails` block carries each rail's **minimum and fee note**, because requires the seller to see
-    them *where they choose the rail*: "the rail they pick changes what they actually receive", and a
-    fee discovered on the statement is a support ticket.
+    The `rails` block carries each rail's **minimum and fee note**, because our policy requires the
+    seller to see them *where they choose the rail*: "the rail they pick changes what they actually
+    receive", and a fee discovered on the statement is a support ticket.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -94,9 +94,9 @@ def sync(
      ⛔ The destination is **masked** — enough for the seller to recognise which of their accounts it is,
     never enough to reproduce it. A wallet address on a screen is a wallet address in a screenshot.
 
-    The `rails` block carries each rail's **minimum and fee note**, because requires the seller to see
-    them *where they choose the rail*: "the rail they pick changes what they actually receive", and a
-    fee discovered on the statement is a support ticket.
+    The `rails` block carries each rail's **minimum and fee note**, because our policy requires the
+    seller to see them *where they choose the rail*: "the rail they pick changes what they actually
+    receive", and a fee discovered on the statement is a support ticket.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -120,9 +120,9 @@ async def asyncio_detailed(
      ⛔ The destination is **masked** — enough for the seller to recognise which of their accounts it is,
     never enough to reproduce it. A wallet address on a screen is a wallet address in a screenshot.
 
-    The `rails` block carries each rail's **minimum and fee note**, because requires the seller to see
-    them *where they choose the rail*: "the rail they pick changes what they actually receive", and a
-    fee discovered on the statement is a support ticket.
+    The `rails` block carries each rail's **minimum and fee note**, because our policy requires the
+    seller to see them *where they choose the rail*: "the rail they pick changes what they actually
+    receive", and a fee discovered on the statement is a support ticket.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -148,9 +148,9 @@ async def asyncio(
      ⛔ The destination is **masked** — enough for the seller to recognise which of their accounts it is,
     never enough to reproduce it. A wallet address on a screen is a wallet address in a screenshot.
 
-    The `rails` block carries each rail's **minimum and fee note**, because requires the seller to see
-    them *where they choose the rail*: "the rail they pick changes what they actually receive", and a
-    fee discovered on the statement is a support ticket.
+    The `rails` block carries each rail's **minimum and fee note**, because our policy requires the
+    seller to see them *where they choose the rail*: "the rail they pick changes what they actually
+    receive", and a fee discovered on the statement is a support ticket.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

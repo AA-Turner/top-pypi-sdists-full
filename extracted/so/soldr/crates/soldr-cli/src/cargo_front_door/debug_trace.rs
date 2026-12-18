@@ -25,7 +25,7 @@ use std::time::Instant;
 pub(crate) const DEBUG_TRACE_ENV_VAR: &str = "SOLDR_DEBUG_TRACE";
 
 pub(crate) fn enabled() -> bool {
-    match std::env::var(DEBUG_TRACE_ENV_VAR) {
+    match crate::core::EnvKey::SoldrDebugTrace.var() {
         Ok(value) => crate::core::flag_value(&value),
         Err(_) => false,
     }
@@ -231,7 +231,9 @@ pub(crate) fn run_observed_inheriting_stdio(
     let argv = render_argv(command);
     // `with_observer_and_command` consumes the Command; the config's own
     // command field is ignored in favor of the override.
-    let grouped = std::env::var_os(super::INHERIT_PARENT_PROCESS_GROUP_ENV).is_none();
+    let grouped = crate::core::EnvKey::SoldrInternalInheritProcessGroup
+        .get_os()
+        .is_none();
     let _signals = super::prepare_cargo_child(command)?;
     let owned = std::mem::replace(command, Command::new("soldr-debug-trace-consumed"));
     let config = ProcessConfig {
@@ -569,7 +571,11 @@ impl DescendantObservation {
         }
         std::thread::sleep(std::time::Duration::from_millis(150));
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let _ = crate::platform::wait::join_for(self.pump, crate::platform::wait::HELPER_JOIN);
+        if let Err((_, err)) =
+            crate::platform::wait::join_for(self.pump, crate::platform::wait::HELPER_JOIN)
+        {
+            eprintln!("soldr: debug trace pump join failed: {err}");
+        }
         emit_descendant_summary(&self.context, &self.started, &self.exited);
     }
 }

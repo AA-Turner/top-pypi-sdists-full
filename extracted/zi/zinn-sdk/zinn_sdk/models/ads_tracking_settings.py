@@ -28,8 +28,8 @@ class AdsTrackingSettings:
         recovery_mode (AdsTrackingSettingsRecoveryMode | Unset):
         site_url (str | Unset):
         kinds (list[AdsTrackingSettingsKindsItem] | Unset): Outcome kinds the tracking-truth check compares (empty =
-            every kind but activation, which is uploaded and never tagged — za-154 — and free_listing, which goes to a
-            secondary action outside the Conversions column).
+            every kind but activation, which is uploaded and never tagged — — and free_listing, which goes to a secondary
+            action outside the Conversions column).
     """
 
     compare_actions: list[str] | Unset = UNSET

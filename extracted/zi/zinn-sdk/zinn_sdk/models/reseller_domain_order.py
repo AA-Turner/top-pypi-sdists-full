@@ -19,7 +19,7 @@ class ResellerDomainOrder:
         status (str):
         kind (ResellerDomainOrderKind):
         fqdn (str):
-        amount_minor (int): Wholesale amount taken from credit
+        amount_minor (int): Wholesale amount taken from credit, integer minor units.
         currency (str):
         replayed (bool):
     """

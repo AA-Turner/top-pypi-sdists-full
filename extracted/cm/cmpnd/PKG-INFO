@@ -1,8 +1,8 @@
 Metadata-Version: 2.5
 Name: cmpnd
-Version: 0.180.0
+Version: 0.184.1
 Summary: DSPy observability and deployment SDK for cmpnd
-Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/0e54b88c1fb7199ba16dbae43c19a7e1487cc127
+Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/1d4830d55f15b21e519a10435e8c39818f3799b6
 Project-URL: Homepage, https://cmpnd.ai
 Author-email: cmpnd <hello@cmpnd.ai>
 License: MIT
@@ -308,12 +308,14 @@ cmpnd providers add luna-exec --type lunaroute < key.txt
 cmpnd providers add my-gateway --type openai-compatible --base-url https://gateway.example.com/v1 < key.txt
 ```
 
-Spell the gateway's models `openai/<model>`, such as
-`openai/deepseek-4.1-flash`, and deploy with
-`provider=sdk.get_provider("luna-exec")`. The `openai/` prefix selects
-the Chat Completions wire protocol, and the gateway receives the model after
-the first `/`. The provider decides the address and the key, so one gateway
-serves every model it routes.
+For hosted reflection on LunaRoute, use
+`cmpnd.HostedLM("lunaroute/deepseek-4.1-flash", provider=sdk.get_provider("luna-exec"))`.
+The provider supplies the address and key. LunaRoute receives `deepseek-4.1-flash`
+over Chat Completions.
+
+In a program that uses `openai/<model>` with a Chat Completions gateway,
+pass `model_type="chat"` to `dspy.LM`. DSPy 3.5 defaults to the Responses
+API for `openai/` models. LunaRoute does not serve that API.
 
 ### The same source on your laptop and hosted
 

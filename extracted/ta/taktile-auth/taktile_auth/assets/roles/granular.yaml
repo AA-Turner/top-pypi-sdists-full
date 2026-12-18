@@ -167,6 +167,7 @@ chart_editor_live/org_id,ws_id:
     - chart_editor_sandbox/org_id,ws_id
     - chart_viewer_live/org_id,ws_id
     - dh_viewer_live/org_id,ws_id
+    - redacted_keys_editor/org_id,ws_id
     - w:workspace_analytics_dashboard/org_id,ws_id
 
 # P141c case-management roles, carved verbatim from the ws_* roles (capability-neutral)

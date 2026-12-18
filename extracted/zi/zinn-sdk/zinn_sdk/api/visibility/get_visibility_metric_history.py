@@ -98,10 +98,10 @@ def sync_detailed(
 ) -> Response[Error | VisibilityMetricHistory]:
     """Every domain-score, backlink or brand-mention run over a period, as chart points.
 
-     Every finished run of one tool for a watched domain, newest first, over any period (P5-053), reduced
-    to what a chart or a CSV row needs: the run's counters in `values` and, for brand mentions, the
-    counts per tracked phrase in `series`. A failed, still running or unmeasured run is not a point. A
-    `null` value is a gap, never zero.
+     Every finished run of one tool for a watched domain, newest first, over any period, reduced to what
+    a chart or a CSV row needs: the run's counters in `values` and, for brand mentions, the counts per
+    tracked phrase in `series`. A failed, still running or unmeasured run is not a point. A `null` value
+    is a gap, never zero.
 
     Paged: when `next_before` is not null, pass it as `before` (with the same `kind` and `since`) for
     the next page; a page is never a cap on the answer. This never calls a provider, so it is free to
@@ -146,10 +146,10 @@ def sync(
 ) -> Error | VisibilityMetricHistory | None:
     """Every domain-score, backlink or brand-mention run over a period, as chart points.
 
-     Every finished run of one tool for a watched domain, newest first, over any period (P5-053), reduced
-    to what a chart or a CSV row needs: the run's counters in `values` and, for brand mentions, the
-    counts per tracked phrase in `series`. A failed, still running or unmeasured run is not a point. A
-    `null` value is a gap, never zero.
+     Every finished run of one tool for a watched domain, newest first, over any period, reduced to what
+    a chart or a CSV row needs: the run's counters in `values` and, for brand mentions, the counts per
+    tracked phrase in `series`. A failed, still running or unmeasured run is not a point. A `null` value
+    is a gap, never zero.
 
     Paged: when `next_before` is not null, pass it as `before` (with the same `kind` and `since`) for
     the next page; a page is never a cap on the answer. This never calls a provider, so it is free to
@@ -189,10 +189,10 @@ async def asyncio_detailed(
 ) -> Response[Error | VisibilityMetricHistory]:
     """Every domain-score, backlink or brand-mention run over a period, as chart points.
 
-     Every finished run of one tool for a watched domain, newest first, over any period (P5-053), reduced
-    to what a chart or a CSV row needs: the run's counters in `values` and, for brand mentions, the
-    counts per tracked phrase in `series`. A failed, still running or unmeasured run is not a point. A
-    `null` value is a gap, never zero.
+     Every finished run of one tool for a watched domain, newest first, over any period, reduced to what
+    a chart or a CSV row needs: the run's counters in `values` and, for brand mentions, the counts per
+    tracked phrase in `series`. A failed, still running or unmeasured run is not a point. A `null` value
+    is a gap, never zero.
 
     Paged: when `next_before` is not null, pass it as `before` (with the same `kind` and `since`) for
     the next page; a page is never a cap on the answer. This never calls a provider, so it is free to
@@ -235,10 +235,10 @@ async def asyncio(
 ) -> Error | VisibilityMetricHistory | None:
     """Every domain-score, backlink or brand-mention run over a period, as chart points.
 
-     Every finished run of one tool for a watched domain, newest first, over any period (P5-053), reduced
-    to what a chart or a CSV row needs: the run's counters in `values` and, for brand mentions, the
-    counts per tracked phrase in `series`. A failed, still running or unmeasured run is not a point. A
-    `null` value is a gap, never zero.
+     Every finished run of one tool for a watched domain, newest first, over any period, reduced to what
+    a chart or a CSV row needs: the run's counters in `values` and, for brand mentions, the counts per
+    tracked phrase in `series`. A failed, still running or unmeasured run is not a point. A `null` value
+    is a gap, never zero.
 
     Paged: when `next_before` is not null, pass it as `before` (with the same `kind` and `since`) for
     the next page; a page is never a cap on the answer. This never calls a provider, so it is free to

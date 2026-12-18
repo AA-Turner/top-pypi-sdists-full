@@ -12,8 +12,8 @@ T = TypeVar("T", bound="ConnectedServerUsage")
 
 @_attrs_define
 class ConnectedServerUsage:
-    """The newest usage reading a connected server's reporter sent (DAY-0780). Only the keys it sent, each a non-negative
-    number; empty for a reporter installed before usage existed.
+    """The newest usage reading a connected server's reporter sent. Only the keys it sent, each a non-negative number;
+    empty for a reporter installed before usage existed.
 
         Attributes:
             load1 (float | Unset): One-minute load average.

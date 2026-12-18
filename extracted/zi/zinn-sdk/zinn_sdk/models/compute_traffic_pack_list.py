@@ -20,9 +20,9 @@ class ComputeTrafficPackList:
     Attributes:
         data (list[ComputeTrafficPack]):
         status (ComputeTrafficStatus):
-        auto_top_up (ComputeTrafficAutoTopUp): section 4 (owner Q6). Opt-in auto top-up from Zinn® credit ONLY, never a
-            card: `tb` TB are bought when the server is forecast to run out within 24 hours, at most `max_packs_per_period`
-            times a month. Off by default.
+        auto_top_up (ComputeTrafficAutoTopUp): section 4. Opt-in auto top-up from Zinn® credit ONLY, never a card: `tb`
+            TB are bought when the server is forecast to run out within 24 hours, at most `max_packs_per_period` times a
+            month. Off by default.
         expiry_note (str):
     """
 

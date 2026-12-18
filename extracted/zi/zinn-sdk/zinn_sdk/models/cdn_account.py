@@ -28,9 +28,9 @@ class CdnAccount:
                 account, where a customer's own account login is *more* identifying than a vendor name, not less.
             vendor (str): Driver registry name (`cloudflare`, `bunnycdn`, `cdn77`). Empty on a managed line, for the reason
                 `label` gives.
-            credential_ok (bool | None): **Tri-state, and the null is the point (§2.44).** `true` = exercised and works.
-                `false` = exercised and broken; the customer must act. `null` = **not checked, or no verdict could be obtained**
-                — an unreachable vendor is not evidence about a token.
+            credential_ok (bool | None): **Tri-state, and the null is the point.** `true` = exercised and works. `false` =
+                exercised and broken; the customer must act. `null` = **not checked, or no verdict could be obtained** — an
+                unreachable vendor is not evidence about a token.
 
                 ⛔ A client that renders two states is wrong in one direction or the other: folding `null` into `true` shows an
                 unchecked credential as healthy, and folding it into `false` shows a red banner to a customer whose credential

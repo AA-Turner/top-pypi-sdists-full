@@ -82,6 +82,10 @@ from bitfab.sandbox_modes import (
     sandboxes_named_by_replay,
 )
 from bitfab.sandbox_stores import read_sandbox_store_state, write_sandbox_stores
+from bitfab.scenario_input_types import (
+    convert_to_annotated_types,
+    input_meta_has_recorded_types,
+)
 from bitfab.selective_replay import (
     SelectiveReplayOptions,
     SelectiveReplayRuntime,
@@ -94,6 +98,7 @@ from bitfab.service_hooks import (
 from bitfab.simulation_plan import plan_wait_slice
 from bitfab.slack_sandbox import SLACK_SANDBOX_NAME
 from bitfab.span_meta import restore_inputs, restore_output
+from bitfab.subtree import unrecorded
 from bitfab.warn_once import warn_once
 
 if TYPE_CHECKING:
@@ -454,6 +459,9 @@ def _replay_result(
     )
 
 
+SKIPPED_SCENARIO_WARNING = "Bitfab: replay left out a scenario: "
+
+
 def _skipped_scenarios(replay_data: dict[str, Any]) -> list[SkippedScenario]:
     return [
         SkippedScenario(
@@ -468,7 +476,7 @@ def _skipped_scenarios(replay_data: dict[str, Any]) -> list[SkippedScenario]:
 
 def _warn_skipped_scenarios(skipped: list[SkippedScenario]) -> None:
     for entry in skipped:
-        logger.warning("Bitfab: replay left out a scenario: %s", entry["message"])
+        logger.warning(SKIPPED_SCENARIO_WARNING + "%s", entry["message"])
 
 
 def _original_trace_id(server_item: Mapping[str, Any]) -> str | None:
@@ -1286,9 +1294,12 @@ def replay(
             replay creates the group or the group has no name yet. A group that
             already has a name keeps it. Requires ``experiment_group_id``.
         baseline_experiment_id: Optional UUID of an earlier experiment to
-            compare this run against. When set, the run's summary measures
-            against that experiment instead of the original traces. The
-            server refuses an experiment outside your organization.
+            compare this run against. The server refuses an experiment
+            outside your organization. When omitted, the run is compared
+            against the last matching experiment on the trace function's
+            baseline branch, or against the original traces when there is
+            none. Pass ``"original-traces"`` to always compare against the
+            original traces.
         skip_experiment_group: Runs without an experiment group, for scripts
             and schedules whose runs should not be grouped. Cannot be combined
             with ``experiment_group_id`` or ``experiment_group_name``.
@@ -1548,9 +1559,9 @@ def replay(
     if in_process_mode and process_launcher is None:
         raise ValueError(
             "concurrency primitive 'process' runs one interpreter per work "
-            "item, which only the bitfab-replay registry entrypoint can re-exec. "
+            "item, which only the bitfab-run-scenarios registry entrypoint can re-exec. "
             "replay() is handed a live function object and has no re-exec target, "
-            "so run this pipeline through bitfab-replay --registry instead."
+            "so run this pipeline through bitfab-run-scenarios --registry instead."
         )
     if limit is not None and trace_ids is not None:
         logger.warning(
@@ -1958,6 +1969,7 @@ def replay(
     # Persist the enriched result so the Bitfab plugin never has to parse the
     # replay's stdout, which a dependency's logging can corrupt.
     _write_replay_result_file(result)
+    _warn_failed_items(reported_items)
     # Preserve the legacy terminal event only for on_progress. on_item_finish is
     # strictly item-scoped, so every invocation always includes an item.
     if on_item_finish is None and on_progress is not None:
@@ -2589,7 +2601,7 @@ def _raise_if_interrupted(
     message = (
         f"Experiment {experiment_id} was interrupted, so it was not completed or "
         f'graded. Resume it by passing resume="{experiment_id}" to replay, or with '
-        f"bitfab-replay --resume {experiment_id}."
+        f"bitfab-run-scenarios --resume {experiment_id}."
     )
     cause = RuntimeError(message)
     raise ReplayError(
@@ -3196,16 +3208,22 @@ def _adapt_context(server_item: dict[str, Any]) -> AdaptContext:
     }
 
 
+_TYPED_FROM_ANNOTATIONS = "typedFromAnnotations"
+
+
 def _with_inline_input(
     item_data: dict[str, Any], server_item: dict[str, Any]
 ) -> dict[str, Any]:
     if "input" not in server_item:
         return item_data
+    input_meta = server_item.get("inputMeta")
     return {
         **item_data,
         "input": server_item["input"],
-        "inputMeta": server_item.get("inputMeta"),
+        "inputMeta": input_meta,
         "inputSerialized": None,
+        _TYPED_FROM_ANNOTATIONS: server_item.get("isSeeded") is True
+        and not input_meta_has_recorded_types(input_meta),
     }
 
 
@@ -3373,6 +3391,44 @@ def _make_span_output_fetcher(client: Bitfab) -> Callable[[str], Any]:
         return value
 
     return fetch_span_output
+
+
+FAILED_ITEMS_SHOWN = 5
+
+
+def _warn_failed_items(items: list[ReplayItem]) -> None:
+    finished = [item for item in items if not item.get("carried_over")]
+    failed = [item for item in finished if item["error"] is not None]
+    if not failed:
+        return
+    lines = [
+        f"  {_failed_item_label(item)}: {item['error']}"
+        for item in failed[:FAILED_ITEMS_SHOWN]
+    ]
+    if len(failed) > FAILED_ITEMS_SHOWN:
+        lines.append(
+            f"  and {len(failed) - FAILED_ITEMS_SHOWN} more, each with its error "
+            "in the result's items"
+        )
+    logger.warning(
+        "\n".join(
+            [
+                f"Bitfab: {len(failed)} of {len(finished)} replayed items failed:",
+                *lines,
+            ]
+        )
+    )
+
+
+def _failed_item_label(item: ReplayItem) -> str:
+    original_trace_id = item.get("original_trace_id")
+    source = (
+        f"trace {original_trace_id}"
+        if original_trace_id
+        else f"scenario {item.get('scenario_id')}"
+    )
+    attempt = item.get("attempt") or 0
+    return f"{source} (attempt {attempt + 1})" if attempt > 0 else source
 
 
 BUILT_IN_SANDBOX_NAMES = frozenset(
@@ -3699,7 +3755,9 @@ async def _execute_item_async(
                     "source_span_id": input_source_span_id or "",
                     "metadata": {},
                 }
-                args, kwargs = adapt_inputs(args, kwargs, ctx)
+                args, kwargs = unrecorded(adapt_inputs, args, kwargs, ctx)
+            if item.get(_TYPED_FROM_ANNOTATIONS):
+                args, kwargs = convert_to_annotated_types(fn, args, kwargs)
         except Exception as e:
             replay_error = e
         if replay_error is None and dry_run:
@@ -3735,7 +3793,8 @@ async def _execute_item_async(
                 session.save_to_store()
             except Exception as error:
                 session.fail(error)
-            _warn_custom_sandboxes_that_answered_nothing(session)
+            if fn_error is None and replay_error is None and session.failure() is None:
+                _warn_custom_sandboxes_that_answered_nothing(session)
         sandbox_failure = session.failure() if session is not None else None
         if sandbox_failure is not None and replay_error is None:
             replay_error = sandbox_failure

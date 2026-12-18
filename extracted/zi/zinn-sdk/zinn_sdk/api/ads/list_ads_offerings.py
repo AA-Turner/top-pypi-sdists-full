@@ -111,10 +111,10 @@ def sync_detailed(
     """Search the things the organisation advertises (sites, products, services, apps, locations, events,
     lead forms, offers).
 
-     Gated on `ads.view` (za-290). No cap on how many an organisation has: the list is keyset paginated
-    by name (`next_cursor`), filtered by `q` (name or host), `kind` and `tag`, and costs two queries per
-    page whatever its size. Archived offerings are listed only with `archived=true`. `campaigns` is how
-    many campaigns are assigned to each.
+     Gated on `ads.view`. No cap on how many an organisation has: the list is keyset paginated by name
+    (`next_cursor`), filtered by `q` (name or host), `kind` and `tag`, and costs two queries per page
+    whatever its size. Archived offerings are listed only with `archived=true`. `campaigns` is how many
+    campaigns are assigned to each.
 
     Args:
         org_id (UUID | Unset):
@@ -164,10 +164,10 @@ def sync(
     """Search the things the organisation advertises (sites, products, services, apps, locations, events,
     lead forms, offers).
 
-     Gated on `ads.view` (za-290). No cap on how many an organisation has: the list is keyset paginated
-    by name (`next_cursor`), filtered by `q` (name or host), `kind` and `tag`, and costs two queries per
-    page whatever its size. Archived offerings are listed only with `archived=true`. `campaigns` is how
-    many campaigns are assigned to each.
+     Gated on `ads.view`. No cap on how many an organisation has: the list is keyset paginated by name
+    (`next_cursor`), filtered by `q` (name or host), `kind` and `tag`, and costs two queries per page
+    whatever its size. Archived offerings are listed only with `archived=true`. `campaigns` is how many
+    campaigns are assigned to each.
 
     Args:
         org_id (UUID | Unset):
@@ -212,10 +212,10 @@ async def asyncio_detailed(
     """Search the things the organisation advertises (sites, products, services, apps, locations, events,
     lead forms, offers).
 
-     Gated on `ads.view` (za-290). No cap on how many an organisation has: the list is keyset paginated
-    by name (`next_cursor`), filtered by `q` (name or host), `kind` and `tag`, and costs two queries per
-    page whatever its size. Archived offerings are listed only with `archived=true`. `campaigns` is how
-    many campaigns are assigned to each.
+     Gated on `ads.view`. No cap on how many an organisation has: the list is keyset paginated by name
+    (`next_cursor`), filtered by `q` (name or host), `kind` and `tag`, and costs two queries per page
+    whatever its size. Archived offerings are listed only with `archived=true`. `campaigns` is how many
+    campaigns are assigned to each.
 
     Args:
         org_id (UUID | Unset):
@@ -263,10 +263,10 @@ async def asyncio(
     """Search the things the organisation advertises (sites, products, services, apps, locations, events,
     lead forms, offers).
 
-     Gated on `ads.view` (za-290). No cap on how many an organisation has: the list is keyset paginated
-    by name (`next_cursor`), filtered by `q` (name or host), `kind` and `tag`, and costs two queries per
-    page whatever its size. Archived offerings are listed only with `archived=true`. `campaigns` is how
-    many campaigns are assigned to each.
+     Gated on `ads.view`. No cap on how many an organisation has: the list is keyset paginated by name
+    (`next_cursor`), filtered by `q` (name or host), `kind` and `tag`, and costs two queries per page
+    whatever its size. Archived offerings are listed only with `archived=true`. `campaigns` is how many
+    campaigns are assigned to each.
 
     Args:
         org_id (UUID | Unset):

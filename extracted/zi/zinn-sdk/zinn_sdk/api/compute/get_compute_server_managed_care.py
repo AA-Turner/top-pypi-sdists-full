@@ -93,11 +93,11 @@ def sync_detailed(
 ) -> Response[Error | GetComputeServerManagedCareResponse200]:
     """Who looks after this machine — self-managed or Zinn® Managed — and the care add-on's live price.
 
-     SERVERCARE-r1 (owner 2026-11-11). `management_mode` is `self_managed` (no care add-on: server work
-    is the customer's, and a request for it is answered with this add-on), `zinn_managed` (we patch,
-    monitor and are on call), or `zinn_managed_paused` (the add-on is held but the account is not in
-    good standing, §2.46 — care pauses and resumes by itself on payment). `offer` is the LIVE `managed`
-    catalogue row in `currency`. Requires `sites.view`.
+     `Management_mode` is `self_managed` (no care add-on: server work is the customer's, and a request
+    for it is answered with this add-on), `zinn_managed` (we patch, monitor and are on call), or
+    `zinn_managed_paused` (the add-on is held but the account is not in good standing, — care pauses and
+    resumes by itself on payment). `offer` is the LIVE `managed` catalogue row in `currency`. Requires
+    `sites.view`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -132,11 +132,11 @@ def sync(
 ) -> Error | GetComputeServerManagedCareResponse200 | None:
     """Who looks after this machine — self-managed or Zinn® Managed — and the care add-on's live price.
 
-     SERVERCARE-r1 (owner 2026-11-11). `management_mode` is `self_managed` (no care add-on: server work
-    is the customer's, and a request for it is answered with this add-on), `zinn_managed` (we patch,
-    monitor and are on call), or `zinn_managed_paused` (the add-on is held but the account is not in
-    good standing, §2.46 — care pauses and resumes by itself on payment). `offer` is the LIVE `managed`
-    catalogue row in `currency`. Requires `sites.view`.
+     `Management_mode` is `self_managed` (no care add-on: server work is the customer's, and a request
+    for it is answered with this add-on), `zinn_managed` (we patch, monitor and are on call), or
+    `zinn_managed_paused` (the add-on is held but the account is not in good standing, — care pauses and
+    resumes by itself on payment). `offer` is the LIVE `managed` catalogue row in `currency`. Requires
+    `sites.view`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -166,11 +166,11 @@ async def asyncio_detailed(
 ) -> Response[Error | GetComputeServerManagedCareResponse200]:
     """Who looks after this machine — self-managed or Zinn® Managed — and the care add-on's live price.
 
-     SERVERCARE-r1 (owner 2026-11-11). `management_mode` is `self_managed` (no care add-on: server work
-    is the customer's, and a request for it is answered with this add-on), `zinn_managed` (we patch,
-    monitor and are on call), or `zinn_managed_paused` (the add-on is held but the account is not in
-    good standing, §2.46 — care pauses and resumes by itself on payment). `offer` is the LIVE `managed`
-    catalogue row in `currency`. Requires `sites.view`.
+     `Management_mode` is `self_managed` (no care add-on: server work is the customer's, and a request
+    for it is answered with this add-on), `zinn_managed` (we patch, monitor and are on call), or
+    `zinn_managed_paused` (the add-on is held but the account is not in good standing, — care pauses and
+    resumes by itself on payment). `offer` is the LIVE `managed` catalogue row in `currency`. Requires
+    `sites.view`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -203,11 +203,11 @@ async def asyncio(
 ) -> Error | GetComputeServerManagedCareResponse200 | None:
     """Who looks after this machine — self-managed or Zinn® Managed — and the care add-on's live price.
 
-     SERVERCARE-r1 (owner 2026-11-11). `management_mode` is `self_managed` (no care add-on: server work
-    is the customer's, and a request for it is answered with this add-on), `zinn_managed` (we patch,
-    monitor and are on call), or `zinn_managed_paused` (the add-on is held but the account is not in
-    good standing, §2.46 — care pauses and resumes by itself on payment). `offer` is the LIVE `managed`
-    catalogue row in `currency`. Requires `sites.view`.
+     `Management_mode` is `self_managed` (no care add-on: server work is the customer's, and a request
+    for it is answered with this add-on), `zinn_managed` (we patch, monitor and are on call), or
+    `zinn_managed_paused` (the add-on is held but the account is not in good standing, — care pauses and
+    resumes by itself on payment). `offer` is the LIVE `managed` catalogue row in `currency`. Requires
+    `sites.view`.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

@@ -172,10 +172,20 @@ impl From<LazyFrame> for ExprPlan {
 impl Domain for ExprDomain {
     type Carrier = ExprPlan;
 
+    #[cfg(feature = "polars-ffi")]
+    fn member(&self, _val: &Self::Carrier) -> Fallible<bool> {
+        fallible!(
+            NotImplemented,
+            "ExprDomain membership is unsupported with polars-ffi"
+        )
+    }
+
+    #[cfg(not(feature = "polars-ffi"))]
     fn member(&self, val: &Self::Carrier) -> Fallible<bool> {
         let (plan, expr) = (LazyFrame::from(val.plan.clone()), val.expr.clone());
         let frame = match &self.context {
             Context::RowByRow { .. } => plan.select([expr]),
+            Context::Aggregation { margin } if margin.by.is_empty() => plan.select([expr.clone()]),
             Context::Aggregation { margin } => plan
                 .group_by(margin.by.iter().cloned().collect::<Vec<_>>())
                 .agg([expr.clone()]),
@@ -190,7 +200,7 @@ impl Domain for ExprDomain {
         match &self.context {
             Context::RowByRow => (),
             Context::Aggregation { margin } => {
-                if !margin.member(frame.lazy().group_by(&Vec::from_iter(margin.by.clone())))? {
+                if !margin.member(frame.lazy())? {
                     return Ok(false);
                 }
             }
@@ -330,6 +340,41 @@ impl<Q: ProductOrd> MetricSpace for (ExprDomain, L0InfDistance<LInfDistance<Q>>)
 
 impl<const P: usize, M: UnboundedMetric> MetricSpace for (ExprDomain, L0PInfDistance<P, M>) {
     fn check_space(&self) -> Fallible<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::domains::AtomDomain;
+    use polars::lazy::dsl::len;
+
+    #[test]
+    fn test_member_select() -> Fallible<()> {
+        let lf = df!("A" => [1, 2, 3])?.lazy();
+        let plan = ExprPlan {
+            plan: lf.logical_plan,
+            expr: len(),
+            fill: None,
+        };
+        let domain = ExprDomain {
+            column: SeriesDomain::new("len", AtomDomain::<u32>::default()),
+            context: Context::Aggregation {
+                margin: Margin::select().with_max_length(1),
+            },
+        };
+        #[cfg(not(feature = "polars-ffi"))]
+        assert!(domain.member(&plan)?);
+        #[cfg(feature = "polars-ffi")]
+        assert!(
+            domain
+                .member(&plan)
+                .unwrap_err()
+                .message
+                .unwrap()
+                .contains("unsupported")
+        );
         Ok(())
     }
 }

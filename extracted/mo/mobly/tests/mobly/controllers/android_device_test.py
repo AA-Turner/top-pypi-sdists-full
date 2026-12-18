@@ -138,6 +138,28 @@ class AndroidDeviceTest(unittest.TestCase):
     for actual_ad, expected_serial in zip(actual_ads, ['1', '2', 'usb:1']):
       self.assertEqual(actual_ad.serial, expected_serial)
 
+  @mock.patch.object(adb.AdbProxy, '_exec_cmd')
+  def test_list_adb_devices_by_usb_id(self, mock_exec_cmd):
+    mock_exec_cmd.return_value = (
+        b'List of devices attached\n'
+        b'1234567890   device usb:1-4 product:p model:m device:d\n'
+        b'0987654321   offline usb:1-5 product:p model:m device:d\n'
+        b'emulator-5554   device product:sdk model:sdk device:generic\n'
+        b'\n'
+    )
+    self.assertEqual(
+        android_device.list_adb_devices_by_usb_id(),
+        ['usb:1-4', 'product:sdk'],
+    )
+    mock_exec_cmd.assert_called_once_with(
+        ['adb', 'devices', '-l'], shell=False, timeout=None, stderr=None
+    )
+
+  @mock.patch.object(adb.AdbProxy, '_exec_cmd')
+  def test_list_adb_devices_by_usb_id_no_devices(self, mock_exec_cmd):
+    mock_exec_cmd.return_value = b'List of devices attached\n\n'
+    self.assertEqual(android_device.list_adb_devices_by_usb_id(), [])
+
   def test_create_with_empty_config(self):
     expected_msg = android_device.ANDROID_DEVICE_EMPTY_CONFIG_MSG
     with self.assertRaisesRegex(android_device.Error, expected_msg):
@@ -233,6 +255,66 @@ class AndroidDeviceTest(unittest.TestCase):
   @mock.patch('mobly.controllers.android_device.list_adb_devices')
   @mock.patch('mobly.controllers.android_device.list_adb_devices_by_usb_id')
   @mock.patch('mobly.controllers.android_device.AndroidDevice')
+  def test_get_instances_with_configs_skips_optional_device_on_init_error(
+      self, mock_ad_class, mock_list_adb_usb, mock_list_adb, mock_list_fastboot
+  ):
+    mock_list_fastboot.return_value = []
+    mock_list_adb.return_value = ['1', '2']
+    mock_list_adb_usb.return_value = []
+    mock_ad = mock.MagicMock()
+
+    def _make_ad(serial):
+      if serial == '1':
+        raise Exception('Something went wrong.')
+      return mock_ad
+
+    mock_ad_class.side_effect = _make_ad
+    configs = [{'serial': '1', 'required': False}, {'serial': '2'}]
+    with self.assertLogs(level='ERROR') as cm:
+      ads = android_device.get_instances_with_configs(configs)
+    self.assertEqual(ads, [mock_ad])
+    self.assertTrue(
+        any(
+            'Skipping optional device 1 due to error.' in line
+            for line in cm.output
+        )
+    )
+    mock_ad.log.exception.assert_not_called()
+
+  @mock.patch('mobly.controllers.android_device.list_fastboot_devices')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices_by_usb_id')
+  @mock.patch('mobly.controllers.android_device.AndroidDevice')
+  def test_get_instances_with_configs_skips_later_optional_device_on_init_error(
+      self, mock_ad_class, mock_list_adb_usb, mock_list_adb, mock_list_fastboot
+  ):
+    mock_list_fastboot.return_value = []
+    mock_list_adb.return_value = ['1', '2']
+    mock_list_adb_usb.return_value = []
+    mock_ad = mock.MagicMock()
+
+    def _make_ad(serial):
+      if serial == '2':
+        raise Exception('Something went wrong.')
+      return mock_ad
+
+    mock_ad_class.side_effect = _make_ad
+    configs = [{'serial': '1'}, {'serial': '2', 'required': False}]
+    with self.assertLogs(level='ERROR') as cm:
+      ads = android_device.get_instances_with_configs(configs)
+    self.assertEqual(ads, [mock_ad])
+    self.assertTrue(
+        any(
+            'Skipping optional device 2 due to error.' in line
+            for line in cm.output
+        )
+    )
+    mock_ad.log.exception.assert_not_called()
+
+  @mock.patch('mobly.controllers.android_device.list_fastboot_devices')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices_by_usb_id')
+  @mock.patch('mobly.controllers.android_device.AndroidDevice')
   def test_get_instances_with_configsdo_not_exist(
       self, mock_ad_class, mock_list_adb_usb, mock_list_adb, mock_list_fastboot
   ):
@@ -245,6 +327,83 @@ class AndroidDeviceTest(unittest.TestCase):
         'Android device serial "1" is specified in config but is not reachable',
     ):
       android_device.get_instances_with_configs([config])
+
+  @mock.patch('mobly.controllers.android_device.list_fastboot_devices')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices_by_usb_id')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices')
+  def test_validate_device_existence_adb_only(
+      self, mock_list_adb, mock_list_adb_usb, mock_list_fastboot
+  ):
+    """When adb resolves every serial, the usb-id and fastboot lookups (and
+    their subprocesses) are skipped entirely.
+    """
+    mock_list_adb.return_value = ['1', '2']
+    android_device._validate_device_existence(['1', '2'])
+    mock_list_adb.assert_called_once_with()
+    mock_list_adb_usb.assert_not_called()
+    mock_list_fastboot.assert_not_called()
+
+  @mock.patch('mobly.controllers.android_device.list_fastboot_devices')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices_by_usb_id')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices')
+  def test_validate_device_existence_falls_back_to_usb_id(
+      self, mock_list_adb, mock_list_adb_usb, mock_list_fastboot
+  ):
+    mock_list_adb.return_value = ['1']
+    mock_list_adb_usb.return_value = ['usb:1']
+    android_device._validate_device_existence(['1', 'usb:1'])
+    mock_list_adb.assert_called_once_with()
+    mock_list_adb_usb.assert_called_once_with()
+    mock_list_fastboot.assert_not_called()
+
+  @mock.patch('mobly.controllers.android_device.list_fastboot_devices')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices_by_usb_id')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices')
+  def test_validate_device_existence_falls_back_to_fastboot(
+      self, mock_list_adb, mock_list_adb_usb, mock_list_fastboot
+  ):
+    mock_list_adb.return_value = ['1']
+    mock_list_adb_usb.return_value = []
+    mock_list_fastboot.return_value = ['fb1']
+    android_device._validate_device_existence(['1', 'fb1'])
+    mock_list_adb.assert_called_once_with()
+    mock_list_adb_usb.assert_called_once_with()
+    mock_list_fastboot.assert_called_once_with()
+
+  @mock.patch('mobly.controllers.android_device.list_fastboot_devices')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices_by_usb_id')
+  @mock.patch('mobly.controllers.android_device.list_adb_devices')
+  def test_validate_device_existence_unreachable_reports_first_missing(
+      self, mock_list_adb, mock_list_adb_usb, mock_list_fastboot
+  ):
+    mock_list_adb.return_value = ['1']
+    mock_list_adb_usb.return_value = []
+    mock_list_fastboot.return_value = []
+    with self.assertRaisesRegex(
+        android_device.Error,
+        'Android device serial "2" is specified in config but is not '
+        'reachable.',
+    ):
+      android_device._validate_device_existence(['1', '2', '3'])
+    mock_list_adb.assert_called_once_with()
+    mock_list_adb_usb.assert_called_once_with()
+    mock_list_fastboot.assert_called_once_with()
+
+  @mock.patch('mobly.controllers.android_device_lib.fastboot.FastbootProxy')
+  @mock.patch('mobly.controllers.android_device_lib.adb.AdbProxy')
+  def test_validate_device_existence_single_subprocess(
+      self, mock_adb_proxy_class, mock_fastboot_proxy_class
+  ):
+    """End to end: a single `adb devices` call and nothing else when every
+    configured serial is adb-reachable.
+    """
+    mock_devices = mock_adb_proxy_class.return_value.devices
+    mock_devices.return_value = (
+        b'List of devices attached\n1\tdevice\n2\tdevice\n'
+    )
+    android_device._validate_device_existence(['1', '2'])
+    mock_devices.assert_called_once_with()
+    mock_fastboot_proxy_class.return_value.devices.assert_not_called()
 
   def test_get_devices_success_with_extra_field(self):
     ads = mock_android_device.get_mock_ads(5)
@@ -508,14 +667,21 @@ class AndroidDeviceTest(unittest.TestCase):
       return_value=mock_android_device.MockFastbootProxy('1'),
   )
   def test_AndroidDevice_build_info_cached(self, MockFastboot, MockAdbProxy):
-    """Verifies the AndroidDevice object's basic attributes are correctly
-    set after instantiation.
+    """Verifies that cached `build_info` reads issue no adb or fastboot
+    commands, and that `is_rootable` reuses the cache.
     """
     ad = android_device.AndroidDevice(serial='1')
-    _ = ad.build_info
-    _ = ad.build_info
-    _ = ad.build_info
+    with mock.patch(
+        'mobly.controllers.android_device.list_fastboot_devices',
+        return_value=[],
+    ) as mock_list_fastboot_devices:
+      _ = ad.build_info
+      _ = ad.build_info
+      _ = ad.build_info
+      self.assertTrue(ad.is_rootable)
+      self.assertTrue(ad.is_rootable)
     self.assertEqual(ad.adb.getprops_call_count, 1)
+    mock_list_fastboot_devices.assert_not_called()
 
   @mock.patch(
       'mobly.controllers.android_device_lib.adb.AdbProxy',
@@ -1102,7 +1268,13 @@ class AndroidDeviceTest(unittest.TestCase):
 
   @mock.patch(
       'mobly.controllers.android_device_lib.adb.AdbProxy',
-      return_value=mock_android_device.MockAdbProxy('1', fail_br_before_N=True),
+      return_value=mock_android_device.MockAdbProxy(
+          '1',
+          mock_properties={
+              **mock_android_device.DEFAULT_MOCK_PROPERTIES,
+              'ro.build.version.sdk': '23',
+          },
+      ),
   )
   @mock.patch(
       'mobly.controllers.android_device_lib.fastboot.FastbootProxy',
@@ -1113,7 +1285,7 @@ class AndroidDeviceTest(unittest.TestCase):
       self, create_dir_mock, FastbootProxy, MockAdbProxy
   ):
     """Verifies AndroidDevice.take_bug_report falls back to traditional
-    bugreport on builds that do not have bugreportz.
+    bugreport on builds before Android N (API 24).
     """
     mock_serial = '1'
     ad = android_device.AndroidDevice(serial=mock_serial)
@@ -1128,6 +1300,55 @@ class AndroidDeviceTest(unittest.TestCase):
         output_path,
         os.path.join(
             expected_path, 'bugreport,test_something,1,fakemodel,sometime.txt'
+        ),
+    )
+
+  @mock.patch(
+      'mobly.controllers.android_device_lib.adb.AdbProxy',
+      return_value=mock_android_device.MockAdbProxy('1'),
+  )
+  @mock.patch(
+      'mobly.controllers.android_device_lib.fastboot.FastbootProxy',
+      return_value=mock_android_device.MockFastbootProxy('1'),
+  )
+  @mock.patch('mobly.utils.create_dir')
+  def test_AndroidDevice_take_bug_report_waits_for_boot_before_probing(
+      self, create_dir_mock, FastbootProxy, MockAdbProxy
+  ):
+    """Verifies take_bug_report waits for boot completion before bugreportz."""
+    ad = android_device.AndroidDevice(serial='1')
+    booted = False
+    orig_shell = ad.adb.shell
+
+    def _wait_for_boot():
+      nonlocal booted
+      booted = True
+
+    def _shell_requiring_boot(params, timeout=None):
+      if not booted:
+        raise adb.AdbError(
+            ['adb', 'shell', params], b'', b'device offline', 1, '1'
+        )
+      return orig_shell(params, timeout=timeout)
+
+    with (
+        mock.patch.object(
+            ad, 'wait_for_boot_completion', side_effect=_wait_for_boot
+        ) as mock_wait,
+        mock.patch.object(ad.adb, 'shell', side_effect=_shell_requiring_boot),
+    ):
+      output_path = ad.take_bug_report(
+          test_name='test_something', begin_time='sometime'
+      )
+
+    mock_wait.assert_called_once_with()
+    expected_path = os.path.join(
+        logging.log_path, 'AndroidDevice%s' % ad.serial, 'BugReports'
+    )
+    self.assertEqual(
+        output_path,
+        os.path.join(
+            expected_path, 'bugreport,test_something,1,fakemodel,sometime.zip'
         ),
     )
 
@@ -1299,6 +1520,171 @@ class AndroidDeviceTest(unittest.TestCase):
                 'screenshot,1,fakemodel,07-22-2019_17-53-34-450.png',
             ),
         ],
+    )
+
+  @mock.patch(
+      'mobly.controllers.android_device_lib.adb.AdbProxy',
+      return_value=mock_android_device.MockAdbProxy('1'),
+  )
+  @mock.patch(
+      'mobly.controllers.android_device_lib.fastboot.FastbootProxy',
+      return_value=mock_android_device.MockFastbootProxy('1'),
+  )
+  @mock.patch('mobly.utils.create_dir')
+  @mock.patch('mobly.logger.get_log_file_timestamp')
+  def test_AndroidDevice_take_screenshot_default_device_dir(
+      self,
+      get_log_file_timestamp_mock,
+      create_dir_mock,
+      FastbootProxy,
+      MockAdbProxy,
+  ):
+    test_adb_proxy = MockAdbProxy.return_value
+    test_adb_proxy.shell = mock.MagicMock(return_value=b'')
+    test_adb_proxy.pull = mock.MagicMock(return_value=b'')
+    get_log_file_timestamp_mock.return_value = '07-22-2019_17-53-34-450'
+    mock_serial = '1'
+    ad = android_device.AndroidDevice(serial=mock_serial)
+    device_path = (
+        '/storage/emulated/0/screenshot,1,fakemodel,07-22-2019_17-53-34-450.png'
+    )
+
+    ad.take_screenshot(self.tmp_dir)
+
+    test_adb_proxy.shell.assert_has_calls(
+        [
+            mock.call(
+                ['screencap', '-p', '', device_path],
+                timeout=android_device.TAKE_SCREENSHOT_TIMEOUT_SECOND,
+            ),
+            mock.call(['rm', device_path]),
+        ]
+    )
+    test_adb_proxy.pull.assert_called_once_with([device_path, self.tmp_dir])
+
+  @mock.patch(
+      'mobly.controllers.android_device_lib.adb.AdbProxy',
+      return_value=mock_android_device.MockAdbProxy('1'),
+  )
+  @mock.patch(
+      'mobly.controllers.android_device_lib.fastboot.FastbootProxy',
+      return_value=mock_android_device.MockFastbootProxy('1'),
+  )
+  @mock.patch('mobly.utils.create_dir')
+  @mock.patch('mobly.logger.get_log_file_timestamp')
+  def test_AndroidDevice_take_screenshot_with_device_dir(
+      self,
+      get_log_file_timestamp_mock,
+      create_dir_mock,
+      FastbootProxy,
+      MockAdbProxy,
+  ):
+    test_adb_proxy = MockAdbProxy.return_value
+    test_adb_proxy.shell = mock.MagicMock(return_value=b'')
+    test_adb_proxy.pull = mock.MagicMock(return_value=b'')
+    get_log_file_timestamp_mock.return_value = '07-22-2019_17-53-34-450'
+    mock_serial = '1'
+    ad = android_device.AndroidDevice(serial=mock_serial)
+    device_path = (
+        '/data/local/tmp/screenshot,1,fakemodel,07-22-2019_17-53-34-450.png'
+    )
+
+    full_pic_path = ad.take_screenshot(
+        self.tmp_dir, device_dir='/data/local/tmp'
+    )
+
+    self.assertEqual(
+        full_pic_path,
+        os.path.join(
+            self.tmp_dir, 'screenshot,1,fakemodel,07-22-2019_17-53-34-450.png'
+        ),
+    )
+    self.assertEqual(
+        test_adb_proxy.shell.mock_calls,
+        [
+            mock.call(
+                ['screencap', '-p', '', device_path],
+                timeout=android_device.TAKE_SCREENSHOT_TIMEOUT_SECOND,
+            ),
+            mock.call(['rm', device_path]),
+        ],
+    )
+    test_adb_proxy.pull.assert_called_once_with([device_path, self.tmp_dir])
+
+  @mock.patch(
+      'mobly.controllers.android_device_lib.adb.AdbProxy',
+      return_value=mock_android_device.MockAdbProxy('1'),
+  )
+  @mock.patch(
+      'mobly.controllers.android_device_lib.fastboot.FastbootProxy',
+      return_value=mock_android_device.MockFastbootProxy('1'),
+  )
+  @mock.patch('mobly.utils.create_dir')
+  @mock.patch('mobly.logger.get_log_file_timestamp')
+  def test_AndroidDevice_take_screenshot_all_displays_with_device_dir(
+      self,
+      get_log_file_timestamp_mock,
+      create_dir_mock,
+      FastbootProxy,
+      MockAdbProxy,
+  ):
+    test_adb_proxy = MockAdbProxy.return_value
+    shell_calls = []
+
+    def custom_shell_for_screenshot(params, timeout=None):
+      shell_calls.append(params)
+      if params == 'ls /data/local/tmp/*.png':
+        return (
+            b'/data/local/tmp/screenshot,1,fakemodel,07-22-2019_17-53-34-450_0.png\n'
+            + b'/data/local/tmp/screenshot,1,fakemodel,07-22-2019_17-53-34-450_1.png\n'
+            + b'/data/local/tmp/unrelated.png\n'
+        )
+      return b''
+
+    test_adb_proxy.shell = custom_shell_for_screenshot
+    test_adb_proxy.pull = mock.MagicMock(return_value=b'')
+    get_log_file_timestamp_mock.return_value = '07-22-2019_17-53-34-450'
+    mock_serial = '1'
+    ad = android_device.AndroidDevice(serial=mock_serial)
+    device_paths = [
+        '/data/local/tmp/screenshot,1,fakemodel,07-22-2019_17-53-34-450_0.png',
+        '/data/local/tmp/screenshot,1,fakemodel,07-22-2019_17-53-34-450_1.png',
+    ]
+
+    full_pic_paths = ad.take_screenshot(
+        self.tmp_dir, all_displays=True, device_dir='/data/local/tmp'
+    )
+
+    self.assertEqual(
+        full_pic_paths,
+        [
+            os.path.join(
+                self.tmp_dir,
+                'screenshot,1,fakemodel,07-22-2019_17-53-34-450_0.png',
+            ),
+            os.path.join(
+                self.tmp_dir,
+                'screenshot,1,fakemodel,07-22-2019_17-53-34-450_1.png',
+            ),
+        ],
+    )
+    self.assertEqual(
+        shell_calls,
+        [
+            [
+                'screencap',
+                '-p',
+                '-a',
+                '/data/local/tmp/screenshot,1,fakemodel,07-22-2019_17-53-34-450.png',
+            ],
+            'ls /data/local/tmp/*.png',
+            ['rm', device_paths[0]],
+            ['rm', device_paths[1]],
+        ],
+    )
+    self.assertEqual(
+        test_adb_proxy.pull.mock_calls,
+        [mock.call([path, self.tmp_dir]) for path in device_paths],
     )
 
   @mock.patch(
@@ -1510,9 +1896,8 @@ class AndroidDeviceTest(unittest.TestCase):
   @mock.patch(
       'mobly.controllers.android_device_lib.snippet_client_v2.SnippetClientV2'
   )
-  @mock.patch('mobly.utils.get_available_host_port')
   def test_AndroidDevice_load_snippet(
-      self, MockGetPort, MockSnippetClient, MockFastboot, MockAdbProxy
+      self, MockSnippetClient, MockFastboot, MockAdbProxy
   ):
     ad = android_device.AndroidDevice(serial='1')
     ad.load_snippet('snippet', MOCK_SNIPPET_PACKAGE_NAME)
@@ -1529,9 +1914,8 @@ class AndroidDeviceTest(unittest.TestCase):
   @mock.patch(
       'mobly.controllers.android_device_lib.snippet_client_v2.SnippetClientV2'
   )
-  @mock.patch('mobly.utils.get_available_host_port')
   def test_AndroidDevice_getattr(
-      self, MockGetPort, MockSnippetClient, MockFastboot, MockAdbProxy
+      self, MockSnippetClient, MockFastboot, MockAdbProxy
   ):
     ad = android_device.AndroidDevice(serial='1')
     ad.load_snippet('snippet', MOCK_SNIPPET_PACKAGE_NAME)
@@ -1551,9 +1935,8 @@ class AndroidDeviceTest(unittest.TestCase):
       'mobly.controllers.android_device_lib.snippet_client_v2.SnippetClientV2',
       return_value=MockSnippetClient,
   )
-  @mock.patch('mobly.utils.get_available_host_port')
   def test_AndroidDevice_load_snippet_dup_identifier(
-      self, MockGetPort, MockSnippetClient, MockFastboot, MockAdbProxy
+      self, MockSnippetClient, MockFastboot, MockAdbProxy
   ):
     ad = android_device.AndroidDevice(serial='1')
     user_id = 1
@@ -1585,9 +1968,8 @@ class AndroidDeviceTest(unittest.TestCase):
       'mobly.controllers.android_device_lib.snippet_client_v2.SnippetClientV2',
       return_value=MockSnippetClient,
   )
-  @mock.patch('mobly.utils.get_available_host_port')
   def test_AndroidDevice_load_snippet_dup_snippet_name(
-      self, MockGetPort, MockSnippetClient, MockFastboot, MockAdbProxy
+      self, MockSnippetClient, MockFastboot, MockAdbProxy
   ):
     ad = android_device.AndroidDevice(serial='1')
     ad.load_snippet('snippet', MOCK_SNIPPET_PACKAGE_NAME)
@@ -1608,9 +1990,8 @@ class AndroidDeviceTest(unittest.TestCase):
   @mock.patch(
       'mobly.controllers.android_device_lib.snippet_client_v2.SnippetClientV2'
   )
-  @mock.patch('mobly.utils.get_available_host_port')
   def test_AndroidDevice_load_snippet_dup_attribute_name(
-      self, MockGetPort, MockSnippetClient, MockFastboot, MockAdbProxy
+      self, MockSnippetClient, MockFastboot, MockAdbProxy
   ):
     ad = android_device.AndroidDevice(serial='1')
     expected_msg = (
@@ -1630,9 +2011,8 @@ class AndroidDeviceTest(unittest.TestCase):
   @mock.patch(
       'mobly.controllers.android_device_lib.snippet_client_v2.SnippetClientV2'
   )
-  @mock.patch('mobly.utils.get_available_host_port')
   def test_AndroidDevice_load_snippet_start_app_fails(
-      self, MockGetPort, MockSnippetClient, MockFastboot, MockAdbProxy
+      self, MockSnippetClient, MockFastboot, MockAdbProxy
   ):
     """Verifies that the correct exception is raised if start app failed.
 
@@ -1660,9 +2040,8 @@ class AndroidDeviceTest(unittest.TestCase):
   @mock.patch(
       'mobly.controllers.android_device_lib.snippet_client_v2.SnippetClientV2'
   )
-  @mock.patch('mobly.utils.get_available_host_port')
   def test_AndroidDevice_load_snippet_with_snippet_config(
-      self, MockGetPort, MockSnippetClient, MockFastboot, MockAdbProxy
+      self, MockSnippetClient, MockFastboot, MockAdbProxy
   ):
     ad = android_device.AndroidDevice(serial='1')
     snippet_config = snippet_client_v2.Config()
@@ -1683,9 +2062,8 @@ class AndroidDeviceTest(unittest.TestCase):
   @mock.patch(
       'mobly.controllers.android_device_lib.snippet_client_v2.SnippetClientV2'
   )
-  @mock.patch('mobly.utils.get_available_host_port')
   def test_AndroidDevice_unload_snippet(
-      self, MockGetPort, MockSnippetClient, MockFastboot, MockAdbProxy
+      self, MockSnippetClient, MockFastboot, MockAdbProxy
   ):
     ad = android_device.AndroidDevice(serial='1')
     ad.load_snippet('snippet', MOCK_SNIPPET_PACKAGE_NAME)
@@ -1711,12 +2089,14 @@ class AndroidDeviceTest(unittest.TestCase):
   @mock.patch(
       'mobly.controllers.android_device_lib.snippet_client_v2.SnippetClientV2'
   )
-  @mock.patch('mobly.utils.get_available_host_port')
   @mock.patch.object(logcat.Logcat, '_open_logcat_file')
+  @mock.patch('mobly.utils.start_standing_subprocess', return_value='process')
+  @mock.patch('mobly.utils.stop_standing_subprocess')
   def test_AndroidDevice_snippet_cleanup(
       self,
+      stop_proc_mock,
+      start_proc_mock,
       open_logcat_mock,
-      MockGetPort,
       MockSnippetClient,
       MockFastboot,
       MockAdbProxy,
@@ -1726,6 +2106,7 @@ class AndroidDeviceTest(unittest.TestCase):
     ad.load_snippet('snippet', MOCK_SNIPPET_PACKAGE_NAME)
     ad.unload_snippet('snippet')
     self.assertFalse(hasattr(ad, 'snippet'))
+    ad.services.stop_all()
 
   @mock.patch(
       'mobly.controllers.android_device_lib.adb.AdbProxy',
@@ -2020,6 +2401,50 @@ class AndroidDeviceTest(unittest.TestCase):
     except UnicodeDecodeError:
       raised = True
     self.assertTrue(raised, 'did not raise an exception when parsing gbk bytes')
+
+  @mock.patch(
+      'mobly.controllers.android_device_lib.adb.AdbProxy',
+      return_value=mock_android_device.MockAdbProxy('1'),
+  )
+  @mock.patch(
+      'mobly.controllers.android_device_lib.fastboot.FastbootProxy',
+      return_value=mock_android_device.MockFastbootProxy('1'),
+  )
+  def test_AndroidDevice_handle_reboot_custom_timeout(
+      self,
+      FastbootProxy,
+      MockAdbProxy,
+  ):
+    ad = android_device.AndroidDevice(serial='1')
+    with mock.patch.object(ad, 'wait_for_boot_completion') as mock_wait:
+      with ad.handle_reboot(boot_completion_timeout=120):
+        pass
+    mock_wait.assert_called_once_with(timeout=120)
+
+  @mock.patch(
+      'mobly.controllers.android_device_lib.adb.AdbProxy',
+      return_value=mock_android_device.MockAdbProxy('1'),
+  )
+  @mock.patch(
+      'mobly.controllers.android_device_lib.fastboot.FastbootProxy',
+      return_value=mock_android_device.MockFastbootProxy('1'),
+  )
+  def test_AndroidDevice_reboot_custom_timeout(
+      self,
+      FastbootProxy,
+      MockAdbProxy,
+  ):
+    ad = android_device.AndroidDevice(serial='1')
+    with mock.patch.object(ad, 'wait_for_boot_completion') as mock_wait:
+      ad.reboot(boot_completion_timeout=60)
+    mock_wait.assert_called_once_with(timeout=60)
+
+  def test_AndroidDevice_getattr_without_services(self):
+    ad = android_device.AndroidDevice.__new__(android_device.AndroidDevice)
+    with self.assertRaisesRegex(AttributeError, 'services'):
+      _ = ad.services
+    with self.assertRaisesRegex(AttributeError, 'nonexistent_attr'):
+      _ = ad.nonexistent_attr
 
 
 if __name__ == '__main__':

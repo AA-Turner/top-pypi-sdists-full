@@ -56,11 +56,10 @@ def sync_detailed(
 ) -> Response[Error | ListAgedDomainOrdersResponse200]:
     """Your aged-domain orders, newest first (signed in).
 
-     s1014 DOMAINS (V1's `/domains/orders`). Each order's state — `holding` (placed, held for payment
-    until `hold_expires_at`), `paid`, `ordered` (checked again after payment and being bought for you),
-    `delivered`, `refunded` (gone at the supplier after payment — refunded in full), `expired`,
-    `cancelled` — with the price paid, where it is going, the commerce order and the ticket staff
-    update. Only the caller's organisations.
+     Each order's state — `holding` (placed, held for payment until `hold_expires_at`), `paid`, `ordered`
+    (checked again after payment and being bought for you), `delivered`, `refunded` (gone at the
+    supplier after payment — refunded in full), `expired`, `cancelled` — with the price paid, where it
+    is going, the commerce order and the ticket staff update. Only the caller's organisations.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -85,11 +84,10 @@ def sync(
 ) -> Error | ListAgedDomainOrdersResponse200 | None:
     """Your aged-domain orders, newest first (signed in).
 
-     s1014 DOMAINS (V1's `/domains/orders`). Each order's state — `holding` (placed, held for payment
-    until `hold_expires_at`), `paid`, `ordered` (checked again after payment and being bought for you),
-    `delivered`, `refunded` (gone at the supplier after payment — refunded in full), `expired`,
-    `cancelled` — with the price paid, where it is going, the commerce order and the ticket staff
-    update. Only the caller's organisations.
+     Each order's state — `holding` (placed, held for payment until `hold_expires_at`), `paid`, `ordered`
+    (checked again after payment and being bought for you), `delivered`, `refunded` (gone at the
+    supplier after payment — refunded in full), `expired`, `cancelled` — with the price paid, where it
+    is going, the commerce order and the ticket staff update. Only the caller's organisations.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -110,11 +108,10 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAgedDomainOrdersResponse200]:
     """Your aged-domain orders, newest first (signed in).
 
-     s1014 DOMAINS (V1's `/domains/orders`). Each order's state — `holding` (placed, held for payment
-    until `hold_expires_at`), `paid`, `ordered` (checked again after payment and being bought for you),
-    `delivered`, `refunded` (gone at the supplier after payment — refunded in full), `expired`,
-    `cancelled` — with the price paid, where it is going, the commerce order and the ticket staff
-    update. Only the caller's organisations.
+     Each order's state — `holding` (placed, held for payment until `hold_expires_at`), `paid`, `ordered`
+    (checked again after payment and being bought for you), `delivered`, `refunded` (gone at the
+    supplier after payment — refunded in full), `expired`, `cancelled` — with the price paid, where it
+    is going, the commerce order and the ticket staff update. Only the caller's organisations.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -137,11 +134,10 @@ async def asyncio(
 ) -> Error | ListAgedDomainOrdersResponse200 | None:
     """Your aged-domain orders, newest first (signed in).
 
-     s1014 DOMAINS (V1's `/domains/orders`). Each order's state — `holding` (placed, held for payment
-    until `hold_expires_at`), `paid`, `ordered` (checked again after payment and being bought for you),
-    `delivered`, `refunded` (gone at the supplier after payment — refunded in full), `expired`,
-    `cancelled` — with the price paid, where it is going, the commerce order and the ticket staff
-    update. Only the caller's organisations.
+     Each order's state — `holding` (placed, held for payment until `hold_expires_at`), `paid`, `ordered`
+    (checked again after payment and being bought for you), `delivered`, `refunded` (gone at the
+    supplier after payment — refunded in full), `expired`, `cancelled` — with the price paid, where it
+    is going, the commerce order and the ticket staff update. Only the caller's organisations.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

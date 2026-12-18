@@ -15,7 +15,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from shipmill import cli_command, deploy_runner, deprecations, fragments, gh_call, item_cache, ticks
+from shipmill import (
+    cli_command,
+    config_marks,
+    deploy_runner,
+    deprecations,
+    fragments,
+    gh_call,
+    item_cache,
+    label_registry,
+    release_marks,
+    ticks,
+)
 from shipmill import merge_checks as gating
 from shipmill.agent_as_person import NAME as AGENT_AS_PERSON
 from shipmill.agent_as_person import Flagged
@@ -89,9 +100,8 @@ from shipmill.github_budget import Bucket
 from shipmill.gitrepo import REMOTE, Git
 from shipmill.hooks import HookTest
 from shipmill.host_pause import preflight_pauses
-from shipmill.item_links import strict_refs
 from shipmill.label_registry import DECIDED, REGISTRY, ROLE, ConfigKey, Label, Prefix, Registry, Wanted
-from shipmill.label_waits import BLOCKED, TEXT_WAIT
+from shipmill.label_waits import ANY_APP, BLOCKED, TEXT_WAIT
 from shipmill.land import BLOCKING_BRANCH, WORK_PREFIX, blocked
 from shipmill.land_job import LOCAL_LAND, calls_local_land, copy_check
 from shipmill.landing import ROW as LANDING
@@ -414,8 +424,10 @@ def doctor(
         checks.append(identity_check(None, repo, identity))
     checks.extend(decisions_checks(policy, raw, github))
     if policy.agents is not None:  # D-9: the labels the agents' readers read (spec 126)
-        checks.extend(label_wait_checks(github))
+        checks.extend(label_wait_checks(github, policy.agents.app_id is not None))
     checks.extend(label_checks(policy, github, REGISTRY if registry is None else registry))  # spec 128
+    checks.extend(incident_checks(policy, github))  # spec 160 D3
+    checks.extend(legacy_checks(github))  # spec 160 section 4, #3010
     if (veto := veto_lanes_check(policy)) is not None:
         checks.append(veto)
     autonomy, hold = _autonomy(policy, github, root / CALLER)
@@ -828,22 +840,25 @@ def verify_checks(commands: tuple[str, ...], path: Path) -> list[Check]:
     ]
 
 
-def label_wait_checks(github: GitHub | None) -> list[Check]:
-    """Spec 126, in one read: the open issues labelled text-wait, each with the items its
-    unrecorded Depends on lines name, in one PASS row, never a warning, as such a line is the
-    wait's source where the forge refuses the relation (S-126-15); and a WARN per open item
+def label_wait_checks(github: GitHub | None, app: bool = False) -> list[Check]:
+    """Spec 126, in one read: the open issues labelled text-wait, each with the items its records of
+    a wait name that no relation records (S-160-23: shipmill's own body's `item depends=` pair, the
+    App's waits-on comments), in one PASS row, never a warning, as such a record is the wait's
+    source where the forge refuses the relation (S-126-15); and a WARN per open item
     labelled blocked, the deprecated reading (D-63), naming the fix (S-126-16). None (no gh)
-    checks none, as the hold row already says gh isn't installed; a failed read is a WARN"""
+    checks none, as the hold row already says gh isn't installed; a failed read is a WARN. With
+    app ([agents] app_id), whose login doctor doesn't read, a Bot's texts alone are records
+    (ANY_APP, D-62); without one, the agent marker decides, as the triage read's"""
     if github is None:
         return []
     try:
-        found = github.label_waits()
+        found = github.label_waits(ANY_APP if app else None)
     except ReleaseError as exc:
         return [Check("WARN", TEXT_WAIT, f"can't read the issues labelled {TEXT_WAIT} or {BLOCKED}: {exc}")]
     home = ItemRef(found.repo, 1)
     shown = []
     for wait in sorted(found.waits, key=lambda w: w.number):
-        named = [ref.shown(home) for ref in strict_refs(wait.body, found.repo) if ref.key not in wait.recorded]
+        named = [ref.shown(home) for ref in wait.named if ref.key not in wait.recorded]
         shown.append(f"#{wait.number} on {', '.join(named)}" if named else f"#{wait.number} names no item")
     if len(found.waits) < found.waits_total:
         shown.append(f"{found.waits_total - len(found.waits)} more not read")
@@ -859,6 +874,74 @@ def label_wait_checks(github: GitHub | None) -> list[Check]:
     if len(held) < found.blocked_total:
         more = found.blocked_total - len(held)
         checks.append(Check("WARN", BLOCKED, f"{more} more open items carry the {BLOCKED} label, not read"))
+    return checks
+
+
+INCIDENTS_ROW = "incidents"  # doctor's row for an open incident shipmill operate doesn't read (spec 160 D3)
+
+
+def incident_checks(policy: Policy, github: GitHub | None) -> list[Check]:
+    """Spec 160 D3: a WARN per open issue with `[operate] incident_label` whose body opens with
+    no `incident` pair, which shipmill operate doesn't read, so it stops neither a second
+    incident nor a second rollback: one opened before spec 160 reads so (D-199), and the fix is
+    to close it once resolved. Only with [environments], whose incidents operate opens; None (no
+    gh) checks none, as the hold row already says gh isn't installed; a failed read is a WARN"""
+    if github is None or not policy.environments:
+        return []
+    label = policy.operate.incident_label
+    try:
+        found = github.open_labelled_issues(label)
+    except ReleaseError as exc:
+        return [Check("WARN", INCIDENTS_ROW, f"can't read the open issues labelled {label}: {exc}")]
+    return [
+        Check(
+            "WARN",
+            INCIDENTS_ROW,
+            f"#{issue.number} is open with the {label} label and no incident pair, so shipmill operate doesn't"
+            " read it: it opens another incident, and may roll back again, while this one stands. Close it once"
+            " resolved (an incident opened before spec 160 reads so)",
+        )
+        for issue in sorted(found, key=lambda i: i.number)
+        if release_marks.incident(issue.body) is None
+    ]
+
+
+LEGACY_ROW = "legacy issues"  # doctor's row for an open upgrade or permission issue no reader reads (#3010)
+# Each label shipmill files a config issue under, the kind of the pair that says what it asks, and
+# the reader of that pair (spec 160 section 2)
+LEGACY_KINDS = (
+    (label_registry.UPGRADE, config_marks.UPGRADE, config_marks.upgrade),
+    (label_registry.PERMISSION, config_marks.PERMISSION, config_marks.permission),
+)
+
+
+def legacy_checks(github: GitHub | None) -> list[Check]:
+    """Spec 160 section 4, #3010: a WARN per open issue with the `shipmill-upgrade` or
+    `shipmill-permission` label whose body opens with no pair of its kind, as the incidents row
+    warns of an incident: one filed before spec 160 (or before spec 050's agent marker) reads so,
+    since no legacy reader is kept (D-199), so a decline recorded on it may be asked again. The fix
+    is to close it; the next run files one in the grammar. None (no gh) checks none; a failed read
+    is a WARN"""
+    if github is None:
+        return []
+    checks: list[Check] = []
+    for label, kind, read in LEGACY_KINDS:
+        try:
+            found = github.open_labelled_issues(label)
+        except ReleaseError as exc:
+            checks.append(Check("WARN", LEGACY_ROW, f"can't read the open issues labelled {label}: {exc}"))
+            continue
+        checks.extend(
+            Check(
+                "WARN",
+                LEGACY_ROW,
+                f"#{issue.number} is open with the {label} label and no {kind} pair, so no reader reads it (a"
+                f" {kind} issue filed before spec 160 reads so): a decline recorded on it isn't kept. Close it;"
+                " the next run files one shipmill reads",
+            )
+            for issue in sorted(found, key=lambda i: i.number)
+            if read(issue.body) is None
+        )
     return checks
 
 

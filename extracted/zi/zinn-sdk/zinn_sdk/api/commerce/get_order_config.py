@@ -82,10 +82,10 @@ def sync_detailed(
     "what can I configure on this plan" is how the public funnel and the console come to disagree about
     whether a plan includes a free domain.
 
-    The one real difference is why this route exists: it includes the product lines the owner ruled
-    sellable **only inside the app** (email for an external domain, 2026-08-16), which are absent from
-    every anonymous surface. It is a separate authenticated route rather than a query parameter, because
-    a parameter an anonymous caller can set is not a visibility control.
+    The one real difference is why this route exists: it includes the product lines we decided sellable
+    **only inside the app** (email for an external domain, 2026-08-16), which are absent from every
+    anonymous surface. It is a separate authenticated route rather than a query parameter, because a
+    parameter an anonymous caller can set is not a visibility control.
 
     Authenticated but not tenant-scoped: the answer is a statement about what the platform sells, not
     about the caller's estate. Requires `billing.view`.
@@ -126,10 +126,10 @@ def sync(
     "what can I configure on this plan" is how the public funnel and the console come to disagree about
     whether a plan includes a free domain.
 
-    The one real difference is why this route exists: it includes the product lines the owner ruled
-    sellable **only inside the app** (email for an external domain, 2026-08-16), which are absent from
-    every anonymous surface. It is a separate authenticated route rather than a query parameter, because
-    a parameter an anonymous caller can set is not a visibility control.
+    The one real difference is why this route exists: it includes the product lines we decided sellable
+    **only inside the app** (email for an external domain, 2026-08-16), which are absent from every
+    anonymous surface. It is a separate authenticated route rather than a query parameter, because a
+    parameter an anonymous caller can set is not a visibility control.
 
     Authenticated but not tenant-scoped: the answer is a statement about what the platform sells, not
     about the caller's estate. Requires `billing.view`.
@@ -165,10 +165,10 @@ async def asyncio_detailed(
     "what can I configure on this plan" is how the public funnel and the console come to disagree about
     whether a plan includes a free domain.
 
-    The one real difference is why this route exists: it includes the product lines the owner ruled
-    sellable **only inside the app** (email for an external domain, 2026-08-16), which are absent from
-    every anonymous surface. It is a separate authenticated route rather than a query parameter, because
-    a parameter an anonymous caller can set is not a visibility control.
+    The one real difference is why this route exists: it includes the product lines we decided sellable
+    **only inside the app** (email for an external domain, 2026-08-16), which are absent from every
+    anonymous surface. It is a separate authenticated route rather than a query parameter, because a
+    parameter an anonymous caller can set is not a visibility control.
 
     Authenticated but not tenant-scoped: the answer is a statement about what the platform sells, not
     about the caller's estate. Requires `billing.view`.
@@ -207,10 +207,10 @@ async def asyncio(
     "what can I configure on this plan" is how the public funnel and the console come to disagree about
     whether a plan includes a free domain.
 
-    The one real difference is why this route exists: it includes the product lines the owner ruled
-    sellable **only inside the app** (email for an external domain, 2026-08-16), which are absent from
-    every anonymous surface. It is a separate authenticated route rather than a query parameter, because
-    a parameter an anonymous caller can set is not a visibility control.
+    The one real difference is why this route exists: it includes the product lines we decided sellable
+    **only inside the app** (email for an external domain, 2026-08-16), which are absent from every
+    anonymous surface. It is a separate authenticated route rather than a query parameter, because a
+    parameter an anonymous caller can set is not a visibility control.
 
     Authenticated but not tenant-scoped: the answer is a statement about what the platform sells, not
     about the caller's estate. Requires `billing.view`.

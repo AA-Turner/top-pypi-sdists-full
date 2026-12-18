@@ -32,7 +32,7 @@ class SiteWordPressActivityEntry:
         actor_name (str): The person's name (or, when they set none, their sign-in address) when they are a member of
             the site's organisation; the API key's name; else empty. ⛔ Empty for anyone outside the organisation (support
             staff, a reseller), so the card says "a team member" and never names them. Resolved for the whole page in a
-            fixed number of queries (P3-096). Example: Alex.
+            fixed number of queries. Example: Alex.
         action (str): A stable code — `theme.install`, `plugin.delete`, `user.role`, `cli.run`, `update-policy.set`, … ⛔
             Never a sentence: the client owns the wording, in every locale. Example: theme.install.
         detail (SiteWordPressActivityEntryDetail): What changed — the site's domain and the name of the affected

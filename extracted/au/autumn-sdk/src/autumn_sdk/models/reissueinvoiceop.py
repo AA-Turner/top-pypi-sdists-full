@@ -30,7 +30,7 @@ class ReissueInvoiceGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.7.0"
+    ] = "2.8.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -447,8 +447,7 @@ class AddPriceTierTypedDict(TypedDict):
     flat_amount: NotRequired[float]
     additional_currencies: NotRequired[List[ReissueInvoiceAdditionalCurrencyTypedDict]]
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
-    feature_amounts: NotRequired[Dict[str, float]]
-    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+    feature_amounts: NotRequired[Any]
 
 
 class AddPriceTier(BaseModel):
@@ -461,8 +460,7 @@ class AddPriceTier(BaseModel):
     additional_currencies: Optional[List[ReissueInvoiceAdditionalCurrency]] = None
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
 
-    feature_amounts: Optional[Dict[str, float]] = None
-    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+    feature_amounts: Optional[Any] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -1233,8 +1231,7 @@ class AddLicenseQuantityPriceTierTypedDict(TypedDict):
         List[ReissueInvoiceLicenseQuantityAdditionalCurrencyTypedDict]
     ]
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
-    feature_amounts: NotRequired[Dict[str, float]]
-    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+    feature_amounts: NotRequired[Any]
 
 
 class AddLicenseQuantityPriceTier(BaseModel):
@@ -1249,8 +1246,7 @@ class AddLicenseQuantityPriceTier(BaseModel):
     ] = None
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
 
-    feature_amounts: Optional[Dict[str, float]] = None
-    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+    feature_amounts: Optional[Any] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -2545,7 +2541,7 @@ ReissueInvoiceType = Union[
     ],
     UnrecognizedStr,
 ]
-r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount or one of its price's `discounts`, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
 
 
 class ReissueInvoiceGroupFeatureTypedDict(TypedDict):
@@ -2798,7 +2794,7 @@ class ReissueInvoiceInvoiceTier1TypedDict(TypedDict):
     percent_off: float
     r"""Percent taken off spend inside this threshold"""
     spend: float
-    r"""This invoice's spend that fell inside this threshold"""
+    r"""This invoice's spend that fell inside this threshold. On a line with a `discount_id`: the charge of the entry's `applies_to` features the percent applied to."""
     discount: float
     r"""What came off that spend"""
     label: NotRequired[str]
@@ -2816,7 +2812,7 @@ class ReissueInvoiceInvoiceTier1(BaseModel):
     r"""Percent taken off spend inside this threshold"""
 
     spend: float
-    r"""This invoice's spend that fell inside this threshold"""
+    r"""This invoice's spend that fell inside this threshold. On a line with a `discount_id`: the charge of the entry's `applies_to` features the percent applied to."""
 
     discount: float
     r"""What came off that spend"""
@@ -2884,7 +2880,7 @@ class ReissueInvoiceInvoiceItemTypedDict(TypedDict):
     entities: List[ReissueInvoiceEntityTypedDict]
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
     type: NotRequired[ReissueInvoiceType]
-    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount or one of its price's `discounts`, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
     unit_price: NotRequired[Nullable[float]]
     r"""Price per unit on a usage line billed at one rate. Null when the price is tiered."""
     credit_system_id: NotRequired[str]
@@ -2901,10 +2897,12 @@ class ReissueInvoiceInvoiceItemTypedDict(TypedDict):
     r"""The part of a usage line's amount its credit system's volume discount took off"""
     tiers: NotRequired[List[ReissueInvoiceTierUnionTypedDict]]
     r"""On a `usage` line with a tiered price: the tiers its quantity fell in. On a `discount` line: the spend thresholds this invoice reached and what each took off"""
+    discount_id: NotRequired[str]
+    r"""On a `discount` line from a price's `discounts`: the `id` of the entry it came from. Absent on a volume discount from the price's `tiers`."""
     counter_start: NotRequired[float]
-    r"""On a `discount` line: spend at list price earlier in the balance's period, before this invoice"""
+    r"""On a `discount` line: the counter earlier in the balance's period, before this invoice. Spend at list price; on a line with a `discount_id`, the list spend or units of the entry's `based_on` features."""
     counter_end: NotRequired[float]
-    r"""On a `discount` line: spend at list price in the period including this invoice"""
+    r"""On a `discount` line: the counter in the period including this invoice"""
     counter_period: NotRequired[str]
     r"""On a `discount` line: the period the counter runs over, as start/end dates"""
     balance_id: NotRequired[str]
@@ -2949,7 +2947,7 @@ class ReissueInvoiceInvoiceItem(BaseModel):
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
 
     type: Optional[ReissueInvoiceType] = None
-    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+    r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount or one of its price's `discounts`, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
 
     unit_price: OptionalNullable[float] = UNSET
     r"""Price per unit on a usage line billed at one rate. Null when the price is tiered."""
@@ -2975,11 +2973,14 @@ class ReissueInvoiceInvoiceItem(BaseModel):
     tiers: Optional[List[ReissueInvoiceTierUnion]] = None
     r"""On a `usage` line with a tiered price: the tiers its quantity fell in. On a `discount` line: the spend thresholds this invoice reached and what each took off"""
 
+    discount_id: Optional[str] = None
+    r"""On a `discount` line from a price's `discounts`: the `id` of the entry it came from. Absent on a volume discount from the price's `tiers`."""
+
     counter_start: Optional[float] = None
-    r"""On a `discount` line: spend at list price earlier in the balance's period, before this invoice"""
+    r"""On a `discount` line: the counter earlier in the balance's period, before this invoice. Spend at list price; on a line with a `discount_id`, the list spend or units of the entry's `based_on` features."""
 
     counter_end: Optional[float] = None
-    r"""On a `discount` line: spend at list price in the period including this invoice"""
+    r"""On a `discount` line: the counter in the period including this invoice"""
 
     counter_period: Optional[str] = None
     r"""On a `discount` line: the period the counter runs over, as start/end dates"""
@@ -3009,6 +3010,7 @@ class ReissueInvoiceInvoiceItem(BaseModel):
                 "credits_applied",
                 "discount_allocated",
                 "tiers",
+                "discount_id",
                 "counter_start",
                 "counter_end",
                 "counter_period",

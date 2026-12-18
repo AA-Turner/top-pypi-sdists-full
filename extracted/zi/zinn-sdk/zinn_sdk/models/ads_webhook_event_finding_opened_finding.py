@@ -23,7 +23,8 @@ class AdsWebhookEventFindingOpenedFinding:
         kind (str): waste_term, good_term, poor_keyword, landing, pacing, ….
         key (str):
         status (str):
-        detail (AdsWebhookEventFindingOpenedFindingDetail): The figures (campaign
+        detail (AdsWebhookEventFindingOpenedFindingDetail): The figures (campaign, cost in micros, clicks …), never
+            sentences.
         first_seen_at (datetime.datetime | None):
         last_seen_at (datetime.datetime | None):
     """

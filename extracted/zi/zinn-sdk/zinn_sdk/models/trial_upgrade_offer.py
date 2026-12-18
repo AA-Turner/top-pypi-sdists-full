@@ -21,24 +21,24 @@ T = TypeVar("T", bound="TrialUpgradeOffer")
 class TrialUpgradeOffer:
     """A priced upgrade offer for a trialling customer (row 3).
     ⛔ This is **not** `TrialTemplate.converts_to`, which arms *automatic* conversion at expiry and is NULL on every
-    template by owner decision. The offer is a button a human clicks; the other is a charge nobody clicks. They were one
-    column and are now two, because populating that column to label a button would have armed auto-billing platform-wide
-    with nothing looking wrong.
+    template. The offer is a button a human clicks; the other is a charge nobody clicks. They were one column and are
+    now two, because populating that column to label a button would have armed auto-billing platform-wide with nothing
+    looking wrong.
 
         Attributes:
             plan_code (str):
             plan_name (str):
             plan_version_id (UUID):
             interval (TrialUpgradeOfferInterval):
-            price_minor (int): Integer minor units of `price_currency` (§2.8 — money is never a float).
+            price_minor (int): Integer minor units of `price_currency` (— money is never a float).
             price_currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
-            terms (list[TrialUpgradeOfferTermsItem] | Unset): P1-071 (4). The plan's monthly and annual prices in
-                `price_currency`, in that order; a term with no price in that currency is left out (never quoted in somebody
-                else's money). The annual entry is what `?interval=annual` checks out.
+            terms (list[TrialUpgradeOfferTermsItem] | Unset): The plan's monthly and annual prices in `price_currency`, in
+                that order; a term with no price in that currency is left out (never quoted in somebody else's money). The
+                annual entry is what `?interval=annual` checks out.
             annual_saving_minor (int | None | Unset): `12 × monthly − annual` in minor units, or `null` when either term is
                 missing or the annual price saves nothing.
-            annual_free_domain (bool | Unset): The annual term carries a free first-year domain (the plan includes a domain;
-                P1-100: annual plans only, a monthly plan never grants it).
+            annual_free_domain (bool | Unset): The annual term carries a free first-year domain (the plan includes a
+                domain,: annual plans only, a monthly plan never grants it).
     """
 
     plan_code: str

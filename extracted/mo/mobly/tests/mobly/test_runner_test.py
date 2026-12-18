@@ -21,6 +21,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from mobly import asserts
+from mobly import base_test
 from mobly import config_parser
 from mobly import records
 from mobly import signals
@@ -131,7 +133,7 @@ class TestRunnerTest(unittest.TestCase):
     )
     with io.open(summary_path, 'r', encoding='utf-8') as f:
       summary_entries = list(yaml.safe_load_all(f))
-    self.assertEqual(len(summary_entries), 4)
+    self.assertEqual(len(summary_entries), 5)
     # Verify the first entry is the list of test names.
     self.assertEqual(
         summary_entries[0]['Type'],
@@ -145,7 +147,30 @@ class TestRunnerTest(unittest.TestCase):
         records.TestSummaryEntryType.CONTROLLER_INFO.value,
     )
     self.assertEqual(
-        summary_entries[3]['Type'], records.TestSummaryEntryType.SUMMARY.value
+        summary_entries[3]['Type'],
+        records.TestSummaryEntryType.TEST_CLASS_INFO.value,
+    )
+    self.assertEqual(
+        summary_entries[3][records.TestResultEnums.RECORD_CLASS],
+        'IntegrationTest',
+    )
+    self.assertIsInstance(
+        summary_entries[3][records.TestResultEnums.RECORD_BEGIN_TIME], int
+    )
+    self.assertIsInstance(
+        summary_entries[3][records.TestResultEnums.RECORD_END_TIME], int
+    )
+    self.assertEqual(
+        summary_entries[4]['Type'], records.TestSummaryEntryType.SUMMARY.value
+    )
+    # The run span encloses the class span.
+    self.assertLessEqual(
+        summary_entries[4][records.TestResultEnums.RECORD_BEGIN_TIME],
+        summary_entries[3][records.TestResultEnums.RECORD_BEGIN_TIME],
+    )
+    self.assertGreaterEqual(
+        summary_entries[4][records.TestResultEnums.RECORD_END_TIME],
+        summary_entries[3][records.TestResultEnums.RECORD_END_TIME],
     )
 
   def test_run(self):
@@ -431,31 +456,101 @@ class TestRunnerTest(unittest.TestCase):
     self.assertIn('IntegrationTest.test_hello_world', results)
     self.assertEqual(len(results), 1)
 
+  def test_get_full_test_names_unknown_test(self):
+    config = self.base_mock_test_config.copy()
+    tr = test_runner.TestRunner(self.log_dir, self.testbed_name)
+    with tr.mobly_logger():
+      tr.add_test_class(
+          config, integration_test.IntegrationTest, tests=['test_nope']
+      )
+    with self.assertRaisesRegex(
+        base_test.Error,
+        '^IntegrationTest does not have test method test_nope.$',
+    ):
+      tr.get_full_test_names()
+
+  def test_get_full_test_names_regex_selector(self):
+    config = self.base_mock_test_config.copy()
+    tr = test_runner.TestRunner(self.log_dir, self.testbed_name)
+    with tr.mobly_logger():
+      tr.add_test_class(
+          config, integration_test.IntegrationTest, tests=['re:test_hello.*']
+      )
+
+    results = tr.get_full_test_names()
+    self.assertEqual(results, ['IntegrationTest.test_hello_world'])
+
+  def test_get_full_test_names_regex_selector_no_match(self):
+    config = self.base_mock_test_config.copy()
+    tr = test_runner.TestRunner(self.log_dir, self.testbed_name)
+    with tr.mobly_logger():
+      tr.add_test_class(
+          config, integration_test.IntegrationTest, tests=['re:test_hello']
+      )
+    with self.assertRaisesRegex(
+        base_test.Error,
+        '^test_hello does not match with any valid test case in '
+        'IntegrationTest, abort!$',
+    ):
+      tr.get_full_test_names()
+
   def test_get_full_test_names_test_list_empty(self):
-    """Verifies that calling get_test_names with empty test list works properly."""
+    """Verifies an empty test list selects all tests, same as when running."""
     config = self.base_mock_test_config.copy()
     tr = test_runner.TestRunner(self.log_dir, self.testbed_name)
     with tr.mobly_logger():
       tr.add_test_class(config, integration_test.IntegrationTest, tests=[])
 
     results = tr.get_full_test_names()
-    self.assertEqual(len(results), 0)
+    self.assertEqual(results, ['IntegrationTest.test_hello_world'])
 
-  def test_print_test_names(self):
-    mock_test_class = mock.MagicMock()
-    mock_cls_instance = mock.MagicMock()
-    mock_test_class.return_value = mock_cls_instance
-    test_runner._print_test_names(mock_test_class)
-    mock_cls_instance._pre_run.assert_called_once()
-    mock_cls_instance._clean_up.assert_called_once()
+  @mock.patch('builtins.print')
+  def test_print_test_names(self, mock_print):
+    test_runner._print_test_names(integration_test.IntegrationTest)
+    self.assertEqual(
+        mock_print.call_args_list,
+        [
+            mock.call('==========> IntegrationTest <=========='),
+            mock.call('test_hello_world'),
+        ],
+    )
 
   def test_print_test_names_with_exception(self):
     mock_test_class = mock.MagicMock()
-    mock_cls_instance = mock.MagicMock()
-    mock_test_class.return_value = mock_cls_instance
+    mock_cls_instance = mock_test_class.return_value
+    mock_cls_instance._list_test_names.side_effect = Exception('Some error.')
     test_runner._print_test_names(mock_test_class)
-    mock_cls_instance._pre_run.side_effect = Exception('Something went wrong.')
-    mock_cls_instance._clean_up.assert_called_once()
+    mock_cls_instance._list_test_names.assert_called_once_with()
+
+  @mock.patch('sys.exit')
+  @mock.patch.object(test_runner, '_find_test_class')
+  @mock.patch.object(config_parser, 'load_test_config_file')
+  def test_main_with_abort_all_failing_run(
+      self, mock_load_config, mock_find_class, mock_sys_exit
+  ):
+    mock_load_config.return_value = [self.base_mock_test_config]
+    mock_find_class.return_value = integration3_test.Integration3Test
+    test_runner.main(argv=['-c', 'dummy_config.yaml'])
+    mock_sys_exit.assert_called_once_with(1)
+
+  @mock.patch('sys.exit')
+  @mock.patch.object(test_runner, '_find_test_class')
+  @mock.patch.object(config_parser, 'load_test_config_file')
+  def test_main_with_abort_all_clean_run(
+      self, mock_load_config, mock_find_class, mock_sys_exit
+  ):
+    class CleanAbortTest(base_test.BaseTestClass):
+
+      def setup_class(self):
+        asserts.abort_all('Intentional clean abort.')
+
+      def test_1(self):
+        pass
+
+    mock_load_config.return_value = [self.base_mock_test_config]
+    mock_find_class.return_value = CleanAbortTest
+    test_runner.main(argv=['-c', 'dummy_config.yaml'])
+    mock_sys_exit.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -10,9 +10,8 @@ T = TypeVar("T", bound="SiteTranslationTryout")
 
 @_attrs_define
 class SiteTranslationTryout:
-    """The free 2,000-word try-out (owner answer A229), one per account. `available` is the cheap reading (no plan on this
-    site, not used by this account); the multi-account guard and good standing are asked by
-    `startSiteTranslationTryout`.
+    """The free 2,000-word try-out, one per account. `available` is the cheap reading (no plan on this site, not used by
+    this account); the multi-account guard and good standing are asked by `startSiteTranslationTryout`.
 
         Attributes:
             words (int): The try-out allowance in words.

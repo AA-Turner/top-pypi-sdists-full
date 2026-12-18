@@ -6,11 +6,13 @@ except ModuleNotFoundError:  # pragma: no cover
 __version__ = importlib_metadata.version("ansys-mechanical-stubs")
 """Patch version for the ansys-mechanical-stubs package."""
 
-from .v242 import *
+from .v261 import *
 """Mechanical installation version."""
 from .v252 import *
 """Mechanical installation version."""
-from .v261 import *
-"""Mechanical installation version."""
 from .v251 import *
+"""Mechanical installation version."""
+from .v242 import *
+"""Mechanical installation version."""
+from .v271 import *
 """Mechanical installation version."""

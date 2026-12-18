@@ -25,7 +25,7 @@ class MarketplaceTrafficVerification:
         property_id (str | Unset):
         property_name (str | Unset):
         matched_host (str | Unset):
-        last_error (str | Unset): The last refusal code
+        last_error (str | Unset): The last refusal code, empty when healthy.
         traffic (MarketplaceVerifiedTraffic | None | Unset):
     """
 

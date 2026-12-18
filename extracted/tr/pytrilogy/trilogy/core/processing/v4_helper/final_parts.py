@@ -17,14 +17,10 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildFilterItem,
-    BuildWhereClause,
-    LooseBuildConceptList,
-)
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept, LooseBuildConceptList
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     pending_rollups,
 )
@@ -60,15 +56,15 @@ from .models import (
     FinalAssemblyContract,
     GroupAttrs,
 )
-from .planned_keys import (
-    _carry_planned_keys,
+from .planned_key_lookups import _project_planned_keys
+from .planned_key_sides import (
     _held_groups,
     _origin_singleton,
     _planned_region_reads,
     _planned_side,
-    _project_planned_keys,
     _side_columns,
 )
+from .planned_keys import _carry_planned_keys
 from .source_planning import SourceRequest, plan_source
 from .strategy_common import (
     _FinalCover,
@@ -290,21 +286,24 @@ def _merged_past_outputs(
     )
 
 
-def _reads_aggregate(concept: BuildConcept, seen: frozenset[str] = frozenset()) -> bool:
+def _reads_aggregate(concept: BuildConcept, seen: set[str] | None = None) -> bool:
     """A window ordered by an aggregate that inherits the select's grain gives
     the select its keys, not itself (`_grain_contribution`), so its rows
     already sit at the select's grain. A rowset column is a column of its
     rows, whatever its body computed."""
     if concept.derivation == Derivation.ROWSET:
         return False
+    # shared down the walk: lineage is a DAG, and an arg already read held none
+    seen = set() if seen is None else seen
     for arg in concept.concept_arguments:
         if arg.address in seen:
             continue
+        seen.add(arg.address)
         if isinstance(arg.lineage, BuildAggregateWrapper):
             if arg.lineage.grain_inherited:
                 return True
             continue
-        if arg.is_aggregate or _reads_aggregate(arg, seen | {arg.address}):
+        if arg.is_aggregate or _reads_aggregate(arg, seen):
             return True
     return False
 

@@ -44,7 +44,7 @@ class CouponQuote:
         amount_off_minor (int | None | Unset):
         amount_off_currency (None | str | Unset):
         scope (CouponQuoteScopeType1 | CouponQuoteScopeType2Type1 | CouponQuoteScopeType3Type1 | None | Unset):
-        offer (CouponQuoteOffer | None | Unset): the live promotion a valid code stands for, when it gives free months.
+        offer (CouponQuoteOffer | None | Unset): The live promotion a valid code stands for, when it gives free months.
             Also present when the code is refused as `not_eligible` (e.g. "3 months free" on an annual line, whose first
             period is longer than its free months), so the checkout can tell the customer to choose monthly billing. `null`
             for a plain percent/fixed code, any other refusal or a promotion that is not live.

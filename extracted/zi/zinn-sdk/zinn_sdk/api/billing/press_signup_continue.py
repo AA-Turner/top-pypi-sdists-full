@@ -60,14 +60,14 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """The one-press Continue of the trial confirm mail (sign-up Option 1). Unauthenticated.
 
-     Owner order 2026-12-14. ⛔ **No authentication.** A plain HTML form POST from the public site's
-    `/confirm-email?t=<token>` page; the signed token (14 days) names one user and the address it was
-    mailed to. While that address is unconfirmed it mints a one-use sign-in link that confirms the
-    address and lands the person on their trial signed in, and answers `303` to it. A mail scanner only
-    GETs the page, so it never burns the link. KCEMAIL-LOCK: an account holding a password chosen before
-    the confirm gets the identity provider's secure set-a-password mail instead (at most once per 10
-    minutes) and the "check your inbox" page. Already confirmed: `303` to the dashboard. A bad or
-    expired token, or an address changed since the mail: `303` to `/confirm-email-sent?state=expired`.
+     ⛔ **No authentication.** A plain HTML form POST from the public site's `/confirm-email?t=<token>`
+    page; the signed token (14 days) names one user and the address it was mailed to. While that address
+    is unconfirmed it mints a one-use sign-in link that confirms the address and lands the person on
+    their trial signed in, and answers `303` to it. A mail scanner only GETs the page, so it never burns
+    the link. KCEMAIL-LOCK: an account holding a password chosen before the confirm gets the identity
+    provider's secure set-a-password mail instead (at most once per 10 minutes) and the "check your
+    inbox" page. Already confirmed: `303` to the dashboard. A bad or expired token, or an address
+    changed since the mail: `303` to `/confirm-email-sent?state=expired`.
 
     Args:
         body (PressSignupContinueBody):
@@ -98,14 +98,14 @@ def sync(
 ) -> Any | Error | None:
     """The one-press Continue of the trial confirm mail (sign-up Option 1). Unauthenticated.
 
-     Owner order 2026-12-14. ⛔ **No authentication.** A plain HTML form POST from the public site's
-    `/confirm-email?t=<token>` page; the signed token (14 days) names one user and the address it was
-    mailed to. While that address is unconfirmed it mints a one-use sign-in link that confirms the
-    address and lands the person on their trial signed in, and answers `303` to it. A mail scanner only
-    GETs the page, so it never burns the link. KCEMAIL-LOCK: an account holding a password chosen before
-    the confirm gets the identity provider's secure set-a-password mail instead (at most once per 10
-    minutes) and the "check your inbox" page. Already confirmed: `303` to the dashboard. A bad or
-    expired token, or an address changed since the mail: `303` to `/confirm-email-sent?state=expired`.
+     ⛔ **No authentication.** A plain HTML form POST from the public site's `/confirm-email?t=<token>`
+    page; the signed token (14 days) names one user and the address it was mailed to. While that address
+    is unconfirmed it mints a one-use sign-in link that confirms the address and lands the person on
+    their trial signed in, and answers `303` to it. A mail scanner only GETs the page, so it never burns
+    the link. KCEMAIL-LOCK: an account holding a password chosen before the confirm gets the identity
+    provider's secure set-a-password mail instead (at most once per 10 minutes) and the "check your
+    inbox" page. Already confirmed: `303` to the dashboard. A bad or expired token, or an address
+    changed since the mail: `303` to `/confirm-email-sent?state=expired`.
 
     Args:
         body (PressSignupContinueBody):
@@ -131,14 +131,14 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """The one-press Continue of the trial confirm mail (sign-up Option 1). Unauthenticated.
 
-     Owner order 2026-12-14. ⛔ **No authentication.** A plain HTML form POST from the public site's
-    `/confirm-email?t=<token>` page; the signed token (14 days) names one user and the address it was
-    mailed to. While that address is unconfirmed it mints a one-use sign-in link that confirms the
-    address and lands the person on their trial signed in, and answers `303` to it. A mail scanner only
-    GETs the page, so it never burns the link. KCEMAIL-LOCK: an account holding a password chosen before
-    the confirm gets the identity provider's secure set-a-password mail instead (at most once per 10
-    minutes) and the "check your inbox" page. Already confirmed: `303` to the dashboard. A bad or
-    expired token, or an address changed since the mail: `303` to `/confirm-email-sent?state=expired`.
+     ⛔ **No authentication.** A plain HTML form POST from the public site's `/confirm-email?t=<token>`
+    page; the signed token (14 days) names one user and the address it was mailed to. While that address
+    is unconfirmed it mints a one-use sign-in link that confirms the address and lands the person on
+    their trial signed in, and answers `303` to it. A mail scanner only GETs the page, so it never burns
+    the link. KCEMAIL-LOCK: an account holding a password chosen before the confirm gets the identity
+    provider's secure set-a-password mail instead (at most once per 10 minutes) and the "check your
+    inbox" page. Already confirmed: `303` to the dashboard. A bad or expired token, or an address
+    changed since the mail: `303` to `/confirm-email-sent?state=expired`.
 
     Args:
         body (PressSignupContinueBody):
@@ -167,14 +167,14 @@ async def asyncio(
 ) -> Any | Error | None:
     """The one-press Continue of the trial confirm mail (sign-up Option 1). Unauthenticated.
 
-     Owner order 2026-12-14. ⛔ **No authentication.** A plain HTML form POST from the public site's
-    `/confirm-email?t=<token>` page; the signed token (14 days) names one user and the address it was
-    mailed to. While that address is unconfirmed it mints a one-use sign-in link that confirms the
-    address and lands the person on their trial signed in, and answers `303` to it. A mail scanner only
-    GETs the page, so it never burns the link. KCEMAIL-LOCK: an account holding a password chosen before
-    the confirm gets the identity provider's secure set-a-password mail instead (at most once per 10
-    minutes) and the "check your inbox" page. Already confirmed: `303` to the dashboard. A bad or
-    expired token, or an address changed since the mail: `303` to `/confirm-email-sent?state=expired`.
+     ⛔ **No authentication.** A plain HTML form POST from the public site's `/confirm-email?t=<token>`
+    page; the signed token (14 days) names one user and the address it was mailed to. While that address
+    is unconfirmed it mints a one-use sign-in link that confirms the address and lands the person on
+    their trial signed in, and answers `303` to it. A mail scanner only GETs the page, so it never burns
+    the link. KCEMAIL-LOCK: an account holding a password chosen before the confirm gets the identity
+    provider's secure set-a-password mail instead (at most once per 10 minutes) and the "check your
+    inbox" page. Already confirmed: `303` to the dashboard. A bad or expired token, or an address
+    changed since the mail: `303` to `/confirm-email-sent?state=expired`.
 
     Args:
         body (PressSignupContinueBody):

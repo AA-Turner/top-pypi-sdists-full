@@ -375,6 +375,17 @@ struct TqMmaEarly {
     // stay in flight under the page-table reads instead of stalling them.
     uint32_t q[kQ ? kGroups : 1][kQ ? HEAD_DIM_V / 8 : 1];
     TqVqCentPair<kCent ? kNK : 1, kCent ? kNV : 1> cent;
+    // A three-term Q (built in fp32 by the prologue): this lane's elements
+    // of each head row its warp builds, and with the Hadamard fusion its
+    // prescale. Loaded at entry they are in flight ahead of the walk's first
+    // copies; loaded by the prologue they queue behind them.
+    static constexpr bool kQRows = tq_decode_mma_direct<Loader>()
+        && tq_decode_mma_qterms<Loader>() == 3 && !tq_mma_bypass_v<Loader>
+        && LOGICAL_HEAD_DIM == HEAD_DIM_V && Q_ROW_VEC_OK && VEC_SIZE % 2 == 0;
+    static constexpr int kRowWarps = tq_decode_mma_warps<Loader>();
+    static constexpr int kRowHeads = (tq_mma::kHeads + kRowWarps - 1) / kRowWarps;
+    uint32_t qr[kQRows ? kGroups : 1][kQRows ? kRowHeads : 1][kQRows ? VEC_SIZE / 2 : 1];
+    float ps[TQ_FUSE_Q_ROT ? VEC_SIZE : 1];
 
     // The pair a word holds, widened as the fragment build expects.
     __device__ __forceinline__ static float2 widen(uint32_t word)
@@ -382,14 +393,79 @@ struct TqMmaEarly {
         const TqIoDtype* p = reinterpret_cast<const TqIoDtype*>(&word);
         return make_float2(tq_elem2float(p[0]), tq_elem2float(p[1]));
     }
+
+    // Row k of group gr's rows (kQRows), widened as tq_load_gmem_elem_vec
+    // widens them. The indices may be runtime values: the rows stay in
+    // registers, picked by compare.
+    __device__ __forceinline__ void q_row(int gr, int k, float (&qv)[VEC_SIZE]) const
+    {
+        if constexpr (kQRows) {
+            uint32_t wd[VEC_SIZE / 2];
+            #pragma unroll
+            for (int i = 0; i < VEC_SIZE / 2; ++i) wd[i] = qr[0][0][i];
+            #pragma unroll
+            for (int a = 0; a < kGroups; ++a) {
+                #pragma unroll
+                for (int b = 0; b < kRowHeads; ++b) {
+                    if (a == gr && b == k) {
+                        #pragma unroll
+                        for (int i = 0; i < VEC_SIZE / 2; ++i) wd[i] = qr[a][b][i];
+                    }
+                }
+            }
+            #pragma unroll
+            for (int i = 0; i < VEC_SIZE / 2; ++i) {
+                const float2 f = widen(wd[i]);
+                qv[2 * i] = f.x;
+                qv[2 * i + 1] = f.y;
+            }
+        } else {
+            (void)gr; (void)k; (void)qv;
+        }
+    }
 };
 
 template <typename Loader>
 __device__ __forceinline__ void tq_decode_mma_early_load(
     TqMmaEarly<Loader>& e, const TqIoDtype* __restrict__ q, int q_row_off, int q_stride_h,
-    const typename Loader::LoaderTensors& lt, int tid, int block_size)
+    const typename Loader::LoaderTensors& lt, int tid, int block_size,
+    const float* __restrict__ q_prescale)
 {
     using E = TqMmaEarly<Loader>;
+    (void)q_prescale;
+    if constexpr (E::kQRows) {
+        // The prologue's assignment: warp w builds heads w, w + kRowWarps, ...
+        const int tx = threadIdx.x, w = threadIdx.y;
+        #pragma unroll
+        for (int gr = 0; gr < E::kGroups; ++gr) {
+            #pragma unroll
+            for (int k = 0; k < E::kRowHeads; ++k) {
+                const int hh = w + k * E::kRowWarps;
+                const int h = gr * tq_mma::kHeads + hh;
+                #pragma unroll
+                for (int i = 0; i < VEC_SIZE / 2; ++i) e.qr[gr][k][i] = 0u;
+                if (hh < tq_mma::kHeads && h < BDY) {
+                    const TqIoDtype* row = q + q_row_off + h * q_stride_h + tx * VEC_SIZE;
+                    if constexpr (VEC_SIZE == 8) {
+                        const uint4 v = *reinterpret_cast<const uint4*>(row);
+                        e.qr[gr][k][0] = v.x; e.qr[gr][k][1] = v.y;
+                        e.qr[gr][k][2] = v.z; e.qr[gr][k][3] = v.w;
+                    } else if constexpr (VEC_SIZE == 4) {
+                        const uint2 v = *reinterpret_cast<const uint2*>(row);
+                        e.qr[gr][k][0] = v.x; e.qr[gr][k][1] = v.y;
+                    } else {
+                        #pragma unroll
+                        for (int i = 0; i < VEC_SIZE / 2; ++i)
+                            e.qr[gr][k][i] = reinterpret_cast<const uint32_t*>(row)[i];
+                    }
+                }
+            }
+        }
+#if TQ_FUSE_Q_ROT
+        #pragma unroll
+        for (int i = 0; i < VEC_SIZE; ++i) e.ps[i] = q_prescale[tx * VEC_SIZE + i];
+#endif
+    }
     if constexpr (E::kCent)
         tq_load_vq_centroid_pair_regs<E::kNK, E::kNV>(
             e.cent, lt.k_centroids, lt.v_centroids, tid, block_size);
@@ -718,13 +794,50 @@ __device__ __forceinline__ void tq_decode_mma_split(
                 Loader::template async_code_chunks<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>();
             constexpr int kN = kSub * (kCC + 2);
             uint8_t* st = ring + stage_i * kStageBytes;
-            // Past 9 copies a lane, a full unroll keeps every copy's row, slot
-            // and address live at once: vec 8 at K7V6 (14 copies) hit 255
-            // registers and spilled. Unrolled four at a time it holds 235-238
-            // with no spill. Up to 9 (D=128 at any width, D=256 at 4 bits)
-            // the loop is the full unroll it was, so those builds' code is
-            // unchanged. Same copies into the same SMEM bytes either way.
-            if constexpr (kN > 9 * BDX) {
+            // Where every lane copies one chunk of each row it copies (whole
+            // rows per copy instruction, and one lane pair per row's norm
+            // words), that chunk's offsets are the lane's own: each copy is
+            // then its row's slot by shuffle plus a fixed offset. The slot
+            // (-1: not in the walk) is formed here by the row's own lane, so
+            // the page-table read it consumes has had the iteration since
+            // `resolve` to land.
+            constexpr bool kLaneChunk = BDX % kCC == 0 && (kSub * kCC) % BDX == 0
+                                        && 2 * kSub == BDX;
+            if constexpr (kLaneChunk) {
+                const long long row_slot =
+                    p.ok ? (long long)tq_slot_offset(p.pidx, page_stride, p.entry, token_stride)
+                         : -1ll;
+                constexpr int kCH =
+                    Loader::template async_chunk<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>();
+                constexpr int kRS = BDX / kCC;  // rows a copy instruction covers
+                const int ci = tx % kCC;
+                const int r0 = tx / kCC;
+                uint8_t* dst = st + r0 * kRowB
+                             + Loader::template async_copy_dst<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(ci);
+                const int src = Loader::template async_copy_src<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                    ci, kv_head_idx, lt);
+                #pragma unroll
+                for (int j = 0; j < kSub / kRS; ++j) {
+                    const long long slot = __shfl_sync(0xffffffffu, row_slot, r0 + j * kRS);
+                    if (slot >= 0)
+                        cp_async_bytes<kCH>(dst + j * kRS * kRowB, cache + slot + src);
+                }
+                const int nr = tx >> 1, ni = kCC + (tx & 1);
+                const long long slot = __shfl_sync(0xffffffffu, row_slot, nr);
+                const int entry = __shfl_sync(0xffffffffu, p.entry, nr);
+                if (slot >= 0)
+                    cp_async4(st + nr * kRowB
+                                  + Loader::template async_copy_dst<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(ni),
+                              cache + slot
+                                  + (Loader::template async_copy_src<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                                         ni, kv_head_idx, lt)
+                                     - entry * lt.norm_pull));
+            } else if constexpr (kN > 9 * BDX) {
+                // Past 9 copies a lane, a full unroll keeps every copy's row,
+                // slot and address live at once: vec 8 at K7V6 (14 copies)
+                // hit 255 registers and spilled. Unrolled four at a time it
+                // holds 235-238 with no spill. Same copies into the same SMEM
+                // bytes either way.
                 #pragma unroll 4
                 for (int j = 0; j < kN; j += BDX) {
                     const int c = j + tx;
@@ -1303,11 +1416,14 @@ __device__ __forceinline__ void tq_decode_mma_split(
                     a[x][1] = h2_bits(__floats2half2_rn(cb.x, cb.y));
                 }
             };
+            // Rolled: only the splits that hold a zone run this, a few SMs a
+            // launch, so it is rarely in their instruction cache and its first
+            // pass is fetched; a body one chunk group long fetches less.
             PFrags pf;
             #pragma unroll
             for (int gr = 0; gr < kGroups; ++gr) {
                 float sum[4], err[4], sc[4];
-                score_tree_a<D, kQTerms, MT>(
+                score_tree_a<D, kQTerms, MT, true>(
                     af, [&](int i) { return s_qf[gr][i * 32 + tx]; }, sum, err);
                 scores_finish(sum, err, &s_s[w][0][0], q_unscale[gr], sc);
                 pf.f[gr] = finish_scores(gr, sc, live, t0);
@@ -1417,6 +1533,8 @@ __device__ __forceinline__ void tq_decode_mma_split(
                     // scores are 0 and their outputs are never written.
                     #pragma unroll
                     for (int i = 0; i < VEC_SIZE; ++i) qv[i] = 0.0f;
+                } else if constexpr (TqMmaEarly<Loader>::kQRows) {
+                    early.q_row(gr, (hh - w) / kWarps, qv);
                 } else if constexpr (LOGICAL_HEAD_DIM == HEAD_DIM_V || TQ_FUSE_OSCAR_Q) {
                     tq_load_gmem_elem_vec<VEC_SIZE, Q_ROW_VEC_OK>(qv, q_row + tx * VEC_SIZE);
                 } else {
@@ -1431,7 +1549,8 @@ __device__ __forceinline__ void tq_decode_mma_split(
                 // Every lane joins the butterfly's shuffles; a padded head
                 // stays zero.
                 #pragma unroll
-                for (int i = 0; i < VEC_SIZE; ++i) qv[i] *= q_prescale[tx * VEC_SIZE + i];
+                for (int i = 0; i < VEC_SIZE; ++i)
+                    qv[i] *= TqMmaEarly<Loader>::kQRows ? early.ps[i] : q_prescale[tx * VEC_SIZE + i];
                 {
                     constexpr int LOG_D = (VEC_SIZE == 2) ? 6 : (VEC_SIZE == 4) ? 7 : 8;
                     tq_q_wht_butterfly<VEC_SIZE, LOG_D>(qv);

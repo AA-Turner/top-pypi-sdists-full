@@ -13,7 +13,7 @@ T = TypeVar("T", bound="OAuthErrorResponse")
 
 @_attrs_define
 class OAuthErrorResponse:
-    """An RFC 6749 §5.2 error.
+    """An RFC 6749 error.
 
     Attributes:
         error (str):  Example: invalid_grant.

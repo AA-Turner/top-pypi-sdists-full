@@ -80,8 +80,8 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Delete a contact-import record (its contacts stay).
 
-     Gated on `email_marketing.manage`. P5-012: removes the import record only. Every contact it added
-    stays, and each consent row it recorded keeps a copy of the import's attestation (source, basis, the
+     Gated on `email_marketing.manage`.: removes the import record only. Every contact it added stays,
+    and each consent row it recorded keeps a copy of the import's attestation (source, basis, the
     customer's words, who attested and when) in its `evidence.import`, so the proof of consent outlives
     the record. Audit-logged as `email_marketing.import.delete`. `404` outside the caller's
     organisation.
@@ -119,8 +119,8 @@ def sync(
 ) -> Any | Error | None:
     """Delete a contact-import record (its contacts stay).
 
-     Gated on `email_marketing.manage`. P5-012: removes the import record only. Every contact it added
-    stays, and each consent row it recorded keeps a copy of the import's attestation (source, basis, the
+     Gated on `email_marketing.manage`.: removes the import record only. Every contact it added stays,
+    and each consent row it recorded keeps a copy of the import's attestation (source, basis, the
     customer's words, who attested and when) in its `evidence.import`, so the proof of consent outlives
     the record. Audit-logged as `email_marketing.import.delete`. `404` outside the caller's
     organisation.
@@ -153,8 +153,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Delete a contact-import record (its contacts stay).
 
-     Gated on `email_marketing.manage`. P5-012: removes the import record only. Every contact it added
-    stays, and each consent row it recorded keeps a copy of the import's attestation (source, basis, the
+     Gated on `email_marketing.manage`.: removes the import record only. Every contact it added stays,
+    and each consent row it recorded keeps a copy of the import's attestation (source, basis, the
     customer's words, who attested and when) in its `evidence.import`, so the proof of consent outlives
     the record. Audit-logged as `email_marketing.import.delete`. `404` outside the caller's
     organisation.
@@ -190,8 +190,8 @@ async def asyncio(
 ) -> Any | Error | None:
     """Delete a contact-import record (its contacts stay).
 
-     Gated on `email_marketing.manage`. P5-012: removes the import record only. Every contact it added
-    stays, and each consent row it recorded keeps a copy of the import's attestation (source, basis, the
+     Gated on `email_marketing.manage`.: removes the import record only. Every contact it added stays,
+    and each consent row it recorded keeps a copy of the import's attestation (source, basis, the
     customer's words, who attested and when) in its `evidence.import`, so the proof of consent outlives
     the record. Audit-logged as `email_marketing.import.delete`. `404` outside the caller's
     organisation.

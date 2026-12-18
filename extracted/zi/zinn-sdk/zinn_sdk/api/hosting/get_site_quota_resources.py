@@ -79,9 +79,8 @@ def sync_detailed(
     """What this site is allowed per resource, what it is using, and what more costs.
 
      The **lifecycle** view, where `GET /v1/sites/{siteId}/quota` is the live read of what the box is
-    enforcing right now. Owner ruling 2026-08-16: a plan grants **site slots**; disk, inodes, bandwidth
-    and database size (W43-78) are **per-site** resources with an admin-set default and a paid per-site
-    upgrade.
+    enforcing right now. A plan grants **site slots**; disk, inodes, bandwidth and database size
+    (W43-78) are **per-site** resources with an admin-set default and a paid per-site upgrade.
 
     Each entry decomposes the allowance into `base` (the site's own copied default), `granted` (live
     grants — staff gestures and purchased upgrades) and `total`, because a card showing only the total
@@ -128,9 +127,8 @@ def sync(
     """What this site is allowed per resource, what it is using, and what more costs.
 
      The **lifecycle** view, where `GET /v1/sites/{siteId}/quota` is the live read of what the box is
-    enforcing right now. Owner ruling 2026-08-16: a plan grants **site slots**; disk, inodes, bandwidth
-    and database size (W43-78) are **per-site** resources with an admin-set default and a paid per-site
-    upgrade.
+    enforcing right now. A plan grants **site slots**; disk, inodes, bandwidth and database size
+    (W43-78) are **per-site** resources with an admin-set default and a paid per-site upgrade.
 
     Each entry decomposes the allowance into `base` (the site's own copied default), `granted` (live
     grants — staff gestures and purchased upgrades) and `total`, because a card showing only the total
@@ -172,9 +170,8 @@ async def asyncio_detailed(
     """What this site is allowed per resource, what it is using, and what more costs.
 
      The **lifecycle** view, where `GET /v1/sites/{siteId}/quota` is the live read of what the box is
-    enforcing right now. Owner ruling 2026-08-16: a plan grants **site slots**; disk, inodes, bandwidth
-    and database size (W43-78) are **per-site** resources with an admin-set default and a paid per-site
-    upgrade.
+    enforcing right now. A plan grants **site slots**; disk, inodes, bandwidth and database size
+    (W43-78) are **per-site** resources with an admin-set default and a paid per-site upgrade.
 
     Each entry decomposes the allowance into `base` (the site's own copied default), `granted` (live
     grants — staff gestures and purchased upgrades) and `total`, because a card showing only the total
@@ -219,9 +216,8 @@ async def asyncio(
     """What this site is allowed per resource, what it is using, and what more costs.
 
      The **lifecycle** view, where `GET /v1/sites/{siteId}/quota` is the live read of what the box is
-    enforcing right now. Owner ruling 2026-08-16: a plan grants **site slots**; disk, inodes, bandwidth
-    and database size (W43-78) are **per-site** resources with an admin-set default and a paid per-site
-    upgrade.
+    enforcing right now. A plan grants **site slots**; disk, inodes, bandwidth and database size
+    (W43-78) are **per-site** resources with an admin-set default and a paid per-site upgrade.
 
     Each entry decomposes the allowance into `base` (the site's own copied default), `granted` (live
     grants — staff gestures and purchased upgrades) and `total`, because a card showing only the total

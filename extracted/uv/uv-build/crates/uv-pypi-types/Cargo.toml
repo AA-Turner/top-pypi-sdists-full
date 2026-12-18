@@ -1,6 +1,6 @@
 [package]
 name = "uv-pypi-types"
-version = "0.0.109"
+version = "0.0.110"
 description = "This is an internal component crate of uv"
 edition = { workspace = true }
 rust-version = { workspace = true }
@@ -29,11 +29,11 @@ uv-small-str = { workspace = true }
 
 astral-mail-headers = { workspace = true }
 hashbrown = { workspace = true }
+icu_properties = { workspace = true }
 indexmap = { workspace = true, features = ["serde"] }
 itertools = { workspace = true }
 jiff = { workspace = true, features = ["serde"] }
 petgraph = { workspace = true }
-regex = { workspace = true }
 rkyv = { workspace = true }
 rustc-hash = { workspace = true }
 schemars = { workspace = true, optional = true }

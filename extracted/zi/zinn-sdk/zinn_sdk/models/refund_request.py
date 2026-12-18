@@ -29,7 +29,7 @@ class RefundRequest:
         policy_class (RefundPolicyClass): How the refund policy classified a request (captured at request time).
         amount (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
         to_wallet (bool): Where the refund went. `true` (every refund): issued as Zinn® credit to the account wallet.
-            `false` only when the owner's override sent it back to the original payment method (owner ruling 2026-10-26).
+            `false` only when the owner's override sent it back to the original payment method.
         reason (str):
         decided_by (str):
         decision_note (str):

@@ -26,7 +26,7 @@ class SocialWebhookEventPostPost:
         scheduled_at (datetime.datetime | None):
         posted_at (datetime.datetime | None):
         url (None | str): The published post's address.
-        error (None | str): A failure code
+        error (None | str): A failure code, never a sentence.
     """
 
     id: UUID

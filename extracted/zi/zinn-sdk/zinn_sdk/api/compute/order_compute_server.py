@@ -91,7 +91,7 @@ def sync_detailed(
     """Order a server.
 
      Buys a machine. `202` and the pending server: the purchase is durable and runs off the request path
-    as a Temporal workflow (§2.9), so the client polls the returned server until `status` leaves
+    as a Temporal workflow, so the client polls the returned server until `status` leaves
     `provisioning`.
 
     ⛔ **The row is written first and the workflow started second.** The reverse would mean a workflow
@@ -142,7 +142,7 @@ def sync(
     """Order a server.
 
      Buys a machine. `202` and the pending server: the purchase is durable and runs off the request path
-    as a Temporal workflow (§2.9), so the client polls the returned server until `status` leaves
+    as a Temporal workflow, so the client polls the returned server until `status` leaves
     `provisioning`.
 
     ⛔ **The row is written first and the workflow started second.** The reverse would mean a workflow
@@ -188,7 +188,7 @@ async def asyncio_detailed(
     """Order a server.
 
      Buys a machine. `202` and the pending server: the purchase is durable and runs off the request path
-    as a Temporal workflow (§2.9), so the client polls the returned server until `status` leaves
+    as a Temporal workflow, so the client polls the returned server until `status` leaves
     `provisioning`.
 
     ⛔ **The row is written first and the workflow started second.** The reverse would mean a workflow
@@ -237,7 +237,7 @@ async def asyncio(
     """Order a server.
 
      Buys a machine. `202` and the pending server: the purchase is durable and runs off the request path
-    as a Temporal workflow (§2.9), so the client polls the returned server until `status` leaves
+    as a Temporal workflow, so the client polls the returned server until `status` leaves
     `provisioning`.
 
     ⛔ **The row is written first and the workflow started second.** The reverse would mean a workflow

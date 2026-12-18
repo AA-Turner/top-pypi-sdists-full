@@ -11,7 +11,7 @@ T = TypeVar("T", bound="GuestPaymentStep")
 
 @_attrs_define
 class GuestPaymentStep:
-    """P1-040. The guest checkout pay step's next step (the partner step plus the sign-in link).
+    """The guest checkout pay step's next step (the partner step plus the sign-in link).
 
     Attributes:
         status (str):
@@ -24,7 +24,7 @@ class GuestPaymentStep:
         paypal_order_id (str): The PayPal order the browser's SDK attaches to, on the PayPal rail. Minted by us — an id
             a client invents is refused by the gateway, not honoured.
         rail (str): Which rail this step belongs to (`stripe`, `paypal`, `nowpayments`).
-        return_url (str): The partner URL to send the browser to
+        return_url (str): The partner URL to send the browser to, once paid.
         reason_code (str): On `payment_failed`, the decline class of the newest failed attempt (`bank_declined`,
             `insufficient_funds`, `limit`, `authentication`, `card_expired`, `card_unusable`, `card_details`, `processing`,
             `unknown`, …); "" otherwise.

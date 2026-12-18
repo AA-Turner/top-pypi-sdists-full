@@ -80,7 +80,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsChange | Error]:
-    """The one-click raise of a budget-limited campaign (za-142).
+    """The one-click raise of a budget-limited campaign.
 
      Gated on `ads.manage`; audit action `ads.budget_flag_raise`. Approves the waiting suggestion, or
     proposes the +25% raise and approves it in one step; the apply workflow sends it through the same
@@ -117,7 +117,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsChange | Error | None:
-    """The one-click raise of a budget-limited campaign (za-142).
+    """The one-click raise of a budget-limited campaign.
 
      Gated on `ads.manage`; audit action `ads.budget_flag_raise`. Approves the waiting suggestion, or
     proposes the +25% raise and approves it in one step; the apply workflow sends it through the same
@@ -149,7 +149,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AdsChange | Error]:
-    """The one-click raise of a budget-limited campaign (za-142).
+    """The one-click raise of a budget-limited campaign.
 
      Gated on `ads.manage`; audit action `ads.budget_flag_raise`. Approves the waiting suggestion, or
     proposes the +25% raise and approves it in one step; the apply workflow sends it through the same
@@ -184,7 +184,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AdsChange | Error | None:
-    """The one-click raise of a budget-limited campaign (za-142).
+    """The one-click raise of a budget-limited campaign.
 
      Gated on `ads.manage`; audit action `ads.budget_flag_raise`. Approves the waiting suggestion, or
     proposes the +25% raise and approves it in one step; the apply workflow sends it through the same

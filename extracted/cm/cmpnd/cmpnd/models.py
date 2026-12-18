@@ -70,7 +70,9 @@ def _compact_dataclass(value: Any, _stack: set[int]) -> dict[str, Any]:
     them, and so does this. ``0``, ``False`` and ``""`` stay. The adapter's
     ``Prompt`` and the LM call's ``Request`` serialize their messages by the
     same rule, so the span references that compare them still match. Nested
-    lm15 objects are compacted too, and ``provider_data`` stays.
+    lm15 objects are compacted too, and ``provider_data`` stays. The LM
+    callback later drops the request a Responses reply echoes back
+    (``helpers.without_request_echo``).
     """
     import dataclasses
 

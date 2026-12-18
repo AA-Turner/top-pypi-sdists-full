@@ -3,6 +3,7 @@
 //! self-relocate gate. Lives in a sibling file referenced via
 //! `#[path]` so `main.rs` stays comfortably under the 1000-LOC ceiling.
 
+use crate::core::CommandEnvExt as _;
 use super::*;
 use clap::{CommandFactory, Parser};
 use std::ffi::{OsStr, OsString};
@@ -18,8 +19,8 @@ use crate::TEST_PROCESS_ENV_LOCK as ENV_LOCK;
 #[test]
 #[ignore = "subprocess helper"]
 fn subprocess_maturin_build_lease_then_exit() {
-    let root = std::env::var_os("SOLDR_TEST_MATURIN_LEASE_ROOT").expect("root");
-    let ready = std::env::var_os("SOLDR_TEST_MATURIN_LEASE_READY").expect("ready");
+    let root = crate::core::EnvKey::SoldrTestMaturinLeaseRoot.get_os().expect("root");
+    let ready = crate::core::EnvKey::SoldrTestMaturinLeaseReady.get_os().expect("ready");
     let paths = SoldrPaths::with_root(std::path::PathBuf::from(root));
     let args = vec!["pep517".to_string(), "build-wheel".to_string()];
     let _lease = acquire_maturin_build_lease(&paths, &args)
@@ -55,8 +56,8 @@ fn maturin_build_lease_defers_gc_and_survives_abrupt_exit() {
             "soldr_main::tests::subprocess_maturin_build_lease_then_exit",
             "--nocapture",
         ])
-        .env("SOLDR_TEST_MATURIN_LEASE_ROOT", &paths.root)
-        .env("SOLDR_TEST_MATURIN_LEASE_READY", &ready)
+        .env_key(crate::core::EnvKey::SoldrTestMaturinLeaseRoot, &paths.root)
+        .env_key(crate::core::EnvKey::SoldrTestMaturinLeaseReady, &ready)
         .status()
         .unwrap();
     assert!(status.success());
@@ -102,12 +103,12 @@ fn prepend_path_dirs_preserves_declared_priority() {
     let llvm = tmp.path().join("llvm").join("bin");
     let inherited = tmp.path().join("inherited").join("bin");
     let inherited_path = std::env::join_paths([&inherited]).expect("inherited PATH");
-    let _path = EnvVarGuard::set("PATH", inherited_path);
+    let _path = EnvVarGuard::set(crate::core::EnvKey::Path, inherited_path);
 
     prepend_path_dirs_to_env(&[shim.clone(), llvm.clone()]);
 
     let actual =
-        std::env::split_paths(&std::env::var_os("PATH").expect("PATH")).collect::<Vec<_>>();
+        std::env::split_paths(&crate::core::EnvKey::Path.get_os().expect("PATH")).collect::<Vec<_>>();
     assert_eq!(actual, vec![shim, llvm, inherited]);
 }
 
@@ -156,7 +157,7 @@ fn gc_cli_parses_summary_and_purge_modes() {
 #[test]
 fn self_relocate_gate_targets_managed_cacheable_cargo_builds() {
     let _lock = ENV_LOCK.lock();
-    let _wrapper = EnvVarGuard::remove(RUSTC_WRAPPER_OVERRIDE_ENV_VAR);
+    let _wrapper = EnvVarGuard::remove(crate::core::EnvKey::SoldrRustcWrapper);
 
     assert!(should_self_relocate_for_invocation(&[
         "soldr".into(),
@@ -202,7 +203,7 @@ fn self_relocate_gate_targets_managed_cacheable_cargo_builds() {
         "version".into(),
     ]));
 
-    let _custom = EnvVarGuard::set(RUSTC_WRAPPER_OVERRIDE_ENV_VAR, "sccache");
+    let _custom = EnvVarGuard::set(crate::core::EnvKey::SoldrRustcWrapper, "sccache");
     assert!(!should_self_relocate_for_invocation(&[
         "soldr".into(),
         "cargo".into(),
@@ -587,7 +588,8 @@ fn cargo_builtin_shorthand_covers_every_verb_in_the_const() {
         // `build` deliberately not in this list: soldr#1012 PR 1
         // promoted `build` to a soldr-native verb (clap-captured before
         // External). It joins clean/config/version as a collision verb.
-        "test",
+        // `test` deliberately not in this list: soldr#4811 promoted `test`
+        // to `Commands::Test` (with `ci-test` as an alias).
         "check",
         "run",
         "bench",
@@ -652,7 +654,7 @@ fn cargo_builtin_shorthand_excludes_soldr_native_collision_verbs() {
     // but we also assert the const itself excludes them — defense in
     // depth + intent documentation. `build` joined this list in
     // soldr#1012 PR 1 as the blessed-default surface for cross-compile.
-    for collision_verb in ["build", "clean", "config", "version"] {
+    for collision_verb in ["build", "test", "clean", "config", "version"] {
         assert!(
             !is_cargo_builtin_verb(collision_verb),
             "soldr-native verb {collision_verb:?} must NOT be in CARGO_BUILTIN_VERBS"
@@ -668,13 +670,12 @@ fn cargo_builtin_shorthand_skips_when_user_pinned_a_version() {
     // crate-fetch path. Same shape as the phase-1
     // `bare_shorthand_skips_when_user_pinned_a_version` test.
     //
-    // (Pre-soldr#1012 this test used `build@1.0`, but `build` is
-    // now a soldr-native verb captured by clap before the External
-    // arm runs, so the version-pin code path no longer applies to
-    // it. `test` is the next-shortest cargo-builtin still in the
-    // const and exercises the exact same logic.)
-    let (crate_name, version) = parse_tool_spec("test@1.0");
-    assert_eq!(crate_name, "test");
+    // (Pre-soldr#1012 this test used `build@1.0`, and pre-soldr#4811 it used
+    // `test@1.0`; both are now soldr-native verbs captured by clap before the
+    // External arm runs. `check` is the next-shortest cargo-builtin still in
+    // the const and exercises the exact same logic.)
+    let (crate_name, version) = parse_tool_spec("check@1.0");
+    assert_eq!(crate_name, "check");
     assert!(
         matches!(version, VersionSpec::Exact(_)),
         "pinned bare verb must parse to VersionSpec::Exact"

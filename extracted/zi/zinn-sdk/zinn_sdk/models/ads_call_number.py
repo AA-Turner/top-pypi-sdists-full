@@ -15,8 +15,8 @@ T = TypeVar("T", bound="AdsCallNumber")
 
 @_attrs_define
 class AdsCallNumber:
-    """One Zinn® tracking number (bought from our voice vendor) forwarding to the customer's own number (za-160). Prices in
-    USD micros.
+    """One Zinn® tracking number (bought from our voice vendor) forwarding to the customer's own number. Prices in USD
+    micros.
 
         Attributes:
             id (UUID):

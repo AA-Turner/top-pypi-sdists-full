@@ -22,7 +22,7 @@ class SpeechToTextTranslateResponse(UniversalBaseModel):
 
     diarized_transcript: typing.Optional[DiarizedTranscript] = pydantic.Field(default=None)
     """
-    Diarized transcript of the provided speech. Always `null` on the REST API — diarization is only available via the Batch API.
+    Diarized transcript of the provided speech. Not returned by the REST API: diarization is only available through the Batch API.
     """
 
     language_probability: typing.Optional[float] = pydantic.Field(default=None)
@@ -33,10 +33,8 @@ class SpeechToTextTranslateResponse(UniversalBaseModel):
     - When `language_code` is not provided in the request
     - When `language_code` is set to `unknown`
     
-    **When it returns null:**
+    **When it is left out:**
     - When a specific `language_code` is provided (language detection is skipped)
-    
-    The parameter is always present in the response.
     """
 
     if IS_PYDANTIC_V2:

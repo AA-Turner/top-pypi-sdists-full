@@ -11,8 +11,8 @@ T = TypeVar("T", bound="AffiliateMoney")
 
 @_attrs_define
 class AffiliateMoney:
-    """An amount in integer minor units plus its ISO currency (§2.8 — money is never a float, and never a pre-formatted
-    string the caller cannot sum or re-localise).
+    """An amount in integer minor units plus its ISO currency (— money is never a float, and never a pre-formatted string
+    the caller cannot sum or re-localise).
 
         Attributes:
             amount_minor (int):

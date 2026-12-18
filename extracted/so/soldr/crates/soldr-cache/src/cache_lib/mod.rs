@@ -3,7 +3,7 @@
 //! soldr owns the build UX and cache policy, while zccache provides the actual
 //! compiler-cache engine and daemon.
 
-use crate::core::SoldrPaths;
+use crate::core::{EnvKey, SoldrPaths};
 use serde::Deserialize;
 use std::{
     ffi::OsStr,
@@ -14,25 +14,31 @@ pub mod auto_gc;
 pub mod build_active;
 pub mod cargo_global_cache;
 pub mod cargo_lock;
+pub mod cargo_state_audit;
+pub mod cargo_target_gc;
 pub mod cook_archive;
 pub mod cook_gc;
 pub mod cook_index;
 pub mod dir_footprint;
+pub mod dylint_libraries_gc;
 pub mod gc;
 pub mod gc_policy;
+pub mod gc_skip;
 pub mod log_rotate;
 pub mod path_safety;
 pub mod pep517_gc;
 pub mod prune_target;
 pub mod reflink_tree;
+pub mod retired_versions_gc;
 pub mod save;
 pub mod snapshot_store;
 pub mod sqlite_open;
 pub mod state_db;
 pub mod state_store;
-pub mod state_store_exclusive;
 pub mod state_store_retention;
 pub mod strip_target;
+pub mod target_inventory;
+pub mod target_lease;
 pub mod target_registry;
 pub mod trash_gc;
 pub mod verdict_gc;
@@ -49,13 +55,65 @@ pub fn auto_gc_throttle_marker_path(paths: &SoldrPaths) -> PathBuf {
     paths.root.join(".auto_gc_marker")
 }
 
-/// Path to the soldr state database (`~/.soldr/state.sqlite3`) used by the
-/// target-directory registry.
-pub fn data_db_path(paths: &SoldrPaths) -> PathBuf {
-    paths.root.join(target_registry::DATA_DB_FILE)
+/// Filename for the concurrent WAL build-record SQLite database
+/// (`daemon_builds`).
+pub const BUILDS_DB_FILE: &str = "builds.sqlite3";
+
+/// Filename for the concurrent WAL compile-event SQLite database
+/// (`daemon_events`, `daemon_meta`).
+pub const EVENTS_DB_FILE: &str = "events.sqlite3";
+
+/// Filename for the shared WAL target-tracking SQLite database
+/// (`target_registry_targets`, `target_inventory`, `private_soldr_roots`).
+pub const TARGETS_DB_FILE: &str = "targets.sqlite3";
+
+/// Filename for the shared WAL cook-artifact index SQLite database
+/// (`cook_index_v2`).
+pub const COOK_DB_FILE: &str = "cook.sqlite3";
+
+/// Subdirectory for the daemon-private Fjall KV store holding per-unit
+/// measured memory history (`~/.soldr/unit-memory-kv/`).
+pub const UNIT_MEMORY_KV_DIR: &str = "unit-memory-kv";
+
+/// Path to the concurrent WAL build-record SQLite database
+/// (`~/.soldr/builds.sqlite3`).
+pub fn builds_db_path(paths: &SoldrPaths) -> PathBuf {
+    paths.root.join(BUILDS_DB_FILE)
 }
 
-/// Path to the SQLite-backed soldr state database (`~/.soldr/state.sqlite3`).
+/// Path to the concurrent WAL compile-event SQLite database
+/// (`~/.soldr/events.sqlite3`).
+pub fn events_db_path(paths: &SoldrPaths) -> PathBuf {
+    paths.root.join(EVENTS_DB_FILE)
+}
+
+/// Path to the shared WAL target-tracking SQLite database
+/// (`~/.soldr/targets.sqlite3`).
+pub fn targets_db_path(paths: &SoldrPaths) -> PathBuf {
+    paths.root.join(TARGETS_DB_FILE)
+}
+
+/// Path to the shared WAL cook-artifact index SQLite database
+/// (`~/.soldr/cook.sqlite3`).
+pub fn cook_db_path(paths: &SoldrPaths) -> PathBuf {
+    paths.root.join(COOK_DB_FILE)
+}
+
+/// Path to the daemon-private Fjall KV directory for per-unit memory history
+/// (`~/.soldr/unit-memory-kv`).
+pub fn unit_memory_kv_dir(paths: &SoldrPaths) -> PathBuf {
+    paths.root.join(UNIT_MEMORY_KV_DIR)
+}
+
+/// Legacy alias pointing at the build-record SQLite database
+/// (`~/.soldr/builds.sqlite3`). Prefer [`builds_db_path`], [`events_db_path`],
+/// [`targets_db_path`], [`cook_db_path`], or [`state_db_path`] explicitly.
+pub fn data_db_path(paths: &SoldrPaths) -> PathBuf {
+    builds_db_path(paths)
+}
+
+/// Path to the shared WAL CLI state SQLite database (`~/.soldr/state.sqlite3`,
+/// holding `cargo_debug_default_warning_repos` and `meta`).
 pub fn state_db_path(paths: &SoldrPaths) -> PathBuf {
     paths.root.join(state_db::STATE_DB_FILE)
 }
@@ -114,9 +172,7 @@ pub const SOLDR_BUILD_SESSION_ID_ENV_VAR: &str = "SOLDR_BUILD_SESSION_ID";
 /// (`is_compile_env_var` refuses it).
 pub const SOLDR_LLVM_FETCH_PENDING_ENV_VAR: &str = "SOLDR_LLVM_FETCH_PENDING_DIR";
 
-/// Legacy external-zccache binary variable retained for compatibility tests.
-/// The normal cache route uses Soldr IPC and the embedded service.
-pub const ZCCACHE_BINARY_ENV_VAR: &str = "SOLDR_ZCCACHE_BIN";
+pub use soldr_core::core::env::ZCCACHE_BINARY_ENV_VAR;
 
 /// Supported zccache cache-root override used for Soldr-owned artifact state.
 pub const ZCCACHE_CACHE_DIR_ENV_VAR: &str = "ZCCACHE_CACHE_DIR";
@@ -163,17 +219,17 @@ pub fn cache_enabled_from_env_var(value: Option<&OsStr>) -> bool {
 }
 
 pub fn cache_enabled_in_current_process() -> bool {
-    cache_enabled_from_env_var(std::env::var_os(CACHE_ENABLED_ENV_VAR).as_deref())
+    cache_enabled_from_env_var(EnvKey::SoldrCacheEnabled.get_os().as_deref())
 }
 
 /// Resolve a Forge runner's existing, user-owned, writable zccache mount.
 /// Verify writability with a probe so read-only mounts and ACLs are respected.
 pub fn forge_node_zccache_dir() -> Option<PathBuf> {
-    if std::env::var_os(FORGE_NODE_CACHE_ENV_VAR).as_deref() != Some(OsStr::new("1")) {
+    if EnvKey::ForgeNodeCache.get_os().as_deref() != Some(OsStr::new("1")) {
         return None;
     }
-    let inherited = std::env::var_os(ZCCACHE_CACHE_DIR_ENV_VAR)?;
-    if std::env::var_os(MANAGED_ZCCACHE_CACHE_DIR_ENV_VAR).as_ref() == Some(&inherited) {
+    let inherited = EnvKey::ZccacheCacheDir.get_os()?;
+    if EnvKey::SoldrManagedZccacheCacheDir.get_os().as_ref() == Some(&inherited) {
         return None;
     }
     validate_forge_node_zccache_dir(Path::new(&inherited))

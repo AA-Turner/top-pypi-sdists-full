@@ -26,7 +26,7 @@ class ClientReportSink:
         client_id (UUID):
         kind (ClientReportSinkKind):
         status (ClientReportSinkStatus):
-        account_email (str): The Google account that granted access
+        account_email (str): The Google account that granted access, as Google reported it.
         external_url (None | str): The spreadsheet or folder in that account.
         last_attempted_at (datetime.datetime | None):
         last_synced_at (datetime.datetime | None):

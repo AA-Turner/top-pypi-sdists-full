@@ -20,8 +20,8 @@ class WordPressSet:
         name (str):
         plugins (list[str]): WordPress.org plugin directory names, in the order saved.
         theme (str): A WordPress.org theme directory name, or empty for a plugins-only set.
-        is_default (bool): P3-061: this set is installed on every new WordPress site the org creates, with no extra
-            click (`createSite` without `wordpress_set_id`). At most one per org.
+        is_default (bool): This set is installed on every new WordPress site the org creates, with no extra click
+            (`createSite` without `wordpress_set_id`). At most one per org.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
     """

@@ -33,7 +33,8 @@ if TYPE_CHECKING:
     from autumn_sdk.auth import Auth
     from autumn_sdk.balances_sdk import BalancesSDK
     from autumn_sdk.billing import Billing
-    from autumn_sdk.customers import Customers
+    from autumn_sdk.catalog import Catalog
+    from autumn_sdk.customers_sdk import CustomersSDK
     from autumn_sdk.entities import Entities
     from autumn_sdk.events import Events
     from autumn_sdk.features import Features
@@ -54,7 +55,8 @@ if TYPE_CHECKING:
 
 class Autumn(BaseSDK):
     accounts: "Accounts"
-    customers: "Customers"
+    customers: "CustomersSDK"
+    catalog: "Catalog"
     plans: "PlansSDK"
     features: "Features"
     billing: "Billing"
@@ -78,7 +80,8 @@ class Autumn(BaseSDK):
     organization: "Organization"
     _sub_sdk_map = {
         "accounts": ("autumn_sdk.accounts", "Accounts"),
-        "customers": ("autumn_sdk.customers", "Customers"),
+        "customers": ("autumn_sdk.customers_sdk", "CustomersSDK"),
+        "catalog": ("autumn_sdk.catalog", "Catalog"),
         "plans": ("autumn_sdk.plans_sdk", "PlansSDK"),
         "features": ("autumn_sdk.features", "Features"),
         "billing": ("autumn_sdk.billing", "Billing"),

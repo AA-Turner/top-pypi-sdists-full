@@ -278,13 +278,19 @@ class Relay:
 
 
 def _warm_up() -> None:
-    """certifi's bundle read once (`tls.keep_certifi_bundle`), first, then `WARM_MODULES`: a client set up later for a
-    new caller's network settings never reads it from a venv on a home that stopped answering (cluster smoke S6)."""
+    """certifi's bundle read once (`tls.keep_certifi_bundle`), first, then `WARM_MODULES`, then one client made and
+    closed (httpx imports its transport's code, httpcore, h11 and anyio, only then): a client set up later for a new
+    caller's network settings never reads or imports from a venv on a home that stopped answering (cluster smoke S6)."""
+    import httpx
+
     from probe.foundation.tls.tls import keep_certifi_bundle
+
+    from .upstream import make_client
 
     keep_certifi_bundle()
     for name in WARM_MODULES:
         importlib.import_module(name)
+    make_client({}, httpx.Limits()).close()
 
 
 def _write_all(fd: int, data: bytes, offset: int) -> int:

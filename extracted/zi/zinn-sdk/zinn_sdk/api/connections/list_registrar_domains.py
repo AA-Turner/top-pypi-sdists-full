@@ -135,10 +135,10 @@ def sync_detailed(
     managing a credential.
 
     Every domain is listed: a page holds up to `limit` rows and `offset` pages through the rest, so a
-    client fetches until it has `total` rows (REGXFER r3, owner 2026-12-04). Each row carries
-    `available_actions` (derived from the registrar adapter) and `transfer_savings` (a published renewal
-    price where the registrar publishes one, never an invented figure); `free_transfer` is the live free
-    transfer-in offer as it stands for the caller's own organization.
+    client fetches until it has `total` rows. Each row carries `available_actions` (derived from the
+    registrar adapter) and `transfer_savings` (a published renewal price where the registrar publishes
+    one, never an invented figure); `free_transfer` is the live free transfer-in offer as it stands for
+    the caller's own organization.
 
     Args:
         provider (ConnectionProvider | Unset): A third-party account a customer can connect. Every
@@ -253,10 +253,10 @@ def sync(
     managing a credential.
 
     Every domain is listed: a page holds up to `limit` rows and `offset` pages through the rest, so a
-    client fetches until it has `total` rows (REGXFER r3, owner 2026-12-04). Each row carries
-    `available_actions` (derived from the registrar adapter) and `transfer_savings` (a published renewal
-    price where the registrar publishes one, never an invented figure); `free_transfer` is the live free
-    transfer-in offer as it stands for the caller's own organization.
+    client fetches until it has `total` rows. Each row carries `available_actions` (derived from the
+    registrar adapter) and `transfer_savings` (a published renewal price where the registrar publishes
+    one, never an invented figure); `free_transfer` is the live free transfer-in offer as it stands for
+    the caller's own organization.
 
     Args:
         provider (ConnectionProvider | Unset): A third-party account a customer can connect. Every
@@ -366,10 +366,10 @@ async def asyncio_detailed(
     managing a credential.
 
     Every domain is listed: a page holds up to `limit` rows and `offset` pages through the rest, so a
-    client fetches until it has `total` rows (REGXFER r3, owner 2026-12-04). Each row carries
-    `available_actions` (derived from the registrar adapter) and `transfer_savings` (a published renewal
-    price where the registrar publishes one, never an invented figure); `free_transfer` is the live free
-    transfer-in offer as it stands for the caller's own organization.
+    client fetches until it has `total` rows. Each row carries `available_actions` (derived from the
+    registrar adapter) and `transfer_savings` (a published renewal price where the registrar publishes
+    one, never an invented figure); `free_transfer` is the live free transfer-in offer as it stands for
+    the caller's own organization.
 
     Args:
         provider (ConnectionProvider | Unset): A third-party account a customer can connect. Every
@@ -482,10 +482,10 @@ async def asyncio(
     managing a credential.
 
     Every domain is listed: a page holds up to `limit` rows and `offset` pages through the rest, so a
-    client fetches until it has `total` rows (REGXFER r3, owner 2026-12-04). Each row carries
-    `available_actions` (derived from the registrar adapter) and `transfer_savings` (a published renewal
-    price where the registrar publishes one, never an invented figure); `free_transfer` is the live free
-    transfer-in offer as it stands for the caller's own organization.
+    client fetches until it has `total` rows. Each row carries `available_actions` (derived from the
+    registrar adapter) and `transfer_savings` (a published renewal price where the registrar publishes
+    one, never an invented figure); `free_transfer` is the live free transfer-in offer as it stands for
+    the caller's own organization.
 
     Args:
         provider (ConnectionProvider | Unset): A third-party account a customer can connect. Every

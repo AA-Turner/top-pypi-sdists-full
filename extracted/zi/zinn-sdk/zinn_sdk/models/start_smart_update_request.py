@@ -16,10 +16,9 @@ class StartSmartUpdateRequest:
     Attributes:
         plugins (list[str] | Unset): Plugin slugs to update; omitted = every plugin with an update.
         themes (list[str] | Unset): Theme slugs to update; omitted = every theme with an update.
-        php_version (str | Unset): P3-068 (smart PHP update): test this PHP version on a fresh staging copy (WordPress
-            must still load with every plugin, the home page must answer, the page must look the same), then switch live to
-            it, or hold with the reason. Plugins and themes are then not updated and must be omitted. Must be a version the
-            site may switch to.
+        php_version (str | Unset): Test this PHP version on a fresh staging copy (WordPress must still load with every
+            plugin, the home page must answer, the page must look the same), then switch live to it, or hold with the
+            reason. Plugins and themes are then not updated and must be omitted. Must be a version the site may switch to.
     """
 
     plugins: list[str] | Unset = UNSET

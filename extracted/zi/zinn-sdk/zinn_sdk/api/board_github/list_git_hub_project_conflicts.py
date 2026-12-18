@@ -87,10 +87,9 @@ def sync_detailed(
 ) -> Response[Error | GitHubProjectConflictPage]:
     """Every field whose value was overwritten by the sync.
 
-     Conflicts resolve **last-writer-wins with no banner** (owner ruling, 2026-09-03), so nothing
-    interrupts anyone. This endpoint is where somebody who asks *"what happened to my change"* gets both
-    values and both timestamps. A resolution rule that kept no record of what it discarded would be data
-    loss with a policy attached.
+     Conflicts resolve **last-writer-wins with no banner**, so nothing interrupts anyone. This endpoint
+    is where somebody who asks *"what happened to my change"* gets both values and both timestamps. A
+    resolution rule that kept no record of what it discarded would be data loss with a policy attached.
 
     Args:
         link_id (UUID):
@@ -127,10 +126,9 @@ def sync(
 ) -> Error | GitHubProjectConflictPage | None:
     """Every field whose value was overwritten by the sync.
 
-     Conflicts resolve **last-writer-wins with no banner** (owner ruling, 2026-09-03), so nothing
-    interrupts anyone. This endpoint is where somebody who asks *"what happened to my change"* gets both
-    values and both timestamps. A resolution rule that kept no record of what it discarded would be data
-    loss with a policy attached.
+     Conflicts resolve **last-writer-wins with no banner**, so nothing interrupts anyone. This endpoint
+    is where somebody who asks *"what happened to my change"* gets both values and both timestamps. A
+    resolution rule that kept no record of what it discarded would be data loss with a policy attached.
 
     Args:
         link_id (UUID):
@@ -162,10 +160,9 @@ async def asyncio_detailed(
 ) -> Response[Error | GitHubProjectConflictPage]:
     """Every field whose value was overwritten by the sync.
 
-     Conflicts resolve **last-writer-wins with no banner** (owner ruling, 2026-09-03), so nothing
-    interrupts anyone. This endpoint is where somebody who asks *"what happened to my change"* gets both
-    values and both timestamps. A resolution rule that kept no record of what it discarded would be data
-    loss with a policy attached.
+     Conflicts resolve **last-writer-wins with no banner**, so nothing interrupts anyone. This endpoint
+    is where somebody who asks *"what happened to my change"* gets both values and both timestamps. A
+    resolution rule that kept no record of what it discarded would be data loss with a policy attached.
 
     Args:
         link_id (UUID):
@@ -200,10 +197,9 @@ async def asyncio(
 ) -> Error | GitHubProjectConflictPage | None:
     """Every field whose value was overwritten by the sync.
 
-     Conflicts resolve **last-writer-wins with no banner** (owner ruling, 2026-09-03), so nothing
-    interrupts anyone. This endpoint is where somebody who asks *"what happened to my change"* gets both
-    values and both timestamps. A resolution rule that kept no record of what it discarded would be data
-    loss with a policy attached.
+     Conflicts resolve **last-writer-wins with no banner**, so nothing interrupts anyone. This endpoint
+    is where somebody who asks *"what happened to my change"* gets both values and both timestamps. A
+    resolution rule that kept no record of what it discarded would be data loss with a policy attached.
 
     Args:
         link_id (UUID):

@@ -10,8 +10,11 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
+import requests
+
 from bitfab.cloud_replay_cli import HINT as CLOUD_HINT
 from bitfab.cloud_replay_cli import is_cloud_command, run_cloud_command
+from bitfab.http import server_error_reason
 from bitfab.replay import ReplayResult
 from bitfab.replay_registry import (
     SIGINT_EXIT_CODE,
@@ -29,8 +32,8 @@ CHECK_ARGUMENTS_FLAG = "--check-arguments"
 PRINT_API_KEY_FLAG = "--print-api-key"
 API_KEY_PREFIX = "@@bitfab:api-key "
 
-USAGE = "Usage: bitfab-replay --registry <path> <pipeline> [replay options]"
-HELP = f"{USAGE}\nRun bitfab-replay --registry <path> --help to list replay options.\n{CLOUD_HINT}"
+USAGE = "Usage: bitfab-run-scenarios --registry <path> <pipeline> [replay options]"
+HELP = f"{USAGE}\nRun bitfab-run-scenarios --registry <path> --help to list replay options.\n{CLOUD_HINT}"
 
 
 def _parse_command_args(argv: Sequence[str]) -> tuple[str, list[str]]:
@@ -60,8 +63,8 @@ def _registry_import_hint(path: str) -> str:
     return "\n".join(
         [
             f"The replay registry '{path}' could not load one of its imports.",
-            "A registry belongs in the project that builds the traced function's call and already depends on everything it imports (its tools, clients, and config), and bitfab-replay runs from that project's directory.",
-            "bitfab-replay adds only the registry file's own folder to the import path, so when the registry imports the app by package name, install the app in the active environment or run with PYTHONPATH=. from the project root.",
+            "A registry belongs in the project that builds the traced function's call and already depends on everything it imports (its tools, clients, and config), and bitfab-run-scenarios runs from that project's directory.",
+            "bitfab-run-scenarios adds only the registry file's own folder to the import path, so when the registry imports the app by package name, install the app in the active environment or run with PYTHONPATH=. from the project root.",
             "When the traced function lives in a lower-level library that an app calls, put the registry in the app and add bitfab to its dependencies. Copying the app's dependencies into the library is the wrong fix.",
             'See "When the traced function needs the app\'s dependencies" at https://docs.bitfab.ai/python-sdk.',
         ]
@@ -140,9 +143,19 @@ def run_replay_main(
     except KeyboardInterrupt:
         return SIGINT_EXIT_CODE
     except Exception as error:
-        print(str(error), file=stderr)
+        print(_readable_error(error), file=stderr)
         return 1
     return 0
+
+
+def _readable_error(error: Exception) -> str:
+    if not isinstance(error, requests.exceptions.HTTPError):
+        return str(error)
+    response = error.response
+    reason = server_error_reason(response)
+    if response is None or reason is None or not 400 <= response.status_code < 500:
+        return str(error)
+    return f"Bitfab refused the replay (HTTP {response.status_code}): {reason}"
 
 
 def _check_arguments(argv: Sequence[str], stderr: TextIO) -> int:

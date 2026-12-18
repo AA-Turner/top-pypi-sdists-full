@@ -95,7 +95,7 @@ def sync_detailed(
     country: str | Unset = "US",
     area_code: str | Unset = UNSET,
 ) -> Response[Error | SearchAdsCallNumbersResponse200]:
-    """Local numbers the customer could buy, each at its measured price (za-160).
+    """Local numbers the customer could buy, each at its measured price.
 
      Gated on `ads.view`. A read at the voice vendor (costs nothing): up to ten local voice numbers, each
     with the customer's first-month and monthly price in USD micros (the vendor's own `cost_information`
@@ -135,7 +135,7 @@ def sync(
     country: str | Unset = "US",
     area_code: str | Unset = UNSET,
 ) -> Error | SearchAdsCallNumbersResponse200 | None:
-    """Local numbers the customer could buy, each at its measured price (za-160).
+    """Local numbers the customer could buy, each at its measured price.
 
      Gated on `ads.view`. A read at the voice vendor (costs nothing): up to ten local voice numbers, each
     with the customer's first-month and monthly price in USD micros (the vendor's own `cost_information`
@@ -170,7 +170,7 @@ async def asyncio_detailed(
     country: str | Unset = "US",
     area_code: str | Unset = UNSET,
 ) -> Response[Error | SearchAdsCallNumbersResponse200]:
-    """Local numbers the customer could buy, each at its measured price (za-160).
+    """Local numbers the customer could buy, each at its measured price.
 
      Gated on `ads.view`. A read at the voice vendor (costs nothing): up to ten local voice numbers, each
     with the customer's first-month and monthly price in USD micros (the vendor's own `cost_information`
@@ -208,7 +208,7 @@ async def asyncio(
     country: str | Unset = "US",
     area_code: str | Unset = UNSET,
 ) -> Error | SearchAdsCallNumbersResponse200 | None:
-    """Local numbers the customer could buy, each at its measured price (za-160).
+    """Local numbers the customer could buy, each at its measured price.
 
      Gated on `ads.view`. A read at the voice vendor (costs nothing): up to ten local voice numbers, each
     with the customer's first-month and monthly price in USD micros (the vendor's own `cost_information`

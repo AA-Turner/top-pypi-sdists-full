@@ -12,15 +12,20 @@ from dataclasses import dataclass
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity, Purpose
-from trilogy.core.models.build import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import args_holding_on_absent
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.processing.condition_absence import args_holding_on_absent
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
     build_fd_determines_all,
 )
 
-from .constants import AGGREGATING_DERIVATIONS, FINAL_NODE_ID, GROUPING_DERIVATIONS
+from .constants import (
+    AGGREGATING_DERIVATIONS,
+    FINAL_NODE_ID,
+    GROUPING_DERIVATIONS,
+    DepthLabel,
+)
 from .edges import EdgeKind, EdgeMap, edges_of_kind, feeds_only_sets, only_a_set
 from .group_graph_base import read_row_parents
 from .joined_rows import joined_rows_group
@@ -51,26 +56,34 @@ def exposes(group: GroupAttrs, environment: BuildEnvironment) -> frozenset[str]:
 
 
 def record_twin_reuse(
-    group_graph: nx.DiGraph, order: Sequence[str], attrs: dict[str, GroupAttrs]
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    order: Sequence[str],
+    attrs: dict[str, GroupAttrs],
 ) -> None:
     """Set each aggregate's `twin_reused`: the values a grouping group at the
     SAME grain, built before it in `order` and upstream of it, already outputs
     (its pre-condition twin). Grain equality gates out a coarser
     re-aggregation (avg-of-sum), which genuinely recomputes. A twin it does
     not read is no source: a condition-phase copy built after its select-phase
-    twin reads only its own rows."""
+    twin reads only its own rows. Nor is a twin upstream only through a set:
+    a set feeds no rows, so its value never reaches the consumer
+    (`Filters.set_twin_feeds_no_value`)."""
+    row_graph = _row_graph(group_graph, group_edges)
+    gate_grains = _gate_grains(attrs)
     earlier: list[str] = []
     for gid in order:
         group = attrs.get(gid)
         if group is None or gid == FINAL_NODE_ID:
             continue
         if group.derivation in AGGREGATING_DERIVATIONS:
-            upstream = nx.ancestors(group_graph, gid)
+            upstream = nx.ancestors(row_graph, gid)
             group.twin_reused = frozenset(
                 address
                 for address in group.primary_members
                 if any(
                     other in upstream
+                    and _same_rows(attrs[other], group, gate_grains)
                     and attrs[other].grain_components == group.grain_components
                     and address in attrs[other].output_concepts
                     for other in earlier
@@ -78,6 +91,28 @@ def record_twin_reuse(
             )
         if group.derivation in GROUPING_DERIVATIONS:
             earlier.append(gid)
+
+
+def _gate_grains(attrs: dict[str, GroupAttrs]) -> list[frozenset[str]]:
+    return [
+        frozenset(c.grain.components)
+        for group in attrs.values()
+        for atom in group.condition_atoms
+        for c in atom.row_arguments
+    ]
+
+
+def _same_rows(
+    twin: GroupAttrs, group: GroupAttrs, gate_grains: list[frozenset[str]]
+) -> bool:
+    """A condition-phase twin read every row; a select-phase group reads the
+    rows the WHERE kept, which split a group wherever the WHERE reads a finer
+    column (`Filters.condition_twin_reads_other_rows`). A WHERE reading only
+    the group's grain or coarser keeps or drops whole groups. An aggregate
+    inside a set keeps its address in both phases, so the two meet only there."""
+    if twin.depth_label != DepthLabel.D1 or group.depth_label == DepthLabel.D1:
+        return True
+    return all(g <= group.grain_components for g in gate_grains)
 
 
 def _single_valued(group: GroupAttrs, environment: BuildEnvironment) -> bool:

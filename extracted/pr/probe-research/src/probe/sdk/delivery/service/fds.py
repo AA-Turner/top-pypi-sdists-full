@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import os
 import socket
+import threading
 
 from probe.foundation.service_api.wire import FDS_READY_TOPIC, MAX_FDS, Method, event, invalid_params
 
@@ -79,6 +80,20 @@ def _encode_ready(request_id: object) -> bytes:
     from probe.foundation.service_api.wire import encode
 
     return encode(event(FDS_READY_TOPIC, {"id": request_id}))
+
+
+class FdHandoff:
+    """A request's fds handed to a thread: whoever takes them first owns them, the thread or its caller giving up."""
+
+    def __init__(self, fds: list[int]) -> None:
+        self._fds = fds
+        self._lock = threading.Lock()
+
+    def take(self) -> list[int]:
+        """The fds, once: [] after the first take."""
+        with self._lock:
+            fds, self._fds = self._fds, []
+        return fds
 
 
 def close_fds(fds: list[int]) -> None:

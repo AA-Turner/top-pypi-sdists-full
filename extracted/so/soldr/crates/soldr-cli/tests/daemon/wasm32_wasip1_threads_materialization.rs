@@ -4,6 +4,7 @@
 //! `.wasm` command artifact, then a graceful daemon restart must materialize
 //! the same artifact into a different empty target directory from the cache.
 
+use soldr_cli::core::CommandEnvExt as _;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,9 +50,9 @@ impl Drop for DaemonGuard {
         if let Some(pid) = self.pid() {
             let _ = common::isolated_soldr_command()
                 .args(["daemon", "stop"])
-                .env("SOLDR_CACHE_DIR", &self.cache_root)
-                .env("HOME", &self.home)
-                .env("USERPROFILE", &self.home)
+                .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, &self.cache_root)
+                .env_key(soldr_cli::core::EnvKey::Home, &self.home)
+                .env_key(soldr_cli::core::EnvKey::Userprofile, &self.home)
                 .output();
             let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline && soldr_platform::process::inspect::is_alive(pid) {
@@ -73,7 +74,10 @@ fn managed_wasm_command_artifact_survives_daemon_restart_and_fresh_target() {
     let root = common::unique_temp_dir("wasm32-wasip1-threads-materialization");
     let cache_root = root.join("cache");
     let home = root.join("home");
-    let target_required = std::env::var_os(REQUIRED_TARGET_ENV).as_deref() == Some(OsStr::new("1"));
+    let target_required = soldr_cli::core::EnvKey::SoldrRequireWasm32Wasip1ThreadsMaterialization
+        .get_os()
+        .as_deref()
+        == Some(OsStr::new("1"));
     fs::create_dir_all(&cache_root).expect("create cache root");
     fs::create_dir_all(&home).expect("create isolated home");
     let _broker = common::BrokerHomeGuard::new(&cache_root, &home);
@@ -171,19 +175,19 @@ fn soldr_build(
             "--target-dir",
             target_dir.to_str().expect("UTF-8 target path"),
         ])
-        .env("SOLDR_CACHE_DIR", cache_root)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .env("RUSTUP_HOME", rustup_home)
-        .env("CARGO_HOME", home.join("cargo"))
-        .env("SOLDR_NO_BOOTSTRAP", "1")
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, cache_root)
+        .env_key(soldr_cli::core::EnvKey::Home, home)
+        .env_key(soldr_cli::core::EnvKey::Userprofile, home)
+        .env_key(soldr_cli::core::EnvKey::RustupHome, rustup_home)
+        .env_key(soldr_cli::core::EnvKey::CargoHome, home.join("cargo"))
+        .env_key(soldr_cli::core::EnvKey::SoldrNoBootstrap, "1")
         // The test's cache journal is evidence only for Soldr's embedded route;
         // inherited overrides could otherwise silently select an external or
         // disabled wrapper before the journal assertion runs.
-        .env_remove("SOLDR_RUSTC_WRAPPER")
-        .env_remove("ZCCACHE_DISABLE")
-        .env_remove("SOLDR_CACHE_ENABLED")
-        .env_remove("SOLDR_NATIVE_CACHE")
+        .env_remove_key(soldr_cli::core::EnvKey::SoldrRustcWrapper)
+        .env_remove_key(soldr_cli::core::EnvKey::ZccacheDisable)
+        .env_remove_key(soldr_cli::core::EnvKey::SoldrCacheEnabled)
+        .env_remove_key(soldr_cli::core::EnvKey::SoldrNativeCache)
         .output()
         .expect("run managed soldr cargo build")
 }
@@ -191,9 +195,9 @@ fn soldr_build(
 fn stop_daemon(cache_root: &Path, home: &Path) {
     let output = common::isolated_soldr_command()
         .args(["daemon", "stop"])
-        .env("SOLDR_CACHE_DIR", cache_root)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, cache_root)
+        .env_key(soldr_cli::core::EnvKey::Home, home)
+        .env_key(soldr_cli::core::EnvKey::Userprofile, home)
         .output()
         .expect("run soldr daemon stop");
     assert_success(&output, "soldr daemon stop");
@@ -211,25 +215,34 @@ fn assert_wasm_output(target_dir: &Path) {
         !release.join(BIN).exists(),
         "the extensionless native-output assumption must not create a sibling"
     );
-    let deps = release.join("deps");
-    for entry in fs::read_dir(&deps).expect("read Wasm deps output") {
-        let path = entry.expect("read deps entry").path();
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        assert!(
-            !(path.is_file() && name.starts_with(BIN) && path.extension().is_none()),
-            "zccache must not request an extensionless Wasm dependency output: {}",
-            path.display()
-        );
+    // Cargo's classic layout keeps dependency outputs in `release/deps`; the
+    // build-dir layout keeps them under `release/build/<pkg>/<hash>/`. Scan
+    // the whole profile directory so either layout is covered.
+    let mut pending = vec![release];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir).expect("read Wasm dependency output") {
+            let path = entry.expect("read dependency entry").path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            assert!(
+                !(path.is_file() && name.starts_with(BIN) && path.extension().is_none()),
+                "zccache must not request an extensionless Wasm dependency output: {}",
+                path.display()
+            );
+        }
     }
 }
 
 fn caller_rustup_home() -> Option<PathBuf> {
     let output = common::isolated_soldr_command()
         .args(["rustc", "--print", "sysroot"])
-        .env("SOLDR_NO_BOOTSTRAP", "1")
+        .env_key(soldr_cli::core::EnvKey::SoldrNoBootstrap, "1")
         .output()
         .ok()?;
     if !output.status.success() {
@@ -258,11 +271,11 @@ fn caller_rustup_home() -> Option<PathBuf> {
 fn target_is_available(home: &Path, rustup_home: &Path) -> bool {
     common::isolated_soldr_command()
         .args(["rustc", "--print", "target-libdir", "--target", TARGET])
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .env("RUSTUP_HOME", rustup_home)
-        .env("CARGO_HOME", home.join("cargo"))
-        .env("SOLDR_NO_BOOTSTRAP", "1")
+        .env_key(soldr_cli::core::EnvKey::Home, home)
+        .env_key(soldr_cli::core::EnvKey::Userprofile, home)
+        .env_key(soldr_cli::core::EnvKey::RustupHome, rustup_home)
+        .env_key(soldr_cli::core::EnvKey::CargoHome, home.join("cargo"))
+        .env_key(soldr_cli::core::EnvKey::SoldrNoBootstrap, "1")
         .output()
         .is_ok_and(|output| {
             if !output.status.success() {

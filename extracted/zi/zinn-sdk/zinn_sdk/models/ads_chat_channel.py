@@ -18,7 +18,7 @@ T = TypeVar("T", bound="AdsChatChannel")
 
 @_attrs_define
 class AdsChatChannel:
-    """A Slack or Microsoft Teams channel the organisation's Zinn® Ads alerts go to (za-198).
+    """A Slack or Microsoft Teams channel the organisation's Zinn® Ads alerts go to.
 
     Attributes:
         id (UUID):

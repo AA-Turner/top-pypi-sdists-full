@@ -11,10 +11,10 @@ T = TypeVar("T", bound="MarketplaceSearchCardFields")
 
 @_attrs_define
 class MarketplaceSearchCardFields:
-    """s1006 (Q59). The listing's value for each FACET of the named `type` — Domain Rating, Trust Flow, link type, site
-    language — unwrapped, keyed by field key (the `facets[].key` of the same response, whose labels translate them).
-    Empty when no `type` is named. ⛔ Facet keys only: a facet is public by construction and a domain is never facetable,
-    so this cannot widen what the endpoint publishes.
+    """The listing's value for each FACET of the named `type` — Domain Rating, Trust Flow, link type, site language —
+    unwrapped, keyed by field key (the `facets[].key` of the same response, whose labels translate them). Empty when no
+    `type` is named. ⛔ Facet keys only: a facet is public by construction and a domain is never facetable, so this
+    cannot widen what the endpoint publishes.
 
     """
 

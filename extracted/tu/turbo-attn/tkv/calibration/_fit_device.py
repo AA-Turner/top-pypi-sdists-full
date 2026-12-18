@@ -25,24 +25,10 @@ _FIT_BYTES_PER_SAMPLE = (
 _SORT_TRANSIENT_BYTES = 33 * _SORT_CHUNK_SAMPLES
 
 
-def _widest_pool_samples(*per_layer_streams: dict[int, list[torch.Tensor]]) -> int:
-    "Returns the sample count of the largest pool."
-    widest = 0
-    for streams in per_layer_streams:
-        for runs in streams.values():
-            if runs:
-                widest = max(widest, sum(int(t.numel()) for t in runs))
-    return widest
-
-
-def resolve_fit_device(
-    requested: torch.device,
-    *per_layer_streams: dict[int, list[torch.Tensor]],
-) -> torch.device:
-    "Selects a device with sufficient memory for Lloyd fitting, falling back to CPU when needed."
+def resolve_fit_device(requested: torch.device, samples: int = 0) -> torch.device:
+    "Selects a device with room for a ``samples``-wide Lloyd pool, falling back to CPU when needed."
     if requested.type != "cuda" or not torch.cuda.is_available():
         return requested
-    samples = _widest_pool_samples(*per_layer_streams)
     if samples == 0:
         return requested
     need = samples * _FIT_BYTES_PER_SAMPLE + _SORT_TRANSIENT_BYTES

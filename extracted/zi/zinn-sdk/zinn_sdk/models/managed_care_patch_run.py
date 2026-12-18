@@ -15,7 +15,7 @@ class ManagedCarePatchRun:
     Attributes:
         patched_at (datetime.datetime):
         package_count (int):
-        packages (str): The packages that run changed
+        packages (str): The packages that run changed, newline-separated.
     """
 
     patched_at: datetime.datetime

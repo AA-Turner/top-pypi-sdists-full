@@ -21,7 +21,7 @@ T = TypeVar("T", bound="AdsCrmSource")
 
 @_attrs_define
 class AdsCrmSource:
-    """One CRM / sheet / call-log source feeding offline conversions (za-160). The credential is never returned.
+    """One CRM / sheet / call-log source feeding offline conversions. The credential is never returned.
 
     Attributes:
         id (UUID):

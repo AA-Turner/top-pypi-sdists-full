@@ -67,6 +67,7 @@ class ImageOperationsMixin:
     def create_disk_image(self, base_image: str, *, name: str | None = None,
                           registry_credentials: "RegistryCredentials | None" = None,
                           managed_identity_client_id: str | None = None,
+                          managed_identity_resource_id: str | None = None,
                           **kwargs: Any) -> DiskImage:
         """Create a disk image from a container image (returns immediately).
 
@@ -74,12 +75,17 @@ class ImageOperationsMixin:
         returns an :class:`~azure.core.polling.LROPoller` and can poll until
         ``status.state == "Ready"``.
 
-        ``managed_identity_client_id`` accepts case-insensitive ``system`` or
-        a user-assigned identity's canonical UUID client ID. Registry credentials
-        and managed identity are mutually exclusive. No identity lookup is performed.
+        Set ``managed_identity_client_id="system"`` for the sandbox group's
+        system-assigned identity. Set ``managed_identity_resource_id`` to an attached
+        user-assigned identity's ARM resource ID. Authentication options are mutually exclusive.
         """
         body = _disk_image_create_body(
-            base_image, name, registry_credentials, managed_identity_client_id, kwargs,
+            base_image,
+            name,
+            registry_credentials,
+            managed_identity_client_id,
+            managed_identity_resource_id,
+            kwargs,
         )
         return self._generated.disk_images.create(body, **{"error_map": _ERROR_MAP, **kwargs})
 
@@ -91,6 +97,7 @@ class ImageOperationsMixin:
         name: str | None = None,
         registry_credentials: "RegistryCredentials | None" = None,
         managed_identity_client_id: str | None = None,
+        managed_identity_resource_id: str | None = None,
         polling_timeout: int = 600,
         polling_interval: int = 5,
         **kwargs: Any,
@@ -101,6 +108,7 @@ class ImageOperationsMixin:
             name=name,
             registry_credentials=registry_credentials,
             managed_identity_client_id=managed_identity_client_id,
+            managed_identity_resource_id=managed_identity_resource_id,
             **kwargs,
         )
         polling_method = ResourceStatePoller(

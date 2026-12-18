@@ -21,24 +21,24 @@ class ComputeServerSiteDeployRequest:
         primary_domain (str):
         application (str):
         php_version (str | Unset):
-        product_line (str | Unset): P3-016. One of the list's `product_lines`; blank or absent is `mainstream`. Any
-            other value is refused `bad_product_line`.
+        product_line (str | Unset): One of the list's `product_lines`; blank or absent is `mainstream`. Any other value
+            is refused `bad_product_line`.
         application_licence_key (str | Unset): CP-APPS r2. The customer's own licence key for an application whose
             choice carries `needs_licence_key` (WHMCS), with `application_licence_source: own`. Kept in Vault only, never
             returned. Refusals: `licence_key_required`, `licence_key_invalid`, `licence_key_not_taken` (a key for an
             application that takes none), `licence_store_unavailable` (retry later).
-        application_licence_source (ComputeServerSiteDeployRequestApplicationLicenceSource | Unset): CP-APPS r3 (owner
-            order A326). Where a licensed application's key comes from: `zinn` (the default when absent: a key from our
-            WHMCS reseller pool, billed monthly from the first successful install) or `own` (the customer's
-            `application_licence_key`). Refusals, field `application_licence_source`: `licence_source_invalid` (unknown
-            value, or any source for an application that takes no licence), `licence_from_us_unavailable` and
-            `licence_from_us_sold_out` (our pool cannot hand a key now: buy the WHMCS licence add-on or use your own key);
-            with a key typed, `licence_from_us_and_own_key` (field `application_licence_key`).
-        cdn_tier (ComputeServerSiteDeployRequestCdnTier | Unset): P3-017. Omit it for the hosting type's own CDN
-            default, or send `off` to create the site with our CDN off: the remedy `subdomain_needs_parent_zone` names, and
-            the only way to host a subdomain (`shop.example.com`) on your own server — point the name at the server's
-            address yourself. Refused `bad_cdn_tier` (field `cdn_tier`) for any other value and on `footprint_free`, whose
-            CDN is what keeps the server's address hidden.
+        application_licence_source (ComputeServerSiteDeployRequestApplicationLicenceSource | Unset): CP-APPS r3. Where a
+            licensed application's key comes from: `zinn` (the default when absent: a key from our WHMCS reseller pool,
+            billed monthly from the first successful install) or `own` (the customer's `application_licence_key`). Refusals,
+            field `application_licence_source`: `licence_source_invalid` (unknown value, or any source for an application
+            that takes no licence), `licence_from_us_unavailable` and `licence_from_us_sold_out` (our pool cannot hand a key
+            now: buy the WHMCS licence add-on or use your own key); with a key typed, `licence_from_us_and_own_key` (field
+            `application_licence_key`).
+        cdn_tier (ComputeServerSiteDeployRequestCdnTier | Unset): Omit it for the hosting type's own CDN default, or
+            send `off` to create the site with our CDN off: the remedy `subdomain_needs_parent_zone` names, and the only way
+            to host a subdomain (`shop.example.com`) on your own server — point the name at the server's address yourself.
+            Refused `bad_cdn_tier` (field `cdn_tier`) for any other value and on `footprint_free`, whose CDN is what keeps
+            the server's address hidden.
     """
 
     primary_domain: str

@@ -14,14 +14,14 @@ class SeoAutopilotListingSummary:
     """Counts over ALL the org's listings (not just the page), for the summary strip.
 
     Attributes:
-        total (int): every listing of the org (DAY-1110 progress line)
+        total (int): every listing of the org (progress line)
         needs_you (int): listings with a step only the customer can take
         on_it (int): listings we are still working on
         done (int): live or already there
         not_for_you (int): skipped or refused, with a reason
         minutes (int): Summed minutes of every open step only the customer can take.
         planned (int): planned: not attempted yet
-        submitted (int): submitting, awaiting_verification or needs_human: sent, not live yet
+        submitted (int): submitting, awaiting_verification, needs_human or verified: sent, not live yet
         live (int): live or existing
         team (int): listings with an open step our team is taking
     """

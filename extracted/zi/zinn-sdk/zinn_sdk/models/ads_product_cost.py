@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AdsProductCost")
 
 @_attrs_define
 class AdsProductCost:
-    """What one product / plan costs the customer, in integer minor units (za-189).
+    """What one product / plan costs the customer, in integer minor units.
 
     Attributes:
         product_ref (str): The provider's id: Stripe metadata.product (or zinn_product / plan), Paddle product id,

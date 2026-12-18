@@ -11,7 +11,7 @@ T = TypeVar("T", bound="AdsAccountConnectionPacingMinimums")
 
 @_attrs_define
 class AdsAccountConnectionPacingMinimums:
-    """za-199 — Google campaign id → minimum daily budget in minor units; a pacing cut never takes the campaign under it."""
+    """Google campaign id → minimum daily budget in minor units; a pacing cut never takes the campaign under it."""
 
     additional_properties: dict[str, int] = _attrs_field(init=False, factory=dict)
 

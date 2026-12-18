@@ -69,6 +69,10 @@ _EXCEPTION_PROPAGATION_FINGERPRINT_ANCHOR = (
     "This handler only copies the caught message into a generic error; review letting the original "
     "exception propagate while preserving intentional boundary contracts."
 )
+_NON_BLANK_VALIDATOR_FINGERPRINT_ANCHOR = (
+    "This field validator rejects blank text; annotate the field with one shared alias such as "
+    "`NonEmptyStr = Annotated[str, StringConstraints(pattern=r'\\S')]`, adding strip_whitespace=True only when trimming is intended."
+)
 _AGENT_INSTRUCTION_BUDGET_FINGERPRINT_ANCHOR = "Keep agent instructions within 1,000 words."
 _LINE_REFERENCE = re.compile(r"(\bline |\.(?:py|[cm]?tsx?):)\d+")
 _LINE_REFERENCE_RULES = frozenset(
@@ -227,8 +231,8 @@ class _RevisionSources(SourceCatalog):
 
 @dataclass(frozen=True, slots=True)
 class _ProjectFindings:
-    native: list[_NativeDiagnostic]
-    issues: list[ExecutionIssue]
+    native: tuple[_NativeDiagnostic, ...]
+    issues: tuple[ExecutionIssue, ...]
 
 
 def analyze(
@@ -379,6 +383,12 @@ def _fingerprint_anchor(diagnostic: Diagnostic) -> str:
         return _POST_CREATE_FINGERPRINT_ANCHOR
     if diagnostic.source == "sarj-python-lint" and diagnostic.rule_id == "prefer-exception-propagation":
         return _EXCEPTION_PROPAGATION_FINGERPRINT_ANCHOR
+    if (
+        diagnostic.source == "sarj-python-lint"
+        and diagnostic.rule_id == "no-pydantic-validator-decorator"
+        and diagnostic.message.startswith("This field validator rejects blank text.")
+    ):
+        return _NON_BLANK_VALIDATOR_FINGERPRINT_ANCHOR
     if diagnostic.source == "sarj-text-lint" and diagnostic.rule_id == "agent-instruction-budget":
         return _AGENT_INSTRUCTION_BUDGET_FINGERPRINT_ANCHOR
     if diagnostic.source == "sarj-python-lint" and diagnostic.rule_id == "no-empty-string-absence-default":
@@ -1056,11 +1066,13 @@ def _iac_project_report(root: Path, *, staged: bool, rule_ids: frozenset[str], r
         return None
     source_text = selected.sources
     findings = _iac_consumer_findings(root, selected, rule_ids)
+    native = list(findings.native)
+    issues = list(findings.issues)
     if NoDeadEnvironmentInput.id in rule_ids:
         try:
-            findings.native.extend(NoDeadEnvironmentInput.check_project(root, source_text))
+            native.extend(NoDeadEnvironmentInput.check_project(root, source_text))
         except (OSError, ValueError) as exc:
-            findings.issues.append(ExecutionIssue(_IAC_OUTPUTS_TOOL, "environment-input-incomplete", str(exc)))
+            issues.append(ExecutionIssue(_IAC_OUTPUTS_TOOL, "environment-input-incomplete", str(exc)))
     documents: dict[Path, SourceDocument | PythonSourceDocument | None] = {
         root / path: SourceDocument(root / path, source) for path, source in source_text.items()
     }
@@ -1077,13 +1089,13 @@ def _iac_project_report(root: Path, *, staged: bool, rule_ids: frozenset[str], r
             documents=documents,
             resolved_paths=resolved_paths,
         )
-        for item in findings.native
+        for item in native
     )
     return ToolReport(
         _IAC_OUTPUTS_TOOL,
-        Completion.PARTIAL if findings.issues else Completion.COMPLETE,
+        Completion.PARTIAL if issues else Completion.COMPLETE,
         diagnostics=diagnostics,
-        issues=tuple(findings.issues),
+        issues=tuple(issues),
         file_count=len(source_text),
     )
 
@@ -1096,7 +1108,7 @@ def _iac_consumer_findings(root: Path, selected: ModuleOutputSources, rule_ids: 
     native: list[_NativeDiagnostic] = []
     issues: list[ExecutionIssue] = []
     if rule_ids.isdisjoint({NoUnusedModuleOutputs.id, NoUnusedModuleInputs.id}):
-        return _ProjectFindings(native, issues)
+        return _ProjectFindings((), ())
     consumers = module_consumers(
         {path.as_posix(): source for path, source in selected.sources.items()},
         external_outputs=tuple((item.module, item.output) for item in selected.contracts),
@@ -1115,4 +1127,4 @@ def _iac_consumer_findings(root: Path, selected: ModuleOutputSources, rule_ids: 
             )
         else:
             native.extend(NoUnusedModuleInputs.diagnostics(root, consumers.inputs, selected.sources))
-    return _ProjectFindings(native, issues)
+    return _ProjectFindings(tuple(native), tuple(issues))

@@ -73,10 +73,10 @@ def sync_detailed(
 ) -> Response[Error | GetSiteModeDraftQuoteResponse200]:
     """Whether Build with Zinn® may draft this site's holding page, and the most it costs.
 
-     P3-139 (b), owner answer A066. Shown before the draft runs: `allowed` is false on a trial (with the
-    convert sentence in `refusal`); `max_charge_usd_micros` is the most one draft can take from the
-    org's Zinn® AI credit, derived from the draft's own caps and the price table. Runs on the customer's
-    own AI key cost nothing here. Requires `sites.view`.
+     Shown before the draft runs: `allowed` is false on a trial (with the convert sentence in `refusal`);
+    `max_charge_usd_micros` is the most one draft can take from the org's Zinn® AI credit, derived from
+    the draft's own caps and the price table. Runs on the customer's own AI key cost nothing here.
+    Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -108,10 +108,10 @@ def sync(
 ) -> Error | GetSiteModeDraftQuoteResponse200 | None:
     """Whether Build with Zinn® may draft this site's holding page, and the most it costs.
 
-     P3-139 (b), owner answer A066. Shown before the draft runs: `allowed` is false on a trial (with the
-    convert sentence in `refusal`); `max_charge_usd_micros` is the most one draft can take from the
-    org's Zinn® AI credit, derived from the draft's own caps and the price table. Runs on the customer's
-    own AI key cost nothing here. Requires `sites.view`.
+     Shown before the draft runs: `allowed` is false on a trial (with the convert sentence in `refusal`);
+    `max_charge_usd_micros` is the most one draft can take from the org's Zinn® AI credit, derived from
+    the draft's own caps and the price table. Runs on the customer's own AI key cost nothing here.
+    Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -138,10 +138,10 @@ async def asyncio_detailed(
 ) -> Response[Error | GetSiteModeDraftQuoteResponse200]:
     """Whether Build with Zinn® may draft this site's holding page, and the most it costs.
 
-     P3-139 (b), owner answer A066. Shown before the draft runs: `allowed` is false on a trial (with the
-    convert sentence in `refusal`); `max_charge_usd_micros` is the most one draft can take from the
-    org's Zinn® AI credit, derived from the draft's own caps and the price table. Runs on the customer's
-    own AI key cost nothing here. Requires `sites.view`.
+     Shown before the draft runs: `allowed` is false on a trial (with the convert sentence in `refusal`);
+    `max_charge_usd_micros` is the most one draft can take from the org's Zinn® AI credit, derived from
+    the draft's own caps and the price table. Runs on the customer's own AI key cost nothing here.
+    Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -171,10 +171,10 @@ async def asyncio(
 ) -> Error | GetSiteModeDraftQuoteResponse200 | None:
     """Whether Build with Zinn® may draft this site's holding page, and the most it costs.
 
-     P3-139 (b), owner answer A066. Shown before the draft runs: `allowed` is false on a trial (with the
-    convert sentence in `refusal`); `max_charge_usd_micros` is the most one draft can take from the
-    org's Zinn® AI credit, derived from the draft's own caps and the price table. Runs on the customer's
-    own AI key cost nothing here. Requires `sites.view`.
+     Shown before the draft runs: `allowed` is false on a trial (with the convert sentence in `refusal`);
+    `max_charge_usd_micros` is the most one draft can take from the org's Zinn® AI credit, derived from
+    the draft's own caps and the price table. Runs on the customer's own AI key cost nothing here.
+    Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

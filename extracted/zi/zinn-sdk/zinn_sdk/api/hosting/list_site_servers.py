@@ -116,9 +116,9 @@ def sync_detailed(
 ) -> Response[Error | ListSiteServersResponse200]:
     """The servers the caller's sites run on, with how many sites each.
 
-     ⚖️ Owner decision D43 (s1006): the site list shows *"sites on servers with clear labels"*, and a
-    customer with thousands of sites needs the inverse question — which of my sites are on this server?
-    This is the option list for `listSites`'s `server` filter.
+     The site list shows *"sites on servers with clear labels"*, and a customer with thousands of sites
+    needs the inverse question — which of my sites are on this server? This is the option list for
+    `listSites`'s `server` filter.
 
     It applies the same scope and filters as `listSites` (`org_id`, `status`, `product_line`, `group`,
     `search`), so each `sites` count is exactly the number of rows `listSites?server=<key>` returns. One
@@ -187,9 +187,9 @@ def sync(
 ) -> Error | ListSiteServersResponse200 | None:
     """The servers the caller's sites run on, with how many sites each.
 
-     ⚖️ Owner decision D43 (s1006): the site list shows *"sites on servers with clear labels"*, and a
-    customer with thousands of sites needs the inverse question — which of my sites are on this server?
-    This is the option list for `listSites`'s `server` filter.
+     The site list shows *"sites on servers with clear labels"*, and a customer with thousands of sites
+    needs the inverse question — which of my sites are on this server? This is the option list for
+    `listSites`'s `server` filter.
 
     It applies the same scope and filters as `listSites` (`org_id`, `status`, `product_line`, `group`,
     `search`), so each `sites` count is exactly the number of rows `listSites?server=<key>` returns. One
@@ -253,9 +253,9 @@ async def asyncio_detailed(
 ) -> Response[Error | ListSiteServersResponse200]:
     """The servers the caller's sites run on, with how many sites each.
 
-     ⚖️ Owner decision D43 (s1006): the site list shows *"sites on servers with clear labels"*, and a
-    customer with thousands of sites needs the inverse question — which of my sites are on this server?
-    This is the option list for `listSites`'s `server` filter.
+     The site list shows *"sites on servers with clear labels"*, and a customer with thousands of sites
+    needs the inverse question — which of my sites are on this server? This is the option list for
+    `listSites`'s `server` filter.
 
     It applies the same scope and filters as `listSites` (`org_id`, `status`, `product_line`, `group`,
     `search`), so each `sites` count is exactly the number of rows `listSites?server=<key>` returns. One
@@ -322,9 +322,9 @@ async def asyncio(
 ) -> Error | ListSiteServersResponse200 | None:
     """The servers the caller's sites run on, with how many sites each.
 
-     ⚖️ Owner decision D43 (s1006): the site list shows *"sites on servers with clear labels"*, and a
-    customer with thousands of sites needs the inverse question — which of my sites are on this server?
-    This is the option list for `listSites`'s `server` filter.
+     The site list shows *"sites on servers with clear labels"*, and a customer with thousands of sites
+    needs the inverse question — which of my sites are on this server? This is the option list for
+    `listSites`'s `server` filter.
 
     It applies the same scope and filters as `listSites` (`org_id`, `status`, `product_line`, `group`,
     `search`), so each `sites` count is exactly the number of rows `listSites?server=<key>` returns. One

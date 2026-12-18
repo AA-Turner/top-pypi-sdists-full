@@ -225,8 +225,13 @@ def hash_file(
             return (None, None, None)
         # A fingerprint taken only because THIS run's budget ran out is not
         # the file's answer: cached, it would stand in for the full hash a
-        # later run has the budget for.
-        if cache is not None and (sha is not None or size > FULL_HASH_MAX_BYTES):
+        # later run has the budget for. Nor is a racy identity's (`_is_racy`):
+        # a same-size rewrite in its tick would be answered with these bytes.
+        if (
+            cache is not None
+            and (sha is not None or size > FULL_HASH_MAX_BYTES)
+            and not _is_racy(ident, time.time_ns())
+        ):
             cache.put(ident, sha, fp, rows)
         return (sha, fp, rows)
 
@@ -390,4 +395,4 @@ def reference_hash(
     return sha if isinstance(sha, str) and _HEX64.fullmatch(sha) else None
 from probe.sdk.capture.lineage.lineage import _give_back, _take  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.lineage.rows import _HEX64  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.capture.lineage.spool.spool import _ident, _local, _stat_is_file, internal, state_dir  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.lineage.spool.spool import _ident, _is_racy, _local, _stat_is_file, internal, state_dir  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -358,6 +358,13 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             ``TreeManager.disable_mptt_updates``, as it does much fewer
             queries.
 
+        Positions:
+            The modified trees are rebuilt from the parent links at the end
+            of the block. Sibling order is kept for ``order_insertion_by``
+            and for root nodes, but not for ``left`` or ``right`` positions
+            next to a non-root node; those nodes end up somewhere among
+            their siblings.
+
         Transactions:
             This doesn't enforce any transactional behavior.  You should wrap
             this in a transaction to ensure database consistency.
@@ -498,9 +505,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             extra_filters = {}
         if cumulative:
             subquery_filters = {
-                rel_field + "__tree_id": OuterRef(self.tree_id_attr),
-                rel_field + "__lft__gte": OuterRef(self.left_attr),
-                rel_field + "__lft__lte": OuterRef(self.right_attr),
+                f"{rel_field}__{self.tree_id_attr}": OuterRef(self.tree_id_attr),
+                f"{rel_field}__{self.left_attr}__gte": OuterRef(self.left_attr),
+                f"{rel_field}__{self.left_attr}__lte": OuterRef(self.right_attr),
             }
         else:
             current_rel_model = rel_model
@@ -517,8 +524,12 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             subquery_filters = {
                 rel_field: OuterRef(field_name),
             }
-        subquery = rel_model.objects.filter(**subquery_filters, **extra_filters).values(
-            "pk"
+        # Distinct: an object related to several nodes of a subtree (e.g.
+        # through a many-to-many field) counts once.
+        subquery = (
+            rel_model.objects.filter(**subquery_filters, **extra_filters)
+            .values("pk")
+            .distinct()
         )
         return queryset.annotate(**{count_attr: SQCount(subquery)})
 
@@ -622,14 +633,23 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             # the node is leaving needs a rebuild too, otherwise the gap
             # stays in its ancestors' rght values (#483).
             self.tree_model._mptt_track_tree_modified(getattr(node, self.tree_id_attr))
-            return self.insert_node(
+            node = self.insert_node(
                 node,
                 target,
                 position=position,
-                save=save,
+                save=False,
                 allow_existing_pk=True,
                 refresh_target=refresh_target,
             )
+            self._move_descendants_to_tree(node, getattr(node, self.tree_id_attr))
+            # The node has its new place already. Without this, save() would
+            # see a changed parent and move it again to the default position.
+            node._mptt_cached_fields[self.parent_attr] = (
+                node._mptt_meta.get_raw_field_value(node, self.parent_attr)
+            )
+            if save:
+                node.save()
+            return node
         else:
             if target is None:
                 if node.is_child_node():
@@ -641,6 +661,31 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                     self._move_root_node(node, target, position)
                 else:
                     self._move_child_node(node, target, position)
+
+    @unfiltered_manager
+    def _move_descendants_to_tree(self, node, tree_id):
+        """
+        Inside ``delay_mptt_updates()`` moves only update the moved node.
+        Give its descendants the node's new ``tree_id`` too and mark that
+        tree as modified, otherwise the partial rebuilds find them in
+        neither tree. Uses the parent links, the other tree fields may be
+        outdated while tracking.
+        """
+        moved = 0
+        parents = [node.pk]
+        while parents:
+            parents = list(
+                self._mptt_filter(parent__in=parents).values_list("pk", flat=True)
+            )
+            if parents:
+                moved += self._mptt_update(
+                    self._mptt_filter(pk__in=parents).exclude(
+                        **{self.tree_id_attr: tree_id}
+                    ),
+                    tree_id=tree_id,
+                )
+        if moved:
+            self.tree_model._mptt_track_tree_modified(tree_id)
 
     def move_node(self, node, target, position="last-child"):
         """
@@ -665,6 +710,10 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         ``MPTTMeta.order_insertion_by``.  In most cases you should just
         move the node yourself by setting node.parent.
         """
+        if self._db is None and node._state.db:
+            # All raw SQL and ORM queries of the move have to go to the
+            # node's database, not to the router's default (#685).
+            return self.db_manager(node._state.db).move_node(node, target, position)
         if not self.tree_model._mptt_is_tracking:
             # The move calculations use the in-memory tree fields of both
             # nodes. If another move has happened since the instances were
@@ -833,10 +882,22 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             })
             MyModel.objects.bulk_create(records)
 
+        ``target`` and ``position`` work like in ``insert_node()``; with a
+        root node as target and ``left`` or ``right`` the records form a new
+        tree next to the target's.
         """
         opts = self.model._mptt_meta
-        if target:
-            tree_id = target.tree_id
+        if target and target.is_root_node() and position in ("left", "right"):
+            # A sibling of a root node is a new tree next to the target's.
+            tree_id = getattr(target, opts.tree_id_attr)
+            if position == "right":
+                tree_id += 1
+            self._create_tree_space(tree_id - 1)
+            target = None
+            cursor = 1
+            level = 0
+        elif target:
+            tree_id = getattr(target, opts.tree_id_attr)
             if position in ("left", "right"):
                 level = getattr(target, opts.level_attr)
                 if position == "left":

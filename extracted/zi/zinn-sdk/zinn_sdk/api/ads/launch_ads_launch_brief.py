@@ -86,8 +86,8 @@ def sync_detailed(
 ) -> Response[AdsLaunchBrief | Error]:
     """Queue the named networks' plans as approve-first changes, together.
 
-     Gated on `ads.manage`; audit action `ads.brief_launch` (za-292). All or nothing. NOTHING is sent to
-    any network: every change waits in the approval queue (`listAdsChanges`) with its Undo, and the kill
+     Gated on `ads.manage`; audit action `ads.brief_launch`. All or nothing. NOTHING is sent to any
+    network: every change waits in the approval queue (`listAdsChanges`) with its Undo, and the kill
     switches, spend ceilings and good standing still decide when it is approved. Refused over the plan's
     spend bracket, over the offering's own ceiling (`offeringCeiling`), or when an account is paused or
     in another currency. Refused `planStale` when the build's budget or currency was edited after its
@@ -126,8 +126,8 @@ def sync(
 ) -> AdsLaunchBrief | Error | None:
     """Queue the named networks' plans as approve-first changes, together.
 
-     Gated on `ads.manage`; audit action `ads.brief_launch` (za-292). All or nothing. NOTHING is sent to
-    any network: every change waits in the approval queue (`listAdsChanges`) with its Undo, and the kill
+     Gated on `ads.manage`; audit action `ads.brief_launch`. All or nothing. NOTHING is sent to any
+    network: every change waits in the approval queue (`listAdsChanges`) with its Undo, and the kill
     switches, spend ceilings and good standing still decide when it is approved. Refused over the plan's
     spend bracket, over the offering's own ceiling (`offeringCeiling`), or when an account is paused or
     in another currency. Refused `planStale` when the build's budget or currency was edited after its
@@ -161,8 +161,8 @@ async def asyncio_detailed(
 ) -> Response[AdsLaunchBrief | Error]:
     """Queue the named networks' plans as approve-first changes, together.
 
-     Gated on `ads.manage`; audit action `ads.brief_launch` (za-292). All or nothing. NOTHING is sent to
-    any network: every change waits in the approval queue (`listAdsChanges`) with its Undo, and the kill
+     Gated on `ads.manage`; audit action `ads.brief_launch`. All or nothing. NOTHING is sent to any
+    network: every change waits in the approval queue (`listAdsChanges`) with its Undo, and the kill
     switches, spend ceilings and good standing still decide when it is approved. Refused over the plan's
     spend bracket, over the offering's own ceiling (`offeringCeiling`), or when an account is paused or
     in another currency. Refused `planStale` when the build's budget or currency was edited after its
@@ -199,8 +199,8 @@ async def asyncio(
 ) -> AdsLaunchBrief | Error | None:
     """Queue the named networks' plans as approve-first changes, together.
 
-     Gated on `ads.manage`; audit action `ads.brief_launch` (za-292). All or nothing. NOTHING is sent to
-    any network: every change waits in the approval queue (`listAdsChanges`) with its Undo, and the kill
+     Gated on `ads.manage`; audit action `ads.brief_launch`. All or nothing. NOTHING is sent to any
+    network: every change waits in the approval queue (`listAdsChanges`) with its Undo, and the kill
     switches, spend ceilings and good standing still decide when it is approved. Refused over the plan's
     spend bracket, over the offering's own ceiling (`offeringCeiling`), or when an account is paused or
     in another currency. Refused `planStale` when the build's budget or currency was edited after its

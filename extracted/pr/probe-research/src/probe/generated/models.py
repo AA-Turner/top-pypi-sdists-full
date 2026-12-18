@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date as date_aliased
+from enum import IntEnum
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -46,6 +47,7 @@ from .enums import (  # noqa: F401 - re-exported
     BranchCause,
     BranchState,
     CursorParameter,
+    BundleInclude,
     BundleKind,
     Cadence,
     CanvasEndType,
@@ -57,11 +59,14 @@ from .enums import (  # noqa: F401 - re-exported
     Mode,
     CaptureReasonCode,
     CaptureStatus,
+    CaptureSwitch,
+    ChangedBy,
     ChannelError,
     ChartSettingsTier,
     FinishReason,
     ReasoningEffort,
     ToolChoice,
+    CheckoutPlan,
     ClaimDecision,
     ClaimOutcome,
     AutoUpdate,
@@ -115,6 +120,7 @@ from .enums import (  # noqa: F401 - re-exported
     DocsState,
     Dtype,
     EditActorKind,
+    EditListInclude,
     EditOp,
     EditPhase,
     EditState,
@@ -170,7 +176,10 @@ from .enums import (  # noqa: F401 - re-exported
     InstallMode,
     IntentEntity,
     Role4,
+    InviteBatchStatus,
+    InviteStatus,
     JobPhase,
+    JobRunMatch,
     JobState,
     KeyDropFailure,
     KeyDropOutcome,
@@ -188,6 +197,7 @@ from .enums import (  # noqa: F401 - re-exported
     ListOrder,
     LiveError,
     LiveState,
+    LockReason,
     LogSource,
     LogSourceKind,
     LossRole,
@@ -294,6 +304,9 @@ from .enums import (  # noqa: F401 - re-exported
     Registered,
     Relation,
     Relayout,
+    ReleaseSkip,
+    ReleaseStage,
+    ReleaseState,
     Representation,
     ResourceKind,
     Job4,
@@ -358,12 +371,12 @@ from .enums import (  # noqa: F401 - re-exported
     SummaryState,
     SwitchedBy,
     SyncState,
-    Role7,
+    Role8,
     TailKind,
     Trend,
-    Role8,
     Role9,
     Role10,
+    Role11,
     TemplateModel,
     Tier,
     TimelineState,
@@ -379,6 +392,8 @@ from .enums import (  # noqa: F401 - re-exported
     Fn5,
     UninstallStatus,
     UpdateLevel,
+    UpgradeCheckoutStatus,
+    UsageKind,
     UseProvenance,
     SourceReadContract2Enum,
     VerdictSource,
@@ -513,7 +528,7 @@ class Scopes(RootModel[list[Scope]]):
 
 
 class Signals(RootModel[list[Signal]]):
-    root: list[Signal] = Field(..., max_length=8, title='Signals')
+    root: list[Signal] = Field(..., max_length=9, title='Signals')
 
 
 class WatchUserIds(RootModel[list[UUID]]):
@@ -546,7 +561,7 @@ class Scopes1(RootModel[list[Scopes1Enum]]):
 
 
 class Signals1(RootModel[list[Signals1Enum]]):
-    root: list[Signals1Enum] = Field(..., max_length=8, title='Signals')
+    root: list[Signals1Enum] = Field(..., max_length=9, title='Signals')
 
 
 class WatchSessionIds(RootModel[list[str]]):
@@ -932,6 +947,23 @@ class BestPickPost(BaseModel):
     )
 
 
+class BillingErrorOut(BaseModel):
+    """
+    Every refusal's body (inside FastAPI's `detail`).
+    """
+
+    code: str = Field(..., title='Code')
+    message: str = Field(..., title='Message')
+
+
+class CustomerId(RootModel[str]):
+    root: str = Field(..., max_length=200, min_length=1, title='Customer Id')
+
+
+class BillingTeamIn(BaseModel):
+    customer_id: CustomerId | None = Field(None, title='Customer Id')
+
+
 class BlobRef(BaseModel):
     """
     Text over 64 KiB, stored whole in file storage: the row keeps the pointer and the sha256.
@@ -969,6 +1001,22 @@ class BodyTokenOauthTokenPost(BaseModel):
 
 class BusyItem(RootModel[tuple[AwareDatetime, AwareDatetime]]):
     root: tuple[AwareDatetime, AwareDatetime] = Field(..., max_length=2, min_length=2)
+
+
+class LookupS(RootModel[float]):
+    root: float = Field(..., ge=0.0, le=86400.0, title='Lookup S')
+
+
+class ModelS(RootModel[float]):
+    root: float = Field(..., ge=0.0, le=86400.0, title='Model S')
+
+
+class Rounds(RootModel[int]):
+    root: int = Field(..., ge=0, le=100000, title='Rounds')
+
+
+class Trace(RootModel[str]):
+    root: str = Field(..., pattern='^[A-Za-z0-9_.:-]{1,300}$', title='Trace')
 
 
 class BrowseContinuationStream(BaseModel):
@@ -1286,6 +1334,10 @@ class MaxTokens(RootModel[int]):
     root: int = Field(..., ge=1, title='Max Tokens')
 
 
+class ServiceTier(RootModel[str]):
+    root: str = Field(..., max_length=32, title='Service Tier')
+
+
 class Temperature(RootModel[float]):
     root: float = Field(..., ge=0.0, le=2.0, title='Temperature')
 
@@ -1320,6 +1372,12 @@ class ChatUsageOut(BaseModel):
 class Check(BaseModel):
     expected: str = Field(..., title='Expected')
     got: str = Field(..., title='Got')
+
+
+class CheckoutOut(BaseModel):
+    reused: bool = Field(..., title='Reused')
+    session_id: str = Field(..., title='Session Id')
+    url: str = Field(..., title='Url')
 
 
 class Step(RootModel[int]):
@@ -1776,6 +1834,8 @@ class ComputeStintOut(BaseModel):
     pid: int | None = Field(..., title='Pid')
     pod_uid: str | None = Field(..., title='Pod Uid')
     proc_start_ticks: int | None = Field(..., title='Proc Start Ticks')
+    ray_job_id: str | None = Field(None, title='Ray Job Id')
+    ray_submission_id: str | None = Field(None, title='Ray Submission Id')
     run_id: UUID | None = Field(None, title='Run Id')
     run_name: str | None = Field(..., title='Run Name')
     skypilot_job_id: str | None = Field(None, title='Skypilot Job Id')
@@ -1884,6 +1944,16 @@ class CredentialAttachmentOut(BaseModel):
     installation_id: UUID = Field(..., title='Installation Id')
     role: Role2 = Field(..., title='Role')
     token_id: UUID = Field(..., title='Token Id')
+
+
+class CreditsBlock(BaseModel):
+    extra_cost_usd: float = Field(..., title='Extra Cost Usd')
+    extra_enabled: bool = Field(..., title='Extra Enabled')
+    extra_limit_usd: float | None = Field(..., title='Extra Limit Usd')
+    extra_used: int = Field(..., title='Extra Used')
+    included: int | None = Field(..., title='Included')
+    refill: str | None = Field(..., title='Refill')
+    used: int = Field(..., title='Used')
 
 
 class CurrentTokenReleaseOut(BaseModel):
@@ -2375,6 +2445,22 @@ class EffortTruncatedOut(BaseModel):
     sessions_total: int = Field(..., title='Sessions Total')
 
 
+class EndedMachine(BaseModel):
+    """
+    A machine the scheduler lists as ended (Ray: a node `DEAD` in its state API), with the scheduler's own word
+    for why (Ray's `NodeDeathInfo.Reason`). The server's scheduler variant reads which words are a release on purpose
+    (an autoscaler scale-down, a drain): such a machine's node reads `released` when it goes quiet, not `silent`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ended_at: AwareDatetime = Field(..., title='Ended At')
+    ip_address: str | None = Field(None, title='Ip Address')
+    name: str = Field(..., max_length=253, min_length=1, title='Name')
+    reason: str = Field(..., max_length=64, min_length=1, title='Reason')
+
+
 class NonGenerationS(RootModel[float]):
     root: float = Field(..., ge=0.0, title='Non Generation S')
 
@@ -2592,7 +2678,7 @@ class EpisodeGroup(BaseModel):
 
 class EpisodeLink(BaseModel):
     """
-    `GET /v1/runs/{id}/episodes/find`: the episode an old rollout, trial or sample link opens (R5).
+    `GET /v1/runs/{id}/episodes/find`: the episode an old rollout, trial or sample link opens.
     """
 
     episode_key: str = Field(..., title='Episode Key')
@@ -3308,6 +3394,15 @@ class ExternalRef(BaseModel):
     revision: Revision | None = Field(None, title='Revision')
 
 
+class LimitUsd(RootModel[float]):
+    root: float = Field(..., ge=0.0, le=1000000.0, title='Limit Usd')
+
+
+class ExtraCreditsIn(BaseModel):
+    enabled: bool = Field(..., title='Enabled')
+    limit_usd: LimitUsd | None = Field(None, title='Limit Usd')
+
+
 class FailingGroup(BaseModel):
     """
     Errors in the window for one error reason, host or task.
@@ -3343,6 +3438,30 @@ class FailureReasonOut(BaseModel):
 class FeedbackAccepted(BaseModel):
     duplicate: bool = Field(..., title='Duplicate')
     id: UUID = Field(..., title='Id')
+
+
+class Kind3(RootModel[str]):
+    root: str = Field(..., max_length=32, title='Kind')
+
+
+class Sha256(RootModel[str]):
+    root: str = Field(..., max_length=128, title='Sha256')
+
+
+class FileToLink(BaseModel):
+    """
+    A file a part names by its stored name because its upload had not landed when the part went (EL N17): the
+    server links it to the part's `environment` once stored, and answers 503 `files_pending` until then, for at most
+    an hour after `named_at`. Never stored on the part itself.
+    """
+
+    is_log: bool | None = Field(False, title='Is Log')
+    kind: Kind3 | None = Field(None, title='Kind')
+    name: str = Field(..., max_length=1024, min_length=1, title='Name')
+    named_at: float = Field(..., ge=0.0, title='Named At')
+    path: str = Field(..., max_length=1024, title='Path')
+    role: str = Field(..., max_length=64, title='Role')
+    sha256: Sha256 | None = Field(None, title='Sha256')
 
 
 class FilingCandidates(BaseModel):
@@ -3653,6 +3772,16 @@ class GroupedSeriesResult(BaseModel):
     step_bucket: int | None = Field(1, title='Step Bucket')
     truncated: bool | None = Field(False, title='Truncated')
     where: dict[str, Any] | None = Field(None, title='Where')
+
+
+class HeldInviteOut(BaseModel):
+    """
+    An invite saved past the cap: never emailed until an admin sends it.
+    """
+
+    email: str = Field(..., title='Email')
+    id: UUID = Field(..., title='Id')
+    invited_at: AwareDatetime = Field(..., title='Invited At')
 
 
 class HierarchyPathSegment(BaseModel):
@@ -4017,19 +4146,28 @@ class IntentOut(BaseModel):
     step_id: int = Field(..., title='Step Id')
 
 
-class InviteCreate(BaseModel):
-    email: str = Field(
-        ..., max_length=254, pattern='^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$', title='Email'
-    )
+class Email(RootModel[str]):
+    root: str = Field(..., max_length=1000)
+
+
+class InviteBatchCreate(BaseModel):
+    """
+    POST /auth/teams/invites/batch. Each email is checked on its own (a bad one answers
+    `invalid`, the rest still go), in order, so the first ones take the free places.
+    """
+
+    emails: list[Email] = Field(..., max_length=50, min_length=1, title='Emails')
     role: Role4 | None = Field('member', title='Role')
 
 
-class InviteOut(BaseModel):
-    created_at: AwareDatetime = Field(..., title='Created At')
-    customer_id: str = Field(..., title='Customer Id')
-    email: str = Field(..., title='Email')
-    id: UUID = Field(..., title='Id')
-    role: Role4 = Field(..., title='Role')
+class InviteCreate(BaseModel):
+    email: str = Field(
+        ...,
+        max_length=254,
+        pattern='^[^@\\s\\x00-\\x1f\\x7f]+@[^@\\s\\x00-\\x1f\\x7f]+\\.[^@\\s\\x00-\\x1f\\x7f]+$',
+        title='Email',
+    )
+    role: Role4 | None = Field('member', title='Role')
 
 
 class ItemTagChange(BaseModel):
@@ -4060,6 +4198,30 @@ class ItemTagsOut(BaseModel):
     revision: int | None = Field(0, title='Revision')
     tags: list[str] | None = Field(None, title='Tags')
     updated_at: AwareDatetime | None = Field(None, title='Updated At')
+
+
+class Cluster(RootModel[str]):
+    root: str = Field(..., max_length=128, title='Cluster')
+
+
+class JobId(RootModel[str]):
+    root: str = Field(..., max_length=128, title='Job Id')
+
+
+class PodUid(RootModel[str]):
+    root: str = Field(..., max_length=128, title='Pod Uid')
+
+
+class RunRef1(RootModel[str]):
+    root: str = Field(..., max_length=256, title='Run Ref')
+
+
+class ServerTag(RootModel[str]):
+    root: str = Field(..., max_length=40, title='Server Tag')
+
+
+class TaskId(RootModel[int]):
+    root: int = Field(..., ge=0, title='Task Id')
 
 
 class KeptCoordinate(BaseModel):
@@ -4171,6 +4333,7 @@ class LatestScalarsRequest(BaseModel):
     chart_settings_for_project: UUID | None = Field(
         None, title='Chart Settings For Project'
     )
+    include_read_catalog: bool | None = Field(False, title='Include Read Catalog')
     key_contains: KeyContains | None = Field(
         None,
         description='Keep keys containing any of these literal substrings, case-insensitively. Also applies when exact keys or a kind are supplied. Returned keys keep their spelling.',
@@ -4201,6 +4364,7 @@ class LaunchReleaseOut(BaseModel):
     closed: bool = Field(..., title='Closed')
     left: int = Field(..., title='Left')
     liveness_protocol: str | None = Field(None, title='Liveness Protocol')
+    pending_points: int | None = Field(None, title='Pending Points')
     released: int = Field(..., title='Released')
     run_status: str = Field(..., title='Run Status')
 
@@ -4549,7 +4713,7 @@ class MessageToolCall(BaseModel):
     provider_id: ProviderId | None = Field(None, title='Provider Id')
 
 
-class Kind3(RootModel[str]):
+class Kind4(RootModel[str]):
     root: str = Field(..., max_length=200, min_length=1, title='Kind')
 
 
@@ -4561,7 +4725,7 @@ class MetricComparison(BaseModel):
         None, title='Dimensions'
     )
     key: str = Field(..., max_length=200, min_length=1, title='Key')
-    kind: Kind3 | None = Field(None, title='Kind')
+    kind: Kind4 | None = Field(None, title='Kind')
     op: Op = Field(..., title='Op')
     value: float = Field(..., title='Value')
 
@@ -4833,6 +4997,7 @@ class NodeInventory(BaseModel):
     cpu_count: int | None = Field(None, title='Cpu Count')
     cuda_driver_version: str | None = Field(None, title='Cuda Driver Version')
     driver_version: str | None = Field(None, title='Driver Version')
+    ip_addresses: list[str] | None = Field(None, max_length=32, title='Ip Addresses')
     kernel: str | None = Field(None, title='Kernel')
     memory_bytes: int | None = Field(None, title='Memory Bytes')
     nvlink_pairs: list[str] | None = Field(None, title='Nvlink Pairs')
@@ -4974,6 +5139,7 @@ class OpenAIErrorBody(BaseModel):
     param: str | None = Field(None, title='Param')
     scope: str | None = Field(None, title='Scope')
     type: str = Field(..., title='Type')
+    upgrade_url: str | None = Field(None, title='Upgrade Url')
 
 
 class OpenAIErrorOut(BaseModel):
@@ -5236,9 +5402,26 @@ class PairingTokenResponse(BaseModel):
     pairing_token: str = Field(..., title='Pairing Token')
 
 
+class PaneCheckStateResult(BaseModel):
+    """
+    One state the render check drew: whether it finished, at what width, and how long it took. A check that ran
+    out of time names here the states it never finished.
+    """
+
+    elapsed_ms: int | None = Field(None, title='Elapsed Ms')
+    measured_width: int | None = Field(None, title='Measured Width')
+    ran: bool = Field(..., title='Ran')
+    state: PaneCheckState
+    width: int = Field(..., title='Width')
+
+
 class PaneCountValue(BaseModel):
     count: int = Field(..., title='Count')
     value: str | None = Field(..., title='Value')
+
+
+class Order(RootModel[str]):
+    root: str = Field(..., pattern='^-?[A-Za-z0-9_.:/\\-]{1,128}$', title='Order')
 
 
 class Name8(RootModel[str]):
@@ -5286,6 +5469,18 @@ class PaneRun(BaseModel):
     id: UUID = Field(..., title='Id')
     locked: bool | None = Field(False, title='Locked')
     name: str = Field(..., title='Name')
+
+
+class PaneRunQuery(BaseModel):
+    """
+    The runs in view, ranked: the anchor's runs (only `experiment`'s, when given) in `order`, the same
+    orders the run list takes, up to the most runs a pane reads.
+    """
+
+    experiment: UUID | None = Field(None, title='Experiment')
+    order: str | None = Field(
+        '-created_at', max_length=320, min_length=1, title='Order'
+    )
 
 
 class ConfigItem(RootModel[str]):
@@ -5418,6 +5613,33 @@ class PaneSeriesLine(BaseModel):
     run_id: UUID = Field(..., title='Run Id')
 
 
+class AtItem(RootModel[int]):
+    root: int = Field(..., ge=0)
+
+
+class At(RootModel[list[AtItem]]):
+    root: list[AtItem] = Field(..., max_length=200, min_length=1, title='At')
+
+
+class Every(RootModel[int]):
+    root: int = Field(..., ge=1, le=1000000, title='Every')
+
+
+class Last(RootModel[int]):
+    root: int = Field(..., ge=1, le=200, title='Last')
+
+
+class PaneSteps(BaseModel):
+    """
+    Which steps an entry reads, per run, out of the steps its rows sit at: exactly one of `at`
+    (these steps), `every` (every Nth from the first, the newest always kept) or `last` (the newest N).
+    """
+
+    at: At | None = Field(None, title='At')
+    every: Every | None = Field(None, title='Every')
+    last: Last | None = Field(None, title='Last')
+
+
 class PaneViolation(BaseModel):
     """
     One rule a push would break: its 1-based line in the HTML (None for the page or recipe as a
@@ -5427,6 +5649,18 @@ class PaneViolation(BaseModel):
     line: int | None = Field(None, title='Line')
     rule: LintRule | GuardRule | PaneRule = Field(..., title='Rule')
     text: str = Field(..., title='Text')
+
+
+class PaneWord(BaseModel):
+    """
+    One timed word the speech-to-text judge heard (`meta.words`): the audio view prints it under
+    the moment it is said, red when `wrong` (it differs from the reference).
+    """
+
+    end: float = Field(..., title='End')
+    start: float = Field(..., title='Start')
+    word: str = Field(..., title='Word')
+    wrong: bool | None = Field(False, title='Wrong')
 
 
 class Paper(BaseModel):
@@ -5636,6 +5870,7 @@ class PaperSearchRequest(BaseModel):
 class PartUrlOut(BaseModel):
     part_number: int = Field(..., title='Part Number')
     size: int = Field(..., title='Size')
+    upload_headers: dict[str, str] | None = Field(None, title='Upload Headers')
     url: str = Field(..., title='Url')
 
 
@@ -5678,6 +5913,13 @@ class PendingInviteOut(BaseModel):
     display_name: str = Field(..., title='Display Name')
     id: UUID = Field(..., title='Id')
     role: Role4 = Field(..., title='Role')
+
+
+class PeopleBlock(BaseModel):
+    cap: int | None = Field(..., title='Cap')
+    count: int = Field(..., title='Count')
+    held: list[HeldInviteOut] = Field(..., title='Held')
+    member_count: int = Field(..., title='Member Count')
 
 
 class PeopleOut(BaseModel):
@@ -5734,12 +5976,22 @@ class AskId(RootModel[str]):
     root: str = Field(..., pattern='^[A-Za-z0-9_-]{1,128}$', title='Ask Id')
 
 
-class At(RootModel[float]):
+class At1(RootModel[float]):
     root: float = Field(
         ...,
         description='When it happened on the machine (epoch s).',
         ge=0.0,
         title='At',
+    )
+
+
+class FinalSeconds(RootModel[float]):
+    root: float = Field(
+        ...,
+        description='`ended`: filed to the final ending (>= `seconds`).',
+        ge=0.0,
+        le=86400.0,
+        title='Final Seconds',
     )
 
 
@@ -5773,42 +6025,6 @@ class Waited(RootModel[float]):
     )
 
 
-class PingIn(BaseModel):
-    """
-    One event. Per event: `asked` needs ask_id + question (after_hint optional);
-    `ended` ask_id + question + kind (early, text, seconds, waited, thread); `injected`
-    message_id + source + text.
-    """
-
-    after_hint: AfterHint | None = None
-    ask_id: AskId | None = Field(None, title='Ask Id')
-    at: At | None = Field(
-        None, description='When it happened on the machine (epoch s).', title='At'
-    )
-    dropped: int | None = Field(
-        0,
-        description='Events the sender dropped since its last send.',
-        ge=0,
-        le=1000000,
-        title='Dropped',
-    )
-    early: bool | None = Field(False, title='Early')
-    event: PingEvent
-    kind: Ending | None = None
-    message_id: MessageId | None = Field(None, title='Message Id')
-    question: Question | None = Field(None, title='Question')
-    seconds: Seconds | None = Field(None, title='Seconds')
-    session_id: str = Field(..., pattern='^[A-Za-z0-9_-]{1,128}$', title='Session Id')
-    source: NoteSource | None = None
-    text: Text | None = Field(None, title='Text')
-    thread: Thread | None = Field(None, title='Thread')
-    waited: Waited | None = Field(
-        None,
-        description='`ended`: the part of `seconds` before the daemon took the ask.',
-        title='Waited',
-    )
-
-
 class PingOut(BaseModel):
     posted: bool = Field(..., description='Slack took the line.', title='Posted')
     thread: str | None = Field(
@@ -5827,6 +6043,14 @@ class PinnedProject(BaseModel):
     experiments: list[PinnedExperiment] | None = Field(None, title='Experiments')
     project_id: UUID = Field(..., title='Project Id')
     project_name: str = Field(..., title='Project Name')
+
+
+class PlanBlock(BaseModel):
+    cancels_at: AwareDatetime | None = Field(..., title='Cancels At')
+    price_usd: int | None = Field(..., title='Price Usd')
+    renews_at: AwareDatetime | None = Field(..., title='Renews At')
+    status: str | None = Field(..., title='Status')
+    tier: str = Field(..., title='Tier')
 
 
 class ExpectedSteps(RootModel[int]):
@@ -6049,6 +6273,10 @@ class PolicyRef(BaseModel):
         'policy', max_length=128, min_length=1, title='Policy Id'
     )
     version: int = Field(..., ge=0, title='Version')
+
+
+class PortalOut(BaseModel):
+    url: str = Field(..., title='Url')
 
 
 class PreemptNoticeIn(BaseModel):
@@ -7396,6 +7624,7 @@ class RLViews(BaseModel):
     captured_samples: bool | None = Field(False, title='Captured Samples')
     compute_timeline: bool | None = Field(False, title='Compute Timeline')
     rollouts: bool | None = Field(False, title='Rollouts')
+    sample_count: int | None = Field(None, title='Sample Count')
 
 
 class Namespace(RootModel[str]):
@@ -7457,6 +7686,10 @@ class ReferenceSpec(BaseModel):
 class RefusedDoc(BaseModel):
     doc_id: str = Field(..., title='Doc Id')
     reason: DocRefusal
+
+
+class JobId1(RootModel[str]):
+    root: str = Field(..., max_length=320, min_length=1, title='Job Id')
 
 
 class ReleaseRow(BaseModel):
@@ -7679,8 +7912,8 @@ class RunBeatIn(BaseModel):
 
 class RunByCreationKeyOut(BaseModel):
     """
-    The run a create under one `creation_key` (0268) made: what a rank on another node needs to send its queued
-    writes once its launcher's deferred create landed (outbox T9.8).
+    The run a create under one `creation_key` made: what a rank on another node needs to send its queued
+    writes once its launcher's deferred create landed.
     """
 
     id: UUID = Field(..., title='Id')
@@ -7813,6 +8046,7 @@ class RunEditOut(BaseModel):
     counts: EditCounts
     created_at: AwareDatetime = Field(..., title='Created At')
     customer_id: str = Field(..., title='Customer Id')
+    display_before: dict[str, Any] | None = Field(None, title='Display Before')
     error: str | None = Field(None, title='Error')
     id: UUID = Field(..., title='Id')
     op: EditOp
@@ -7933,8 +8167,8 @@ class RunGroupPatch(BaseModel):
 
 class RunInput(BaseModel):
     """
-    One thing the run used (a stored `consumes` edge), as reproduce reads it
-    (run-config-inputs D5): its ref, how it is known and how firmly it is pinned.
+    One thing the run used (a stored `consumes` edge), as reproduce reads it:
+    its ref, how it is known and how firmly it is pinned.
     """
 
     declared_paths: list[str] | None = Field(None, title='Declared Paths')
@@ -7987,7 +8221,7 @@ class RunInputsWriteOut(BaseModel):
 
 class RunInterruptionOut(BaseModel):
     """
-    A process of the run that died without finishing (app/runs/lifecycle/interruptions/DESIGN.md).
+    A process of the run that died without finishing.
     """
 
     cause: str = Field(..., title='Cause')
@@ -7998,6 +8232,8 @@ class RunInterruptionOut(BaseModel):
     last_save_step: int | None = Field(None, title='Last Save Step')
     last_step: int | None = Field(None, title='Last Step')
     noticed_at: AwareDatetime | None = Field(None, title='Noticed At')
+    release_machine: str | None = Field(None, title='Release Machine')
+    released_by_name: str | None = Field(None, title='Released By Name')
     reopened_at: AwareDatetime | None = Field(None, title='Reopened At')
     sender: str | None = Field(None, title='Sender')
     sender_name: str | None = Field(None, title='Sender Name')
@@ -8068,7 +8304,7 @@ class RunLoss(BaseModel):
 class RunMetricFieldOut(BaseModel):
     """
     One metric key with a final value on the runs (`metric.<key>`, `metric_min.<key>`, `metric_max.<key>`),
-    from the source `metric.<key>` reads (app/runs/listing/DESIGN.md "metric source").
+    from the source `metric.<key>` reads.
     """
 
     key: str = Field(..., title='Key')
@@ -8340,6 +8576,11 @@ class SampleBatchOut(BaseModel):
     """
 
     accepted: int = Field(..., title='Accepted')
+    ignored: list[str] | None = Field(
+        None,
+        description="what of the batch this server did not store, by name: a field a part's role does not own (`<role>.<field>`, stripped), a per-sample metric key past the run's key budget (`metrics.<key>`)",
+        title='Ignored',
+    )
     unchanged: int = Field(..., title='Unchanged')
     written: int = Field(..., title='Written')
 
@@ -8350,6 +8591,11 @@ class SampleBatchQueued(BaseModel):
     """
 
     accepted: int = Field(..., title='Accepted')
+    ignored: list[str] | None = Field(
+        None,
+        description="what of the batch this server did not store, by name: a field a part's role does not own (`<role>.<field>`, stripped), a per-sample metric key past the run's key budget (`metrics.<key>`)",
+        title='Ignored',
+    )
     messages: list[str] | None = Field(None, title='Messages')
     queued: bool | None = Field(True, title='Queued')
 
@@ -8414,6 +8660,10 @@ class ConsumedUntilStep(RootModel[int]):
 
 class ConsumedVersion(RootModel[int]):
     root: int = Field(..., ge=0, title='Consumed Version')
+
+
+class DataEpoch(RootModel[int]):
+    root: int = Field(..., ge=0, title='Data Epoch')
 
 
 class EnvironmentType(RootModel[str]):
@@ -8798,6 +9048,20 @@ class Until(RootModel[str]):
     root: str = Field(..., max_length=64, title='Until')
 
 
+class SeatCap(BaseModel):
+    cap: int = Field(..., title='Cap')
+    count: int = Field(..., title='Count')
+    message: str = Field(..., title='Message')
+
+
+class SeatCapOut(BaseModel):
+    """
+    The 409 body when an invite would exceed capacity: the team is at its people cap.
+    """
+
+    detail: SeatCap
+
+
 class SemanticBoard(BaseModel):
     """
     Exactly one of `workspace_id`, `all`, `project_id`: the board the
@@ -9113,7 +9377,9 @@ class SessionIngestStateOut(BaseModel):
 
 class SessionMediaOut(BaseModel):
     """
-    A presigned GET for one pasted image (about 5 minutes), served as `media_type`.
+    A presigned GET for one pasted image (about 5 minutes), served as `media_type`. For a team whose
+    objects are keyed, `url` is this API's own path (`/v1/sessions/.../content`), read with the caller's
+    own credentials.
     """
 
     expires_at: str = Field(..., title='Expires At')
@@ -9373,6 +9639,11 @@ class SharedDeviceOut(BaseModel):
     name: str = Field(..., title='Name')
 
 
+class Slowest(BaseModel):
+    family: str = Field(..., pattern='^[a-z_]{1,32}$', title='Family')
+    seconds: float = Field(..., ge=0.0, le=86400.0, title='Seconds')
+
+
 class SourceCounts(BaseModel):
     datasets_derived: int | None = Field(0, title='Datasets Derived')
     runs_using: int | None = Field(0, title='Runs Using')
@@ -9598,6 +9869,17 @@ class StintNode(BaseModel):
     state: NodeState
 
 
+class StorageBlock(BaseModel):
+    ceiling_bytes: int | None = Field(..., title='Ceiling Bytes')
+    extra_cost_usd: float = Field(..., title='Extra Cost Usd')
+    extra_gib_days: int = Field(..., title='Extra Gib Days')
+    has_card: bool = Field(..., title='Has Card')
+    included_bytes: int | None = Field(..., title='Included Bytes')
+    is_locked: bool | None = Field(False, title='Is Locked')
+    lock_reason: LockReason | None = None
+    used_bytes: int | None = Field(..., title='Used Bytes')
+
+
 class StoredAsOut(BaseModel):
     """
     One catalog entry holding a read's exact bytes (`RunInputOut.stored_as`).
@@ -9751,7 +10033,7 @@ class SubNoteWriteOut(BaseModel):
     updated_at: AwareDatetime = Field(..., title='Updated At')
 
 
-class TaskId(RootModel[int]):
+class TaskId1(RootModel[int]):
     root: int = Field(..., ge=0, le=1000000, title='Task Id')
 
 
@@ -9766,7 +10048,7 @@ class SubmittedJobIn(BaseModel):
     )
     job_id: str = Field(..., max_length=128, min_length=1, title='Job Id')
     scheduler: SchedulerKind
-    task_id: TaskId | None = Field(None, title='Task Id')
+    task_id: TaskId1 | None = Field(None, title='Task Id')
 
 
 class Html(RootModel[str]):
@@ -9921,6 +10203,10 @@ class TaskCurve(BaseModel):
     task_id: UUID = Field(..., title='Task Id')
 
 
+class Family(RootModel[str]):
+    root: str = Field(..., max_length=256, min_length=1, title='Family')
+
+
 class Name17(RootModel[str]):
     root: str = Field(..., max_length=256, min_length=1, title='Name')
 
@@ -9932,6 +10218,7 @@ class TaskIn(BaseModel):
 
     dataset: DatasetRow | None = None
     description: Description5 | None = Field(None, title='Description')
+    family: Family | None = Field(None, title='Family')
     label: Any = None
     name: Name17 | None = Field(None, title='Name')
     prompt: str | None = Field(None, title='Prompt')
@@ -10037,7 +10324,7 @@ class TeamMemberOut(BaseModel):
     email: str = Field(..., title='Email')
     name: str | None = Field(None, title='Name')
     picture: str | None = Field(None, title='Picture')
-    role: Role8 = Field(..., title='Role')
+    role: Role9 = Field(..., title='Role')
     user_id: UUID = Field(..., title='User Id')
 
 
@@ -10049,7 +10336,7 @@ class TeamMemberRoleUpdate(BaseModel):
     can never accidentally replace the team's owner.
     """
 
-    role: Role9 = Field(..., title='Role')
+    role: Role10 = Field(..., title='Role')
 
 
 class TeamMessageLevelOut(BaseModel):
@@ -10197,7 +10484,7 @@ class TeamNoteVersionsOut(BaseModel):
 class TeamOut(BaseModel):
     customer_id: str = Field(..., title='Customer Id')
     display_name: str | None = Field(None, title='Display Name')
-    role: Role10 = Field(..., title='Role')
+    role: Role11 = Field(..., title='Role')
 
 
 class TeamSupervisorOut(BaseModel):
@@ -10430,12 +10717,8 @@ class TrashCountOut(BaseModel):
     runs: int = Field(..., title='Runs')
 
 
-class Kind4(RootModel[str]):
+class Kind5(RootModel[str]):
     root: str = Field(..., max_length=32, title='Kind')
-
-
-class Sha256(RootModel[str]):
-    root: str = Field(..., max_length=128, title='Sha256')
 
 
 class SizeBytes8(RootModel[int]):
@@ -10448,7 +10731,7 @@ class TrialFile(BaseModel):
     """
 
     artifact_id: UUID = Field(..., title='Artifact Id')
-    kind: Kind4 | None = Field(None, title='Kind')
+    kind: Kind5 | None = Field(None, title='Kind')
     path: str = Field(..., max_length=1024, title='Path')
     role: str = Field(..., max_length=64, title='Role')
     sha256: Sha256 | None = Field(None, title='Sha256')
@@ -10599,6 +10882,16 @@ class UpdateRequestIn(BaseModel):
     )
 
 
+class UpgradeIn(BaseModel):
+    customer_id: str = Field(..., max_length=200, min_length=1, title='Customer Id')
+    enable_extra_credits: bool | None = Field(False, title='Enable Extra Credits')
+
+
+class UpgradeOut(BaseModel):
+    status: str = Field(..., title='Status')
+    tier: str = Field(..., title='Tier')
+
+
 class UploadGcRequest(BaseModel):
     older_than: AwareDatetime = Field(..., title='Older Than')
 
@@ -10708,7 +11001,8 @@ class UpstreamStepOut(BaseModel):
 
 class UsageCaps(BaseModel):
     """
-    The two ceilings, in bytes; null = unlimited on this tier.
+    The two ceilings, in bytes; null = unlimited on this tier. A self-serve team has one
+    ceiling over files and hosted data together: both carry it.
     """
 
     files: int | None = Field(..., title='Files')
@@ -10719,8 +11013,28 @@ class UsageOut(BaseModel):
     by_project: list[ProjectUsage] = Field(..., title='By Project')
     caps: UsageCaps
     checkpoints_bytes: int = Field(..., title='Checkpoints Bytes')
+    combined_bytes: int | None = Field(None, title='Combined Bytes')
     datasets_bytes: int = Field(..., title='Datasets Bytes')
     files_bytes: int = Field(..., title='Files Bytes')
+
+
+class Level(IntEnum):
+    integer_80 = 80
+    integer_100 = 100
+
+
+class UsageWarning(BaseModel):
+    """
+    `/auth/me.usage_warning`: the highest usage warning for a self-serve team, no numbers.
+    `period` is the dismiss key: "YYYY-MM", or "once" for Free's lifetime credits.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: UsageKind
+    level: Level = Field(..., title='Level')
+    period: str = Field(..., title='Period')
 
 
 class Event(RootModel[str]):
@@ -11074,6 +11388,10 @@ class WandbSourcePatch(BaseModel):
     sync_enabled: bool = Field(..., title='Sync Enabled')
 
 
+class WebhookOut(BaseModel):
+    status: str = Field(..., title='Status')
+
+
 class AfterStep(RootModel[int]):
     root: int = Field(..., ge=0, title='After Step')
 
@@ -11252,7 +11570,7 @@ class Pidns(RootModel[int]):
     root: int = Field(..., ge=0, title='Pidns')
 
 
-class PodUid(RootModel[str]):
+class PodUid1(RootModel[str]):
     root: str = Field(..., max_length=64, title='Pod Uid')
 
 
@@ -11334,6 +11652,7 @@ class WriterOut(BaseModel):
 class WriterReleaseOut(BaseModel):
     closed: bool = Field(..., title='Closed')
     liveness_protocol: str | None = Field(None, title='Liveness Protocol')
+    pending_points: int | None = Field(None, title='Pending Points')
     run_status: str = Field(..., title='Run Status')
 
 
@@ -11405,72 +11724,20 @@ class AppOverviewsVisualsScopeOut(BaseModel):
     kind: AppOverviewsVisualsScopeKind
 
 
-class Order(RootModel[str]):
-    root: str = Field(..., pattern='^-?[A-Za-z0-9_.:/\\-]{1,128}$', title='Order')
-
-
-class PaneWord(BaseModel):
+class AccountPlan(BaseModel):
     """
-    One timed word the speech-to-text judge heard (`meta.words`, D30): the audio view prints it under
-    the moment it is said, red when `wrong` (it differs from the reference).
+    `/auth/me.plan`: the active team's tier and whether self-serve billing's rules apply
+    to it (the `self_serve_billing` flag, control 100).
     """
 
-    end: float = Field(..., title='End')
-    start: float = Field(..., title='Start')
-    word: str = Field(..., title='Word')
-    wrong: bool = Field(False, title='Wrong')
-
-
-class PaneMediaMeta(BaseModel):
-    """
-    What a logged clip or image says about itself (`probe.Audio`/`probe.Image`, a W&B import's
-    media), from its file's `meta`; a key the file does not carry is None.
-    """
-
-    caption: str | None = Field(None, title='Caption')
-    duration_s: float | None = Field(None, title='Duration S')
-    media: str | None = Field(None, title='Media')
-    sample_rate: int | None = Field(None, title='Sample Rate')
-    words: list[PaneWord] | None = Field(None, title='Words')
-
-
-class PaneRunQuery(BaseModel):
-    """
-    The runs in view, ranked (D19): the anchor's runs (only `experiment`'s, when given) in the
-    explorer's `order` (`app/runs/listing/ordering.py`), the first `MAX_RUNS`.
-    """
-
-    experiment: UUID | None = Field(None, title='Experiment')
-    order: str | None = Field(
-        '-created_at', max_length=320, min_length=1, title='Order'
+    model_config = ConfigDict(
+        extra='forbid',
     )
-
-
-class At1Item(RootModel[int]):
-    root: int = Field(..., ge=0)
-
-
-class At1(RootModel[list[At1Item]]):
-    root: list[At1Item] = Field(..., max_length=200, min_length=1, title='At')
-
-
-class Every(RootModel[int]):
-    root: int = Field(..., ge=1, le=1000000, title='Every')
-
-
-class Last(RootModel[int]):
-    root: int = Field(..., ge=1, le=200, title='Last')
-
-
-class PaneSteps(BaseModel):
-    """
-    Which steps an entry reads (D20), per run, out of the steps its rows sit at: exactly one of `at`
-    (these steps), `every` (every Nth from the first, the newest always kept) or `last` (the newest N).
-    """
-
-    at: At1 | None = Field(None, title='At')
-    every: Every | None = Field(None, title='Every')
-    last: Last | None = Field(None, title='Last')
+    is_billing_available: bool = Field(..., title='Is Billing Available')
+    is_self_serve: bool = Field(..., title='Is Self Serve')
+    storage_lock_reason: LockReason | None = None
+    storage_locked: bool | None = Field(False, title='Storage Locked')
+    tier: Tier
 
 
 class ActionAnswerOut(BaseModel):
@@ -11784,6 +12051,41 @@ class BestPickEventOut(BaseModel):
     )
 
 
+class BillingOverview(BaseModel):
+    booking_url: str = Field(..., title='Booking Url')
+    can_manage_billing: bool = Field(..., title='Can Manage Billing')
+    can_upgrade_in_place: bool | None = Field(False, title='Can Upgrade In Place')
+    credits: CreditsBlock
+    customer_id: str = Field(..., title='Customer Id')
+    default_extra_credit_limit_usd: int = Field(
+        ..., title='Default Extra Credit Limit Usd'
+    )
+    has_hosted_checkout_terms: bool | None = Field(
+        True, title='Has Hosted Checkout Terms'
+    )
+    has_hosted_upgrade_checkout: bool | None = Field(
+        True, title='Has Hosted Upgrade Checkout'
+    )
+    people: PeopleBlock
+    plan: PlanBlock
+    pro_included_credits: int | None = Field(None, title='Pro Included Credits')
+    pro_price_usd: int = Field(..., title='Pro Price Usd')
+    pro_terms: str = Field(..., title='Pro Terms')
+    storage: StorageBlock
+
+
+class Breakdown(BaseModel):
+    """
+    `ended`: where the ask's time went (contract §P); every field optional.
+    """
+
+    lookup_s: LookupS | None = Field(None, title='Lookup S')
+    model_s: ModelS | None = Field(None, title='Model S')
+    rounds: Rounds | None = Field(None, title='Rounds')
+    slowest: Slowest | None = None
+    trace: Trace | None = Field(None, title='Trace')
+
+
 class BundleSlot(BaseModel):
     expires_at: AwareDatetime = Field(..., title='Expires At')
     id: UUID = Field(..., title='Id')
@@ -11953,6 +12255,23 @@ class CaptureReason(BaseModel):
     step: int | None = Field(None, title='Step')
 
 
+class CaptureSettingIn(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    changed_by: ChangedBy | None = 'person'
+    state: CaptureSwitch
+
+
+class CaptureSettingOut(BaseModel):
+    capture_device_id: str | None = Field(..., title='Capture Device Id')
+    changed_at: AwareDatetime | None = Field(..., title='Changed At')
+    changed_by: ChangedBy | None
+    source: str = Field(..., title='Source')
+    state: CaptureSwitch | None
+    stored: bool = Field(..., title='Stored')
+
+
 class CardEffortOut(BaseModel):
     """
     The experiment card's effort.
@@ -12017,6 +12336,12 @@ class ChatMessageOut(BaseModel):
     refusal: str | None = Field(None, title='Refusal')
     role: Literal['assistant'] = Field('assistant', title='Role')
     tool_calls: list[ChatToolCallOut] | None = Field(None, title='Tool Calls')
+
+
+class CheckoutIn(BaseModel):
+    customer_id: CustomerId | None = Field(None, title='Customer Id')
+    enable_extra_credits: bool | None = Field(False, title='Enable Extra Credits')
+    plan: CheckoutPlan
 
 
 class CheckpointLineage(BaseModel):
@@ -12612,7 +12937,9 @@ class DeviceTokenCreated(BaseModel):
     grants: list[DeviceGrantOut] | None = Field(None, title='Grants')
     id: UUID | None = Field(None, title='Id')
     last_used_at: AwareDatetime | None = Field(None, title='Last Used At')
+    minted_by_token_id: UUID | None = Field(None, title='Minted By Token Id')
     name: str | None = Field(None, title='Name')
+    project_id: UUID | None = Field(None, title='Project Id')
     scopes: list[str] | None = Field(None, title='Scopes')
     token: str | None = Field(None, title='Token')
     token_prefix: str | None = Field(None, title='Token Prefix')
@@ -12805,6 +13132,11 @@ class EntitySearchResult(BaseModel):
     hidden: bool | None = Field(None, title='Hidden')
     id: UUID = Field(..., title='Id')
     match_sources: list[MatchSource] | None = Field(None, title='Match Sources')
+    matched_words: list[str] | None = Field(
+        None,
+        description='The stored search words, as written, that found this row by meaning when its name and slug did not hold a typed word ("employees"); empty for a row the name matched.',
+        title='Matched Words',
+    )
     name: str = Field(..., title='Name')
     project_id: UUID | None = Field(..., title='Project Id')
     project_name: str | None = Field(..., title='Project Name')
@@ -13849,6 +14181,22 @@ class InstallationOnboardingOut(BaseModel):
     user_id: UUID = Field(..., title='User Id')
 
 
+class InviteBatchResult(BaseModel):
+    detail: str | None = Field(None, title='Detail')
+    email: str = Field(..., title='Email')
+    invite_id: UUID | None = Field(None, title='Invite Id')
+    status: InviteBatchStatus
+
+
+class InviteOut(BaseModel):
+    created_at: AwareDatetime = Field(..., title='Created At')
+    customer_id: str = Field(..., title='Customer Id')
+    email: str = Field(..., title='Email')
+    id: UUID = Field(..., title='Id')
+    role: Role4 = Field(..., title='Role')
+    status: InviteStatus | None = 'pending'
+
+
 class JobOut(BaseModel):
     attempts: int = Field(..., title='Attempts')
     connection_id: str = Field(..., title='Connection Id')
@@ -13865,6 +14213,41 @@ class JobOut(BaseModel):
     state: JobState
     warnings: list[str] = Field(..., title='Warnings')
     workspace_id: None = Field(None, title='Workspace Id')
+
+
+class JobRunLookup(BaseModel):
+    """
+    One job, by the key its scheduler gives Probe (compute-release-now R8): Kubernetes the pod's literal
+    `PROBE_RUN_ID` (`run_ref`); Slurm (`cluster`, `job_id`); SkyPilot (`server_tag`, `job_id`, `task_id`).
+    """
+
+    cluster: Cluster | None = Field(None, title='Cluster')
+    job_id: JobId | None = Field(None, title='Job Id')
+    key: str = Field(..., max_length=256, min_length=1, title='Key')
+    pod_uid: PodUid | None = Field(None, title='Pod Uid')
+    run_ref: RunRef1 | None = Field(None, title='Run Ref')
+    scheduler: SchedulerKind
+    server_tag: ServerTag | None = Field(None, title='Server Tag')
+    task_id: TaskId | None = Field(None, title='Task Id')
+
+
+class JobRunView(BaseModel):
+    """
+    The run, and the attempt writing it now: what a release stage is keyed to (`POST /v1/runs/{run}/releases`).
+    """
+
+    id: UUID = Field(..., title='Id')
+    last_save_step: int | None = Field(..., title='Last Save Step')
+    last_step: int | None = Field(..., title='Last Step')
+    name: str | None = Field(..., title='Name')
+    session_id: UUID | None = Field(..., title='Session Id')
+    slug: str | None = Field(..., title='Slug')
+    status: RunStatus
+    write_epoch: int = Field(..., title='Write Epoch')
+
+
+class JobRunsIn(BaseModel):
+    jobs: list[JobRunLookup] = Field(..., max_length=100, title='Jobs')
 
 
 class JobsOut(BaseModel):
@@ -13937,6 +14320,7 @@ class LatestScalarsWithSettings(BaseModel):
 
     chart_settings: list[ChartSettingsOut] | None = Field(None, title='Chart Settings')
     errors: list[MetricSeriesReadError] | None = Field(None, title='Errors')
+    read_catalog: list[SeriesCatalogReceipt] | None = Field(None, title='Read Catalog')
     scalars: list[LatestScalarOut] = Field(..., title='Scalars')
 
 
@@ -13986,6 +14370,7 @@ class ListedMachine(BaseModel):
     gpu_model: GpuModel | None = Field(None, title='Gpu Model')
     held: MachineHold | None = None
     instance_id: InstanceId | None = Field(None, title='Instance Id')
+    ip_address: str | None = Field(None, title='Ip Address')
     name: str = Field(..., max_length=253, min_length=1, title='Name')
 
 
@@ -14099,6 +14484,7 @@ class MachineList(BaseModel):
         extra='forbid',
     )
     cluster: ClusterEvidence | None = None
+    ended: list[EndedMachine] | None = Field(None, max_length=100, title='Ended')
     listing_id: str = Field(..., max_length=64, min_length=1, title='Listing Id')
     machines: list[ListedMachine] | None = Field(None, max_length=100, title='Machines')
     page: int = Field(..., ge=0, title='Page')
@@ -14444,6 +14830,8 @@ class OccupantOut(BaseModel):
     owner_name: str | None = Field(None, title='Owner Name')
     peak_gpu_memory_bytes: int | None = Field(..., title='Peak Gpu Memory Bytes')
     pid: int | None = Field(..., title='Pid')
+    ray_job_id: str | None = Field(None, title='Ray Job Id')
+    ray_submission_id: str | None = Field(None, title='Ray Submission Id')
     run: OccupantRun | None
     run_id: UUID | None = Field(None, title='Run Id')
     run_name: str | None = Field(None, title='Run Name')
@@ -14473,30 +14861,22 @@ class PaneCheckError(BaseModel):
     width: int = Field(..., title='Width')
 
 
-class PaneFileRow(BaseModel):
+class PaneEvalSamplesEntry(BaseModel):
     """
-    A file's metadata; what PROBE.image/text/json/bytes/audio take and PROBE.open({file}) opens.
+    Eval rows of the runs from the samples store: one per test item per checkpoint, with its
+    metrics, extras and attached files.
     """
 
-    axis_step: int | None = Field(None, title='Axis Step')
-    content_hash: str | None = Field(None, title='Content Hash')
-    content_type: str | None = Field(None, title='Content Type')
-    created_at: AwareDatetime = Field(..., title='Created At')
-    id: UUID = Field(..., title='Id')
-    kind: str = Field(..., title='Kind')
-    meta: PaneMediaMeta | None = None
-    name: str = Field(..., title='Name')
-    run_id: UUID = Field(..., title='Run Id')
-    size_bytes: int | None = Field(None, title='Size Bytes')
-    span_id: UUID | None = Field(None, title='Span Id')
-    step: int | None = Field(None, title='Step')
-
-
-class PaneFilesData(BaseModel):
-    reason: PanePartialReason | None = None
-    rows: list[PaneFileRow] | None = Field(None, title='Rows')
-    source: Literal['files'] = Field('files', title='Source')
-    state: PaneSourceState
+    id: str = Field(
+        ...,
+        description="Named by page code as PROBE.<source>('<id>').",
+        pattern='^[A-Za-z][A-Za-z0-9_-]{0,63}$',
+        title='Id',
+    )
+    limit: int | None = Field(1000, ge=1, le=1000, title='Limit')
+    order: Order | None = Field(None, title='Order')
+    source: Literal['eval_samples'] = Field(..., title='Source')
+    steps: PaneSteps | None = None
 
 
 class PaneFilesEntry(BaseModel):
@@ -14517,6 +14897,48 @@ class PaneFilesEntry(BaseModel):
     source: Literal['files'] = Field(..., title='Source')
     span: Span2 | None = Field(None, title='Span')
     steps: PaneSteps | None = None
+
+
+class PaneMediaMeta(BaseModel):
+    """
+    What a logged clip or image says about itself (`probe.Audio`/`probe.Image`, a W&B import's
+    media), from its file's `meta`; a key the file does not carry is None.
+    """
+
+    caption: str | None = Field(None, title='Caption')
+    duration_s: float | None = Field(None, title='Duration S')
+    media: str | None = Field(None, title='Media')
+    sample_rate: int | None = Field(None, title='Sample Rate')
+    words: list[PaneWord] | None = Field(None, title='Words')
+
+
+class PaneRecipe(BaseModel):
+    """
+    The runs a pane reads and the data entries it reads of them.
+    """
+
+    data: list[
+        Annotated[
+            PaneRunsEntry
+            | PaneSeriesEntry
+            | PaneSamplesEntry
+            | PaneFilesEntry
+            | PaneEvalSamplesEntry,
+            Field(discriminator='source'),
+        ]
+    ] = Field(..., max_length=16, min_length=0, title='Data')
+    runs: Literal['scope'] | list[UUID] | PaneRunQuery | None = Field(
+        'scope', title='Runs', validate_default=True
+    )
+
+
+class PaneResolve(BaseModel):
+    """
+    `POST .../panes:resolve`: an unsaved recipe, resolved so its author sees the data's shape.
+    """
+
+    recipe: PaneRecipe
+    run_ids: RunIds | None = Field(None, title='Run Ids')
 
 
 class PaneRunRow(BaseModel):
@@ -14575,6 +14997,26 @@ class PaneVersion(BaseModel):
     restored_from: int | None = Field(None, title='Restored From')
     title: str | None = Field(None, title='Title')
     version: int = Field(..., title='Version')
+
+
+class PaneVersionDetail(BaseModel):
+    """
+    One version with the content it holds (all None for a delete).
+    """
+
+    change: PaneChange
+    changed_at: AwareDatetime = Field(..., title='Changed At')
+    changed_by: str | None = Field(None, title='Changed By')
+    changed_via: PaneWriterKind
+    html: str | None = Field(None, title='Html')
+    is_current: bool | None = Field(False, title='Is Current')
+    position: int | None = Field(None, title='Position')
+    recipe: PaneRecipe | None = None
+    restored_from: int | None = Field(None, title='Restored From')
+    shows_on: PaneShowsOn | None = None
+    title: str | None = Field(None, title='Title')
+    version: int = Field(..., title='Version')
+    width: PaneWidth | None = None
 
 
 class PaneVersionList(BaseModel):
@@ -14660,6 +15102,48 @@ class PinAnchor(BaseModel):
     )
     id: UUID = Field(..., title='Id')
     kind: PinAnchorKind
+
+
+class PingIn(BaseModel):
+    """
+    One event. Per event: `filed` needs ask_id; `asked` ask_id + question (after_hint optional);
+    `ended` ask_id + question + kind (early, text, seconds, waited, final_seconds, breakdown, thread);
+    `injected` message_id + source + text.
+    """
+
+    after_hint: AfterHint | None = None
+    ask_id: AskId | None = Field(None, title='Ask Id')
+    at: At1 | None = Field(
+        None, description='When it happened on the machine (epoch s).', title='At'
+    )
+    breakdown: Breakdown | None = None
+    dropped: int | None = Field(
+        0,
+        description='Events the sender dropped since its last send.',
+        ge=0,
+        le=1000000,
+        title='Dropped',
+    )
+    early: bool | None = Field(False, title='Early')
+    event: PingEvent
+    final_seconds: FinalSeconds | None = Field(
+        None,
+        description='`ended`: filed to the final ending (>= `seconds`).',
+        title='Final Seconds',
+    )
+    kind: Ending | None = None
+    message_id: MessageId | None = Field(None, title='Message Id')
+    question: Question | None = Field(None, title='Question')
+    seconds: Seconds | None = Field(None, title='Seconds')
+    session_id: str = Field(..., pattern='^[A-Za-z0-9_-]{1,128}$', title='Session Id')
+    source: NoteSource | None = None
+    text: Text | None = Field(None, title='Text')
+    thread: Thread | None = Field(None, title='Thread')
+    waited: Waited | None = Field(
+        None,
+        description='`ended`: the part of `seconds` before the daemon took the ask.',
+        title='Waited',
+    )
 
 
 class PlanAuthorOut(BaseModel):
@@ -14841,7 +15325,7 @@ class ProjectExperimentListOut(BaseModel):
 class ProjectNode(BaseModel):
     active_run_count: int | None = Field(
         0,
-        description='Every live run in the project, experiment-attached and project-direct (0054): started and still open, regardless of recent reporting; paused runs are excluded.',
+        description='Every live run in the project, experiment-attached and project-direct: started and still open, regardless of recent reporting; paused runs are excluded.',
         title='Active Run Count',
     )
     code_source_count: int | None = Field(0, title='Code Source Count')
@@ -15243,6 +15727,34 @@ class ReasonCount(BaseModel):
     reason: str = Field(..., title='Reason')
 
 
+class ReleaseIn(BaseModel):
+    """
+    One stage of a release, keyed to the attempt the CLI saw: the run's `write_epoch` and its script writer's
+    `session_id` from `POST /v1/compute/queue/job-runs` (None: a run not on leases).
+    """
+
+    job_id: JobId1 | None = Field(None, title='Job Id')
+    machine: str = Field(..., max_length=253, min_length=1, title='Machine')
+    scheduler: SchedulerKind | None = None
+    session_id: UUID | None = Field(None, title='Session Id')
+    stage: ReleaseStage
+    timeout_seconds: int | None = Field(300, ge=1, le=3600, title='Timeout Seconds')
+    write_epoch: int = Field(..., ge=1, title='Write Epoch')
+
+
+class ReleaseOut(BaseModel):
+    """
+    `recorded`: this call is on the attempt's row. Else `skipped` says why; nothing changed.
+    """
+
+    cause: str | None = Field(None, title='Cause')
+    interruption_id: UUID | None = Field(None, title='Interruption Id')
+    recorded: bool = Field(..., title='Recorded')
+    release_state: ReleaseState | None = None
+    skipped: ReleaseSkip | None = None
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
+
+
 class ReleasesPage(BaseModel):
     items: list[ReleaseRow] | None = Field(None, title='Items')
     reason: CodeUnavailableReason | None = None
@@ -15491,6 +16003,7 @@ class RunCreatedOut(BaseModel):
 
     alive: bool | None = Field(False, title='Alive')
     attached_at: AwareDatetime | None = Field(None, title='Attached At')
+    closing_status: str | None = Field(None, title='Closing Status')
     config: dict[str, Any] | None = Field(None, title='Config')
     counts: RunCounts | None = None
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -15547,6 +16060,7 @@ class RunCreatedOut(BaseModel):
     tags: list[str] | None = Field(None, title='Tags')
     total_steps: int | None = Field(None, title='Total Steps')
     updated_at: AwareDatetime = Field(..., title='Updated At')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
     write_epoch: int | None = Field(1, title='Write Epoch')
 
 
@@ -15559,6 +16073,7 @@ class RunDetailOut(BaseModel):
 
     alive: bool | None = Field(False, title='Alive')
     attached_at: AwareDatetime | None = Field(None, title='Attached At')
+    closing_status: str | None = Field(None, title='Closing Status')
     config: dict[str, Any] | None = Field(None, title='Config')
     counts: RunCounts | None = None
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -15613,6 +16128,7 @@ class RunDetailOut(BaseModel):
     tags: list[str] | None = Field(None, title='Tags')
     total_steps: int | None = Field(None, title='Total Steps')
     updated_at: AwareDatetime = Field(..., title='Updated At')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
     write_epoch: int | None = Field(1, title='Write Epoch')
 
 
@@ -15654,7 +16170,7 @@ class RunFailuresOut(BaseModel):
 class RunFieldsOut(BaseModel):
     """
     `GET /v1/runs/fields`: what the runs the list's scope and `filter=` match can be filtered and sorted by,
-    read from the newest 2,000 of them (D2). `truncated`: more runs matched, or more paths or keys were found,
+    read from the newest 2,000 of them. `truncated`: more runs matched, or more paths or keys were found,
     than the answer holds, so a path missing here may still be on an older run (count it with /counts).
     """
 
@@ -15723,6 +16239,7 @@ class RunLineageNodeOut(BaseModel):
 
     alive: bool | None = Field(False, title='Alive')
     attached_at: AwareDatetime | None = Field(None, title='Attached At')
+    closing_status: str | None = Field(None, title='Closing Status')
     config: dict[str, Any] | None = Field(None, title='Config')
     counts: RunCounts | None = None
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -15779,6 +16296,7 @@ class RunLineageNodeOut(BaseModel):
     tags: list[str] | None = Field(None, title='Tags')
     total_steps: int | None = Field(None, title='Total Steps')
     updated_at: AwareDatetime = Field(..., title='Updated At')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
     write_epoch: int | None = Field(1, title='Write Epoch')
 
 
@@ -15817,6 +16335,7 @@ class RunListLightOut(BaseModel):
     tags: list[str] | None = Field(None, title='Tags')
     total_steps: int | None = Field(None, title='Total Steps')
     updated_at: AwareDatetime = Field(..., title='Updated At')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
 
 
 class RunListLightRowOut(BaseModel):
@@ -15858,6 +16377,7 @@ class RunListLightRowOut(BaseModel):
     tags: list[str] | None = Field(None, title='Tags')
     total_steps: int | None = Field(None, title='Total Steps')
     updated_at: AwareDatetime = Field(..., title='Updated At')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
 
 
 class RunListRowOut(BaseModel):
@@ -15867,6 +16387,7 @@ class RunListRowOut(BaseModel):
 
     alive: bool | None = Field(False, title='Alive')
     attached_at: AwareDatetime | None = Field(None, title='Attached At')
+    closing_status: str | None = Field(None, title='Closing Status')
     config: dict[str, Any] | None = Field(None, title='Config')
     counts: RunCounts | None = None
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -15927,6 +16448,7 @@ class RunListRowOut(BaseModel):
     tags: list[str] | None = Field(None, title='Tags')
     total_steps: int | None = Field(None, title='Total Steps')
     updated_at: AwareDatetime = Field(..., title='Updated At')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
     write_epoch: int | None = Field(1, title='Write Epoch')
 
 
@@ -15999,6 +16521,7 @@ class RunPatch(BaseModel):
         title='Project Id',
     )
     run_type: RunType | None = None
+    script_name: bool | None = Field(False, title='Script Name')
     status: RunStatus | None = None
     summary_markdown: str | None = Field(None, title='Summary Markdown')
     summary_metrics: dict[str, Any] | None = Field(None, title='Summary Metrics')
@@ -16547,6 +17070,7 @@ class TaskDetail(BaseModel):
 
     dataset: DatasetRow | None = None
     description: Description5 | None = Field(None, title='Description')
+    family: Family | None = Field(None, title='Family')
     files: list[Artifact] | None = Field(None, title='Files')
     label: Any = None
     name: Name17 | None = Field(None, title='Name')
@@ -16676,6 +17200,10 @@ class UpdateIn(BaseModel):
     update: Update | None = Field(None, title='Update')
     updates_in_step: UpdatesInStep | None = Field(None, title='Updates In Step')
     weights_version: WeightsVersion | None = Field(None, title='Weights Version')
+
+
+class UpgradeCheckoutOut(BaseModel):
+    status: UpgradeCheckoutStatus
 
 
 class UseIn(BaseModel):
@@ -16830,7 +17358,7 @@ class WriterBeat(BaseModel):
     node_key: NodeKey | None = Field(None, title='Node Key')
     pid: Pid | None = Field(None, title='Pid')
     pidns: Pidns | None = Field(None, title='Pidns')
-    pod_uid: PodUid | None = Field(None, title='Pod Uid')
+    pod_uid: PodUid1 | None = Field(None, title='Pod Uid')
     progress: Progress | None = Field(None, title='Progress')
     progress_gap_p99_seconds: ProgressGapP99Seconds | None = Field(
         None, title='Progress Gap P99 Seconds'
@@ -16923,48 +17451,6 @@ class AppExperimentsReadSchemasScopeOut(BaseModel):
     run_id: UUID | None = Field(
         ..., description='The id itself for a run, otherwise null.', title='Run Id'
     )
-
-
-class PaneEvalSampleRow(BaseModel):
-    """
-    One eval row: one test item at one checkpoint (`key` carries both, `utt-0042@50000`).
-    """
-
-    cut: list[str] | None = Field(None, title='Cut')
-    extras: dict[str, Any] | None = Field(None, title='Extras')
-    files: dict[str, PaneFileRow] | None = Field(None, title='Files')
-    id: UUID = Field(..., title='Id')
-    key: str = Field(..., title='Key')
-    metrics: dict[str, float] | None = Field(None, title='Metrics')
-    run_id: UUID = Field(..., title='Run Id')
-    step: int | None = Field(None, title='Step')
-    task_key: str = Field(..., title='Task Key')
-
-
-class PaneEvalSamplesData(BaseModel):
-    locked_runs: int | None = Field(0, title='Locked Runs')
-    reason: PanePartialReason | None = None
-    rows: list[PaneEvalSampleRow] | None = Field(None, title='Rows')
-    source: Literal['eval_samples'] = Field('eval_samples', title='Source')
-    state: PaneSourceState
-
-
-class PaneEvalSamplesEntry(BaseModel):
-    """
-    Eval rows of the runs from the samples store (D9b): one per test item per checkpoint, with its
-    metrics, extras and attached files.
-    """
-
-    id: str = Field(
-        ...,
-        description="Named by page code as PROBE.<source>('<id>').",
-        pattern='^[A-Za-z][A-Za-z0-9_-]{0,63}$',
-        title='Id',
-    )
-    limit: int | None = Field(1000, ge=1, le=1000, title='Limit')
-    order: Order | None = Field(None, title='Order')
-    source: Literal['eval_samples'] = Field(..., title='Source')
-    steps: PaneSteps | None = None
 
 
 class AccessGroupNode(BaseModel):
@@ -17269,6 +17755,7 @@ class ChatCompletionIn(BaseModel):
     reasoning_effort: ReasoningEffort | None = Field(None, title='Reasoning Effort')
     response_format: dict[str, Any] | None = Field(None, title='Response Format')
     seed: int | None = Field(None, title='Seed')
+    service_tier: ServiceTier | None = Field(None, title='Service Tier')
     stop: str | list[str] | None = Field(None, title='Stop')
     stream: bool | None = Field(None, title='Stream')
     stream_options: dict[str, Any] | None = Field(None, title='Stream Options')
@@ -17289,6 +17776,7 @@ class ChatCompletionOut(BaseModel):
     id: str = Field(..., title='Id')
     model: str = Field(..., title='Model')
     object: Literal['chat.completion'] = Field('chat.completion', title='Object')
+    service_tier: str | None = Field(None, title='Service Tier')
     system_fingerprint: str | None = Field(None, title='System Fingerprint')
     usage: ChatUsageOut
 
@@ -17683,6 +18171,26 @@ class HeadlineMetricOut(BaseModel):
     )
 
 
+class InviteBatchOut(BaseModel):
+    """
+    One result per distinct email, in the order sent.
+    """
+
+    results: list[InviteBatchResult] = Field(..., title='Results')
+
+
+class JobRunOut(BaseModel):
+    key: str = Field(..., title='Key')
+    match: JobRunMatch
+    owner: str | None = Field(None, title='Owner')
+    owner_name: str | None = Field(None, title='Owner Name')
+    run: JobRunView | None = None
+
+
+class JobRunsOut(BaseModel):
+    jobs: list[JobRunOut] = Field(..., title='Jobs')
+
+
 class KeyMetricsRef(BaseModel):
     """
     The anchor's whole Key metrics block.
@@ -17801,6 +18309,27 @@ class NodeOut(BaseModel):
     zone: str | None = Field(..., title='Zone')
 
 
+class Pane(BaseModel):
+    """
+    One pane: an agent-written visual and the recipe of the data it reads.
+    """
+
+    anchor_id: UUID = Field(..., title='Anchor Id')
+    anchor_kind: PaneAnchorKind
+    created_at: AwareDatetime = Field(..., title='Created At')
+    html: str = Field(..., title='Html')
+    id: UUID = Field(..., title='Id')
+    position: int = Field(..., title='Position')
+    recipe: PaneRecipe
+    shows_on: PaneShowsOn
+    slug: str = Field(..., title='Slug')
+    title: str = Field(..., title='Title')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    updated_via: PaneWriterKind
+    url: str = Field(..., title='Url')
+    width: PaneWidth
+
+
 class PaneCheck(BaseModel):
     """
     What the render check at push found. A push never answers a `failed` check: it is the 422;
@@ -17812,26 +18341,43 @@ class PaneCheck(BaseModel):
     errors: list[PaneCheckError] | None = Field(None, title='Errors')
     on_data: PaneCheckOnData | None = 'not_run'
     reason: PaneCheckReason | None = None
+    states: list[PaneCheckStateResult] | None = Field(None, title='States')
     status: PaneCheckStatus
 
 
-class PaneData(BaseModel):
+class PaneFileRow(BaseModel):
     """
-    A recipe resolved: the run set, then each entry by its recipe id, in recipe order.
+    A file's metadata; what PROBE.image/text/json/bytes/audio take and PROBE.open({file}) opens.
     """
 
-    elapsed_ms: int = Field(..., title='Elapsed Ms')
-    entries: dict[
-        str,
-        PaneRunsData
-        | PaneSeriesData
-        | PaneSamplesData
-        | PaneFilesData
-        | PaneEvalSamplesData,
-    ] = Field(..., title='Entries')
-    is_live: bool | None = Field(False, title='Is Live')
-    revision: AwareDatetime | None = Field(None, title='Revision')
-    runs: list[PaneRun] = Field(..., title='Runs')
+    axis_step: int | None = Field(None, title='Axis Step')
+    content_hash: str | None = Field(None, title='Content Hash')
+    content_type: str | None = Field(None, title='Content Type')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    id: UUID = Field(..., title='Id')
+    kind: str = Field(..., title='Kind')
+    meta: PaneMediaMeta | None = None
+    name: str = Field(..., title='Name')
+    run_id: UUID = Field(..., title='Run Id')
+    size_bytes: int | None = Field(None, title='Size Bytes')
+    span_id: UUID | None = Field(None, title='Span Id')
+    step: int | None = Field(None, title='Step')
+
+
+class PaneFilesData(BaseModel):
+    reason: PanePartialReason | None = None
+    rows: list[PaneFileRow] | None = Field(None, title='Rows')
+    source: Literal['files'] = Field('files', title='Source')
+    state: PaneSourceState
+
+
+class PaneList(BaseModel):
+    """
+    An anchor's panes, in `position` order, and a project's canvas preview (None for an experiment).
+    """
+
+    panes: list[Pane] = Field(..., title='Panes')
+    preview: ProjectPreview | None = None
 
 
 class PanePushCheck(BaseModel):
@@ -17848,33 +18394,18 @@ class PanePushCheck(BaseModel):
     violations_total: int | None = Field(0, title='Violations Total')
 
 
-class PaneRecipe(BaseModel):
+class PanePut(BaseModel):
     """
-    The runs a pane reads and the data entries it reads of them.
-    """
-
-    data: list[
-        Annotated[
-            PaneRunsEntry
-            | PaneSeriesEntry
-            | PaneSamplesEntry
-            | PaneFilesEntry
-            | PaneEvalSamplesEntry,
-            Field(discriminator='source'),
-        ]
-    ] = Field(..., max_length=16, min_length=0, title='Data')
-    runs: Literal['scope'] | list[UUID] | PaneRunQuery | None = Field(
-        'scope', title='Runs', validate_default=True
-    )
-
-
-class PaneResolve(BaseModel):
-    """
-    `POST .../panes:resolve`: an unsaved recipe, resolved so its author sees the data's shape.
+    A push: the pane's whole HTML and recipe. Upserts by slug; the last write wins.
     """
 
+    html: str = Field(..., max_length=300000, min_length=1, title='Html')
+    position: Position | None = Field(None, title='Position')
+    preview: PanePreviewMode | None = None
     recipe: PaneRecipe
-    run_ids: RunIds | None = Field(None, title='Run Ids')
+    shows_on: PaneShowsOn | None = None
+    title: Title2 | None = Field(None, title='Title')
+    width: PaneWidth | None = None
 
 
 class PaneSaved(BaseModel):
@@ -17905,29 +18436,10 @@ class PaneSaved(BaseModel):
     width: PaneWidth
 
 
-class PaneVersionDetail(BaseModel):
-    """
-    One version with the content it holds (all None for a delete).
-    """
-
-    change: PaneChange
-    changed_at: AwareDatetime = Field(..., title='Changed At')
-    changed_by: str | None = Field(None, title='Changed By')
-    changed_via: PaneWriterKind
-    html: str | None = Field(None, title='Html')
-    is_current: bool | None = Field(False, title='Is Current')
-    position: int | None = Field(None, title='Position')
-    recipe: PaneRecipe | None = None
-    restored_from: int | None = Field(None, title='Restored From')
-    shows_on: PaneShowsOn | None = None
-    title: str | None = Field(None, title='Title')
-    version: int = Field(..., title='Version')
-    width: PaneWidth | None = None
-
-
 class PaperCreate(BaseModel):
     authors: Authors | None = Field(None, title='Authors')
     discrepancies_md: DiscrepanciesMd | None = Field(None, title='Discrepancies Md')
+    if_source_absent: bool | None = Field(False, title='If Source Absent')
     lineage: PaperLineageIn | None = None
     relates_to: PaperRelatesToIn | None = None
     relevance: Relevance | None = Field(None, title='Relevance')
@@ -18418,7 +18930,7 @@ class ProjectWorkspaceRunsOut(BaseModel):
     )
     rl_ids: list[UUID] | None = Field(
         None,
-        description='The ids of this page that open the RL workspace (an `rl` run with rollouts or captured samples), in `ids` order, so a page can open one without reading its bundle first.',
+        description='The ids of this page that open the RL workspace (runs declared `rl`; saved samples alone give a run its Samples tab, not the RL workspace), in `ids` order, so a page can open one without reading its bundle first.',
         title='Rl Ids',
     )
     series_cap: int | None = Field(
@@ -18445,25 +18957,6 @@ class PublicPageInfo(BaseModel):
     include_children: bool = Field(..., title='Include Children')
     kind: ResourceKind
     resource: PublicPageResource
-
-
-class PublicPaneData(BaseModel):
-    """
-    `PaneData` as a shared page reads it: each samples row without `external_key`.
-    """
-
-    elapsed_ms: int = Field(..., title='Elapsed Ms')
-    entries: dict[
-        str,
-        PaneRunsData
-        | PaneSeriesData
-        | PublicPaneSamplesData
-        | PaneFilesData
-        | PaneEvalSamplesData,
-    ] = Field(..., title='Entries')
-    is_live: bool | None = Field(False, title='Is Live')
-    revision: AwareDatetime | None = Field(None, title='Revision')
-    runs: list[PaneRun] = Field(..., title='Runs')
 
 
 class PublicRunBundle(BaseModel):
@@ -18549,6 +19042,7 @@ class QueueJobOut(BaseModel):
     task_id: int | None = Field(None, title='Task Id')
     task_name: str | None = Field(None, title='Task Name')
     user_name: str | None = Field(None, title='User Name')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
     waiting_seen_at: AwareDatetime | None = Field(..., title='Waiting Seen At')
 
 
@@ -18575,6 +19069,7 @@ class RunBundle(BaseModel):
 
     artifact_total: int = Field(..., title='Artifact Total')
     artifacts: list[ArtifactOut] = Field(..., title='Artifacts')
+    catalog_revision: str | None = Field(None, title='Catalog Revision')
     catalog_series_count: int | None = Field(0, title='Catalog Series Count')
     chart_settings: list[ChartSettingsOut] | None = Field(None, title='Chart Settings')
     child_run_ids: list[UUID] | None = Field(None, title='Child Run Ids')
@@ -18647,19 +19142,23 @@ class RunCreate(BaseModel):
 
 class RunIngestOut(BaseModel):
     """
-    A run's queued data. Served on the one-run read only while its team's telemetry goes
-    through the ingest queue; absent means no queue (today's behaviour). `pending_points` can
-    under-report by the last second's accepts; `applied_offset` is the applied watermark.
+    A run's queued data, served only while its team's telemetry goes through the ingest queue. While apply has not
+    caught up, `waiting_reason` (an open set) says why it holds the data back, and since when. `apply_lag_seconds` is
+    always null.
     """
 
+    accepted_at: AwareDatetime | None = Field(None, title='Accepted At')
     accepted_offset: int | None = Field(None, title='Accepted Offset')
     accepted_points: int | None = Field(0, title='Accepted Points')
     applied_at: AwareDatetime | None = Field(None, title='Applied At')
     applied_offset: int | None = Field(None, title='Applied Offset')
     applied_points: int | None = Field(0, title='Applied Points')
+    apply_lag_seconds: float | None = Field(None, title='Apply Lag Seconds')
     is_caught_up: bool | None = Field(True, title='Is Caught Up')
     pending_points: int | None = Field(0, title='Pending Points')
     refusals: list[RunRefusalOut] | None = Field(None, title='Refusals')
+    waiting_reason: str | None = Field(None, title='Waiting Reason')
+    waiting_since: AwareDatetime | None = Field(None, title='Waiting Since')
 
 
 class RunLineage(BaseModel):
@@ -18681,6 +19180,7 @@ class RunPageDetailOut(BaseModel):
 
     alive: bool | None = Field(False, title='Alive')
     attached_at: AwareDatetime | None = Field(None, title='Attached At')
+    closing_status: str | None = Field(None, title='Closing Status')
     config: dict[str, Any] | None = Field(None, title='Config')
     counts: RunCounts | None = None
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -18742,6 +19242,7 @@ class RunPageDetailOut(BaseModel):
     tags: list[str] | None = Field(None, title='Tags')
     total_steps: int | None = Field(None, title='Total Steps')
     updated_at: AwareDatetime = Field(..., title='Updated At')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
     write_epoch: int | None = Field(1, title='Write Epoch')
 
 
@@ -18777,6 +19278,7 @@ class RunReopen(BaseModel):
     takeover_stale_after_seconds: TakeoverStaleAfterSeconds | None = Field(
         None, title='Takeover Stale After Seconds'
     )
+    token_alone: bool | None = Field(False, title='Token Alone')
     writer: WriterLeaseIn | None = None
 
 
@@ -18818,6 +19320,7 @@ class SampleEvidence(BaseModel):
 class SampleList(BaseModel):
     next_cursor: str | None = Field(None, title='Next Cursor')
     samples: list[SampleSummary] | None = Field(None, title='Samples')
+    split: SampleSplit | None = None
 
 
 class SamplePointsIn(BaseModel):
@@ -19068,48 +19571,28 @@ class EpisodeTurn(BaseModel):
     turn: Turn
 
 
-class Pane(BaseModel):
+class PaneEvalSampleRow(BaseModel):
     """
-    One pane: an agent-written visual and the recipe of the data it reads.
+    One eval row: one test item at one checkpoint (`key` carries both, `utt-0042@50000`).
     """
 
-    anchor_id: UUID = Field(..., title='Anchor Id')
-    anchor_kind: PaneAnchorKind
-    created_at: AwareDatetime = Field(..., title='Created At')
-    html: str = Field(..., title='Html')
+    cut: list[str] | None = Field(None, title='Cut')
+    extras: dict[str, Any] | None = Field(None, title='Extras')
+    files: dict[str, PaneFileRow] | None = Field(None, title='Files')
     id: UUID = Field(..., title='Id')
-    position: int = Field(..., title='Position')
-    recipe: PaneRecipe
-    shows_on: PaneShowsOn
-    slug: str = Field(..., title='Slug')
-    title: str = Field(..., title='Title')
-    updated_at: AwareDatetime = Field(..., title='Updated At')
-    updated_via: PaneWriterKind
-    url: str = Field(..., title='Url')
-    width: PaneWidth
+    key: str = Field(..., title='Key')
+    metrics: dict[str, float] | None = Field(None, title='Metrics')
+    run_id: UUID = Field(..., title='Run Id')
+    step: int | None = Field(None, title='Step')
+    task_key: str = Field(..., title='Task Key')
 
 
-class PaneList(BaseModel):
-    """
-    An anchor's panes, in `position` order, and a project's canvas preview (None for an experiment).
-    """
-
-    panes: list[Pane] = Field(..., title='Panes')
-    preview: ProjectPreview | None = None
-
-
-class PanePut(BaseModel):
-    """
-    A push: the pane's whole HTML and recipe. Upserts by slug; the last write wins.
-    """
-
-    html: str = Field(..., max_length=300000, min_length=1, title='Html')
-    position: Position | None = Field(None, title='Position')
-    preview: PanePreviewMode | None = None
-    recipe: PaneRecipe
-    shows_on: PaneShowsOn | None = None
-    title: Title2 | None = Field(None, title='Title')
-    width: PaneWidth | None = None
+class PaneEvalSamplesData(BaseModel):
+    locked_runs: int | None = Field(0, title='Locked Runs')
+    reason: PanePartialReason | None = None
+    rows: list[PaneEvalSampleRow] | None = Field(None, title='Rows')
+    source: Literal['eval_samples'] = Field('eval_samples', title='Source')
+    state: PaneSourceState
 
 
 class PinList(BaseModel):
@@ -19213,6 +19696,25 @@ class ProjectWorkspaceOut(BaseModel):
     )
 
 
+class PublicPaneData(BaseModel):
+    """
+    `PaneData` as a shared page reads it: each samples row without `external_key`.
+    """
+
+    elapsed_ms: int = Field(..., title='Elapsed Ms')
+    entries: dict[
+        str,
+        PaneRunsData
+        | PaneSeriesData
+        | PublicPaneSamplesData
+        | PaneFilesData
+        | PaneEvalSamplesData,
+    ] = Field(..., title='Entries')
+    is_live: bool | None = Field(False, title='Is Live')
+    revision: AwareDatetime | None = Field(None, title='Revision')
+    runs: list[PaneRun] = Field(..., title='Runs')
+
+
 class PublicScopeData(BaseModel):
     """
     `GET /public/v1/runs/{ref}/data` and `/public/v1/projects/{id}/data`: the same-share
@@ -19269,6 +19771,7 @@ class SampleOut(BaseModel):
         None, title='Consumed Until Step'
     )
     consumed_version: ConsumedVersion | None = Field(None, title='Consumed Version')
+    data_epoch: DataEpoch | None = Field(None, title='Data Epoch')
     drop_reason: str | None = Field(None, title='Drop Reason')
     duration_s: DurationS | None = Field(None, title='Duration S')
     engine: Engine | None = Field(None, title='Engine')
@@ -19331,6 +19834,7 @@ class SampleOut(BaseModel):
     task_id: UUID = Field(..., title='Task Id')
     task_key: str = Field(..., max_length=512, min_length=1, title='Task Key')
     task_name: str | None = Field(None, title='Task Name')
+    timestamp: AwareDatetime | None = Field(None, title='Timestamp')
     timing: Timing | None = None
     token_stats: TokenStats | None = None
     tokens: BundleRef | None = None
@@ -19361,6 +19865,7 @@ class SamplePartIn(BaseModel):
         None, title='Consumed Until Step'
     )
     consumed_version: ConsumedVersion | None = Field(None, title='Consumed Version')
+    data_epoch: DataEpoch | None = Field(None, title='Data Epoch')
     drop_reason: str | None = Field(None, title='Drop Reason')
     duration_s: DurationS | None = Field(None, title='Duration S')
     end: AttemptEnd | None = None
@@ -19379,6 +19884,9 @@ class SamplePartIn(BaseModel):
     evidence_ref: str | None = Field(None, title='Evidence Ref')
     extras: dict[str, Any] | None = Field(None, title='Extras')
     failure_reason: FailureReason | None = Field(None, title='Failure Reason')
+    files_to_link: list[FileToLink] | None = Field(
+        None, max_length=512, title='Files To Link'
+    )
     finish_reason: FinishReasonModel | None = None
     generated_by: list[Generation] | None = Field(None, title='Generated By')
     group_key: GroupKey | None = Field(None, title='Group Key')
@@ -19418,6 +19926,7 @@ class SamplePartIn(BaseModel):
     start: AttemptStart | None = None
     supersedes_key: SupersedesKey | None = Field(None, title='Supersedes Key')
     task_key: TaskKey2 | None = Field(None, title='Task Key')
+    timestamp: AwareDatetime | None = Field(None, title='Timestamp')
     timing: Timing | None = None
     token_stats: TokenStats | None = None
     tokens: BundleRef | None = None
@@ -19535,6 +20044,25 @@ class EpisodeRollout(BaseModel):
     trace_span_id: UUID | None = Field(None, title='Trace Span Id')
     usage: RolloutUsage
     verdict_source: VerdictSource | None = 'none'
+
+
+class PaneData(BaseModel):
+    """
+    A recipe resolved: the run set, then each entry by its recipe id, in recipe order.
+    """
+
+    elapsed_ms: int = Field(..., title='Elapsed Ms')
+    entries: dict[
+        str,
+        PaneRunsData
+        | PaneSeriesData
+        | PaneSamplesData
+        | PaneFilesData
+        | PaneEvalSamplesData,
+    ] = Field(..., title='Entries')
+    is_live: bool | None = Field(False, title='Is Live')
+    revision: AwareDatetime | None = Field(None, title='Revision')
+    runs: list[PaneRun] = Field(..., title='Runs')
 
 
 class SampleBatchIn(BaseModel):

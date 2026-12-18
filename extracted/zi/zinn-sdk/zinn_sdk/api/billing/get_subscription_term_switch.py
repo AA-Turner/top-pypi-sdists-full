@@ -78,11 +78,13 @@ def sync_detailed(
 ) -> Response[Error | SubscriptionTermSwitchOffer]:
     """Whether this subscription can switch to yearly billing now, and its price.
 
-     The quote behind every "Pay yearly and save" prompt (P1-086). **Takes no money and writes no row.**
+     The quote behind every "Pay yearly and save" prompt. **Takes no money and writes no row.**
     `available` is `false` with ONE `reason` code when the switch is not sold: `not_monthly` (already
-    annual; annual back to monthly is chosen at renewal, never mid-term), `free` (comped, free or $0),
-    `no_price` (the plan is not sold annually in the subscription's currency), `subscription_not_live`,
-    `renewal_unpaid` (pay the renewal first) or `billing_rail` (billed through a PayPal agreement).
+    annual; a yearly plan is never moved back to monthly mid-term, and no path moves it to monthly at
+    renewal yet: it renews yearly), `free` (comped, free or $0), `no_price` (the plan is not sold
+    annually in the subscription's currency), `subscription_not_live`, `renewal_unpaid` (pay the renewal
+    first) or `billing_rail` (billed through a PayPal agreement and PayPal cannot be reached to end it).
+    A PayPal-billed plan is otherwise switched like a card one, with `paypal_rejoin` true: see the POST.
 
     When available, `quote.total_minor` is what the switch takes today: the annual price less the unused
     part of the current paid window (rounded in the customer's favour), plus tax. `saving_minor` is
@@ -122,11 +124,13 @@ def sync(
 ) -> Error | SubscriptionTermSwitchOffer | None:
     """Whether this subscription can switch to yearly billing now, and its price.
 
-     The quote behind every "Pay yearly and save" prompt (P1-086). **Takes no money and writes no row.**
+     The quote behind every "Pay yearly and save" prompt. **Takes no money and writes no row.**
     `available` is `false` with ONE `reason` code when the switch is not sold: `not_monthly` (already
-    annual; annual back to monthly is chosen at renewal, never mid-term), `free` (comped, free or $0),
-    `no_price` (the plan is not sold annually in the subscription's currency), `subscription_not_live`,
-    `renewal_unpaid` (pay the renewal first) or `billing_rail` (billed through a PayPal agreement).
+    annual; a yearly plan is never moved back to monthly mid-term, and no path moves it to monthly at
+    renewal yet: it renews yearly), `free` (comped, free or $0), `no_price` (the plan is not sold
+    annually in the subscription's currency), `subscription_not_live`, `renewal_unpaid` (pay the renewal
+    first) or `billing_rail` (billed through a PayPal agreement and PayPal cannot be reached to end it).
+    A PayPal-billed plan is otherwise switched like a card one, with `paypal_rejoin` true: see the POST.
 
     When available, `quote.total_minor` is what the switch takes today: the annual price less the unused
     part of the current paid window (rounded in the customer's favour), plus tax. `saving_minor` is
@@ -161,11 +165,13 @@ async def asyncio_detailed(
 ) -> Response[Error | SubscriptionTermSwitchOffer]:
     """Whether this subscription can switch to yearly billing now, and its price.
 
-     The quote behind every "Pay yearly and save" prompt (P1-086). **Takes no money and writes no row.**
+     The quote behind every "Pay yearly and save" prompt. **Takes no money and writes no row.**
     `available` is `false` with ONE `reason` code when the switch is not sold: `not_monthly` (already
-    annual; annual back to monthly is chosen at renewal, never mid-term), `free` (comped, free or $0),
-    `no_price` (the plan is not sold annually in the subscription's currency), `subscription_not_live`,
-    `renewal_unpaid` (pay the renewal first) or `billing_rail` (billed through a PayPal agreement).
+    annual; a yearly plan is never moved back to monthly mid-term, and no path moves it to monthly at
+    renewal yet: it renews yearly), `free` (comped, free or $0), `no_price` (the plan is not sold
+    annually in the subscription's currency), `subscription_not_live`, `renewal_unpaid` (pay the renewal
+    first) or `billing_rail` (billed through a PayPal agreement and PayPal cannot be reached to end it).
+    A PayPal-billed plan is otherwise switched like a card one, with `paypal_rejoin` true: see the POST.
 
     When available, `quote.total_minor` is what the switch takes today: the annual price less the unused
     part of the current paid window (rounded in the customer's favour), plus tax. `saving_minor` is
@@ -203,11 +209,13 @@ async def asyncio(
 ) -> Error | SubscriptionTermSwitchOffer | None:
     """Whether this subscription can switch to yearly billing now, and its price.
 
-     The quote behind every "Pay yearly and save" prompt (P1-086). **Takes no money and writes no row.**
+     The quote behind every "Pay yearly and save" prompt. **Takes no money and writes no row.**
     `available` is `false` with ONE `reason` code when the switch is not sold: `not_monthly` (already
-    annual; annual back to monthly is chosen at renewal, never mid-term), `free` (comped, free or $0),
-    `no_price` (the plan is not sold annually in the subscription's currency), `subscription_not_live`,
-    `renewal_unpaid` (pay the renewal first) or `billing_rail` (billed through a PayPal agreement).
+    annual; a yearly plan is never moved back to monthly mid-term, and no path moves it to monthly at
+    renewal yet: it renews yearly), `free` (comped, free or $0), `no_price` (the plan is not sold
+    annually in the subscription's currency), `subscription_not_live`, `renewal_unpaid` (pay the renewal
+    first) or `billing_rail` (billed through a PayPal agreement and PayPal cannot be reached to end it).
+    A PayPal-billed plan is otherwise switched like a card one, with `paypal_rejoin` true: see the POST.
 
     When available, `quote.total_minor` is what the switch takes today: the annual price less the unused
     part of the current paid window (rounded in the customer's favour), plus tax. `saving_minor` is

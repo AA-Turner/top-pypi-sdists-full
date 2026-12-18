@@ -1,8 +1,6 @@
-"""Sample parts as `POST /v1/runs/{id}/samples/batch` takes them (twin: app/runs/samples): the body's
-lists checked against the contract (`probe.generated.samples`), turns and tool definitions fitted to it, turns
-scrubbed, the 4 KiB log tail
-and 1 MiB log cap, the failure reason's one line and the sampling settings, and the send-time gate on the turn capture
-fields (D7)."""
+"""Sample parts as `POST /v1/runs/{id}/samples/batch` takes them (twin: app/runs/samples): the body's lists checked
+against the contract (`probe.generated.samples`), turns and tool definitions fitted to it, turns scrubbed, the 4 KiB
+log tail and 1 MiB log cap, the failure reason's one line, the sampling settings, and the send-time gates (D7)."""
 
 from __future__ import annotations
 
@@ -40,6 +38,7 @@ from ....generated.samples.capture import MAX_REFUSAL_CHARS, CaptureField
 from ....generated.samples.part import FIELD_OWNERS, find_foreign_fields, holds_reread_content
 from ....generated.samples.samples import MAX_EXTRAS_BYTES
 from ....generated.samples.task import MAX_TASK_DESCRIPTION_CHARS, MAX_TASK_NAME_CHARS
+from .rollout import FILES_TO_LINK_FEATURE, gate_files_to_link
 from ....generated.samples.turns import MAX_TOOL_DESCRIPTION_CHARS, MAX_TOOL_NAME_CHARS, MAX_TOOLS, MAX_TOOLS_BYTES
 from ....generated.text import to_valid_text
 
@@ -650,10 +649,11 @@ _BATCH_HEADER = frozenset({"producer", "write_epoch", "session_id", "samples"}) 
 
 
 def gate_samples(client: Any, body: dict) -> dict:
-    """The samples batch's send-time gate (`OP_HANDLERS["samples_gate"]`): `gate_reread_task`, `gate_task_family`,
-    `gate_data_epoch`, then `gate_turn_capture`, without the reread parts they emptied (`drop_emptied_rereads`)."""
+    """The send-time gate (`OP_HANDLERS["samples_gate"]`): each `gate_*`, minus the reread parts they emptied."""
     gated = gate_turn_capture(client, gate_data_epoch(client, gate_task_family(client, gate_reread_task(client, body))))
-    return drop_emptied_rereads(body, gated)
+    return drop_emptied_rereads(body, gate_files_to_link(gated, lambda: _is_declared(client, FILES_TO_LINK_FEATURE)))
+
+
 
 
 def gate_task_family(client: Any, body: dict) -> dict:

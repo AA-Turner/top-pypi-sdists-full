@@ -67,10 +67,9 @@ class GetBrandingByPanelHostnameResponse200:
         palette (GetBrandingByPanelHostnameResponse200Palette | Unset): The brand's colour tokens, so the **logged-out**
             sign-in card can paint itself.
 
-            ⚖️ The owner asked directly on 2026-09-03 whether a visitor sent to a login from a members-only page reaches
-            *"their branded login and not ours"*. They did not: the panel's own anonymous card renders above the session,
-            where no authenticated brand lookup can run, so it showed our mark and our product name on a reseller's
-            hostname.
+            A visitor sent to a login from a members-only page should reach their branded login and not ours. Before this it
+            did not: the panel's own anonymous card renders above the session, where no authenticated brand lookup can run,
+            so it showed our mark and our product name on a reseller's hostname.
 
             ⭐ Served here rather than on a new endpoint because this route is already unauthenticated, already keyed by
             hostname alone and already fetched before sign-in to resolve the OIDC client. One fetch, one answer — two

@@ -6,21 +6,31 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from shipmill import question_family
+from shipmill.agent_marker import marked
+
+from . import plans, questions, releases, threads
 from .test_intake_outcomes import ist
 from .test_intake_projects import BOT, NOW, check, head, sub, who
 
 __all__ = ["ist"]  # the module fixture, shared with spec 101's tests
 
-QUESTION = (
-    "<!-- shipmill:needs-decision -->\n`@maintainer` Decision needed: continue, hold, or stop #7?\n"
-    "<!-- shipmill:agent -->"
+QUESTION = questions.question(
+    "continue, hold, or stop #7?", ("Continue: it moves on", "Hold it", "Stop it: say why"), to="maintainer"
 )
 OLD = "2026-11-01T10:00:00Z"  # 25 days before NOW
 DAYS_13 = "2026-11-13T13:00:00Z"  # less than 14 days before NOW
 
 
-def said(author: str, body: str, at: str, association: str = "OWNER") -> dict[str, Any]:
-    return {"author": who(author), "authorAssociation": association, "body": body, "createdAt": at}
+def said(
+    author: str, body: str, at: str, association: str = "OWNER", *, read: bool | dict[str, object] = True
+) -> dict[str, Any]:
+    """A comment on the head; a person's read by a session as plans.typed reads it, or with the
+    keys read gives, or left unread with read=False (spec 160 section 3)"""
+    found = {"author": who(author), "authorAssociation": association, "body": body, "createdAt": at}
+    if read is False or author == BOT:
+        return found
+    return {**found, threads.READ: plans.typed(body) if read is True else read}
 
 
 def tree(updated: str, state: str = "OPEN", labels: tuple[str, ...] = ("project",), parts: int = 1) -> dict[str, Any]:
@@ -35,6 +45,7 @@ def tree(updated: str, state: str = "OPEN", labels: tuple[str, ...] = ("project"
 
 
 def action(ist: ModuleType, node: dict[str, Any], maintainers: frozenset[str] = frozenset()) -> tuple[str, str]:
+    node = threads.with_readings(node, BOT, repo="o/r")
     read = ist.project_row(node, BOT)
     found = ist.project_action(node, read, BOT, NOW, "Triage:", maintainers)
     return found.state, found.note
@@ -95,6 +106,7 @@ def test_s106_18_a_trusted_stop_reply_reads_stop_due(ist: ModuleType) -> None:
     stop = tree(DAYS_13)
     stop["comments"]["nodes"] = [said("maintainer", "stop: the outcome moved to #9\nmore words", DAYS_13)]
     assert action(ist, stop) == ("PROJECT_STOP_DUE", "stop: the outcome moved to #9")
+    stop = threads.with_readings(stop, BOT, repo="o/r")
     row = ist.project_action(stop, ist.project_row(stop, BOT), BOT, NOW, "Triage:", frozenset())
     assert (row.holder, row.counted, "PROJECT_STOP_DUE" in ist.PROJECT_ACTION) == ("agent", True, True)
     # any state, a held one too
@@ -110,10 +122,7 @@ def test_s106_18_stop_answering_the_idle_question_reads_stop_due(ist: ModuleType
         said("maintainer", "stop\n\nThe goal was dropped.", "2026-11-21T10:00:00Z"),
     ]
     assert action(ist, answered) == ("PROJECT_STOP_DUE", "stop: The goal was dropped.")
-    # without a question before it, or without a reason, a bare `stop` is no stop
-    bare = tree(DAYS_13)
-    bare["comments"]["nodes"] = [said("maintainer", "stop\nno question asked", DAYS_13)]
-    assert action(ist, bare)[0] == "PROJECT_ACTIVE"
+    # a stop read without a reason is no stop
     reasonless = tree(OLD)
     reasonless["comments"]["nodes"] = [
         said(BOT, QUESTION, "2026-11-20T10:00:00Z", "NONE"),
@@ -122,17 +131,21 @@ def test_s106_18_stop_answering_the_idle_question_reads_stop_due(ist: ModuleType
     assert action(ist, reasonless)[0] == "PROJECT_ACTIVE"
     # a relay of the maintainer's answer is that answer (D-68)
     relayed = tree(OLD)
-    relay = "Decision by `@maintainer`, relayed by Claude Code\n\nstop: the release moved\n<!-- shipmill:agent -->"
+    relay = marked(
+        question_family.relay_pair("o/r", by="maintainer", answer="stop", reason="the release moved")
+        + "\n\nRelayed by Claude Code."
+    )
     relayed["comments"]["nodes"] = [said(BOT, relay, "2026-11-21T10:00:00Z", "NONE")]
     assert action(ist, relayed, frozenset({"maintainer"})) == ("PROJECT_STOP_DUE", "stop: the release moved")
 
 
-def test_s106_18_a_bare_stop_answers_only_the_question_right_before_it(ist: ModuleType) -> None:
+def test_s106_18_a_typed_stop_no_reading_covers_changes_nothing(ist: ModuleType) -> None:
+    """Spec 160 section 3: the stop is the reading's `answer=stop why=`, never the typed line"""
     later = tree(DAYS_13)
     later["comments"]["nodes"] = [
         said(BOT, QUESTION, "2026-11-02T10:00:00Z", "NONE"),
         said("maintainer", "continue", "2026-11-03T10:00:00Z"),
-        said("maintainer", "stop\nchanged my mind", DAYS_13),
+        said("maintainer", "stop: the outcome moved to #9", DAYS_13, read=False),
     ]
     assert action(ist, later)[0] == "PROJECT_ACTIVE"
 
@@ -164,11 +177,11 @@ SKILL = Path(__file__).resolve().parents[1] / "skills" / "product-intake" / "SKI
 
 
 def test_s106_21_a_stopped_projects_row_names_its_record_and_reason(ist: ModuleType) -> None:
-    record = "<!-- shipmill:project-stopped -->\nThe outcome moved to #9.\n<!-- shipmill:agent -->"
+    record = releases.stopped("The outcome moved to #9", "The goal moved on.")
     node = tree(DAYS_13, state="CLOSED")
     node["stateReason"] = "NOT_PLANNED"
     node["comments"]["nodes"] = [said(BOT, record, DAYS_13, "NONE")]
-    assert ist.project_row(node, BOT).note == "stopped: The outcome moved to #9."
+    assert ist.project_row(node, BOT).note == "stopped: The outcome moved to #9"  # the pair's reason alone
     text = SKILL.read_text(encoding="utf-8")
     assert "matches a new request against each PROJECT_STOPPED row's outcome as against a DECLINED opportunity" in text
     assert "naming the stop record" in text
@@ -183,7 +196,7 @@ def test_s106_19_the_skill_gives_the_stop_step() -> None:
         "`shipmill revert open`",
         "only for each pull request a `Revert on stop: #<pr>[, #<pr>]` line of the check issue names",
         "sets the status of the project's spec (the approved one its head's body links) to `stopped`",
-        "`<!-- shipmill:project-stopped -->`",
+        "`shipmill marker render project-stopped reason=<reason>`",
     ):
         assert words in step, words
     idle = next(line for line in text.splitlines() if line.startswith("**PROJECT_IDLE: ask"))

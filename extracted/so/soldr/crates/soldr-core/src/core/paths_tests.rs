@@ -12,6 +12,11 @@ fn scoped_paths_move_every_writable_path_under_the_scope_root() {
         base.toolchain_store,
         Path::new("/home/u/.soldr/toolchain-store")
     );
+    assert_eq!(base.shared_tools_root, Path::new("/home/u/.soldr"));
+    assert_eq!(
+        base.default_extract_cache_dir(),
+        Path::new("/home/u/.soldr/proxy/trees")
+    );
     let scope = crate::core::scope::ScopeId::sanitize("job-1").unwrap();
     let scoped = base.scoped(&scope);
     let root = Path::new("/srv/soldr/scopes/job-1");
@@ -23,6 +28,15 @@ fn scoped_paths_move_every_writable_path_under_the_scope_root() {
         root.join("toolchain-store"),
         "scoped runs must isolate writable toolchain_store under the scope root"
     );
+    assert_eq!(
+        scoped.shared_tools_root, root,
+        "scoped runs must isolate shared_tools_root under the scope root"
+    );
+    assert_eq!(
+        scoped.default_extract_cache_dir(),
+        Path::new("/srv/soldr/proxy/trees"),
+        "scoped extract cache must stay under caller's SOLDR_CACHE_DIR, never $HOME/.soldr"
+    );
     assert_eq!(scoped.cache, root.join("cache"));
     assert_eq!(scoped.config_file, root.join("config.toml"));
     assert_eq!(scoped.scoped(&scope).root, root);
@@ -30,6 +44,7 @@ fn scoped_paths_move_every_writable_path_under_the_scope_root() {
         scoped.scoped(&scope).toolchain_store,
         root.join("toolchain-store")
     );
+    assert_eq!(scoped.scoped(&scope).shared_tools_root, root);
 }
 
 #[test]
@@ -207,6 +222,134 @@ fn toolchain_store_collapses_into_root_with_synthetic_root() {
 }
 
 #[test]
+fn shared_tools_root_is_shared_across_different_soldr_cache_dir_roots() {
+    let home_root = PathBuf::from("/synthetic-home/.soldr");
+    let root_a = PathBuf::from("/synthetic-cache-a");
+    let root_b = PathBuf::from("/synthetic-cache-b");
+
+    let paths_a = SoldrPaths::from_env_root_and_home_with_stores(
+        Some(root_a.clone()),
+        Ok(home_root.clone()),
+        None,
+        SharedToolsOverride::Default,
+    )
+    .unwrap();
+    let paths_b = SoldrPaths::from_env_root_and_home_with_stores(
+        Some(root_b.clone()),
+        Ok(home_root.clone()),
+        None,
+        SharedToolsOverride::Default,
+    )
+    .unwrap();
+
+    assert_eq!(paths_a.root, root_a);
+    assert_eq!(paths_b.root, root_b);
+    assert_eq!(paths_a.shared_tools_root, home_root);
+    assert_eq!(paths_b.shared_tools_root, home_root);
+    assert_eq!(
+        paths_a.default_extract_cache_dir(),
+        home_root.join("proxy/trees")
+    );
+    assert_eq!(
+        paths_b.default_extract_cache_dir(),
+        home_root.join("proxy/trees")
+    );
+}
+
+#[test]
+fn shared_tools_root_honors_explicit_env_override_and_opt_out() {
+    let home_root = PathBuf::from("/synthetic-home/.soldr");
+    let env_root = PathBuf::from("/synthetic-cache-dir");
+    let explicit = PathBuf::from("/srv/shared-tools");
+
+    let paths = SoldrPaths::from_env_root_and_home_with_stores(
+        Some(env_root.clone()),
+        Ok(home_root.clone()),
+        None,
+        shared_tools_override_from_env(Some(explicit.as_os_str())),
+    )
+    .unwrap();
+    assert_eq!(paths.shared_tools_root, explicit);
+    assert_eq!(
+        paths.default_extract_cache_dir(),
+        explicit.join("proxy/trees")
+    );
+
+    // Override also applies when no home directory is available.
+    let headless = SoldrPaths::from_env_root_and_home_with_stores(
+        Some(PathBuf::from("/sandbox/.soldr")),
+        Err(SoldrError::NoHomeDir),
+        None,
+        shared_tools_override_from_env(Some(explicit.as_os_str())),
+    )
+    .unwrap();
+    assert_eq!(headless.shared_tools_root, explicit);
+
+    // `off`, `OFF`, and `0` disable host-level sharing and collapse to `root`.
+    for opt_out in ["off", "OFF", "0"] {
+        let disabled = SoldrPaths::from_env_root_and_home_with_stores(
+            Some(env_root.clone()),
+            Ok(home_root.clone()),
+            None,
+            shared_tools_override_from_env(Some(OsStr::new(opt_out))),
+        )
+        .unwrap();
+        assert_eq!(
+            disabled.shared_tools_root, env_root,
+            "SOLDR_SHARED_TOOLS_DIR={opt_out} must collapse to root"
+        );
+        assert_eq!(
+            disabled.default_extract_cache_dir(),
+            env_root.join("proxy/trees")
+        );
+    }
+
+    // Empty override falls back to home-anchored default.
+    let empty = SoldrPaths::from_env_values_with_shared(
+        Some(OsStr::new("/tmp/custom-cache")),
+        None,
+        Some(OsStr::new("")),
+    )
+    .unwrap();
+    assert_ne!(empty.shared_tools_root, Path::new(""));
+
+    // Scoped paths collapse shared_tools_root under `<root>/scopes/<id>/` even
+    // when an explicit override was set on the unscoped base (soldr#4308).
+    let scope = crate::core::scope::ScopeId::sanitize("worker-42").unwrap();
+    let scoped = paths.scoped(&scope);
+    assert_eq!(scoped.shared_tools_root, scoped.root);
+    assert_eq!(
+        scoped.default_extract_cache_dir(),
+        env_root.join("proxy/trees")
+    );
+}
+
+#[test]
+fn shared_tools_root_falls_back_to_env_root_when_no_home_available() {
+    let env_root = PathBuf::from("/sandbox/.soldr");
+    let paths = SoldrPaths::from_env_root_and_home_with_stores(
+        Some(env_root.clone()),
+        Err(SoldrError::NoHomeDir),
+        None,
+        SharedToolsOverride::Default,
+    )
+    .unwrap();
+    assert_eq!(paths.shared_tools_root, env_root);
+    assert_eq!(
+        paths.default_extract_cache_dir(),
+        env_root.join("proxy/trees")
+    );
+}
+
+#[test]
+fn shared_tools_root_collapses_into_root_with_synthetic_root() {
+    let root = PathBuf::from("/tmp/synthetic-soldr-root");
+    let paths = SoldrPaths::with_root(root.clone());
+    assert_eq!(paths.shared_tools_root, root);
+    assert_eq!(paths.default_extract_cache_dir(), root.join("proxy/trees"));
+}
+
+#[test]
 fn auto_gc_config_default_round_trip() {
     let cfg: SoldrConfig = toml::from_str("[auto_gc]\n").unwrap();
     assert_eq!(cfg.auto_gc, AutoGcConfig::default());
@@ -216,6 +359,57 @@ fn auto_gc_config_default_round_trip() {
     assert_eq!(cfg.auto_gc.trigger_free_percent, None);
     assert_eq!(cfg.auto_gc.target_free_percent, None);
     assert_eq!(cfg.auto_gc.min_age_secs, 3600);
+    assert_eq!(cfg.auto_gc.stale_target_days, 3);
+}
+
+#[test]
+fn global_registration_home_root_only_applies_to_unscoped_private_env_roots() {
+    let home_root = PathBuf::from("/synthetic-home/.soldr");
+    let private_root = PathBuf::from("/work/repo/.git/private-cache");
+
+    let private = SoldrPaths::from_env_root_and_home_with_store(
+        Some(private_root.clone()),
+        Ok(home_root.clone()),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        private.global_registration_home_root(),
+        Some(home_root.as_path()),
+        "unscoped private SOLDR_CACHE_DIR must expose home root for global registration"
+    );
+
+    let scope = crate::core::scope::ScopeId::sanitize("job-1").unwrap();
+    let scoped = private.scoped(&scope);
+    assert_eq!(
+        scoped.global_registration_home_root(),
+        None,
+        "scoped roots must never register into ~/.soldr"
+    );
+
+    let default =
+        SoldrPaths::from_env_root_and_home_with_store(None, Ok(home_root.clone()), None).unwrap();
+    assert_eq!(
+        default.global_registration_home_root(),
+        None,
+        "default ~/.soldr root is not a private root"
+    );
+
+    let same_as_home =
+        SoldrPaths::from_env_root_and_home_with_store(Some(home_root.clone()), Ok(home_root), None)
+            .unwrap();
+    assert_eq!(
+        same_as_home.global_registration_home_root(),
+        None,
+        "SOLDR_CACHE_DIR matching ~/.soldr is not a private root"
+    );
+
+    let synthetic = SoldrPaths::with_root(private_root);
+    assert_eq!(
+        synthetic.global_registration_home_root(),
+        None,
+        "SoldrPaths::with_root must never register into ~/.soldr"
+    );
 }
 
 #[test]
@@ -408,6 +602,7 @@ fn config_load_rejects_unknown_destructive_fields() {
         ),
         ("auto.toml", "[auto_gc]\nenabled = true\nunknown = true\n"),
         ("cook.toml", "[cook]\nauto_hydrate = true\nunknown = true\n"),
+        ("prune.toml", "[prune]\nenabled = true\nunknown = true\n"),
     ] {
         let path = temp.path().join(name);
         std::fs::write(&path, text).unwrap();
@@ -416,4 +611,252 @@ fn config_load_rejects_unknown_destructive_fields() {
             "{name} should reject unknown fields"
         );
     }
+}
+
+// ---------------------------------------------------------------------
+// Nested SOLDR_CACHE_DIR guard (soldr#4745).
+// ---------------------------------------------------------------------
+
+#[test]
+fn rejects_soldr_cache_dir_pointing_to_home_root_cache() {
+    let home_root = PathBuf::from("/synthetic-home/.soldr");
+    for candidate in [
+        home_root.join("cache"),
+        PathBuf::from("/synthetic-home/.soldr/cache/"),
+        PathBuf::from("/synthetic-home/.soldr/cache/."),
+        PathBuf::from("/synthetic-home/.soldr/sub/../cache"),
+    ] {
+        let error = match SoldrPaths::from_env_root_and_home(
+            Some(candidate.clone()),
+            Ok(home_root.clone()),
+        ) {
+            Ok(paths) => panic!(
+                "SOLDR_CACHE_DIR={} must be rejected, got root {}",
+                candidate.display(),
+                paths.root.display()
+            ),
+            Err(error) => error,
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("SOLDR_CACHE_DIR"),
+            "error must name SOLDR_CACHE_DIR: {message}"
+        );
+        assert!(
+            message.contains(&home_root.display().to_string()),
+            "error must name parent soldr root {}: {message}",
+            home_root.display()
+        );
+    }
+
+    // Pointing at the home root itself (or resolving back to it via `..`) still succeeds.
+    let direct =
+        SoldrPaths::from_env_root_and_home(Some(home_root.clone()), Ok(home_root.clone())).unwrap();
+    assert_eq!(direct.root, home_root);
+
+    let normalized_back = SoldrPaths::from_env_root_and_home(
+        Some(PathBuf::from("/synthetic-home/.soldr/cache/..")),
+        Ok(home_root.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        normalized_back.root,
+        Path::new("/synthetic-home/.soldr/cache/..")
+    );
+}
+
+#[test]
+fn rejects_soldr_cache_dir_pointing_to_existing_soldr_root_cache_subdir() {
+    let unrelated_home = PathBuf::from("/synthetic-home/.soldr");
+    let markers: &[(&str, bool)] = &[
+        ("state.sqlite3", false),
+        ("build-leases", true),
+        ("config.toml", false),
+        ("root-owner.lock", false),
+        ("v0.9.64", true),
+    ];
+
+    for (marker, is_dir) in markers {
+        let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let existing_root = temp.path().join("custom-soldr");
+        std::fs::create_dir_all(&existing_root).unwrap();
+        let marker_path = existing_root.join(marker);
+        if *is_dir {
+            std::fs::create_dir_all(&marker_path).unwrap();
+        } else {
+            std::fs::write(&marker_path, "").unwrap();
+        }
+        let nested_cache = existing_root.join("cache");
+
+        // Rejected both when home_root is unrelated and in headless mode (NoHomeDir).
+        for home_root in [Ok(unrelated_home.clone()), Err(SoldrError::NoHomeDir)] {
+            let error =
+                match SoldrPaths::from_env_root_and_home(Some(nested_cache.clone()), home_root) {
+                    Ok(paths) => panic!(
+                        "marker {marker} must reject SOLDR_CACHE_DIR={}, got {}",
+                        nested_cache.display(),
+                        paths.root.display()
+                    ),
+                    Err(error) => error,
+                };
+            let message = error.to_string();
+            assert!(
+                message.contains("SOLDR_CACHE_DIR"),
+                "marker {marker}: error must name SOLDR_CACHE_DIR: {message}"
+            );
+            assert!(
+                message.contains(&existing_root.display().to_string()),
+                "marker {marker}: error must name parent root {}: {message}",
+                existing_root.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn rejects_symlinked_soldr_cache_dir_pointing_to_home_root_cache() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let real_home = temp.path().join("real-home");
+    let home_root = real_home.join(".soldr");
+    std::fs::create_dir_all(&home_root).unwrap();
+
+    let link_home = temp.path().join("link-home");
+    if crate::platform::fs::links::create(&real_home.to_string_lossy(), &link_home, true).is_err() {
+        // Windows without Developer Mode / symlink privilege cannot create directory symlinks.
+        return;
+    }
+
+    let symlinked_cache = link_home.join(".soldr").join("cache");
+    let error =
+        match SoldrPaths::from_env_root_and_home(Some(symlinked_cache), Ok(home_root.clone())) {
+            Ok(paths) => panic!(
+                "symlinked home cache must be rejected, got {}",
+                paths.root.display()
+            ),
+            Err(error) => error,
+        };
+    let message = error.to_string();
+    assert!(
+        message.contains(&home_root.display().to_string()),
+        "error must name home soldr root {}: {message}",
+        home_root.display()
+    );
+}
+
+#[test]
+fn allows_soldr_cache_dir_named_cache_when_parent_is_not_a_soldr_root() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let unrelated_parent = temp.path().join("scratch");
+    std::fs::create_dir_all(unrelated_parent.join("vendor")).unwrap();
+    std::fs::create_dir_all(unrelated_parent.join("v1")).unwrap();
+    std::fs::write(unrelated_parent.join("notes.txt"), "unrelated").unwrap();
+
+    let cache_dir = unrelated_parent.join("cache");
+    let home_root = temp.path().join("home").join(".soldr");
+
+    let paths =
+        SoldrPaths::from_env_root_and_home(Some(cache_dir.clone()), Ok(home_root.clone())).unwrap();
+    assert_eq!(paths.root, cache_dir);
+
+    // `<HOME>/cache` (a sibling of `<HOME>/.soldr`, not inside `.soldr`) must also succeed.
+    let home_sibling_cache = temp.path().join("home").join("cache");
+    let sibling_paths =
+        SoldrPaths::from_env_root_and_home(Some(home_sibling_cache.clone()), Ok(home_root))
+            .unwrap();
+    assert_eq!(sibling_paths.root, home_sibling_cache);
+}
+
+#[test]
+fn prune_config_defaults_and_custom_values_parse() {
+    let empty: SoldrConfig = toml::from_str("").unwrap();
+    assert_eq!(empty.prune, PruneConfig::default());
+    assert!(empty.prune.enabled);
+    assert_eq!(empty.prune.idle_secs, 3600);
+
+    let section_only: SoldrConfig = toml::from_str("[prune]\n").unwrap();
+    assert_eq!(section_only.prune, PruneConfig::default());
+
+    let custom: SoldrConfig =
+        toml::from_str("[prune]\nenabled = false\nidle_secs = 1800\n").unwrap();
+    assert!(!custom.prune.enabled);
+    assert_eq!(custom.prune.idle_secs, 1800);
+}
+
+/// soldr#4850: two different `SOLDR_CACHE_DIR` roots resolve one managed
+/// rustup home, so the second installs nothing. Before, each root had its
+/// own `<root>/rustup` and downloaded every toolchain again.
+#[test]
+fn private_roots_share_one_managed_rustup_home() {
+    let home = PathBuf::from("/home/user/.soldr");
+    let resolve = |root: &str| {
+        SoldrPaths::from_env_root_and_home_with_store(
+            Some(PathBuf::from(root)),
+            Ok(home.clone()),
+            None,
+        )
+        .unwrap()
+    };
+    let (a, b) = (resolve("/scratch/root-a"), resolve("/scratch/root-b"));
+    assert_ne!(a.root, b.root);
+    assert_eq!(a.managed_rustup_home(), home.join("rustup"));
+    assert_eq!(a.managed_rustup_home(), b.managed_rustup_home());
+    assert_eq!(a.rustup_home_anchor(), RustupHomeAnchor::Shared);
+    // The cargo home still follows the root.
+    assert_eq!(
+        a.managed_cargo_home(),
+        PathBuf::from("/scratch/root-a/cargo")
+    );
+
+    // `SOLDR_RUSTUP_HOME` wins; an empty value means unset.
+    let explicit =
+        resolve("/scratch/root-a").with_rustup_home_env(Some(OsStr::new("/fleet/rustup")), None);
+    assert_eq!(
+        explicit.managed_rustup_home(),
+        PathBuf::from("/fleet/rustup")
+    );
+    assert_eq!(explicit.rustup_home_anchor(), RustupHomeAnchor::Override);
+    let empty = resolve("/scratch/root-a").with_rustup_home_env(Some(OsStr::new("")), None);
+    assert_eq!(empty.rustup_home_anchor(), RustupHomeAnchor::Shared);
+
+    // A lower-backed run keeps a private home: its toolchain links are per root.
+    let lower = resolve("/scratch/root-a").with_rustup_home_env(None, Some(OsStr::new("/lower")));
+    assert_eq!(
+        lower.managed_rustup_home(),
+        PathBuf::from("/scratch/root-a/rustup")
+    );
+    assert_eq!(lower.rustup_home_anchor(), RustupHomeAnchor::Root);
+}
+
+/// soldr#4850: isolated instances never resolve the shared home, with or
+/// without the override. Tests and scopes must not touch `~/.soldr/rustup`.
+#[test]
+fn synthetic_and_scoped_roots_keep_a_private_rustup_home() {
+    let synthetic = SoldrPaths::with_root(PathBuf::from("/tmp/synthetic"));
+    assert_eq!(
+        synthetic.managed_rustup_home(),
+        PathBuf::from("/tmp/synthetic/rustup")
+    );
+    assert_eq!(synthetic.rustup_home_anchor(), RustupHomeAnchor::Root);
+
+    let scope = crate::core::scope::ScopeId::sanitize("job-1").unwrap();
+    let base = SoldrPaths::from_env_root_and_home_with_store(
+        Some(PathBuf::from("/scratch/root-a")),
+        Ok(PathBuf::from("/home/user/.soldr")),
+        None,
+    )
+    .unwrap();
+    let scoped = base
+        .scoped(&scope)
+        .with_rustup_home_env(Some(OsStr::new("/fleet/rustup")), None);
+    assert_eq!(scoped.managed_rustup_home(), scoped.root.join("rustup"));
+    assert_eq!(scoped.rustup_home_anchor(), RustupHomeAnchor::Root);
+
+    // No home directory: fall back to the root.
+    let homeless = SoldrPaths::from_env_root_and_home_with_store(
+        Some(PathBuf::from("/scratch/root-a")),
+        Err(SoldrError::NoHomeDir),
+        None,
+    )
+    .unwrap();
+    assert_eq!(homeless.rustup_home_anchor(), RustupHomeAnchor::Root);
 }

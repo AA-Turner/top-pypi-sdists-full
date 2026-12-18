@@ -1,8 +1,8 @@
 use super::source::{self, Source};
 use super::splice::{self, OuterComments};
-use super::{Comment, CommentPosition, Node, emit};
+use super::{Comment, Node, emit};
 use astral_yaml::comments::CommentIndex;
-use astral_yaml::{Error, NodeId, ParseOptions, SourceMap};
+use astral_yaml::{Error, NodeId, ParseOptions, SourceMap, Stream};
 use std::borrow::Cow;
 
 /// An owned YAML document, including its source and comments.
@@ -23,8 +23,31 @@ impl DocumentSyntax {
         Self::parse_with_options(source, ParseOptions::default())
     }
 
+    /// Retain the normalized input for diagnostics when loading an editable document.
+    pub(crate) fn load<T>(
+        source: &str,
+        options: ParseOptions,
+        read: impl FnOnce(&Stream<'_>) -> Result<T, crate::Error>,
+    ) -> Result<(Self, T), crate::Error> {
+        Self::parse_with(source, options, read).map_err(|error| {
+            if source.len() > options.max_input_bytes {
+                error
+            } else {
+                error.retain_source(normalized_source(source).into_owned())
+            }
+        })
+    }
+
     /// Parse one document with LF line endings. Spans refer to the normalized source.
     pub(crate) fn parse_with_options(source: &str, options: ParseOptions) -> Result<Self, Error> {
+        Self::parse_with(source, options, |_| Ok(())).map(|(syntax, ())| syntax)
+    }
+
+    fn parse_with<T, E: From<Error>>(
+        source: &str,
+        options: ParseOptions,
+        read: impl FnOnce(&Stream<'_>) -> Result<T, E>,
+    ) -> Result<(Self, T), E> {
         // Let the parser reject oversized input before allocating a normalized copy.
         let source = if source.len() > options.max_input_bytes {
             Cow::Borrowed(source)
@@ -45,26 +68,19 @@ impl DocumentSyntax {
         let mut after = after.iter().copied();
         let end_marker = after.next();
         let extra_end_markers = after.collect();
+        // Deserialize before moving the parsed nodes into the owned syntax tree.
+        let value = read(&stream)?;
         let mut nodes: Vec<_> = stream
             .into_nodes()
             .into_iter()
             .map(Node::from_parsed)
             .collect();
         for (owner, attached) in comments.direct() {
-            let position = CommentPosition::for_comment(
-                &nodes,
-                owner,
-                attached,
-                contents[owner.index()].start(),
-            );
-            nodes[owner.index()].comments.push(Comment {
-                text: attached.comment.text.to_owned(),
-                placement: attached.placement,
-                position,
-                span: attached.comment.span,
-            });
+            let comment =
+                Comment::from_attached(&nodes, owner, attached, contents[owner.index()].start());
+            nodes[owner.index()].comments.push(comment);
         }
-        Ok(Self {
+        let syntax = Self {
             source: Source {
                 nodes,
                 contents,
@@ -77,16 +93,16 @@ impl DocumentSyntax {
                 extra_end_markers,
                 text: source.into_owned(),
             },
-        })
+        };
+        Ok((syntax, value))
     }
 
     /// JSON-compatible quoted input can contain characters that a YAML writer
     /// must escape. Rewrite just those scalars before retaining the source.
-    pub(crate) fn escape_non_printable(self) -> Result<Self, Error> {
-        if !self.source.text.contains(crate::ser::non_printable) {
-            return Ok(self);
-        }
-
+    pub(crate) fn escape_non_printable<T>(
+        &self,
+        read: super::ReadEdit<T>,
+    ) -> Result<(Self, T), crate::Error> {
         let scalars = self
             .source
             .nodes
@@ -99,13 +115,13 @@ impl DocumentSyntax {
                         .contains(crate::ser::non_printable))
                 .then(|| NodeId::from_index(i))
             });
-        super::Editor::new(&self).finish_rewriting(scalars)
-    }
-
-    /// Return a copy of the YAML source.
-    #[must_use]
-    pub(crate) fn to_yaml(&self) -> String {
-        self.source.text.clone()
+        super::Editor::new(self)
+            .finish(scalars, read)?
+            .ok_or(Error::new(
+                "non-printable character outside a scalar",
+                self.source.nodes[self.root().index()].span,
+            ))
+            .map_err(crate::Error::from)
     }
 
     /// Consume the document and return its YAML source without copying it.
@@ -122,14 +138,14 @@ impl DocumentSyntax {
     ///
     /// # Errors
     /// Returns an error if rendering exceeds a resource limit or changes scalar
-    /// content, alias targets, or comment ownership, placement, or order.
+    /// content, alias targets, or comment ownership, placement, or order within a node.
     pub fn normalized_yaml(&self) -> Result<String, Error> {
         let region = splice::region(&self.source, self.source.root, OuterComments::Exclude);
         let locate = |error: Error| error.with_source(self.source());
         let output = splice::normalize(self, region).map_err(locate)?;
-        emit::parse_rendered(self.into(), &output, self.source.options, region, &[])
-            .map(Self::into_yaml)
-            .map_err(locate)
+        let parsed = Self::parse_with_options(&output, self.source.options).map_err(locate)?;
+        emit::check_rendered(self.into(), &parsed, region, &[]).map_err(locate)?;
+        Ok(parsed.into_yaml())
     }
 
     /// Return the YAML source, with LF line endings.

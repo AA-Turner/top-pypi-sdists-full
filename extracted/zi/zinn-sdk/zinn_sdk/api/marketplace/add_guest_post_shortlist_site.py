@@ -69,7 +69,7 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Save a site to a shortlist (idempotent).
 
-     ANS-132 slice 3. Only a site a signed-in buyer may see can be saved (404 otherwise).
+     Only a site a signed-in buyer may see can be saved (404 otherwise).
 
     Args:
         shortlist_id (str):
@@ -103,7 +103,7 @@ def sync(
 ) -> Any | Error | None:
     """Save a site to a shortlist (idempotent).
 
-     ANS-132 slice 3. Only a site a signed-in buyer may see can be saved (404 otherwise).
+     Only a site a signed-in buyer may see can be saved (404 otherwise).
 
     Args:
         shortlist_id (str):
@@ -132,7 +132,7 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Save a site to a shortlist (idempotent).
 
-     ANS-132 slice 3. Only a site a signed-in buyer may see can be saved (404 otherwise).
+     Only a site a signed-in buyer may see can be saved (404 otherwise).
 
     Args:
         shortlist_id (str):
@@ -164,7 +164,7 @@ async def asyncio(
 ) -> Any | Error | None:
     """Save a site to a shortlist (idempotent).
 
-     ANS-132 slice 3. Only a site a signed-in buyer may see can be saved (404 otherwise).
+     Only a site a signed-in buyer may see can be saved (404 otherwise).
 
     Args:
         shortlist_id (str):

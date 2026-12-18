@@ -224,7 +224,16 @@ fn run_component_add(component: &str, channel: Option<&str>) -> bool {
     // Let rustup print its install progress so users see what is
     // happening. The notice we emitted on stderr above is the
     // soldr-side framing.
-    matches!(crate::platform::wait::status_for(&mut cmd, crate::platform::wait::LONG_CHILD), Ok(s) if s.success())
+    // soldr#4836: under the lock of the home this child mutates.
+    let what = format!("rustup component add {component}");
+    let home = crate::toolchain_funnel::command_home(&cmd);
+    let status = crate::toolchain_funnel::with_command_home_lock(home, &what, |_guard| {
+        Ok(crate::platform::wait::status_for(
+            &mut cmd,
+            crate::platform::wait::LONG_CHILD,
+        ))
+    });
+    matches!(status, Ok(Ok(s)) if s.success())
 }
 
 fn emit_install_notice(component: &str, channel: Option<&str>) {
@@ -296,20 +305,20 @@ mod tests {
     #[test]
     fn opt_out_accepts_canonical_truthy_values() {
         // Save & restore so other tests aren't affected.
-        let prior = std::env::var_os(SOLDR_NO_AUTO_COMPONENT_ENV);
+        let prior = crate::core::EnvKey::SoldrNoAutoComponent.get_os();
         for v in ["1", "true", "yes", "on", "TRUE", "YES"] {
-            std::env::set_var(SOLDR_NO_AUTO_COMPONENT_ENV, v);
+            crate::core::EnvKey::SoldrNoAutoComponent.set_var(v);
             assert!(opt_out_enabled(), "expected {v} to enable opt-out");
         }
         for v in ["0", "false", "no", "off", "", "garbage"] {
-            std::env::set_var(SOLDR_NO_AUTO_COMPONENT_ENV, v);
+            crate::core::EnvKey::SoldrNoAutoComponent.set_var(v);
             assert!(!opt_out_enabled(), "expected {v} to NOT enable opt-out");
         }
-        std::env::remove_var(SOLDR_NO_AUTO_COMPONENT_ENV);
+        crate::core::EnvKey::SoldrNoAutoComponent.remove_var();
         assert!(!opt_out_enabled());
         // Restore prior.
         if let Some(v) = prior {
-            std::env::set_var(SOLDR_NO_AUTO_COMPONENT_ENV, v);
+            crate::core::EnvKey::SoldrNoAutoComponent.set_var(v);
         }
     }
 

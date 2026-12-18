@@ -6,12 +6,15 @@ from typing import Any, Generic, Type, TypeVar, cast, get_args, get_origin
 
 import meteorjson
 import temporalio.workflow
+from mistralai.extra.workflows import WorkflowEncodingConfig
+from mistralai.extra.workflows.encoding.models import EncodedPayloadOptions
+from mistralai.extra.workflows.encoding.payload_encoder import PayloadEncoder
 from mistralai.extra.workflows.encoding.storage.blob_storage import get_blob_storage
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 from pydantic.fields import FieldInfo
 
 from mistralai.workflows.core._logger import get_logger
-from mistralai.workflows.core.config.config import PayloadOffloadingConfig
+from mistralai.workflows.core.config.config import PayloadEncryptionConfig, PayloadOffloadingConfig
 from mistralai.workflows.core.logging import extract_error_context
 
 logger = get_logger(__name__)
@@ -28,7 +31,13 @@ class OffloadableFieldException(Exception): ...
 
 class OffloadableField(BaseModel, Generic[OffloadableType]):
     value: OffloadableType | None
+    # A blob holding the serialized value as-is.
     blob_ref: str | None = None
+    # A blob encoded with encoding_options, in the order they were applied. It is kept out of blob_ref
+    # because workers on SDKs that predate it would restore it without decoding it. They ignore this field
+    # and leave the value unset instead, so get_value() fails and the activity is retried.
+    encoded_blob_ref: str | None = None
+    encoding_options: list[EncodedPayloadOptions] = Field(default_factory=list)
 
     def get_value(self) -> OffloadableType:
         if self.value is None:
@@ -97,10 +106,29 @@ class FieldsOffloader:
     def __init__(
         self,
         offloading_config: PayloadOffloadingConfig | None,
+        encryption_config: PayloadEncryptionConfig | None = None,
     ):
         self.offloading_config = offloading_config
         if self.offloading_config is not None and not self.offloading_config.storage_config:
             raise FieldsOffloaderException("Blob storage config is not set for activity payload offloading")
+        # Blobs are encrypted like Temporal payloads, so the blob storage never holds what the encryption hides.
+        self.payload_encoder = (
+            PayloadEncoder(WorkflowEncodingConfig(payload_encryption=encryption_config))
+            if encryption_config is not None
+            else None
+        )
+
+    async def _encode(self, data: bytes) -> tuple[bytes, list[EncodedPayloadOptions]]:
+        if self.payload_encoder is None:
+            return data, []
+        return await self.payload_encoder.encode_payload_content(data, allow_offloading=False)
+
+    async def _decode(self, data: bytes, encoding_options: list[EncodedPayloadOptions]) -> bytes:
+        if not encoding_options:
+            return data
+        if self.payload_encoder is None:
+            raise FieldsOffloaderException("An offloaded field is encrypted but payload encryption is not configured")
+        return await self.payload_encoder.decode_payload_content(data, encoding_options)
 
     @staticmethod
     def blob_storage_key_prefix(namespace: str, run_id: str) -> str:
@@ -139,24 +167,23 @@ class FieldsOffloader:
 
                 quoted_field_name = urllib.parse.quote(field_name, safe="")
                 blob_ref = f"{blob_ref_prefix}/{quoted_field_name}"
+                content, encoding_options = await self._encode(field_value.serialized_value())
 
                 tasks.append(
                     asyncio.create_task(
                         blob_storage.upload_blob(
                             key=blob_ref,
-                            content=field_value.serialized_value(),
+                            content=content,
                         )
                     )
                 )
 
-                setattr(
-                    obj,
-                    field_name,
-                    OffloadableField[Any](
-                        value=None,
-                        blob_ref=blob_ref,
-                    ),
+                offloaded_field = (
+                    OffloadableField[Any](value=None, encoded_blob_ref=blob_ref, encoding_options=encoding_options)
+                    if encoding_options
+                    else OffloadableField[Any](value=None, blob_ref=blob_ref)
                 )
+                setattr(obj, field_name, offloaded_field)
             task_results = await asyncio.gather(*tasks, return_exceptions=True)
             for task_result in task_results:
                 if isinstance(task_result, Exception):
@@ -170,11 +197,17 @@ class FieldsOffloader:
             return obj
 
         # First check if there are any blob_refs that need to be restored
-        fields_to_restore: list[tuple[str, FieldInfo, str]] = []
+        fields_to_restore: list[tuple[str, FieldInfo, str, list[EncodedPayloadOptions]]] = []
         for field_name, field_info in type(obj).model_fields.items():
             field_value = getattr(obj, field_name)
-            if isinstance(field_value, OffloadableField) and field_value.blob_ref is not None:
-                fields_to_restore.append((field_name, field_info, field_value.blob_ref))
+            if not isinstance(field_value, OffloadableField):
+                continue
+            if field_value.encoded_blob_ref is not None:
+                fields_to_restore.append(
+                    (field_name, field_info, field_value.encoded_blob_ref, field_value.encoding_options)
+                )
+            elif field_value.blob_ref is not None:
+                fields_to_restore.append((field_name, field_info, field_value.blob_ref, []))
 
         if not fields_to_restore:
             return obj
@@ -182,15 +215,15 @@ class FieldsOffloader:
         if self.offloading_config is None or self.offloading_config.storage_config is None:
             raise FieldsOffloaderException("Blob storage config is not set but blob restoration is required")
 
-        tasks: list[tuple[str, FieldInfo, asyncio.Task]] = []
+        tasks: list[tuple[str, FieldInfo, list[EncodedPayloadOptions], asyncio.Task]] = []
         async with get_blob_storage(self.offloading_config.storage_config) as blob_storage:
-            for field_name, field_info, blob_ref in fields_to_restore:
+            for field_name, field_info, blob_ref, encoding_options in fields_to_restore:
                 task = asyncio.create_task(blob_storage.get_blob(blob_ref))
-                tasks.append((field_name, field_info, task))
+                tasks.append((field_name, field_info, encoding_options, task))
 
-            task_results = await asyncio.gather(*[task[2] for task in tasks], return_exceptions=True)
+            task_results = await asyncio.gather(*[task[3] for task in tasks], return_exceptions=True)
 
-        for (field_name, field_info, _), task_result in zip(tasks, task_results):
+        for (field_name, field_info, encoding_options, _), task_result in zip(tasks, task_results):
             if isinstance(task_result, Exception):
                 logger.error(
                     "An error occurred while trying to restore blob",
@@ -203,6 +236,7 @@ class FieldsOffloader:
                 if "args" in generic_meta and len(generic_meta["args"]) > 0:
                     inner_type = generic_meta["args"][0]
 
-            restored_field = OffloadableField.from_serialized(task_result, inner_type)  # type: ignore
+            data = await self._decode(cast(bytes, task_result), encoding_options)
+            restored_field = OffloadableField.from_serialized(data, inner_type)
             setattr(obj, field_name, restored_field)
         return obj

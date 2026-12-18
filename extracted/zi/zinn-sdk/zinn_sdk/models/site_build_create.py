@@ -25,10 +25,9 @@ class SiteBuildCreate:
             intended destination (`SiteBuild.site_id`) so the publish step opens on that site; it deploys nothing by itself.
             Must be one of the organization's own sites, or the request is answered 404 and nothing is built. Omit (or null)
             for "a new site, set up when I publish". A rebuild keeps its parent's site.
-        use_credits (bool | Unset): P4-090 — the customer's explicit yes, for THIS build, to run on Zinn® credits
-            because their own AI key is broken. Without it a broken own key refuses the build (422, a `credential_problem`
-            `failure` and a priced `credits_offer`) before anything is spent. Never set by a client on its own. Default:
-            False.
+        use_credits (bool | Unset): The customer's explicit yes, for THIS build, to run on Zinn® credits because their
+            own AI key is broken. Without it a broken own key refuses the build (422, a `credential_problem` `failure` and a
+            priced `credits_offer`) before anything is spent. Never set by a client on its own. Default: False.
     """
 
     brief: str

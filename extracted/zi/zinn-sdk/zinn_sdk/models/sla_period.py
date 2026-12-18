@@ -34,7 +34,7 @@ class SlaPeriod:
         checks (int):
         failures (int):
         hours_covered (int): Hours of the period we hold readings for.
-        hours_in_period (int): Hours the period contains
+        hours_in_period (int): Hours the period contains, bounded by now for a running month.
         coverage_percent (str):
         verdict (SlaPeriodVerdict): `met` — we honoured the commitment. `missed` — we did not, and a credit is owed at
             `credit_percent`. `unadjudicable` — our coverage was below `min_coverage_percent`, so the month does not decide

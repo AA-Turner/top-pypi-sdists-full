@@ -26,18 +26,17 @@ class ComputeServerSites:
         server_id (UUID):
         application_choices (list[ComputeServerSitesApplicationChoicesItem]): CP-APPS. Every application the deploy
             dialog lists, grouped like the create-site picker (`website` for wordpress/php/static/node/python, else the
-            application's category; ANS-043: `node` is the customer's own Node.js app, named `Node.js`; `python` their own
-            WSGI app, named `Python`). An entry the server's standard stack cannot run carries `available: false` and its
-            `refusal` code (`app_needs_runtime` for packaged Node.js applications other than Strapi and Payload,
+            application's category,: `node` is the customer's own Node.js app, named `Node.js`, `python` their own WSGI app,
+            named `Python`). An entry the server's standard stack cannot run carries `available: false` and its `refusal`
+            code (`app_needs_runtime` for packaged Node.js applications other than Strapi and Payload,
             `app_needs_more_memory` when Magento is asked for on a server with under 8 GB of memory (on 8 GB+ the first
             store lays down its OpenSearch and Valkey stack on the box), `app_needs_4gb_memory` when Payload is asked for on
             a server with under 4 GB, or whose size was not read, `strapi_needs_4gb_memory` the same for Strapi). An entry
             with `needs_licence_key` (WHMCS) takes a licence: from our WHMCS reseller pool by default
             (`application_licence_source: zinn`), or the customer's own key (`own` plus `application_licence_key`).
-        licence_offer (ComputeServerSitesLicenceOfferType0 | None): CP-APPS r3 (owner order A326). The WHMCS licence we
-            sell with a deploy (the default `application_licence_source: zinn`): its tier and monthly price, billed from the
-            first successful install. `null` while none is on sale to this organisation; the dialog then offers the
-            customer's own key only.
+        licence_offer (ComputeServerSitesLicenceOfferType0 | None): CP-APPS r3. The WHMCS licence we sell with a deploy
+            (the default `application_licence_source: zinn`): its tier and monthly price, billed from the first successful
+            install. `null` while none is on sale to this organisation; the dialog then offers the customer's own key only.
         managed (bool): True when the platform runs this server as a site host.
         can_deploy (bool):
         refusal (None | str):
@@ -45,7 +44,7 @@ class ComputeServerSites:
         applications (list[str]):
         php_versions (list[str]): The PHP versions offered for the default (`mainstream`) line, narrowed to the builds
             this server has once it answers (an Ubuntu 24.04 box runs 8.1 and newer only).
-        product_lines (list[str]): P3-016. The lines a site can be deployed here as, default first (`mainstream`,
+        product_lines (list[str]): The lines a site can be deployed here as, default first (`mainstream`,
             `footprint_free`).
         php_versions_by_line (ComputeServerSitesPhpVersionsByLine): The PHP versions offered per entry of
             `product_lines`, newest first, narrowed to the builds this server has; a deploy naming another version is

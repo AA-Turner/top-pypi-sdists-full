@@ -37,11 +37,10 @@ class FirstRunItem:
         used (int | None): Sites used on the line (`site` kind only).
         allowed (int | None): The line's site allowance; null when unlimited or not a site product.
         days_left (int | None): Days left on a free trial; null otherwise.
-        app (str | Unset): s1014 APPTRIAL — the app picked at trial start (`node`, `python`, `php`, `joomla`…), empty
-            when none was.
-        steps (list[FirstRunStep] | Unset): P1-072: the guided first-run's steps for this product, in order, each re-
-            read from account state on every call (never a clicked-through flag), so leaving and coming back resumes on any
-            device. The last step is the product's named first result.
+        app (str | Unset): The app picked at trial start (`node`, `python`, `php`, `joomla`…), empty when none was.
+        steps (list[FirstRunStep] | Unset): The guided first-run's steps for this product, in order, each re-read from
+            account state on every call (never a clicked-through flag), so leaving and coming back resumes on any device.
+            The last step is the product's named first result.
         current (None | str | Unset): The key of the first step not done yet; null when complete.
         complete (bool | Unset): Every step is done: the named first result exists (hosting: a site is live).
     """

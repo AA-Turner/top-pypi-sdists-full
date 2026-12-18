@@ -26,8 +26,8 @@ class AdsCrossBudgetProposal:
             alone.
         moves (list[AdsCrossBudgetMove]):
         blocked (AdsCrossBudgetProposalBlocked):
-        why (AdsCrossBudgetProposalWhy | Unset): za-208 — per connection id, why it gets what it gets (absent on a
-            proposal made before the brief existed).
+        why (AdsCrossBudgetProposalWhy | Unset): Per connection id, why it gets what it gets (absent on a proposal made
+            before the brief existed).
     """
 
     targets: AdsCrossBudgetProposalTargets

@@ -27,7 +27,7 @@ class AgencyBoardActivity:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         board_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         verb (str): A stable machine key (`card.created`, `question.answered`). The engine never stores a rendered
-            English sentence — the console translates this (§2.7).
+            English sentence — the console translates this.
         created_at (datetime.datetime): When the FIRST occurrence happened. Never rewritten by a fold.
         card_id (None | Unset | UUID):
         actor_id (None | Unset | UUID):
@@ -54,7 +54,7 @@ class AgencyBoardActivity:
             column; marking a column shared while it already holds internal cards) fail towards hiding.
         occurrences (int | Unset): How many times this act happened. Repeats of the same act, by the same person, on the
             same card inside ten minutes are folded into one row and counted here rather than appended. ⛔ The count is shown
-            to the reader: a truncation nobody counts reads as a complete list (§2.50).
+            to the reader: a truncation nobody counts reads as a complete list.
         last_at (datetime.datetime | Unset): When the most recent occurrence happened. Equal to `created_at` on an
             unfolded row.
     """

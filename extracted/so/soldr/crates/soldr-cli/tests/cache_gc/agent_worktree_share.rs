@@ -9,6 +9,7 @@
 //! worktree/target consumes those entries.
 
 use crate::common;
+use soldr_cli::core::CommandEnvExt as _;
 
 use crate::common::unique_temp_dir;
 use serde_json::Value;
@@ -54,9 +55,11 @@ impl FixtureGuard {
         let mut command = common::isolated_soldr_command();
         command
             .args(["daemon", "stop"])
-            .env("SOLDR_CACHE_DIR", &self.cache_dir);
+            .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, &self.cache_dir);
         if let Some(home) = &self.home {
-            command.env("HOME", home).env("USERPROFILE", home);
+            command
+                .env_key(soldr_cli::core::EnvKey::Home, home)
+                .env_key(soldr_cli::core::EnvKey::Userprofile, home);
         }
         command.output().expect("run soldr daemon stop")
     }
@@ -374,10 +377,13 @@ fn soldr_cargo_check(worktree: &Path, cache_dir: &Path, target_dir: &Path) -> St
     command
         .args(["cargo", "check"])
         .current_dir(worktree)
-        .env("SOLDR_CACHE_DIR", cache_dir)
-        .env("CARGO_TARGET_DIR", target_dir)
-        .env("ZCCACHE_STAGING_DIR", staging_dir)
-        .env("ZCCACHE_LOG_FILE", cache_dir.join("zccache-trace.log"));
+        .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, cache_dir)
+        .env_key(soldr_cli::core::EnvKey::CargoTargetDir, target_dir)
+        .env_key(soldr_cli::core::EnvKey::ZccacheStagingDir, staging_dir)
+        .env_key(
+            soldr_cli::core::EnvKey::ZccacheLogFile,
+            cache_dir.join("zccache-trace.log"),
+        );
     let output = command.output().expect("spawn soldr cargo check");
     let rendered = format!(
         "stdout={}; stderr={}",
@@ -483,7 +489,7 @@ fn new_archived_session_stats(
         })
 }
 
-fn archived_session_stats(cache_dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn archived_session_stats(cache_dir: &Path) -> Vec<PathBuf> {
     let history_dir = cache_dir.join("cache").join("zccache").join("history");
     let mut sessions: Vec<_> = fs::read_dir(&history_dir)
         .unwrap_or_else(|error| panic!("read {}: {error}", history_dir.display()))
@@ -497,13 +503,13 @@ fn archived_session_stats(cache_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn read_json(path: &Path) -> Value {
+pub(crate) fn read_json(path: &Path) -> Value {
     let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     serde_json::from_str(raw.trim())
         .unwrap_or_else(|e| panic!("parse {}: {e}\n{raw}", path.display()))
 }
 
-fn u64_field(stats: &Value, key: &str) -> u64 {
+pub(crate) fn u64_field(stats: &Value, key: &str) -> u64 {
     stats
         .get(key)
         .and_then(Value::as_u64)

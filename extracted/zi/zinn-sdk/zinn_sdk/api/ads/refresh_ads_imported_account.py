@@ -87,7 +87,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | RefreshAdsImportedAccountResponse202 | RefreshAdsImportedAccountResponse503]:
-    """Read the connected Google Ads account's structure again now (za-262).
+    """Read the connected Google Ads account's structure again now.
 
      Gated on `ads.manage`. Starts one read on Temporal (one per connection per minute) and answers 202;
     503 when the workflow could not be started. A disconnected connection is a `422`
@@ -120,7 +120,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | RefreshAdsImportedAccountResponse202 | RefreshAdsImportedAccountResponse503 | None:
-    """Read the connected Google Ads account's structure again now (za-262).
+    """Read the connected Google Ads account's structure again now.
 
      Gated on `ads.manage`. Starts one read on Temporal (one per connection per minute) and answers 202;
     503 when the workflow could not be started. A disconnected connection is a `422`
@@ -148,7 +148,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | RefreshAdsImportedAccountResponse202 | RefreshAdsImportedAccountResponse503]:
-    """Read the connected Google Ads account's structure again now (za-262).
+    """Read the connected Google Ads account's structure again now.
 
      Gated on `ads.manage`. Starts one read on Temporal (one per connection per minute) and answers 202;
     503 when the workflow could not be started. A disconnected connection is a `422`
@@ -179,7 +179,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | RefreshAdsImportedAccountResponse202 | RefreshAdsImportedAccountResponse503 | None:
-    """Read the connected Google Ads account's structure again now (za-262).
+    """Read the connected Google Ads account's structure again now.
 
      Gated on `ads.manage`. Starts one read on Temporal (one per connection per minute) and answers 202;
     503 when the workflow could not be started. A disconnected connection is a `422`

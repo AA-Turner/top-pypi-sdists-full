@@ -30,7 +30,7 @@ class CreateEntityGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.7.0"
+    ] = "2.8.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -470,6 +470,57 @@ CreateEntitySubscriptionScope = Union[
 r"""Whether this subscription is attached at the customer level or entity level."""
 
 
+CreateEntitySubscriptionType = Union[
+    Literal[
+        "stripe",
+        "revenuecat",
+        "quartz",
+    ],
+    UnrecognizedStr,
+]
+r"""The billing processor that bills this plan."""
+
+
+class CreateEntitySubscriptionProcessorTypedDict(TypedDict):
+    type: CreateEntitySubscriptionType
+    r"""The billing processor that bills this plan."""
+    store: NotRequired[Nullable[str]]
+    r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+
+
+class CreateEntitySubscriptionProcessor(BaseModel):
+    type: CreateEntitySubscriptionType
+    r"""The billing processor that bills this plan."""
+
+    store: OptionalNullable[str] = UNSET
+    r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["store"])
+        nullable_fields = set(["store"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
 class CreateEntitySubscriptionTypedDict(TypedDict):
     id: str
     r"""The unique identifier of this subscription. If a subscription_id was provided at attach time, it is used; otherwise, falls back to the internal ID."""
@@ -500,6 +551,8 @@ class CreateEntitySubscriptionTypedDict(TypedDict):
     plan: NotRequired[PlanTypedDict]
     scope: NotRequired[CreateEntitySubscriptionScope]
     r"""Whether this subscription is attached at the customer level or entity level."""
+    processor: NotRequired[Nullable[CreateEntitySubscriptionProcessorTypedDict]]
+    r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
 
 
 class CreateEntitySubscription(BaseModel):
@@ -547,9 +600,12 @@ class CreateEntitySubscription(BaseModel):
     scope: Optional[CreateEntitySubscriptionScope] = None
     r"""Whether this subscription is attached at the customer level or entity level."""
 
+    processor: OptionalNullable[CreateEntitySubscriptionProcessor] = UNSET
+    r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["plan", "scope"])
+        optional_fields = set(["plan", "scope", "processor"])
         nullable_fields = set(
             [
                 "canceled_at",
@@ -557,6 +613,7 @@ class CreateEntitySubscription(BaseModel):
                 "trial_ends_at",
                 "current_period_start",
                 "current_period_end",
+                "processor",
             ]
         )
         serialized = handler(self)
@@ -591,42 +648,35 @@ CreateEntityPurchaseScope = Union[
 r"""Whether this purchase is attached at the customer level or entity level."""
 
 
-class CreateEntityPurchaseTypedDict(TypedDict):
-    plan_id: str
-    r"""The unique identifier of the purchased plan."""
-    expires_at: Nullable[float]
-    r"""Timestamp when the purchase expires, or null for lifetime access."""
-    started_at: float
-    r"""Timestamp when the purchase was made."""
-    quantity: float
-    r"""Number of units purchased."""
-    plan: NotRequired[PlanTypedDict]
-    scope: NotRequired[CreateEntityPurchaseScope]
-    r"""Whether this purchase is attached at the customer level or entity level."""
+CreateEntityPurchaseType = Union[
+    Literal[
+        "stripe",
+        "revenuecat",
+        "quartz",
+    ],
+    UnrecognizedStr,
+]
+r"""The billing processor that bills this plan."""
 
 
-class CreateEntityPurchase(BaseModel):
-    plan_id: str
-    r"""The unique identifier of the purchased plan."""
+class CreateEntityPurchaseProcessorTypedDict(TypedDict):
+    type: CreateEntityPurchaseType
+    r"""The billing processor that bills this plan."""
+    store: NotRequired[Nullable[str]]
+    r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
 
-    expires_at: Nullable[float]
-    r"""Timestamp when the purchase expires, or null for lifetime access."""
 
-    started_at: float
-    r"""Timestamp when the purchase was made."""
+class CreateEntityPurchaseProcessor(BaseModel):
+    type: CreateEntityPurchaseType
+    r"""The billing processor that bills this plan."""
 
-    quantity: float
-    r"""Number of units purchased."""
-
-    plan: Optional[Plan] = None
-
-    scope: Optional[CreateEntityPurchaseScope] = None
-    r"""Whether this purchase is attached at the customer level or entity level."""
+    store: OptionalNullable[str] = UNSET
+    r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["plan", "scope"])
-        nullable_fields = set(["expires_at"])
+        optional_fields = set(["store"])
+        nullable_fields = set(["store"])
         serialized = handler(self)
         m = {}
 
@@ -649,7 +699,70 @@ class CreateEntityPurchase(BaseModel):
         return m
 
 
-CreateEntityType = Union[
+class CreateEntityPurchaseTypedDict(TypedDict):
+    plan_id: str
+    r"""The unique identifier of the purchased plan."""
+    expires_at: Nullable[float]
+    r"""Timestamp when the purchase expires, or null for lifetime access."""
+    started_at: float
+    r"""Timestamp when the purchase was made."""
+    quantity: float
+    r"""Number of units purchased."""
+    plan: NotRequired[PlanTypedDict]
+    scope: NotRequired[CreateEntityPurchaseScope]
+    r"""Whether this purchase is attached at the customer level or entity level."""
+    processor: NotRequired[Nullable[CreateEntityPurchaseProcessorTypedDict]]
+    r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
+
+
+class CreateEntityPurchase(BaseModel):
+    plan_id: str
+    r"""The unique identifier of the purchased plan."""
+
+    expires_at: Nullable[float]
+    r"""Timestamp when the purchase expires, or null for lifetime access."""
+
+    started_at: float
+    r"""Timestamp when the purchase was made."""
+
+    quantity: float
+    r"""Number of units purchased."""
+
+    plan: Optional[Plan] = None
+
+    scope: Optional[CreateEntityPurchaseScope] = None
+    r"""Whether this purchase is attached at the customer level or entity level."""
+
+    processor: OptionalNullable[CreateEntityPurchaseProcessor] = UNSET
+    r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["plan", "scope", "processor"])
+        nullable_fields = set(["expires_at", "processor"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+CreateEntityFlagsType = Union[
     Literal[
         "boolean",
         "metered",
@@ -1140,7 +1253,7 @@ class CreateEntityFeatureTypedDict(TypedDict):
     r"""The unique identifier for this feature, used in /check and /track calls."""
     name: str
     r"""Human-readable name displayed in the dashboard and billing UI."""
-    type: CreateEntityType
+    type: CreateEntityFlagsType
     r"""Feature type: 'boolean' for on/off access, 'metered' for usage-tracked features, 'credit_system' for unified credit pools, 'ai_credit_system' for model-based token pricing."""
     consumable: bool
     r"""For metered features: true if usage resets periodically (API calls, credits), false if allocated persistently (seats, storage)."""
@@ -1177,7 +1290,7 @@ class CreateEntityFeature(BaseModel):
     name: str
     r"""Human-readable name displayed in the dashboard and billing UI."""
 
-    type: CreateEntityType
+    type: CreateEntityFlagsType
     r"""Feature type: 'boolean' for on/off access, 'metered' for usage-tracked features, 'credit_system' for unified credit pools, 'ai_credit_system' for model-based token pricing."""
 
     consumable: bool

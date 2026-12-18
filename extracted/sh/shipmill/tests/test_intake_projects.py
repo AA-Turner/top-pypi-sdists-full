@@ -11,14 +11,15 @@ from typing import Any
 
 import pytest
 
+from . import items, releases
 from .test_intake_outcomes import FAKE_GH, FAKE_UVX, Checkout, ist, via
 from .test_triage_state import worst_case
 
 BOT = "shipmill-app[bot]"
 NOW = dt.datetime(2026, 11, 26, 12, tzinfo=dt.UTC)
 FRESH = "2026-11-25T10:00:00Z"  # a day before NOW: no tree is idle unless a test says so
-RECORD = "<!-- shipmill:project-stopped -->\nThe outcome moved to #9.\n<!-- shipmill:agent -->"
-CHECK = "## Check\n\nRun the release and see the page.\n"
+RECORD = releases.stopped("The outcome moved to #9")  # spec 160: the reason is the pair's
+CHECK = items.checked("Run the release and see the page.")  # as project check files it
 CLEANUP = (
     CHECK
     + "\n## Cleanup\n\n- [x] drop the flag\n- [ ] delete the old table\n- [ ] remove the cron\n"
@@ -44,7 +45,9 @@ def sub(
 
 
 def check(number: int = 50, state: str = "OPEN", body: str = CHECK, parts: tuple[str, ...] = ()) -> dict[str, Any]:
-    return sub(number, state, "Check: the release page shows the new plan", body, parts)
+    """The check issue the App filed (D-62: its `## Cleanup` is read only then)"""
+    found = sub(number, state, "Check: the release page shows the new plan", body, parts)
+    return found | {"author": {"__typename": "Bot", "login": BOT.removesuffix("[bot]")}}
 
 
 def head(
@@ -139,6 +142,9 @@ def test_s106_12_every_part_closed_reads_closing_with_its_cleanup(ist: ModuleTyp
     # every check box ticked lists no cleanup
     ticked = CHECK + "\n## Cleanup\n\n- [x] drop the flag\n"
     assert read(ist, head(subs=(check(body=ticked), *done))) == ("PROJECT_CLOSING", "no cleanup listed")
+    # D-62: a check issue another login opened lists no cleanup, whatever its body says
+    forged = check(body=CLEANUP, parts=("CLOSED",)) | {"author": {"__typename": "User", "login": "eve"}}
+    assert ist.project_row(head(subs=(forged, *done)), BOT).note == "no cleanup listed"
 
 
 def test_s106_31_a_closing_head_whose_check_closed_is_an_agents(ist: ModuleType) -> None:
@@ -161,7 +167,7 @@ def test_s106_12_a_closed_head_reads_closed_or_stopped_by_the_bots_record(ist: M
         "closed as completed",
     )
     stopped = head(state="CLOSED", reason="NOT_PLANNED", closed_at=at, comments=((BOT, RECORD),))
-    assert read(ist, stopped) == ("PROJECT_STOPPED", "stopped: The outcome moved to #9.")
+    assert read(ist, stopped) == ("PROJECT_STOPPED", "stopped: The outcome moved to #9")
     assert ist.project_row(stopped, BOT).holder is None
     # without the record, or with it by anyone else, a head closed as not planned reads nothing
     assert read(ist, head(state="CLOSED", reason="NOT_PLANNED", closed_at=at)) is None

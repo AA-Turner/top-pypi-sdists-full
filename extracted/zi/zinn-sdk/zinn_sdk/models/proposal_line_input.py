@@ -16,7 +16,7 @@ class ProposalLineInput:
     """
     Attributes:
         title (str):
-        unit_amount_minor (int): NET price per unit in minor units (§2.8).
+        unit_amount_minor (int): NET price per unit in minor units.
         description (str | Unset):
         quantity (int | Unset):  Default: 1.
     """

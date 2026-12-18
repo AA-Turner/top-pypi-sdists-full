@@ -237,7 +237,9 @@ class SessionCertificateAuthority:
         now = self._now()
         cert = (
             x509.CertificateBuilder()
-            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)]))
+            .subject_name(
+                x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, _leaf_common_name(host))])
+            )
             .issuer_name(self._cert.subject)
             .public_key(leaf_key.public_key())
             .serial_number(x509.random_serial_number())
@@ -275,6 +277,24 @@ class SessionCertificateAuthority:
                 os.unlink(certfile)
             with contextlib.suppress(OSError):
                 os.unlink(keyfile)
+
+
+# RFC 5280's upper bound for a common name (ub-common-name), which cryptography enforces.
+_MAX_COMMON_NAME_CHARS = 64
+
+
+def _leaf_common_name(host: str) -> str:
+    """Return a subject common name for a leaf whose SAN carries ``host``.
+
+    Clients match the DNS subject alternative name, not the common name, when a SAN is
+    present (RFC 6125, section 6.4.4), so the common name only labels the certificate.
+    A host over RFC 5280's bound is labelled with its first DNS label, which is at most
+    63 octets (RFC 1035) and so always fits.
+    """
+
+    if len(host) <= _MAX_COMMON_NAME_CHARS:
+        return host
+    return host.split(".", 1)[0][:_MAX_COMMON_NAME_CHARS]
 
 
 def _leaf_file_stem(host: str) -> str:
@@ -912,14 +932,14 @@ class TransparentEgressProxyServer:
                 return
             method, path, version = _parse_request_line(request_line)
             body = _read_body(tls, headers, stop=self._stop)
-            split = urlsplit(path)
+            target_path, target_query = _split_request_target(path)
             captured = CapturedRequest(
                 method=method,
                 host=host,
-                path=split.path or "/",
+                path=target_path,
                 protocol="https",
                 port=port,
-                query=split.query,
+                query=target_query,
                 headers=headers,
                 body=body,
             )
@@ -942,7 +962,10 @@ class TransparentEgressProxyServer:
             try:
                 response_head = _serialize_response_head(response, is_head=is_head)
                 _send_all(tls, response_head, stop=self._stop)
-                _send_all(tls, response.body, stop=self._stop)
+                if not is_head:
+                    # A HEAD response ends with its head (RFC 9110, section 9.3.2),
+                    # including a broker denial that carries a JSON body.
+                    _send_all(tls, response.body, stop=self._stop)
             finally:
                 # The buffered body counted against the egress budget until here,
                 # including when the write fails or times out.
@@ -1403,6 +1426,22 @@ def _parse_request_line(request_line: bytes) -> tuple[str, str, str]:
     return method, target, version
 
 
+def _split_request_target(target: str) -> tuple[str, str]:
+    """Return a request target's path and query.
+
+    An origin-form target (RFC 9112, section 3.2.1) is a path, so ``//`` at its
+    start is part of the path, as when an object key starts with ``/``. Parsing
+    it as a URL would read the first segment as an authority and drop it, and
+    the policy and the upstream would see a different path from the one sent.
+    """
+
+    if target.startswith("/"):
+        path, _, query = target.split("#", 1)[0].partition("?")
+        return path, query
+    split = urlsplit(target)
+    return split.path or "/", split.query
+
+
 def _read_body(
     sock: socket.socket,
     headers: dict[str, str],
@@ -1558,9 +1597,11 @@ def _serialize_response_head(
     if chunked:
         headers["Transfer-Encoding"] = "chunked"
     elif not is_head:
-        # HEAD's empty body does not reveal the corresponding GET representation
-        # size. The broker strips the upstream length, so omit it for HEAD.
         headers["Content-Length"] = str(len(response.body))
+    elif type(response.representation_length) is int and response.representation_length >= 0:
+        # A HEAD response has no body; its Content-Length is the size of the
+        # representation a GET would return, which SDKs read (an object's size).
+        headers["Content-Length"] = str(response.representation_length)
     headers["Connection"] = "close"
     for key, value in headers.items():
         lines.append(f"{key}: {value}")

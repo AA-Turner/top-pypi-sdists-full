@@ -88,9 +88,9 @@ def sync_detailed(
 ) -> Response[DnsTemplate | Error]:
     """Save a domain's DNS records as a template.
 
-     P4-063. Captures the domain's own records (A, AAAA, CNAME, TXT, MX, SRV, CAA; never NS or SOA),
-    names relative to the zone, at most 50 records, into a template owned by the domain's organisation.
-    At most 50 templates per organisation (422 `refusal.dns.templateLimit`); a name already used is 409
+     Captures the domain's own records (A, AAAA, CNAME, TXT, MX, SRV, CAA; never NS or SOA), names
+    relative to the zone, at most 50 records, into a template owned by the domain's organisation. At
+    most 50 templates per organisation (422 `refusal.dns.templateLimit`); a name already used is 409
     `refusal.dns.templateNameTaken`. Requires `domains.dns.manage` on the domain.
 
     Args:
@@ -122,9 +122,9 @@ def sync(
 ) -> DnsTemplate | Error | None:
     """Save a domain's DNS records as a template.
 
-     P4-063. Captures the domain's own records (A, AAAA, CNAME, TXT, MX, SRV, CAA; never NS or SOA),
-    names relative to the zone, at most 50 records, into a template owned by the domain's organisation.
-    At most 50 templates per organisation (422 `refusal.dns.templateLimit`); a name already used is 409
+     Captures the domain's own records (A, AAAA, CNAME, TXT, MX, SRV, CAA; never NS or SOA), names
+    relative to the zone, at most 50 records, into a template owned by the domain's organisation. At
+    most 50 templates per organisation (422 `refusal.dns.templateLimit`); a name already used is 409
     `refusal.dns.templateNameTaken`. Requires `domains.dns.manage` on the domain.
 
     Args:
@@ -151,9 +151,9 @@ async def asyncio_detailed(
 ) -> Response[DnsTemplate | Error]:
     """Save a domain's DNS records as a template.
 
-     P4-063. Captures the domain's own records (A, AAAA, CNAME, TXT, MX, SRV, CAA; never NS or SOA),
-    names relative to the zone, at most 50 records, into a template owned by the domain's organisation.
-    At most 50 templates per organisation (422 `refusal.dns.templateLimit`); a name already used is 409
+     Captures the domain's own records (A, AAAA, CNAME, TXT, MX, SRV, CAA; never NS or SOA), names
+    relative to the zone, at most 50 records, into a template owned by the domain's organisation. At
+    most 50 templates per organisation (422 `refusal.dns.templateLimit`); a name already used is 409
     `refusal.dns.templateNameTaken`. Requires `domains.dns.manage` on the domain.
 
     Args:
@@ -183,9 +183,9 @@ async def asyncio(
 ) -> DnsTemplate | Error | None:
     """Save a domain's DNS records as a template.
 
-     P4-063. Captures the domain's own records (A, AAAA, CNAME, TXT, MX, SRV, CAA; never NS or SOA),
-    names relative to the zone, at most 50 records, into a template owned by the domain's organisation.
-    At most 50 templates per organisation (422 `refusal.dns.templateLimit`); a name already used is 409
+     Captures the domain's own records (A, AAAA, CNAME, TXT, MX, SRV, CAA; never NS or SOA), names
+    relative to the zone, at most 50 records, into a template owned by the domain's organisation. At
+    most 50 templates per organisation (422 `refusal.dns.templateLimit`); a name already used is 409
     `refusal.dns.templateNameTaken`. Requires `domains.dns.manage` on the domain.
 
     Args:

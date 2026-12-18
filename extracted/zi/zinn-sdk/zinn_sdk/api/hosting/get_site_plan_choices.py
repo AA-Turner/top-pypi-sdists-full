@@ -94,10 +94,10 @@ def sync_detailed(
     type change that nothing could perform.
 
     ⛔ `blocked_reason` and `reason` are **stable codes, never prose**. The engine never sends a sentence
-    a customer reads, because it would be one language on every screen (§2.7); the localised text is the
+    a customer reads, because it would be one language on every screen; the localised text is the
     client's. `blocked_detail` carries the numbers behind `usage_exceeds` so the screen can say *which*
-    limit and by how much. Every money figure is an integer in minor units (§2.8) — never a float, never
-    a formatted string — and `total_minor` and `credit_minor` are two fields rather than one signed
+    limit and by how much. Every money figure is an integer in minor units — never a float, never a
+    formatted string — and `total_minor` and `credit_minor` are two fields rather than one signed
     number, because a screen that renders a negative total as a charge is a screen that took money for a
     refund.
 
@@ -149,10 +149,10 @@ def sync(
     type change that nothing could perform.
 
     ⛔ `blocked_reason` and `reason` are **stable codes, never prose**. The engine never sends a sentence
-    a customer reads, because it would be one language on every screen (§2.7); the localised text is the
+    a customer reads, because it would be one language on every screen; the localised text is the
     client's. `blocked_detail` carries the numbers behind `usage_exceeds` so the screen can say *which*
-    limit and by how much. Every money figure is an integer in minor units (§2.8) — never a float, never
-    a formatted string — and `total_minor` and `credit_minor` are two fields rather than one signed
+    limit and by how much. Every money figure is an integer in minor units — never a float, never a
+    formatted string — and `total_minor` and `credit_minor` are two fields rather than one signed
     number, because a screen that renders a negative total as a charge is a screen that took money for a
     refund.
 
@@ -199,10 +199,10 @@ async def asyncio_detailed(
     type change that nothing could perform.
 
     ⛔ `blocked_reason` and `reason` are **stable codes, never prose**. The engine never sends a sentence
-    a customer reads, because it would be one language on every screen (§2.7); the localised text is the
+    a customer reads, because it would be one language on every screen; the localised text is the
     client's. `blocked_detail` carries the numbers behind `usage_exceeds` so the screen can say *which*
-    limit and by how much. Every money figure is an integer in minor units (§2.8) — never a float, never
-    a formatted string — and `total_minor` and `credit_minor` are two fields rather than one signed
+    limit and by how much. Every money figure is an integer in minor units — never a float, never a
+    formatted string — and `total_minor` and `credit_minor` are two fields rather than one signed
     number, because a screen that renders a negative total as a charge is a screen that took money for a
     refund.
 
@@ -252,10 +252,10 @@ async def asyncio(
     type change that nothing could perform.
 
     ⛔ `blocked_reason` and `reason` are **stable codes, never prose**. The engine never sends a sentence
-    a customer reads, because it would be one language on every screen (§2.7); the localised text is the
+    a customer reads, because it would be one language on every screen; the localised text is the
     client's. `blocked_detail` carries the numbers behind `usage_exceeds` so the screen can say *which*
-    limit and by how much. Every money figure is an integer in minor units (§2.8) — never a float, never
-    a formatted string — and `total_minor` and `credit_minor` are two fields rather than one signed
+    limit and by how much. Every money figure is an integer in minor units — never a float, never a
+    formatted string — and `total_minor` and `credit_minor` are two fields rather than one signed
     number, because a screen that renders a negative total as a charge is a screen that took money for a
     refund.
 

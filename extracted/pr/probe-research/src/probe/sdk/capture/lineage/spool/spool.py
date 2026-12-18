@@ -91,6 +91,39 @@ def _ident(st: os.stat_result) -> tuple:
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
+#: A file whose mtime or ctime is this close to the moment it is read (ns),
+#: before or after it, is RACY (git's racily-clean rule; the daemon's folder
+#: check uses the same 2 s, `probe.daemon.folders.folders.RACY_S`): a rewrite
+#: in the same timestamp tick at the same size, often on the freed inode (a
+#: coarse kernel clock; a 1 s NFS or HFS+ one, a 2 s FAT one), has the very
+#: same identity, so the identity cannot say it is the same file.
+RACY_NS = 2_000_000_000
+#: The most reads of one path a recorder spools while it is racy and its
+#: identity unchanged, past the first: a file read over and over just after
+#: it changed costs at most this many rows more, and the run's read cap counts
+#: identities, not these repeats (a same-tick rewrite past them is missed).
+RACY_REPEATS = 8
+
+
+def _is_racy(ident: tuple, now_ns: int) -> bool:
+    """Whether a file of identity ``ident`` (`_ident`) read at ``now_ns``
+    (``time.time_ns()``) may be rewritten without its identity changing."""
+    return abs(now_ns - ident[3]) < RACY_NS or abs(now_ns - ident[4]) < RACY_NS
+
+
+def _get_read_key(row: dict) -> tuple:
+    """A spooled read's key: the file's identity, and the instant it was read
+    (``"r"``, ns) when that read was racy (`_RunReads.record`) -- so each
+    racy read is a version of its own, hashed and sent apart."""
+    ident = (row["d"], row["i"], row["s"], row["m"], row.get("c"))
+    read = row.get("r")
+    if read is None:
+        return ident
+    if type(read) is not int:  # a damaged line: skipped by the caller, never the whole spool
+        raise ValueError(f"read instant {read!r}")
+    return (*ident, read)
+
+
 def _stat_is_file(st: os.stat_result) -> bool:
     import stat as _stat
 

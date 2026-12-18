@@ -15,11 +15,11 @@ class SocialBulkRow:
     Attributes:
         row (int): The line in the file (the header is line 1).
         ok (bool):
-        code (str): Empty when ok
+        code (str): Empty when ok, else a machine code such as unknown_channel.
         detail (str):
         channels (list[str]):
         scheduled_at (list[str]): Per channel, the UTC time the post goes out, or empty for a draft.
-        post_id (str): The new post
+        post_id (str): The new post, only on an import that wrote.
     """
 
     row: int

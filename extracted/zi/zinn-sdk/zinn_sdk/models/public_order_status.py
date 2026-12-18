@@ -26,8 +26,8 @@ class PublicOrderStatus:
                 `closed` — canceled (an unpaid order is canceled after 7 days) or refunded.
             currency (str): ISO 4217 code of the order.
             total_minor (int): What the order owes, tax included, in minor units.
-            human_ref (str): The order's human reference (`ZD-ORD-…`), the one the receipt e-mail and support use (P1-046).
-                It names the order, not who placed it.
+            human_ref (str): The order's human reference (`ZD-ORD-…`), the one the receipt e-mail and support use. It names
+                the order, not who placed it.
     """
 
     order_id: UUID

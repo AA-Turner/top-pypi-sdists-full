@@ -35,6 +35,20 @@ fn string_fields_do_not_match_application_tagged_keys(source: &str, name: &str) 
     assert_eq!(document.source(), source);
 }
 
+// https://yaml.org/spec/1.2.2/#733-plain-style
+#[test_case("a : value", "key:" => r#""key:" : value"#; "padded key")]
+#[test_case("a : value", "---" => r#""---" : value"#; "document marker")]
+#[test_case("{a}", "?" => r#"{"?"}"#; "omitted flow value")]
+#[test_case("{a : value}", ":" => r#"{":" : value}"#; "padded flow key")]
+// https://yaml.org/spec/1.2.2/#822-block-mappings
+#[test_case(&format!("a{}: value", " ".repeat(1023)), ":" => ":: value"; "quotes exceed the key limit")]
+fn key_edits_account_for_the_text_after_the_key(source: &str, key: &str) -> String {
+    let mut doc = EditableYaml::parse(source).unwrap();
+    doc.edit(|root| root.into_mapping()?.key_at(0)?.set(key))
+        .unwrap();
+    doc.into_source()
+}
+
 #[derive(Debug, Deserialize)]
 struct Config {
     timeout: u8,
@@ -73,11 +87,12 @@ fn fluent_configuration_edits_keep_order_comments_and_unknown_fields() {
     +enabled: true
     "#);
     let pointer = config.source().as_ptr();
-    let yaml = config.into_yaml();
+    let yaml = config.into_source();
     assert_eq!(yaml.as_ptr(), pointer);
 }
 
 #[test_case(&json!("false"), r#""false""#; "string")]
+#[test_case(&json!("1e10000"), r#""1e10000""#; "out-of-range float spelling")]
 #[test_case(&json!(false), "false"; "boolean")]
 #[test_case(&json!(["a", "b"]), "- \"a\"\n- \"b\""; "sequence")]
 #[test_case(&json!({"a": 1}), "a: 1"; "mapping")]
@@ -312,7 +327,7 @@ fn sequential_sets_refresh_the_candidate_and_validate_only_on_commit() {
     });
     assert_eq!(document.value().timeout, 60);
     assert_eq!(document.value().servers, ["new"]);
-    let before = document.to_yaml();
+    let before = document.source().to_owned();
     assert!(
         document
             .edit(|root| root.field("timeout")?.set(256))
@@ -725,7 +740,7 @@ fn an_empty_edit_path_selects_the_root_and_a_missing_path_skips_the_callback() {
             root.at(edit_path!["services.db", 0, 0])?.set(8080)
         })
         .unwrap();
-    let source = document.to_yaml();
+    let source = document.source().to_owned();
     let error = document
         .edit_at(edit_path!["services.db", 1], |_| -> Result<(), _> {
             panic!("a failed selection must not call the edit callback")
@@ -746,13 +761,13 @@ fn collection_defaults_reuse_existing_children_and_leave_scalars_alone() {
         .edit(|mut root| {
             assert!(root.reborrow().into_sequence().is_err());
             let mut settings = root.into_mapping()?;
-            assert!(settings.ensure_sequence("enabled").is_err());
-            assert!(settings.ensure_mapping("enabled").is_err());
+            assert!(settings.entry("enabled")?.or_sequence().is_err());
+            assert!(settings.entry("enabled")?.or_mapping().is_err());
 
-            settings.ensure_mapping("services")?.set("web", 80)?;
-            let mut services = settings.ensure_mapping("services")?;
-            services.ensure_sequence("ports")?.push(443)?;
-            services.ensure_sequence("ports")?.push(8443)?;
+            settings.entry("services")?.or_mapping()?.set("web", 80)?;
+            let mut services = settings.entry("services")?.or_mapping()?;
+            services.entry("ports")?.or_sequence()?.push(443)?;
+            services.entry("ports")?.or_sequence()?.push(8443)?;
             Ok(())
         })
         .unwrap();
@@ -896,6 +911,30 @@ fn replacing_keys_preserves_compatible_quotes_and_defaults_new_scalars_to_plain(
         fields.key_at(2)?.set("true")
     });
     insta::assert_snapshot!(document.source(), @r#"{port: a, 'name': b, "true": c}"#);
+}
+
+// An explicit tag determines the type even after removing quotes.
+// https://yaml.org/spec/1.2.2/#1032-tag-resolution
+#[test_case("!!str '1e9999': ok\n", "!<tag:yaml.org,2002:str> 1e9999: ok\n"; "string")]
+#[test_case("{! '1e9999': ok}", "{! 1e9999: ok}"; "non-specific tag")]
+#[test_case("!Port '340282366920938463463374607431768211456': ok\n",
+    "!<!Port> 340282366920938463463374607431768211456: ok\n"; "application tag")]
+#[test_case("{!!float '340282366920938463463374607431768211456': ok}",
+    "{!<tag:yaml.org,2002:float> 340282366920938463463374607431768211456: ok}"; "float")]
+fn tagged_keys_can_use_plain_style_outside_the_implicit_numeric_range(
+    source: &str,
+    expected: &str,
+) {
+    let document = edit::<astral_yaml_serde::Value>(source, |root| {
+        root.into_mapping()?
+            .key_at(0)?
+            .set_scalar_style(ScalarStyle::Plain)
+    });
+    assert_eq!(document.source(), expected);
+    assert_eq!(
+        document.value(),
+        &astral_yaml_serde::from_str::<astral_yaml_serde::Value>(source).unwrap()
+    );
 }
 
 #[test]

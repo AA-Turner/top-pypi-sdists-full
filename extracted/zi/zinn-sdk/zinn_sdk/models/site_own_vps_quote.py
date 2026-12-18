@@ -27,7 +27,7 @@ class SiteOwnVpsQuote:
         licence_minor (int): The LiteSpeed Enterprise licence part of the server line's amount (already inside it),
             minor units a month; 0 for OpenLiteSpeed.
         currency (str):
-        total_minor (int): Monthly total before tax
+        total_minor (int): Monthly total before tax, minor units.
         charged (bool): Always false — a quote never charges.
         lines (list[SiteOwnVpsQuoteLinesItem]):
     """

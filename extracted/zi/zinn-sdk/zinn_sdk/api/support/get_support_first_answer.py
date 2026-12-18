@@ -61,11 +61,11 @@ def sync_detailed(
 ) -> Response[Error | SupportFirstAnswer]:
     """The published first-answer figure, measured from real tickets.
 
-     P2b-040 (owner answer A096): the median time from a customer opening a ticket to the first answer
-    they can read (the AI's or a person's, whichever came first), over customer-opened tickets of the
-    last `window_days` days; staff-opened tickets are excluded. A platform-wide aggregate: no tenant's
-    rows leave it. Cached ten minutes. `median_seconds` and `about_minutes` are `null` until `sample`
-    reaches 10. This is a figure, never a promise of a person's reply. Any signed-in user may read it.
+     The median time from a customer opening a ticket to the first answer they can read (the AI's or a
+    person's, whichever came first), over customer-opened tickets of the last `window_days` days; staff-
+    opened tickets are excluded. A platform-wide aggregate: no tenant's rows leave it. Cached ten
+    minutes. `median_seconds` and `about_minutes` are `null` until `sample` reaches 10. This is a
+    figure, never a promise of a person's reply. Any signed-in user may read it.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -90,11 +90,11 @@ def sync(
 ) -> Error | SupportFirstAnswer | None:
     """The published first-answer figure, measured from real tickets.
 
-     P2b-040 (owner answer A096): the median time from a customer opening a ticket to the first answer
-    they can read (the AI's or a person's, whichever came first), over customer-opened tickets of the
-    last `window_days` days; staff-opened tickets are excluded. A platform-wide aggregate: no tenant's
-    rows leave it. Cached ten minutes. `median_seconds` and `about_minutes` are `null` until `sample`
-    reaches 10. This is a figure, never a promise of a person's reply. Any signed-in user may read it.
+     The median time from a customer opening a ticket to the first answer they can read (the AI's or a
+    person's, whichever came first), over customer-opened tickets of the last `window_days` days; staff-
+    opened tickets are excluded. A platform-wide aggregate: no tenant's rows leave it. Cached ten
+    minutes. `median_seconds` and `about_minutes` are `null` until `sample` reaches 10. This is a
+    figure, never a promise of a person's reply. Any signed-in user may read it.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -115,11 +115,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SupportFirstAnswer]:
     """The published first-answer figure, measured from real tickets.
 
-     P2b-040 (owner answer A096): the median time from a customer opening a ticket to the first answer
-    they can read (the AI's or a person's, whichever came first), over customer-opened tickets of the
-    last `window_days` days; staff-opened tickets are excluded. A platform-wide aggregate: no tenant's
-    rows leave it. Cached ten minutes. `median_seconds` and `about_minutes` are `null` until `sample`
-    reaches 10. This is a figure, never a promise of a person's reply. Any signed-in user may read it.
+     The median time from a customer opening a ticket to the first answer they can read (the AI's or a
+    person's, whichever came first), over customer-opened tickets of the last `window_days` days; staff-
+    opened tickets are excluded. A platform-wide aggregate: no tenant's rows leave it. Cached ten
+    minutes. `median_seconds` and `about_minutes` are `null` until `sample` reaches 10. This is a
+    figure, never a promise of a person's reply. Any signed-in user may read it.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,11 +142,11 @@ async def asyncio(
 ) -> Error | SupportFirstAnswer | None:
     """The published first-answer figure, measured from real tickets.
 
-     P2b-040 (owner answer A096): the median time from a customer opening a ticket to the first answer
-    they can read (the AI's or a person's, whichever came first), over customer-opened tickets of the
-    last `window_days` days; staff-opened tickets are excluded. A platform-wide aggregate: no tenant's
-    rows leave it. Cached ten minutes. `median_seconds` and `about_minutes` are `null` until `sample`
-    reaches 10. This is a figure, never a promise of a person's reply. Any signed-in user may read it.
+     The median time from a customer opening a ticket to the first answer they can read (the AI's or a
+    person's, whichever came first), over customer-opened tickets of the last `window_days` days; staff-
+    opened tickets are excluded. A platform-wide aggregate: no tenant's rows leave it. Cached ten
+    minutes. `median_seconds` and `about_minutes` are `null` until `sample` reaches 10. This is a
+    figure, never a promise of a person's reply. Any signed-in user may read it.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

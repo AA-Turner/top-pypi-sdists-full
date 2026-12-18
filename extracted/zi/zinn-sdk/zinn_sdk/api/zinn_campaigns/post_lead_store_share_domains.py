@@ -96,11 +96,10 @@ def sync_detailed(
     """A sister project reads and writes the shared site checks and classifier results before and after
     checking a domain.
 
-     **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts` (LEADDEDUP
-    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub® and LAUNCH). `lookup`
-    answers every domain some project checked in the last 90 days (a reported check, or V2's own tech
-    scan of a held company, `project: v2`); `report` writes a check back (newest wins) and marks a held
-    company scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
+     **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts`. `lookup` answers
+    every domain some project checked in the last 90 days (a reported check, or V2's own tech scan of a
+    held company, `project: v2`); `report` writes a check back (newest wins) and marks a held company
+    scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
     (`https://www.shop.example.co.uk/x` -> `example.co.uk`). The report is applied BEFORE the lookup. At
     most 5000 per list.
 
@@ -143,11 +142,10 @@ def sync(
     """A sister project reads and writes the shared site checks and classifier results before and after
     checking a domain.
 
-     **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts` (LEADDEDUP
-    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub® and LAUNCH). `lookup`
-    answers every domain some project checked in the last 90 days (a reported check, or V2's own tech
-    scan of a held company, `project: v2`); `report` writes a check back (newest wins) and marks a held
-    company scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
+     **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts`. `lookup` answers
+    every domain some project checked in the last 90 days (a reported check, or V2's own tech scan of a
+    held company, `project: v2`); `report` writes a check back (newest wins) and marks a held company
+    scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
     (`https://www.shop.example.co.uk/x` -> `example.co.uk`). The report is applied BEFORE the lookup. At
     most 5000 per list.
 
@@ -185,11 +183,10 @@ async def asyncio_detailed(
     """A sister project reads and writes the shared site checks and classifier results before and after
     checking a domain.
 
-     **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts` (LEADDEDUP
-    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub® and LAUNCH). `lookup`
-    answers every domain some project checked in the last 90 days (a reported check, or V2's own tech
-    scan of a held company, `project: v2`); `report` writes a check back (newest wins) and marks a held
-    company scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
+     **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts`. `lookup` answers
+    every domain some project checked in the last 90 days (a reported check, or V2's own tech scan of a
+    held company, `project: v2`); `report` writes a check back (newest wins) and marks a held company
+    scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
     (`https://www.shop.example.co.uk/x` -> `example.co.uk`). The report is applied BEFORE the lookup. At
     most 5000 per list.
 
@@ -230,11 +227,10 @@ async def asyncio(
     """A sister project reads and writes the shared site checks and classifier results before and after
     checking a domain.
 
-     **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts` (LEADDEDUP
-    2026-12-08, owner order: a lead or domain is checked ONCE across V2, Zinn Hub® and LAUNCH). `lookup`
-    answers every domain some project checked in the last 90 days (a reported check, or V2's own tech
-    scan of a held company, `project: v2`); `report` writes a check back (newest wins) and marks a held
-    company scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
+     **Unauthenticated by design**, signed exactly like `/v1/leadstore/share/verdicts`. `lookup` answers
+    every domain some project checked in the last 90 days (a reported check, or V2's own tech scan of a
+    held company, `project: v2`); `report` writes a check back (newest wins) and marks a held company
+    scanned so V2 never re-fetches it. Domains are reduced to the registrable domain
     (`https://www.shop.example.co.uk/x` -> `example.co.uk`). The report is applied BEFORE the lookup. At
     most 5000 per list.
 

@@ -21,7 +21,7 @@ class PromotionPreviewItem:
     Attributes:
         key (str):
         code (None | str): The code that also claims this offer (typed or by the claim link).
-        headline (str): Translated into `locale`
+        headline (str): Translated into `locale`, English fallback.
         free_months (int):
         after_paid_months (int): Paid months that come before the free ones.
         tier (None | PromotionPreviewItemTierType1):

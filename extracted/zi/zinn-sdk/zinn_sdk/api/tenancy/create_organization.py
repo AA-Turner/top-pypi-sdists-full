@@ -94,7 +94,7 @@ def sync_detailed(
     `Idempotency-Key` so retries never create duplicates. A client org needs the parent's plan to sell
     client accounts: a `client_orgs` cap with room, a reseller plan or trial, the `client_management`
     grant (agency and reseller plans) or an active reseller programme; otherwise 422
-    `FEATURE_NOT_INCLUDED` (P4-099). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
+    `FEATURE_NOT_INCLUDED`. A full cap answers 422 `ALLOWANCE_EXCEEDED`.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -132,7 +132,7 @@ def sync(
     `Idempotency-Key` so retries never create duplicates. A client org needs the parent's plan to sell
     client accounts: a `client_orgs` cap with room, a reseller plan or trial, the `client_management`
     grant (agency and reseller plans) or an active reseller programme; otherwise 422
-    `FEATURE_NOT_INCLUDED` (P4-099). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
+    `FEATURE_NOT_INCLUDED`. A full cap answers 422 `ALLOWANCE_EXCEEDED`.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -165,7 +165,7 @@ async def asyncio_detailed(
     `Idempotency-Key` so retries never create duplicates. A client org needs the parent's plan to sell
     client accounts: a `client_orgs` cap with room, a reseller plan or trial, the `client_management`
     grant (agency and reseller plans) or an active reseller programme; otherwise 422
-    `FEATURE_NOT_INCLUDED` (P4-099). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
+    `FEATURE_NOT_INCLUDED`. A full cap answers 422 `ALLOWANCE_EXCEEDED`.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -201,7 +201,7 @@ async def asyncio(
     `Idempotency-Key` so retries never create duplicates. A client org needs the parent's plan to sell
     client accounts: a `client_orgs` cap with room, a reseller plan or trial, the `client_management`
     grant (agency and reseller plans) or an active reseller programme; otherwise 422
-    `FEATURE_NOT_INCLUDED` (P4-099). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
+    `FEATURE_NOT_INCLUDED`. A full cap answers 422 `ALLOWANCE_EXCEEDED`.
 
     Args:
         idempotency_key (UUID | Unset):

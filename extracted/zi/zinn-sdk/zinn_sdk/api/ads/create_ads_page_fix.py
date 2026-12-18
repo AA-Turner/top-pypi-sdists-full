@@ -91,7 +91,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CreateAdsPageFixBody,
 ) -> Response[CreateAdsPageFixResponse202 | Error]:
-    """Write the fix for one landing-page finding on a page hosted with us (za-210).
+    """Write the fix for one landing-page finding on a page hosted with us.
 
      Gated on `ads.manage`, audit-logged. For a landing-page finding whose page title, H1, meta
     description or button misses the ad group's words (`lp_intent`, `lp_competitor`, `lp_cta_wrong`) on
@@ -132,7 +132,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CreateAdsPageFixBody,
 ) -> CreateAdsPageFixResponse202 | Error | None:
-    """Write the fix for one landing-page finding on a page hosted with us (za-210).
+    """Write the fix for one landing-page finding on a page hosted with us.
 
      Gated on `ads.manage`, audit-logged. For a landing-page finding whose page title, H1, meta
     description or button misses the ad group's words (`lp_intent`, `lp_competitor`, `lp_cta_wrong`) on
@@ -168,7 +168,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CreateAdsPageFixBody,
 ) -> Response[CreateAdsPageFixResponse202 | Error]:
-    """Write the fix for one landing-page finding on a page hosted with us (za-210).
+    """Write the fix for one landing-page finding on a page hosted with us.
 
      Gated on `ads.manage`, audit-logged. For a landing-page finding whose page title, H1, meta
     description or button misses the ad group's words (`lp_intent`, `lp_competitor`, `lp_cta_wrong`) on
@@ -207,7 +207,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CreateAdsPageFixBody,
 ) -> CreateAdsPageFixResponse202 | Error | None:
-    """Write the fix for one landing-page finding on a page hosted with us (za-210).
+    """Write the fix for one landing-page finding on a page hosted with us.
 
      Gated on `ads.manage`, audit-logged. For a landing-page finding whose page title, H1, meta
     description or button misses the ad group's words (`lp_intent`, `lp_competitor`, `lp_cta_wrong`) on

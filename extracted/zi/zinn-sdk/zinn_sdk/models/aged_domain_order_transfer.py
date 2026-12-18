@@ -14,12 +14,12 @@ T = TypeVar("T", bound="AgedDomainOrderTransfer")
 
 @_attrs_define
 class AgedDomainOrderTransfer:
-    """AGEDORDER r3 (owner 2026-12-14): the transfer code (EPP/auth code) the supplier gave us for this domain.
-    `code_ready` means staff entered it (kept in Vault, never in this payload). For `destination.kind: code` the buyer
-    reads it with `POST /v1/marketplace/aged-domain-orders/{id}/transfer-code`; for `zinn` staff use it to move the
-    domain into the buyer's Zinn® account. AGEDORDER r6: saving the code on a `zinn` order starts the transfer-in
-    automatically; it is delivered when the transfer completes and the buyer's owner details are on the domain (a
-    failure is held for staff, never refunded).
+    """AGEDORDER r3: the transfer code (EPP/auth code) the supplier gave us for this domain. `code_ready` means staff
+    entered it (kept in Vault, never in this payload). For `destination.kind: code` the buyer reads it with `POST
+    /v1/marketplace/aged-domain-orders/{id}/transfer-code`; for `zinn` staff use it to move the domain into the buyer's
+    Zinn® account. AGEDORDER r6: saving the code on a `zinn` order starts the transfer-in automatically; it is delivered
+    when the transfer completes and the buyer's owner details are on the domain (a failure is held for staff, never
+    refunded).
 
         Attributes:
             code_ready (bool | Unset):
